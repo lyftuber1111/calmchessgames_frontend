@@ -2597,6 +2597,10 @@
             </label>
           </div>
           <datalist id="model-presets">
+            <option value="models/tripo/stage_2/Tachyon_1/horizon_tachyon_cruiser.glb">models/tripo/stage_2/Tachyon_1/horizon_tachyon_cruiser.glb (Tripo Horizon Tachyon Cruiser GLB)</option>
+            <option value="models/tripo/stage_2/Tachyon_1/reinforced_particle_shield.glb">models/tripo/stage_2/Tachyon_1/reinforced_particle_shield.glb (Tripo Reinforced Particle Shield GLB)</option>
+            <option value="models/tripo/stage_2/Tachyon_1/tachyon_lance.glb">models/tripo/stage_2/Tachyon_1/tachyon_lance.glb (Tripo Tachyon Lance GLB)</option>
+            <option value="models/tripo/screen_decals_tachyon_lance_1.glb">models/tripo/screen_decals_tachyon_lance_1.glb (Tachyon Lance 1 Screen Decals GLB)</option>
             <option value="models/red_race_car.glb">models/red_race_car.glb (GLB)</option>
             <option value="models/red_race_car.obj">models/red_race_car.obj (OBJ)</option>
             <option value="models/phase_interceptor/phase_interceptor.glb">models/phase_interceptor/phase_interceptor.glb (GLB)</option>
@@ -3264,6 +3268,9 @@
               No 3D model containing decals is currently loaded. Select or load a 3D model containing decals to control its decals:
             </div>
             <div style="display: flex; gap: 0.4rem; flex-wrap: wrap;" id="decal-quick-load-row">
+              <button type="button" class="btn btn-sm" id="btn-decal-load-tachyon1" style="border-color: #d946ef; color: #f0abfc;" title="Load models/tripo/screen_decals_tachyon_lance_1.glb into viewer">
+                <span>⚡</span> <span>Load Tachyon Lance 1</span>
+              </button>
               <button type="button" class="btn btn-sm" id="btn-decal-load-overlay4" style="border-color: #00f0ff; color: #00f0ff;" title="Load screen_decals_spider_web_overlay_4.glb into viewer">
                 <span>🕸️</span> <span>Load Overlay 4 (Spider Web)</span>
               </button>
@@ -7959,6 +7966,15 @@ const worldMountPos = mountOffset.clone().applyQuaternion(enemyObj.mesh.quaterni
     // Wire Event Listeners
     function setupDecalsListeners() {
       // Quick Load Buttons inside Decals Tab
+      document.getElementById('btn-decal-load-tachyon1')?.addEventListener('click', () => {
+        loadModel(
+          'models/tripo/screen_decals_tachyon_lance_1.glb',
+          '',
+          'screen_decals_tachyon_lance_1.glb',
+          'meshy_test_0/models/tripo/screen_decals_tachyon_lance_1.glb'
+        );
+      });
+
       document.getElementById('btn-decal-load-overlay4')?.addEventListener('click', () => {
         loadModel(
           'models/screen_decals_spider_web_overlay_4/screen_decals_spider_web_overlay_4.glb',

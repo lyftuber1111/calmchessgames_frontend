@@ -1,0 +1,38 @@
+{
+  "pack_name": "stage_2/Tachyon_1",
+  "generator": "Tripo Smart Mesh Nexus v2 (Nexus-v2.0-20260801) repacked for universal WebXR GLB (no EXT_meshopt_compression)",
+  "directory": "meshy_test_0/models/tripo/stage_2/Tachyon_1",
+  "target_platforms": ["mobile", "desktop", "vr", "arcore", "webxr"],
+  "models": [
+    {
+      "name": "horizon_tachyon_cruiser",
+      "file": "./meshy_test_0/models/tripo/stage_2/Tachyon_1/horizon_tachyon_cruiser.glb",
+      "tripo_model_id": "01a22fe1-0b47-7c1c-911b-fd2cf235230e",
+      "vertices": 11649,
+      "triangles": 8475,
+      "size_bytes": 3199888,
+      "dimensions_m": { "x": 0.907, "y": 1.0, "z": 0.404 },
+      "description": "Sci-fi enemy Horizon Tachyon Cruiser relativistic combat warship with reinforced angular armored hull, integrated shield emitter flanks, and high-contrast multi-colored metallic livery on black space."
+    },
+    {
+      "name": "reinforced_particle_shield",
+      "file": "./meshy_test_0/models/tripo/stage_2/Tachyon_1/reinforced_particle_shield.glb",
+      "tripo_model_id": "01a22fe3-9a9d-7060-9d02-0dbd92bc1ea8",
+      "vertices": 6532,
+      "triangles": 4129,
+      "size_bytes": 1774864,
+      "dimensions_m": { "x": 0.994, "y": 1.0, "z": 0.325 },
+      "description": "Reinforced hexagonal particle shield emitter array with luminous multi-colored core cells and metallic containment ring."
+    },
+    {
+      "name": "tachyon_lance",
+      "file": "./meshy_test_0/models/tripo/stage_2/Tachyon_1/tachyon_lance.glb",
+      "tripo_model_id": "01a22fe4-ad84-79ec-b4c3-6aebcc7f9712",
+      "vertices": 2982,
+      "triangles": 4152,
+      "size_bytes": 1353024,
+      "dimensions_m": { "x": 0.607, "y": 1.0, "z": 0.994 },
+      "description": "Superluminal Tachyon Lance energy weapon spire and emitter projectile with high-contrast multi-colored luminous fins."
+    }
+  ]
+}

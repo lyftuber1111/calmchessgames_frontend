@@ -1,0 +1,47 @@
+{
+  "id": "01a232a3-8491-74a0-904d-7119c0efbbc5",
+  "type": "text-to-3d-preview",
+  "mode": "preview",
+  "name": "",
+  "model_type": "standard",
+  "seed": 2944263046,
+  "prompt": "Modern retail store customer service desk counter, royal blue front paneling with bright yellow horizontal accent stripe, clean white laminate countertop, sturdy rectangular retail reception counter, realistic game-ready PBR 3D prop",
+  "texture_prompt": "",
+  "texture_image_url": "",
+  "status": "SUCCEEDED",
+  "created_at": 1796145911068,
+  "progress": 100,
+  "started_at": 1796145911079,
+  "finished_at": 1796145959094,
+  "model_urls": {
+    "glb": "https://assets.meshy.ai/7fb659ce-c503-48e0-8a39-b50dd78aec33/tasks/01a232a3-8491-74a0-904d-7119c0efbbc5/output/model.glb?Expires=4949683200&Signature=HI5clt6pOu1Ubg3IcWnzhD4VO6ZTHlpYz7gbajankFW2U2tlsN82PgQfTHfZ4LcJWKVfJCxSdSIuEEX86GYlHGhJYMqUk4JBQnqJSGAbxf8Q0S76PptSRgNK7DoEsYC8me9EI397agCjfqThhjSYLUYBc49TNmLHjyqByGehJf7GHMgdZLjVWRk1M5ulpNn9mn1ZEK50OYcieg8MRAmEbFi9gkMVaQeqxATI-lBKrsbuYPHE5OUwwVMg1tBNoMhrZX6YVY-WhqpC1TJ2l-aTR18ai0Aasy6NPOW~Qt907gaEigFXAnH9FD3PXtsVM-cOw~Db5XK1hJsd9zaKIjzcFw__&Key-Pair-Id=K1VGYTHIYLM9UM",
+    "fbx": "https://assets.meshy.ai/7fb659ce-c503-48e0-8a39-b50dd78aec33/tasks/01a232a3-8491-74a0-904d-7119c0efbbc5/output/model.fbx?Expires=4949683200&Signature=XOTfOSDP4DPO8F4TCZFMWtvdYHsBB6B-gKYWBNcYnVJAUrcuzHmxVXfIieXlW6-dfKeQ1hTz-nZqzjtDL00p8fSuDrWPSKIrXzHPpRte9t2fswgUd~E-nfKw3wIVeG4F0FcacIMCV9lYDMal1BKP-A4xyhltOJDkgaPkFbmkHTpS-XcyJEeydeXNiHXQ1pve~xPEwb8DKqoB4VjjgQms6ejC9lGavNrl4lyiQ564WU-4bfl8WhLZMOFcFLcdioj~VjuPoLZjkJZfeyroLQhYyzhlthfI4WCFyw~TvsvtUSKoQba4cFuspUllvo~i3SGAnYe3ermijUWvaOyQTAkSpg__&Key-Pair-Id=K1VGYTHIYLM9UM",
+    "usdz": "https://assets.meshy.ai/7fb659ce-c503-48e0-8a39-b50dd78aec33/tasks/01a232a3-8491-74a0-904d-7119c0efbbc5/output/model.usdz?Expires=4949683200&Signature=qE89S7uVQto96SOwn9IykKN6Qe2kiPt4UjkRV3yBmGR5SofhZ72jwzRnm8vDw2oGi5WVT-in5~GNl8W0z7SSzPaGKcTo2~X1XUXJet7~1zPjK1XdKm7jcgw5buo-AycJ7~YPpFXWGxA3KJ-IVKZK~E9e9K~4u~i8MJ69Olutyp~jkaJISihMhNSz4wkhmtbUraHdCElgFvo~vDafkNOzVdXtO~LduvorK6626BEhIlOYLY2RAzEk3mOtwFga9ipvgGZ3RPOT2lmPqmzEZydWxzcKBgjnah9U-E7pC6MAufp7zondHiprTbafhyupsh5SaHVf3BneZTacyOWfjkHiQw__&Key-Pair-Id=K1VGYTHIYLM9UM",
+    "obj": "https://assets.meshy.ai/7fb659ce-c503-48e0-8a39-b50dd78aec33/tasks/01a232a3-8491-74a0-904d-7119c0efbbc5/output/model.obj?Expires=4949683200&Signature=ceH77O~X-wC4Ye2UPIcufHMoORksXFUHG0oTZBYMlV88T70GPTXDuIKFkYpmCNSyjbQuJqGKfsrwtwVWfcWzXFYLuIYqgqb49PVpxZkxJv9ZS8RDHIJBKm6RxVpj-wChvvjuW37VynYLB6EMF~-RG6bftGzpKnHiMQwcO1DoY6dXSe8rmbpSZ-IjOkYvn4d~xA9MQJ9~T85HbducRpKnXQ1GjBJ8CbGv-XbuG7m44nIRH-01fhHvIXwg5ekIWqaMWyEt6wuPoxNqgjUCraB31mzILboIiW~pCQfGNVPgMZPY0BRoBSjViZFzTE5aVfLQL04AC4PuLGRkPcbG6QEXcg__&Key-Pair-Id=K1VGYTHIYLM9UM",
+    "stl": "https://assets.meshy.ai/7fb659ce-c503-48e0-8a39-b50dd78aec33/tasks/01a232a3-8491-74a0-904d-7119c0efbbc5/output/model.stl?Expires=4949683200&Signature=WK8xWAMUOLB5P1xS9HDucoRx4~l9TkX7cHFXsxZ4TfvMr5mZbzQOFKopb6vcJyeoPu5usv5Z~ohHEjrKli2XzTc8qSyXIO71BwIaD-pOuBh~FLtvEa~mtRLNhpA4MjDfphq~qrG1gSa8X-mwR2Rdj04XLMh-fa1Eh71Jupd86iBvA5v-d~kTg~LLcZrBtbBRv~tDmzRctegLnPnX3XuBHZloXe4zjIve-e~9ScCHkog2L3slM0KTDYA6NJUO~ZZKAx3SIGK2FcRiT-zVgkJFVRxgGYXMvlLHj7N~UsnBWrdSBb1p0epWkjLSgfrg~3J62s2wmXCL3YFH0H~tEzoL-Q__&Key-Pair-Id=K1VGYTHIYLM9UM"
+  },
+  "thumbnail_url": "https://assets.meshy.ai/7fb659ce-c503-48e0-8a39-b50dd78aec33/tasks/01a232a3-8491-74a0-904d-7119c0efbbc5/output/preview.png?Expires=4949683200&Signature=O8PU1BLht-Bk6sWE~29aRCk6C7z~ZFyBAKFF6yYFGjJgC6pDyoArgKukj~PD9HAYN5BmhEOjQdN0KgxPmrMKqnh2bCE6Tk2i2uYNDpeZK82KdzI~BCmo~6M9pYr39ol0TzQduS6zFHhPac0KdBpwARapzLto-AEOUtIWXO9DssznvhLxNyW2p55q34TOeZdNVVcx7HBOKxhBzMnGoVk2rUEaDFx8CamCgbOyzI2bILvjOUXWSAGCuxIrkwm5S8OKCpn~U6P5ZnFIXgeelLvf5xYWxM2dhNlhvKBmY0fMjdyjHHBrsU~lMXD~jXrKOeo3yH-jmEMQ~T7QSiYc9V1OOA__&Key-Pair-Id=K1VGYTHIYLM9UM",
+  "texture_urls": [],
+  "consumed_credits": 20,
+  "task_error": null,
+  "expires_at": null,
+  "input": {
+    "mode": "preview",
+    "prompt": "Modern retail store customer service desk counter, royal blue front paneling with bright yellow horizontal accent stripe, clean white laminate countertop, sturdy rectangular retail reception counter, realistic game-ready PBR 3D prop",
+    "should_remesh": true,
+    "target_polycount": 18000
+  },
+  "output": {
+    "seed": 2944263046,
+    "model_urls": {
+      "fbx": "https://assets.meshy.ai/7fb659ce-c503-48e0-8a39-b50dd78aec33/tasks/01a232a3-8491-74a0-904d-7119c0efbbc5/output/model.fbx?Expires=4949683200&Signature=XOTfOSDP4DPO8F4TCZFMWtvdYHsBB6B-gKYWBNcYnVJAUrcuzHmxVXfIieXlW6-dfKeQ1hTz-nZqzjtDL00p8fSuDrWPSKIrXzHPpRte9t2fswgUd~E-nfKw3wIVeG4F0FcacIMCV9lYDMal1BKP-A4xyhltOJDkgaPkFbmkHTpS-XcyJEeydeXNiHXQ1pve~xPEwb8DKqoB4VjjgQms6ejC9lGavNrl4lyiQ564WU-4bfl8WhLZMOFcFLcdioj~VjuPoLZjkJZfeyroLQhYyzhlthfI4WCFyw~TvsvtUSKoQba4cFuspUllvo~i3SGAnYe3ermijUWvaOyQTAkSpg__&Key-Pair-Id=K1VGYTHIYLM9UM",
+      "glb": "https://assets.meshy.ai/7fb659ce-c503-48e0-8a39-b50dd78aec33/tasks/01a232a3-8491-74a0-904d-7119c0efbbc5/output/model.glb?Expires=4949683200&Signature=HI5clt6pOu1Ubg3IcWnzhD4VO6ZTHlpYz7gbajankFW2U2tlsN82PgQfTHfZ4LcJWKVfJCxSdSIuEEX86GYlHGhJYMqUk4JBQnqJSGAbxf8Q0S76PptSRgNK7DoEsYC8me9EI397agCjfqThhjSYLUYBc49TNmLHjyqByGehJf7GHMgdZLjVWRk1M5ulpNn9mn1ZEK50OYcieg8MRAmEbFi9gkMVaQeqxATI-lBKrsbuYPHE5OUwwVMg1tBNoMhrZX6YVY-WhqpC1TJ2l-aTR18ai0Aasy6NPOW~Qt907gaEigFXAnH9FD3PXtsVM-cOw~Db5XK1hJsd9zaKIjzcFw__&Key-Pair-Id=K1VGYTHIYLM9UM",
+      "obj": "https://assets.meshy.ai/7fb659ce-c503-48e0-8a39-b50dd78aec33/tasks/01a232a3-8491-74a0-904d-7119c0efbbc5/output/model.obj?Expires=4949683200&Signature=ceH77O~X-wC4Ye2UPIcufHMoORksXFUHG0oTZBYMlV88T70GPTXDuIKFkYpmCNSyjbQuJqGKfsrwtwVWfcWzXFYLuIYqgqb49PVpxZkxJv9ZS8RDHIJBKm6RxVpj-wChvvjuW37VynYLB6EMF~-RG6bftGzpKnHiMQwcO1DoY6dXSe8rmbpSZ-IjOkYvn4d~xA9MQJ9~T85HbducRpKnXQ1GjBJ8CbGv-XbuG7m44nIRH-01fhHvIXwg5ekIWqaMWyEt6wuPoxNqgjUCraB31mzILboIiW~pCQfGNVPgMZPY0BRoBSjViZFzTE5aVfLQL04AC4PuLGRkPcbG6QEXcg__&Key-Pair-Id=K1VGYTHIYLM9UM",
+      "stl": "https://assets.meshy.ai/7fb659ce-c503-48e0-8a39-b50dd78aec33/tasks/01a232a3-8491-74a0-904d-7119c0efbbc5/output/model.stl?Expires=4949683200&Signature=WK8xWAMUOLB5P1xS9HDucoRx4~l9TkX7cHFXsxZ4TfvMr5mZbzQOFKopb6vcJyeoPu5usv5Z~ohHEjrKli2XzTc8qSyXIO71BwIaD-pOuBh~FLtvEa~mtRLNhpA4MjDfphq~qrG1gSa8X-mwR2Rdj04XLMh-fa1Eh71Jupd86iBvA5v-d~kTg~LLcZrBtbBRv~tDmzRctegLnPnX3XuBHZloXe4zjIve-e~9ScCHkog2L3slM0KTDYA6NJUO~ZZKAx3SIGK2FcRiT-zVgkJFVRxgGYXMvlLHj7N~UsnBWrdSBb1p0epWkjLSgfrg~3J62s2wmXCL3YFH0H~tEzoL-Q__&Key-Pair-Id=K1VGYTHIYLM9UM",
+      "usdz": "https://assets.meshy.ai/7fb659ce-c503-48e0-8a39-b50dd78aec33/tasks/01a232a3-8491-74a0-904d-7119c0efbbc5/output/model.usdz?Expires=4949683200&Signature=qE89S7uVQto96SOwn9IykKN6Qe2kiPt4UjkRV3yBmGR5SofhZ72jwzRnm8vDw2oGi5WVT-in5~GNl8W0z7SSzPaGKcTo2~X1XUXJet7~1zPjK1XdKm7jcgw5buo-AycJ7~YPpFXWGxA3KJ-IVKZK~E9e9K~4u~i8MJ69Olutyp~jkaJISihMhNSz4wkhmtbUraHdCElgFvo~vDafkNOzVdXtO~LduvorK6626BEhIlOYLY2RAzEk3mOtwFga9ipvgGZ3RPOT2lmPqmzEZydWxzcKBgjnah9U-E7pC6MAufp7zondHiprTbafhyupsh5SaHVf3BneZTacyOWfjkHiQw__&Key-Pair-Id=K1VGYTHIYLM9UM"
+    },
+    "thumbnail_url": "https://assets.meshy.ai/7fb659ce-c503-48e0-8a39-b50dd78aec33/tasks/01a232a3-8491-74a0-904d-7119c0efbbc5/output/preview.png?Expires=4949683200&Signature=O8PU1BLht-Bk6sWE~29aRCk6C7z~ZFyBAKFF6yYFGjJgC6pDyoArgKukj~PD9HAYN5BmhEOjQdN0KgxPmrMKqnh2bCE6Tk2i2uYNDpeZK82KdzI~BCmo~6M9pYr39ol0TzQduS6zFHhPac0KdBpwARapzLto-AEOUtIWXO9DssznvhLxNyW2p55q34TOeZdNVVcx7HBOKxhBzMnGoVk2rUEaDFx8CamCgbOyzI2bILvjOUXWSAGCuxIrkwm5S8OKCpn~U6P5ZnFIXgeelLvf5xYWxM2dhNlhvKBmY0fMjdyjHHBrsU~lMXD~jXrKOeo3yH-jmEMQ~T7QSiYc9V1OOA__&Key-Pair-Id=K1VGYTHIYLM9UM",
+    "alpha_thumbnail_url": null,
+    "texture_urls": []
+  }
+}

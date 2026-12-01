@@ -1,0 +1,47 @@
+{
+  "id": "01a232a3-84b3-733d-9ba9-ca0f6e6f6dbc",
+  "type": "text-to-3d-preview",
+  "mode": "preview",
+  "name": "",
+  "model_type": "standard",
+  "seed": 1075868018,
+  "prompt": "Sleek modern family SUV crossover car parked, metallic sky-blue paint finish, dark tinted windows, alloy wheels, headlights and taillights, clean stylized realistic game-ready PBR 3D vehicle prop",
+  "texture_prompt": "",
+  "texture_image_url": "",
+  "status": "SUCCEEDED",
+  "created_at": 1796145915944,
+  "progress": 100,
+  "started_at": 1796145915956,
+  "finished_at": 1796145992050,
+  "model_urls": {
+    "glb": "https://assets.meshy.ai/7fb659ce-c503-48e0-8a39-b50dd78aec33/tasks/01a232a3-84b3-733d-9ba9-ca0f6e6f6dbc/output/model.glb?Expires=4949683200&Signature=f3GmiZSYOARAUvp41Zqs-e7gpB2jMa4sA9SUAIHzTwpCMSleCzNlo9C-0sznW4wSVAfzOQu9FqWJzcSur6Mwnc5Rr9Ya2n9DKqDQd~WQBtYvaWP6bOVrWLKA3tvRJgmzJK~F11eRGvgGS9jX79oy7XEO0kOVzv-XNvXwdv3XMj9QnCMQvz0oiAG46McWdIorRKXU-nU~p2Ymka2PIT-FaCBlLXTXJ-9Z0fp86v9OxBx2fMdvdk2OMKbKU7nZLCqSTSUfDuI7wLiZAaEYGt6llerpJKJEUfQ18Xy2sBp4JsRJuub7zDAlPaiPFS~Q3j~e1slwRnjc-oQL5Dw1DMu-Bg__&Key-Pair-Id=K1VGYTHIYLM9UM",
+    "fbx": "https://assets.meshy.ai/7fb659ce-c503-48e0-8a39-b50dd78aec33/tasks/01a232a3-84b3-733d-9ba9-ca0f6e6f6dbc/output/model.fbx?Expires=4949683200&Signature=n6xg4SzwW1s8LneX6OgFp2~D-bgNzlp8fJUw3ItsO4KUyHV98ZxWJA7ApB-W8~TAHBPEhJTGVA9rb4OhEP8xYgfnTcDlf2w2iY8Dok4EnCWtGP4h8gIONxqQ~Vmu2MAdIlrYy2T~-Isvx0XZ9qhpkwk4S2j70U1pC98kQ4xdcYwvQX0HS3Vsiej~jMBk02hUS874OHow-wYQXBkIpL7cRVRnL9ztVxkZF7S~K4Z57OYW9oxGxo6x6JKsSMMeVSrBxnDXBICfbGy0H5xUCF-cNq1LnXFVWfR52bD7mXcvxPV-tm11~7O3DwN9frYcWGHUgGV4Tl~B3AwVPAq8h9ttbQ__&Key-Pair-Id=K1VGYTHIYLM9UM",
+    "usdz": "https://assets.meshy.ai/7fb659ce-c503-48e0-8a39-b50dd78aec33/tasks/01a232a3-84b3-733d-9ba9-ca0f6e6f6dbc/output/model.usdz?Expires=4949683200&Signature=m8oloFIK59rSvZIiKKHlLHtdS8fZdFpE3at2QI56IwHJbQ~0a0R3W~Z26GrmkkGeuKs4NqMZp~M27CI3-0vOabX~ysm0m4RkU8-wGYQ7Ctx13hLx8~ZPNqO51NqwUGSxHLc~YLku7~3-FwNwx7WvGVvl~v0KtI7ez9hmZYPr8tYGbPVRURN69O3Fj7ETfk3fW7XxAZ6eXOkSUNXY41Pf2NlrC1MMATBI3C-XvPVhC~wORQxT12L5VKItmhDP8HxJGSe2WHirOifdCHGTbqceqlJLg4G2Elc8JjQqAgTGvVyNsdpZkUzjEMSYikvKqTCtSCSvEkhV7PVaaSlh3E2eLA__&Key-Pair-Id=K1VGYTHIYLM9UM",
+    "obj": "https://assets.meshy.ai/7fb659ce-c503-48e0-8a39-b50dd78aec33/tasks/01a232a3-84b3-733d-9ba9-ca0f6e6f6dbc/output/model.obj?Expires=4949683200&Signature=qZpjowpnQWb6QKAIh8E4SmTEA-DtKCeI0-DRtiQj5ImxWGWgHzSHWTvGbFL2vu3bwMLsGFiUoRFAJ1yEm7MYWJlVVPxTzYiM~FkE8cXEUuWozQP~xOcEX4cle7kWht24pqwZPUnE4gyubxsurZRLy6wK7zWXB93mTCzbGaVTCmJPJKj0EaHMsPGUdS8JAuKjZbKaYTe2~tPvXekD6PcX~FWX1aZgU0XK7w98fUb8OMZISzg3fkF7SoRPnfDWmCC6y0q63YTYOp6yNGwv5~iVj6bNDUhRDKMIsFw5Ri3xWeNmzTuSnfPoL4EkRa~Mz87vi7le91mjgsYSTMm7Bj75Wg__&Key-Pair-Id=K1VGYTHIYLM9UM",
+    "stl": "https://assets.meshy.ai/7fb659ce-c503-48e0-8a39-b50dd78aec33/tasks/01a232a3-84b3-733d-9ba9-ca0f6e6f6dbc/output/model.stl?Expires=4949683200&Signature=f61rJRVAH1pyTmf-SKgsMYmG2wcuT3iWJLffBgaTyP~y1ajlK7Cy9n3djYqyiS3RXTB37xXsGBxUANG1g60cvcRELmIyTLvtH1S9T8eh1HVOW4cpjaisIjB~gsxqQRRibzXJ6BgrLov6CVEiBwvKH0GegkgWP1BsMNNhzloCFIm3dwZKRntK-bna~IXjec1nxIRUOr0r1FZWLUHA1RPorCAUumm044e0nvaVWt10ujno73yQiriXyDvi8D7tNUQ-CV4yuUxYKPv8bzOWb3ZQ~FikPcaJlsb55NZGUcKMJHwFoKegdKAR5f7d0HXuDZojLvJ6fAO0TgJudSMmPCafCQ__&Key-Pair-Id=K1VGYTHIYLM9UM"
+  },
+  "thumbnail_url": "https://assets.meshy.ai/7fb659ce-c503-48e0-8a39-b50dd78aec33/tasks/01a232a3-84b3-733d-9ba9-ca0f6e6f6dbc/output/preview.png?Expires=4949683200&Signature=GM4ZLxEXyXSv6ZZvfA4aktBVFP8usqSokne-kkjQIP8olWm37I7oxJK~tv-WDv8ynLq9cl9cZKlnFDpNvs5KcomdS8AV1MEcU6CmGHz3mtgFr9PCMv8HWcRtXaKu371BDiuOUI-yfN76xLU2Rr8hnoFKQanzjeOsU97qmh4ZX5loy2Z3TLkGVkigVR8wiw4KBV1IH8d359ymL5n5Gci3~MbLSu3Ifi7UvqzybeUcQmuPxZeoaKL02m9UujrVSd5hFlSaP8eGRjFCyCheBreZ-HuVxpbwukzqLBhz7qnx3wyDYrS0KkXjHlpC5sh692zHwY3WiNNQNIFd1hWJ2eDTWw__&Key-Pair-Id=K1VGYTHIYLM9UM",
+  "texture_urls": [],
+  "consumed_credits": 20,
+  "task_error": null,
+  "expires_at": null,
+  "input": {
+    "mode": "preview",
+    "prompt": "Sleek modern family SUV crossover car parked, metallic sky-blue paint finish, dark tinted windows, alloy wheels, headlights and taillights, clean stylized realistic game-ready PBR 3D vehicle prop",
+    "should_remesh": true,
+    "target_polycount": 18000
+  },
+  "output": {
+    "seed": 1075868018,
+    "model_urls": {
+      "fbx": "https://assets.meshy.ai/7fb659ce-c503-48e0-8a39-b50dd78aec33/tasks/01a232a3-84b3-733d-9ba9-ca0f6e6f6dbc/output/model.fbx?Expires=4949683200&Signature=n6xg4SzwW1s8LneX6OgFp2~D-bgNzlp8fJUw3ItsO4KUyHV98ZxWJA7ApB-W8~TAHBPEhJTGVA9rb4OhEP8xYgfnTcDlf2w2iY8Dok4EnCWtGP4h8gIONxqQ~Vmu2MAdIlrYy2T~-Isvx0XZ9qhpkwk4S2j70U1pC98kQ4xdcYwvQX0HS3Vsiej~jMBk02hUS874OHow-wYQXBkIpL7cRVRnL9ztVxkZF7S~K4Z57OYW9oxGxo6x6JKsSMMeVSrBxnDXBICfbGy0H5xUCF-cNq1LnXFVWfR52bD7mXcvxPV-tm11~7O3DwN9frYcWGHUgGV4Tl~B3AwVPAq8h9ttbQ__&Key-Pair-Id=K1VGYTHIYLM9UM",
+      "glb": "https://assets.meshy.ai/7fb659ce-c503-48e0-8a39-b50dd78aec33/tasks/01a232a3-84b3-733d-9ba9-ca0f6e6f6dbc/output/model.glb?Expires=4949683200&Signature=f3GmiZSYOARAUvp41Zqs-e7gpB2jMa4sA9SUAIHzTwpCMSleCzNlo9C-0sznW4wSVAfzOQu9FqWJzcSur6Mwnc5Rr9Ya2n9DKqDQd~WQBtYvaWP6bOVrWLKA3tvRJgmzJK~F11eRGvgGS9jX79oy7XEO0kOVzv-XNvXwdv3XMj9QnCMQvz0oiAG46McWdIorRKXU-nU~p2Ymka2PIT-FaCBlLXTXJ-9Z0fp86v9OxBx2fMdvdk2OMKbKU7nZLCqSTSUfDuI7wLiZAaEYGt6llerpJKJEUfQ18Xy2sBp4JsRJuub7zDAlPaiPFS~Q3j~e1slwRnjc-oQL5Dw1DMu-Bg__&Key-Pair-Id=K1VGYTHIYLM9UM",
+      "obj": "https://assets.meshy.ai/7fb659ce-c503-48e0-8a39-b50dd78aec33/tasks/01a232a3-84b3-733d-9ba9-ca0f6e6f6dbc/output/model.obj?Expires=4949683200&Signature=qZpjowpnQWb6QKAIh8E4SmTEA-DtKCeI0-DRtiQj5ImxWGWgHzSHWTvGbFL2vu3bwMLsGFiUoRFAJ1yEm7MYWJlVVPxTzYiM~FkE8cXEUuWozQP~xOcEX4cle7kWht24pqwZPUnE4gyubxsurZRLy6wK7zWXB93mTCzbGaVTCmJPJKj0EaHMsPGUdS8JAuKjZbKaYTe2~tPvXekD6PcX~FWX1aZgU0XK7w98fUb8OMZISzg3fkF7SoRPnfDWmCC6y0q63YTYOp6yNGwv5~iVj6bNDUhRDKMIsFw5Ri3xWeNmzTuSnfPoL4EkRa~Mz87vi7le91mjgsYSTMm7Bj75Wg__&Key-Pair-Id=K1VGYTHIYLM9UM",
+      "stl": "https://assets.meshy.ai/7fb659ce-c503-48e0-8a39-b50dd78aec33/tasks/01a232a3-84b3-733d-9ba9-ca0f6e6f6dbc/output/model.stl?Expires=4949683200&Signature=f61rJRVAH1pyTmf-SKgsMYmG2wcuT3iWJLffBgaTyP~y1ajlK7Cy9n3djYqyiS3RXTB37xXsGBxUANG1g60cvcRELmIyTLvtH1S9T8eh1HVOW4cpjaisIjB~gsxqQRRibzXJ6BgrLov6CVEiBwvKH0GegkgWP1BsMNNhzloCFIm3dwZKRntK-bna~IXjec1nxIRUOr0r1FZWLUHA1RPorCAUumm044e0nvaVWt10ujno73yQiriXyDvi8D7tNUQ-CV4yuUxYKPv8bzOWb3ZQ~FikPcaJlsb55NZGUcKMJHwFoKegdKAR5f7d0HXuDZojLvJ6fAO0TgJudSMmPCafCQ__&Key-Pair-Id=K1VGYTHIYLM9UM",
+      "usdz": "https://assets.meshy.ai/7fb659ce-c503-48e0-8a39-b50dd78aec33/tasks/01a232a3-84b3-733d-9ba9-ca0f6e6f6dbc/output/model.usdz?Expires=4949683200&Signature=m8oloFIK59rSvZIiKKHlLHtdS8fZdFpE3at2QI56IwHJbQ~0a0R3W~Z26GrmkkGeuKs4NqMZp~M27CI3-0vOabX~ysm0m4RkU8-wGYQ7Ctx13hLx8~ZPNqO51NqwUGSxHLc~YLku7~3-FwNwx7WvGVvl~v0KtI7ez9hmZYPr8tYGbPVRURN69O3Fj7ETfk3fW7XxAZ6eXOkSUNXY41Pf2NlrC1MMATBI3C-XvPVhC~wORQxT12L5VKItmhDP8HxJGSe2WHirOifdCHGTbqceqlJLg4G2Elc8JjQqAgTGvVyNsdpZkUzjEMSYikvKqTCtSCSvEkhV7PVaaSlh3E2eLA__&Key-Pair-Id=K1VGYTHIYLM9UM"
+    },
+    "thumbnail_url": "https://assets.meshy.ai/7fb659ce-c503-48e0-8a39-b50dd78aec33/tasks/01a232a3-84b3-733d-9ba9-ca0f6e6f6dbc/output/preview.png?Expires=4949683200&Signature=GM4ZLxEXyXSv6ZZvfA4aktBVFP8usqSokne-kkjQIP8olWm37I7oxJK~tv-WDv8ynLq9cl9cZKlnFDpNvs5KcomdS8AV1MEcU6CmGHz3mtgFr9PCMv8HWcRtXaKu371BDiuOUI-yfN76xLU2Rr8hnoFKQanzjeOsU97qmh4ZX5loy2Z3TLkGVkigVR8wiw4KBV1IH8d359ymL5n5Gci3~MbLSu3Ifi7UvqzybeUcQmuPxZeoaKL02m9UujrVSd5hFlSaP8eGRjFCyCheBreZ-HuVxpbwukzqLBhz7qnx3wyDYrS0KkXjHlpC5sh692zHwY3WiNNQNIFd1hWJ2eDTWw__&Key-Pair-Id=K1VGYTHIYLM9UM",
+    "alpha_thumbnail_url": null,
+    "texture_urls": []
+  }
+}

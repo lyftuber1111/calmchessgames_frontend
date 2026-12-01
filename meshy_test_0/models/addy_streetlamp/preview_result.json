@@ -1,0 +1,47 @@
+{
+  "id": "01a232a3-848b-75ee-bd8c-12a62ef5084b",
+  "type": "text-to-3d-preview",
+  "mode": "preview",
+  "name": "",
+  "model_type": "standard",
+  "seed": 3324054224,
+  "prompt": "Modern commercial parking lot tall streetlamp light pole, dark charcoal steel pole with square concrete base and sleek twin LED luminaire fixture head at top, realistic game-ready PBR 3D environment prop",
+  "texture_prompt": "",
+  "texture_image_url": "",
+  "status": "SUCCEEDED",
+  "created_at": 1796145909931,
+  "progress": 100,
+  "started_at": 1796145909946,
+  "finished_at": 1796145943248,
+  "model_urls": {
+    "glb": "https://assets.meshy.ai/7fb659ce-c503-48e0-8a39-b50dd78aec33/tasks/01a232a3-848b-75ee-bd8c-12a62ef5084b/output/model.glb?Expires=4949683200&Signature=OCb5cvxq5HRiCevEaKi4pNy63DgGhO6C~KWNWzC2c2LkCQWa3Wqy8Lxwry~xKu31uJRHov1vcG7Acqb3Z180jTx9qu7gXJblQpEVwvJr-d0Oq4pWdF-877TZsKCQ5YG4LJNTzbsL7dS7t0LNXpDR0dWK~Na1F2UcjJ4VdnrQpdPTwV86d-B2prFrMCouFZckw8X1uARpxeu00Jlhi5wbYys7Zyp4WvKO8-UC76CAL6mGrGQxXWZK51gybsFFgxJRtvG59jGLJskARty60HGSFLwatCcdewpzA08-ZAMXGXcf5DvrNbLhQTjqc-zyvXDyGnCqSnz55FLCKQWyUj2MCA__&Key-Pair-Id=K1VGYTHIYLM9UM",
+    "fbx": "https://assets.meshy.ai/7fb659ce-c503-48e0-8a39-b50dd78aec33/tasks/01a232a3-848b-75ee-bd8c-12a62ef5084b/output/model.fbx?Expires=4949683200&Signature=E4GrE2XFv1qtkyezwDxpIZCAYy--D0IjyhZyJbJtyZE753k~ANMXzMUXjRl9TyR52YAMjtaJsz-8MIgg77rPbmIMypFiJLBo1ITMtrhqIo8Sh5rpkdNWkA-y1dyqLpap08-efiS8N8gZFqR03RmqQ0R6Y5FmaTSSDnoXWzrNET126kMWUaF7Rqu0C6BusL4p2kJ9xUpXK24~xLSyVtaC8-YkT4SuIh~pBZtPkVPxw30n4FohrJD2C5EEYo1Gsmyj0M8glGcDlNR7XhuuQN9sSx8dlhIDbhNbVta1eGctOc9aTWTzcRM8rNnif1UGerRYBFeL2GW~hKaCoIzq1A3mRg__&Key-Pair-Id=K1VGYTHIYLM9UM",
+    "usdz": "https://assets.meshy.ai/7fb659ce-c503-48e0-8a39-b50dd78aec33/tasks/01a232a3-848b-75ee-bd8c-12a62ef5084b/output/model.usdz?Expires=4949683200&Signature=C1rgos2FPxN5unH23yzTnnsN2ujDqh4oQLyz3gE3uaPQ83qDLWD9WGpfgegoEudBQU41OM8WHiJBAxUjT0W5mmy7qomuZb8P0ohas-vFzg8S7RtMfgZr~WSFFnbY-7zDm69RR-fCOue3ACEdAbbxKNCSgNNQE9ReXYkdwBbTunsyipUSOar98~5CYgehpHvI~1XugqnVQPAyECD1NdvZ3x8EG-Gb1wehW6-NrtKE5SEvxhzEuAPfsj76qC22zU0n01gBhsNqvy2e55-PiiQWMNRqwUqoU~j6V~Bk1rNQ9246TGrAOtv3oZID9uR8El7LPO5mXBP4J19p7azSYf~Www__&Key-Pair-Id=K1VGYTHIYLM9UM",
+    "obj": "https://assets.meshy.ai/7fb659ce-c503-48e0-8a39-b50dd78aec33/tasks/01a232a3-848b-75ee-bd8c-12a62ef5084b/output/model.obj?Expires=4949683200&Signature=VaUsoFZS6iv4USBmqJ23NlGVFeqEEfUmi9jW-LF876ss3rEqauhalcWGK04UZ3OgYA66sQFjU~wNMRkbxAEK~X64BFzPzmg9~2NdJWYMw3yOPFFFO~lCzQAHYGw5WzmoP-99e16wi4ngZ6b7fPa-wy0Gu5q0k8kT4Bq5Av69UCCjADK8SRWE86jNUMnz1k7Q04PoFZUZumMMVPLo~gq77rQOE45ecJblI17dH~izmMMf7Dw7ccHHGx3~aMxiRBAvu9xUFwR2NWpyJFZnC31Krg83TI7TUi9C9wFzv9r71cOksQzitOS6fN684pcileWYhXd3xLLdMbuTusq-rMu8-Q__&Key-Pair-Id=K1VGYTHIYLM9UM",
+    "stl": "https://assets.meshy.ai/7fb659ce-c503-48e0-8a39-b50dd78aec33/tasks/01a232a3-848b-75ee-bd8c-12a62ef5084b/output/model.stl?Expires=4949683200&Signature=qWu~4SM32hRDM14gJpFCCBpmvrxozppwtNpK2ScKTqo-FMNKdUb7M3XR4j1cdwuQd54ZGh85qTwKk8pjz000U4S~UXz2Apl4XT~pQSGcsXiVOpwu9E3bZxmsM~5RFhX59bwJKe379YTT8x-ND~HbwStEyDGIwKpjk27ah071u8NNotkuTqh9O0vYkgmQ3~JJqOKu3tL6oHhx7XgbCB~ZCQUJlohwIFfQCWI6nUnOpY~XnhLP0EBbD83MJZt6yTjAbNFDKEeOeozHcpk5xsGx-9v-VaA759GFEy5Z1GcObgO7Rvw4cj2GXA3JPTjKZ04qNnI2N3nd54E4j582iOHoxA__&Key-Pair-Id=K1VGYTHIYLM9UM"
+  },
+  "thumbnail_url": "https://assets.meshy.ai/7fb659ce-c503-48e0-8a39-b50dd78aec33/tasks/01a232a3-848b-75ee-bd8c-12a62ef5084b/output/preview.png?Expires=4949683200&Signature=DUdKp0ci0XVNWSTJ6Pl3PKn1frfrO0fGjz7q92xvzm2zfEYtvpBHYakpa~aEp1qelwdGRfvxlM-183KjqXurY4ogXOgHkip1-b1KoTIJkH2CBee-sr0W89NpEE8fB-Z6pxyM4qgduD72905qe1fpVwQkz-OJPM9xAHyCBzkraHCaA9TM3hXJCNzus-Z6SAIepIktblXy9PdFXP3iAD-DwQ~Uage-urNQkRFBUQKqri5aKJ5js1luHrlmnke20E8wfXjakvTm3kCliCniRhaJHNfUdetsqfb9CVHVVWieVyBCtsUXlFUhudbnmjrqIRzepaXOpT1H5QE3a58H0YWveQ__&Key-Pair-Id=K1VGYTHIYLM9UM",
+  "texture_urls": [],
+  "consumed_credits": 20,
+  "task_error": null,
+  "expires_at": null,
+  "input": {
+    "mode": "preview",
+    "prompt": "Modern commercial parking lot tall streetlamp light pole, dark charcoal steel pole with square concrete base and sleek twin LED luminaire fixture head at top, realistic game-ready PBR 3D environment prop",
+    "should_remesh": true,
+    "target_polycount": 18000
+  },
+  "output": {
+    "seed": 3324054224,
+    "model_urls": {
+      "fbx": "https://assets.meshy.ai/7fb659ce-c503-48e0-8a39-b50dd78aec33/tasks/01a232a3-848b-75ee-bd8c-12a62ef5084b/output/model.fbx?Expires=4949683200&Signature=E4GrE2XFv1qtkyezwDxpIZCAYy--D0IjyhZyJbJtyZE753k~ANMXzMUXjRl9TyR52YAMjtaJsz-8MIgg77rPbmIMypFiJLBo1ITMtrhqIo8Sh5rpkdNWkA-y1dyqLpap08-efiS8N8gZFqR03RmqQ0R6Y5FmaTSSDnoXWzrNET126kMWUaF7Rqu0C6BusL4p2kJ9xUpXK24~xLSyVtaC8-YkT4SuIh~pBZtPkVPxw30n4FohrJD2C5EEYo1Gsmyj0M8glGcDlNR7XhuuQN9sSx8dlhIDbhNbVta1eGctOc9aTWTzcRM8rNnif1UGerRYBFeL2GW~hKaCoIzq1A3mRg__&Key-Pair-Id=K1VGYTHIYLM9UM",
+      "glb": "https://assets.meshy.ai/7fb659ce-c503-48e0-8a39-b50dd78aec33/tasks/01a232a3-848b-75ee-bd8c-12a62ef5084b/output/model.glb?Expires=4949683200&Signature=OCb5cvxq5HRiCevEaKi4pNy63DgGhO6C~KWNWzC2c2LkCQWa3Wqy8Lxwry~xKu31uJRHov1vcG7Acqb3Z180jTx9qu7gXJblQpEVwvJr-d0Oq4pWdF-877TZsKCQ5YG4LJNTzbsL7dS7t0LNXpDR0dWK~Na1F2UcjJ4VdnrQpdPTwV86d-B2prFrMCouFZckw8X1uARpxeu00Jlhi5wbYys7Zyp4WvKO8-UC76CAL6mGrGQxXWZK51gybsFFgxJRtvG59jGLJskARty60HGSFLwatCcdewpzA08-ZAMXGXcf5DvrNbLhQTjqc-zyvXDyGnCqSnz55FLCKQWyUj2MCA__&Key-Pair-Id=K1VGYTHIYLM9UM",
+      "obj": "https://assets.meshy.ai/7fb659ce-c503-48e0-8a39-b50dd78aec33/tasks/01a232a3-848b-75ee-bd8c-12a62ef5084b/output/model.obj?Expires=4949683200&Signature=VaUsoFZS6iv4USBmqJ23NlGVFeqEEfUmi9jW-LF876ss3rEqauhalcWGK04UZ3OgYA66sQFjU~wNMRkbxAEK~X64BFzPzmg9~2NdJWYMw3yOPFFFO~lCzQAHYGw5WzmoP-99e16wi4ngZ6b7fPa-wy0Gu5q0k8kT4Bq5Av69UCCjADK8SRWE86jNUMnz1k7Q04PoFZUZumMMVPLo~gq77rQOE45ecJblI17dH~izmMMf7Dw7ccHHGx3~aMxiRBAvu9xUFwR2NWpyJFZnC31Krg83TI7TUi9C9wFzv9r71cOksQzitOS6fN684pcileWYhXd3xLLdMbuTusq-rMu8-Q__&Key-Pair-Id=K1VGYTHIYLM9UM",
+      "stl": "https://assets.meshy.ai/7fb659ce-c503-48e0-8a39-b50dd78aec33/tasks/01a232a3-848b-75ee-bd8c-12a62ef5084b/output/model.stl?Expires=4949683200&Signature=qWu~4SM32hRDM14gJpFCCBpmvrxozppwtNpK2ScKTqo-FMNKdUb7M3XR4j1cdwuQd54ZGh85qTwKk8pjz000U4S~UXz2Apl4XT~pQSGcsXiVOpwu9E3bZxmsM~5RFhX59bwJKe379YTT8x-ND~HbwStEyDGIwKpjk27ah071u8NNotkuTqh9O0vYkgmQ3~JJqOKu3tL6oHhx7XgbCB~ZCQUJlohwIFfQCWI6nUnOpY~XnhLP0EBbD83MJZt6yTjAbNFDKEeOeozHcpk5xsGx-9v-VaA759GFEy5Z1GcObgO7Rvw4cj2GXA3JPTjKZ04qNnI2N3nd54E4j582iOHoxA__&Key-Pair-Id=K1VGYTHIYLM9UM",
+      "usdz": "https://assets.meshy.ai/7fb659ce-c503-48e0-8a39-b50dd78aec33/tasks/01a232a3-848b-75ee-bd8c-12a62ef5084b/output/model.usdz?Expires=4949683200&Signature=C1rgos2FPxN5unH23yzTnnsN2ujDqh4oQLyz3gE3uaPQ83qDLWD9WGpfgegoEudBQU41OM8WHiJBAxUjT0W5mmy7qomuZb8P0ohas-vFzg8S7RtMfgZr~WSFFnbY-7zDm69RR-fCOue3ACEdAbbxKNCSgNNQE9ReXYkdwBbTunsyipUSOar98~5CYgehpHvI~1XugqnVQPAyECD1NdvZ3x8EG-Gb1wehW6-NrtKE5SEvxhzEuAPfsj76qC22zU0n01gBhsNqvy2e55-PiiQWMNRqwUqoU~j6V~Bk1rNQ9246TGrAOtv3oZID9uR8El7LPO5mXBP4J19p7azSYf~Www__&Key-Pair-Id=K1VGYTHIYLM9UM"
+    },
+    "thumbnail_url": "https://assets.meshy.ai/7fb659ce-c503-48e0-8a39-b50dd78aec33/tasks/01a232a3-848b-75ee-bd8c-12a62ef5084b/output/preview.png?Expires=4949683200&Signature=DUdKp0ci0XVNWSTJ6Pl3PKn1frfrO0fGjz7q92xvzm2zfEYtvpBHYakpa~aEp1qelwdGRfvxlM-183KjqXurY4ogXOgHkip1-b1KoTIJkH2CBee-sr0W89NpEE8fB-Z6pxyM4qgduD72905qe1fpVwQkz-OJPM9xAHyCBzkraHCaA9TM3hXJCNzus-Z6SAIepIktblXy9PdFXP3iAD-DwQ~Uage-urNQkRFBUQKqri5aKJ5js1luHrlmnke20E8wfXjakvTm3kCliCniRhaJHNfUdetsqfb9CVHVVWieVyBCtsUXlFUhudbnmjrqIRzepaXOpT1H5QE3a58H0YWveQ__&Key-Pair-Id=K1VGYTHIYLM9UM",
+    "alpha_thumbnail_url": null,
+    "texture_urls": []
+  }
+}

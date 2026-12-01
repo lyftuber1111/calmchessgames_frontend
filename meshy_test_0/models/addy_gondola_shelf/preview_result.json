@@ -1,0 +1,47 @@
+{
+  "id": "01a232a3-8494-7645-8424-01ff0cef7ac5",
+  "type": "text-to-3d-preview",
+  "mode": "preview",
+  "name": "",
+  "model_type": "standard",
+  "seed": 3401447071,
+  "prompt": "Clean modern retail supermarket double-sided gondola shelving unit, white powder-coated metal frame with 4 tiered shelves, royal blue base kickplate, yellow price rail strips, empty clean shelves ready for products, game-ready realistic PBR 3D prop, isolated on clean background",
+  "texture_prompt": "",
+  "texture_image_url": "",
+  "status": "SUCCEEDED",
+  "created_at": 1796145909688,
+  "progress": 100,
+  "started_at": 1796145909700,
+  "finished_at": 1796146002012,
+  "model_urls": {
+    "glb": "https://assets.meshy.ai/7fb659ce-c503-48e0-8a39-b50dd78aec33/tasks/01a232a3-8494-7645-8424-01ff0cef7ac5/output/model.glb?Expires=4949683200&Signature=LuI0GsgSYQ2X6IdZto-UlK4sOVllUMnYQVk9oQ8i9IYWt8NvQgkre591Q7Zk1O5xW9XuvSDWfwcs9KBDGMqRMEPhLfwT2DNqyT4VZDpywIm3pB~gWXSzBtXLagBGlsL5rvG2h~~M1eisCpsigjh6bRveKa69EGeueLNJzxkphCC93hy0ToExeJ038AgqbfpqTIi0x7aMpD4hM8mSQsREw4kKKSs31IG7GKCDxTgF4rsETY~DFA7NjUvufxuFg4WkWlOr5QRfObAyj4hvZSFoFWhgzLB3roIvJvGuFaWHinYapl59lNoaCUvQRT8fBSMsqDyRKROyfoArGpb9NUurnw__&Key-Pair-Id=K1VGYTHIYLM9UM",
+    "fbx": "https://assets.meshy.ai/7fb659ce-c503-48e0-8a39-b50dd78aec33/tasks/01a232a3-8494-7645-8424-01ff0cef7ac5/output/model.fbx?Expires=4949683200&Signature=X-XeIPnoY08Hk2ccT7-cjzR38QqgGqmsXrfXcQ3P9yTeX9Csd9ZwY3h7DLReZLzBapiUTgjrVAZpJ4Wb-hiveUOQSyxbWB0rr8BnBgyCAPfNICaOIyMVpXXShcl--W6w~6vsMZIWbQJGrRUSF17U0ZCRXnWOIYIJaIssV-kg~PGsyTazcczm1xfzK82q5H7y1ABYk8BiaB~uXI1~MUOEkjHeg0FyoccE41ZHRcAKFS1PGu58rbPghK8K6sxMm7dnAqG6yUUa~NDOEd6fjqqp29OgqwArAE7wTSg8bb4BXlMp22vT2rF5w0lA8C-yRXiOFGpO0bTPZdRHMD1Ms~GIcw__&Key-Pair-Id=K1VGYTHIYLM9UM",
+    "usdz": "https://assets.meshy.ai/7fb659ce-c503-48e0-8a39-b50dd78aec33/tasks/01a232a3-8494-7645-8424-01ff0cef7ac5/output/model.usdz?Expires=4949683200&Signature=g4qk0x~Fdov4vZsItN9j4hNzXjb4fMRt-lBgYVmwOLdH2ChN-DBFtN8~JHpMKlqrFt~eGGwHTEQcx00U8DLE0YHW6MkfI5YoXr5hDbmR5Au9VVJlOel81Csm10kainZSvbYlXO5x3dF8FCYtFnLHvvXteEg25Ze9WS9YvQwGp8pBwFYBIugZ39kGRB49fi-5M-Zxw00JWQ3CtUNflJBvpAJ1fu8QLt~1Lz8~cpAFV1MJXNUDr5bfiWppUib2MfliP954dzk0mxEgpLs1Kfh-U2bP4CsGjIguhhyT0n6ZeBteY5LNgxV2rllf4Jtl8-leKkeJ1i9Dk7AvRYd9vttVhw__&Key-Pair-Id=K1VGYTHIYLM9UM",
+    "obj": "https://assets.meshy.ai/7fb659ce-c503-48e0-8a39-b50dd78aec33/tasks/01a232a3-8494-7645-8424-01ff0cef7ac5/output/model.obj?Expires=4949683200&Signature=CdZ4pSWjqftFKEj1Ds7ChtdEOtrbqlzlQrnulEt1v2FjKa5-hOLaAbSWIh~JKysL3B7s~ExowLp~gfB2KgMysj7ps6NrqR4J4-PmAnNBrx-Chs~akbBbzGzxLEPr0pp149DN6KBPN0pGhPH9nz-LDIe0GTT70oEy~SitnXj7Y~nakzFd4WJP~gifpceaK73oqMt1Ds8VJYrIR9CLVZ~8bTiDYXcPLwIasWOAT63IIeap6~S6sRzDTBlpPukBSvixLmNOXc-8Dm5Wht4YhLZPnDgrraBYBf~QRsu0XP3V0dSAo0sywHMQXKfU1TrRZp-aihy2RCQ9DdcMCfGY0YzxLg__&Key-Pair-Id=K1VGYTHIYLM9UM",
+    "stl": "https://assets.meshy.ai/7fb659ce-c503-48e0-8a39-b50dd78aec33/tasks/01a232a3-8494-7645-8424-01ff0cef7ac5/output/model.stl?Expires=4949683200&Signature=XAGwh4M0WIQY0rPkFK9ZL3v952U4hyqlYJSbQs5hA4MEzKscNNk~RApcCodsONcdkEafVVkkUGr6iGor7lIeC1J-vpseWfyOHcepTKOJn0TKEh57JN5PcGfd4iEX~FEHgwIJfb-wQ0cWIzRBjaSLSOfvOiSn-rrdHil9ewex0M3BABp88guJT2KGMilV4XXN-tyJxxOJ8a8~FD~z6IIHIV9XW2G-hSu61Dq-6swjZu8wS5B5r4aMKDudU5XAd-Bo3Njn88f~SQfgLzYeFNMs2ZensWXYUpzL17GETng0w3JHwEc1IBrMyXULUY71yvBP1rpBXdZT2RBVKrG6yGyU5Q__&Key-Pair-Id=K1VGYTHIYLM9UM"
+  },
+  "thumbnail_url": "https://assets.meshy.ai/7fb659ce-c503-48e0-8a39-b50dd78aec33/tasks/01a232a3-8494-7645-8424-01ff0cef7ac5/output/preview.png?Expires=4949683200&Signature=n4AXgHwQI7PEcfdrartbX7IYUjQAlDn3hKx0wLEmUzoU4SgzRkaN4hi9s8TakJz1beq6w04Ss~akzgddltEi2ehIgQcXzHoyf11Mdpw1yoMaV4TjVpHRj8ipVxykcfGJZXttisoyCaHFbtIqw6gAfnM9XYiQ1jMYTzG4Y8PTvtpwWt08bfYnd35e95xVfOihMJ3M0OzfN7az7oAOehiuOtViUTio2f0OOBYZVBC6aPfu2dW5srr9ZmNMppGoTVW7jGzbMVkXi7YV3m2i1rpzvb9vdxEjJZximPjAfCS-~vXdvS3USHfdO~RVciP6aPQYQsujNofUnJGiVZdA3sXx5g__&Key-Pair-Id=K1VGYTHIYLM9UM",
+  "texture_urls": [],
+  "consumed_credits": 20,
+  "task_error": null,
+  "expires_at": null,
+  "input": {
+    "mode": "preview",
+    "prompt": "Clean modern retail supermarket double-sided gondola shelving unit, white powder-coated metal frame with 4 tiered shelves, royal blue base kickplate, yellow price rail strips, empty clean shelves ready for products, game-ready realistic PBR 3D prop, isolated on clean background",
+    "should_remesh": true,
+    "target_polycount": 18000
+  },
+  "output": {
+    "seed": 3401447071,
+    "model_urls": {
+      "fbx": "https://assets.meshy.ai/7fb659ce-c503-48e0-8a39-b50dd78aec33/tasks/01a232a3-8494-7645-8424-01ff0cef7ac5/output/model.fbx?Expires=4949683200&Signature=X-XeIPnoY08Hk2ccT7-cjzR38QqgGqmsXrfXcQ3P9yTeX9Csd9ZwY3h7DLReZLzBapiUTgjrVAZpJ4Wb-hiveUOQSyxbWB0rr8BnBgyCAPfNICaOIyMVpXXShcl--W6w~6vsMZIWbQJGrRUSF17U0ZCRXnWOIYIJaIssV-kg~PGsyTazcczm1xfzK82q5H7y1ABYk8BiaB~uXI1~MUOEkjHeg0FyoccE41ZHRcAKFS1PGu58rbPghK8K6sxMm7dnAqG6yUUa~NDOEd6fjqqp29OgqwArAE7wTSg8bb4BXlMp22vT2rF5w0lA8C-yRXiOFGpO0bTPZdRHMD1Ms~GIcw__&Key-Pair-Id=K1VGYTHIYLM9UM",
+      "glb": "https://assets.meshy.ai/7fb659ce-c503-48e0-8a39-b50dd78aec33/tasks/01a232a3-8494-7645-8424-01ff0cef7ac5/output/model.glb?Expires=4949683200&Signature=LuI0GsgSYQ2X6IdZto-UlK4sOVllUMnYQVk9oQ8i9IYWt8NvQgkre591Q7Zk1O5xW9XuvSDWfwcs9KBDGMqRMEPhLfwT2DNqyT4VZDpywIm3pB~gWXSzBtXLagBGlsL5rvG2h~~M1eisCpsigjh6bRveKa69EGeueLNJzxkphCC93hy0ToExeJ038AgqbfpqTIi0x7aMpD4hM8mSQsREw4kKKSs31IG7GKCDxTgF4rsETY~DFA7NjUvufxuFg4WkWlOr5QRfObAyj4hvZSFoFWhgzLB3roIvJvGuFaWHinYapl59lNoaCUvQRT8fBSMsqDyRKROyfoArGpb9NUurnw__&Key-Pair-Id=K1VGYTHIYLM9UM",
+      "obj": "https://assets.meshy.ai/7fb659ce-c503-48e0-8a39-b50dd78aec33/tasks/01a232a3-8494-7645-8424-01ff0cef7ac5/output/model.obj?Expires=4949683200&Signature=CdZ4pSWjqftFKEj1Ds7ChtdEOtrbqlzlQrnulEt1v2FjKa5-hOLaAbSWIh~JKysL3B7s~ExowLp~gfB2KgMysj7ps6NrqR4J4-PmAnNBrx-Chs~akbBbzGzxLEPr0pp149DN6KBPN0pGhPH9nz-LDIe0GTT70oEy~SitnXj7Y~nakzFd4WJP~gifpceaK73oqMt1Ds8VJYrIR9CLVZ~8bTiDYXcPLwIasWOAT63IIeap6~S6sRzDTBlpPukBSvixLmNOXc-8Dm5Wht4YhLZPnDgrraBYBf~QRsu0XP3V0dSAo0sywHMQXKfU1TrRZp-aihy2RCQ9DdcMCfGY0YzxLg__&Key-Pair-Id=K1VGYTHIYLM9UM",
+      "stl": "https://assets.meshy.ai/7fb659ce-c503-48e0-8a39-b50dd78aec33/tasks/01a232a3-8494-7645-8424-01ff0cef7ac5/output/model.stl?Expires=4949683200&Signature=XAGwh4M0WIQY0rPkFK9ZL3v952U4hyqlYJSbQs5hA4MEzKscNNk~RApcCodsONcdkEafVVkkUGr6iGor7lIeC1J-vpseWfyOHcepTKOJn0TKEh57JN5PcGfd4iEX~FEHgwIJfb-wQ0cWIzRBjaSLSOfvOiSn-rrdHil9ewex0M3BABp88guJT2KGMilV4XXN-tyJxxOJ8a8~FD~z6IIHIV9XW2G-hSu61Dq-6swjZu8wS5B5r4aMKDudU5XAd-Bo3Njn88f~SQfgLzYeFNMs2ZensWXYUpzL17GETng0w3JHwEc1IBrMyXULUY71yvBP1rpBXdZT2RBVKrG6yGyU5Q__&Key-Pair-Id=K1VGYTHIYLM9UM",
+      "usdz": "https://assets.meshy.ai/7fb659ce-c503-48e0-8a39-b50dd78aec33/tasks/01a232a3-8494-7645-8424-01ff0cef7ac5/output/model.usdz?Expires=4949683200&Signature=g4qk0x~Fdov4vZsItN9j4hNzXjb4fMRt-lBgYVmwOLdH2ChN-DBFtN8~JHpMKlqrFt~eGGwHTEQcx00U8DLE0YHW6MkfI5YoXr5hDbmR5Au9VVJlOel81Csm10kainZSvbYlXO5x3dF8FCYtFnLHvvXteEg25Ze9WS9YvQwGp8pBwFYBIugZ39kGRB49fi-5M-Zxw00JWQ3CtUNflJBvpAJ1fu8QLt~1Lz8~cpAFV1MJXNUDr5bfiWppUib2MfliP954dzk0mxEgpLs1Kfh-U2bP4CsGjIguhhyT0n6ZeBteY5LNgxV2rllf4Jtl8-leKkeJ1i9Dk7AvRYd9vttVhw__&Key-Pair-Id=K1VGYTHIYLM9UM"
+    },
+    "thumbnail_url": "https://assets.meshy.ai/7fb659ce-c503-48e0-8a39-b50dd78aec33/tasks/01a232a3-8494-7645-8424-01ff0cef7ac5/output/preview.png?Expires=4949683200&Signature=n4AXgHwQI7PEcfdrartbX7IYUjQAlDn3hKx0wLEmUzoU4SgzRkaN4hi9s8TakJz1beq6w04Ss~akzgddltEi2ehIgQcXzHoyf11Mdpw1yoMaV4TjVpHRj8ipVxykcfGJZXttisoyCaHFbtIqw6gAfnM9XYiQ1jMYTzG4Y8PTvtpwWt08bfYnd35e95xVfOihMJ3M0OzfN7az7oAOehiuOtViUTio2f0OOBYZVBC6aPfu2dW5srr9ZmNMppGoTVW7jGzbMVkXi7YV3m2i1rpzvb9vdxEjJZximPjAfCS-~vXdvS3USHfdO~RVciP6aPQYQsujNofUnJGiVZdA3sXx5g__&Key-Pair-Id=K1VGYTHIYLM9UM",
+    "alpha_thumbnail_url": null,
+    "texture_urls": []
+  }
+}

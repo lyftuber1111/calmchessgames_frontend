@@ -1,0 +1,10 @@
+{
+  "model": "./meshy_test_0/models/addy_service_desk/addy_service_desk.glb",
+  "textures_dir": "./meshy_test_0/models/addy_service_desk/addy_service_desk_textures",
+  "textures": [
+    "./meshy_test_0/models/addy_service_desk/addy_service_desk_textures/texture_0_base_color.png",
+    "./meshy_test_0/models/addy_service_desk/addy_service_desk_textures/texture_0_metallic.png",
+    "./meshy_test_0/models/addy_service_desk/addy_service_desk_textures/texture_0_normal.png",
+    "./meshy_test_0/models/addy_service_desk/addy_service_desk_textures/texture_0_roughness.png"
+  ]
+}

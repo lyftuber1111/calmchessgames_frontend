@@ -15,6 +15,7 @@
 
 import * as THREE from 'three';
 import {
+  PERF_PROFILE,
   ITEM_LIST,
   ITEM_META,
   ENVIRONMENT_GLB_MANIFEST,
@@ -22,7 +23,10 @@ import {
   CUSTOMER_CHARACTER_MANIFEST,
   KID_CHARACTER_MANIFEST,
   createMeshyGLTFLoader,
+  optimizeTemplateMaterials,
   normalizeGLBToFit,
+  getContactShadowMesh,
+  getSharedHitboxMaterial,
   prepareInPlaceAnimationClip,
   NonRepeatingAnimationController,
   createNameTagSprite,
@@ -228,6 +232,14 @@ async function loadGltfAsync(loader, url, retries = 3) {
 // SEPARATE POOL #1: EnvironmentAssetPool (All 17 Meshy Environment GLBs)
 // ---------------------------------------------------------------------------
 
+const SMALL_ENV_KEYS = new Set([
+  'addy_lunch_pizza',
+  'addy_lunch_burger',
+  'addy_lunch_donut',
+  'addy_lunch_boba',
+  'addy_pa_microphone'
+]);
+
 const ENV_PREALLOC_COUNTS = {
   addy_gondola_shelf: 10,
   addy_stock_cart: 3,
@@ -237,11 +249,11 @@ const ENV_PREALLOC_COUNTS = {
   addy_pa_microphone: 1,
   addy_bistro_table: 1,
   addy_bar_stool: 2,
-  addy_parked_car: 4,
-  addy_car_suv: 4,
-  addy_shopping_cart: 3,
-  addy_tree: 4,
-  addy_streetlamp: 4,
+  addy_parked_car: Math.ceil(PERF_PROFILE.parkedCarCount / 2),
+  addy_car_suv: Math.floor(PERF_PROFILE.parkedCarCount / 2),
+  addy_shopping_cart: PERF_PROFILE.isMobile ? 2 : 3,
+  addy_tree: PERF_PROFILE.isMobile ? 2 : 4,
+  addy_streetlamp: PERF_PROFILE.isMobile ? 2 : 4,
   addy_lunch_pizza: 1,
   addy_lunch_burger: 1,
   addy_lunch_donut: 1,
@@ -265,7 +277,7 @@ export class EnvironmentAssetPool {
     this.totalCount = entries.length;
     this.loadedCount = 0;
 
-    const concurrency = 4;
+    const concurrency = 6;
     let cursor = 0;
 
     const worker = async () => {
@@ -274,16 +286,7 @@ export class EnvironmentAssetPool {
         const [key, spec] = entries[idx];
         try {
           const gltf = await loadGltfAsync(this.loader, spec.url);
-          gltf.scene.traverse((c) => {
-            if (c.isMesh && c.material) {
-              const mats = Array.isArray(c.material) ? c.material : [c.material];
-              mats.forEach((m) => {
-                m.userData = m.userData || {};
-                m.userData.meshyAsset = key;
-                m.userData.meshyTexturesDir = spec.texturesDir;
-              });
-            }
-          });
+          optimizeTemplateMaterials(gltf.scene, key, SMALL_ENV_KEYS.has(key) ? 'item' : 'env');
           this.templates.set(key, { scene: gltf.scene, fit: spec.fit || {}, spec });
         } catch (err) {
           console.warn(`[EnvironmentAssetPool] Failed to load Meshy env GLB ${key}:`, err);
@@ -296,10 +299,12 @@ export class EnvironmentAssetPool {
 
     await Promise.all(Array.from({ length: concurrency }, () => worker()));
 
-    // Pre-allocate all environment sub-pools so scene hydration has zero runtime GLB clones!
+    // Pre-allocate all environment sub-pools (cached normalization transform -> instant!)
     for (const [key, count] of Object.entries(ENV_PREALLOC_COUNTS)) {
+      if (count <= 0) continue;
       const tpl = this.templates.get(key);
       if (!tpl) continue;
+      const castShadow = PERF_PROFILE.useShadows && !SMALL_ENV_KEYS.has(key);
       const pool = new MeshObjectPool(
         this.scene,
         `meshy_env_${key}`,
@@ -307,8 +312,8 @@ export class EnvironmentAssetPool {
         () => {
           const obj = normalizeGLBToFit(tpl.scene, tpl.fit, {
             isSkinned: false,
-            castShadow: true,
-            receiveShadow: true,
+            castShadow,
+            receiveShadow: PERF_PROFILE.useShadows,
             meshyKey: key
           });
           obj.userData.meshyEnvKey = key;
@@ -353,6 +358,33 @@ export class EnvironmentAssetPool {
 // SEPARATE POOL #2: CharacterAssetPool (4 Unique Customers + 4 Unique Kids + 48 Meshy Clips)
 // ---------------------------------------------------------------------------
 
+// Helper to cleanly dispose discarded fallback GLB scenes so zero GPU memory leaks
+function disposeUnusedGltfScene(root) {
+  if (!root || typeof root.traverse !== 'function') return;
+  const textures = new Set();
+  const mats = new Set();
+  const geos = new Set();
+  root.traverse((c) => {
+    if (c.geometry) geos.add(c.geometry);
+    if (c.material) {
+      const arr = Array.isArray(c.material) ? c.material : [c.material];
+      for (const m of arr) {
+        if (!m) continue;
+        mats.add(m);
+        for (const k of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap', 'aoMap']) {
+          if (m[k] && m[k].isTexture) textures.add(m[k]);
+        }
+      }
+    }
+  });
+  for (const t of textures) { try { t.dispose(); } catch (_) {} }
+  for (const m of mats) { try { m.dispose(); } catch (_) {} }
+  for (const g of geos) { try { g.dispose(); } catch (_) {} }
+}
+
+const SHARED_ADULT_HIT_GEO = new THREE.CylinderGeometry(0.42, 0.42, 1.95, 8);
+const SHARED_KID_HIT_GEO = new THREE.CylinderGeometry(0.42, 0.42, 1.38, 8);
+
 export class CharacterAssetPool {
   constructor(scene) {
     this.scene = scene;
@@ -364,7 +396,7 @@ export class CharacterAssetPool {
     this.parentPool = null;
     this.lostKidPool = null;
     this.loadedFiles = 0;
-    this.totalFiles = 0;
+    this.totalFiles = 16; // 8 rigged characters + 8 animation-only clip packs (48 clips!)
     this.ready = false;
   }
 
@@ -374,52 +406,59 @@ export class CharacterAssetPool {
       ...KID_CHARACTER_MANIFEST.map((s) => ({ kind: 'kid', spec: s }))
     ];
 
-    // Total GLB files = 8 rigged models + 48 Meshy animation clips = 56 GLBs
-    this.totalFiles = allSpecs.reduce((acc, item) => acc + 1 + Object.keys(item.spec.clips).length, 0);
+    // 8 rigged models + 8 packed animation-only GLBs (each carrying all 6 character clips = 48 clips total!)
+    this.totalFiles = allSpecs.length * 2;
     this.loadedFiles = 0;
 
     const loadCharacterBundle = async ({ kind, spec }) => {
-      const gltf = await loadGltfAsync(this.loader, spec.url);
-      gltf.scene.traverse((c) => {
-        if (c.isMesh && c.material) {
-          const mats = Array.isArray(c.material) ? c.material : [c.material];
-          mats.forEach((m) => {
-            m.userData = m.userData || {};
-            m.userData.meshyAsset = spec.id;
-            m.userData.meshyTexturesDir = spec.texturesDir;
-          });
-        }
+      const rigPromise = loadGltfAsync(this.loader, spec.url).then((gltf) => {
+        optimizeTemplateMaterials(gltf.scene, spec.id, 'character');
+        this.loadedFiles++;
+        if (onProgress) onProgress(this.loadedFiles, this.totalFiles, spec.id);
+        return gltf;
       });
-      this.loadedFiles++;
-      if (onProgress) onProgress(this.loadedFiles, this.totalFiles, spec.id);
 
-      const clipMap = {};
-      const clipEntries = Object.entries(spec.clips);
-      let clipIdx = 0;
-      const clipWorker = async () => {
-        while (clipIdx < clipEntries.length) {
-          const [clipName, clipUrl] = clipEntries[clipIdx++];
+      const clipsPromise = (async () => {
+        const clipMap = {};
+        if (spec.clipsPackUrl) {
+          try {
+            const packGltf = await loadGltfAsync(this.loader, spec.clipsPackUrl);
+            for (const anim of (packGltf.animations || [])) {
+              if (anim && anim.name) {
+                clipMap[anim.name] = prepareInPlaceAnimationClip(anim, anim.name);
+              }
+            }
+            this.loadedFiles++;
+            if (onProgress) onProgress(this.loadedFiles, this.totalFiles, `${spec.id}_clips`);
+            return clipMap;
+          } catch (packErr) {
+            console.warn(`[CharacterAssetPool] Packed clips fallback for ${spec.id}:`, packErr);
+          }
+        }
+        // Fallback to individual animation GLBs if pack unavailable (cleanly disposing unused scenes!)
+        for (const [clipName, clipUrl] of Object.entries(spec.clips || {})) {
           try {
             const animGltf = await loadGltfAsync(this.loader, clipUrl);
             if (animGltf.animations && animGltf.animations.length > 0) {
               clipMap[clipName] = prepareInPlaceAnimationClip(animGltf.animations[0], clipName);
             }
+            disposeUnusedGltfScene(animGltf.scene);
           } catch (err) {
-            console.warn(`[CharacterAssetPool] Failed to load Meshy clip ${spec.id}/${clipName}:`, err);
-          } finally {
-            this.loadedFiles++;
-            if (onProgress) onProgress(this.loadedFiles, this.totalFiles, `${spec.id}_${clipName}`);
+            console.warn(`[CharacterAssetPool] Failed to load clip ${spec.id}/${clipName}:`, err);
           }
         }
-      };
-      await Promise.all(Array.from({ length: 3 }, () => clipWorker()));
+        this.loadedFiles++;
+        if (onProgress) onProgress(this.loadedFiles, this.totalFiles, `${spec.id}_clips`);
+        return clipMap;
+      })();
 
+      const [gltf, clipMap] = await Promise.all([rigPromise, clipsPromise]);
       const bundle = { spec, scene: gltf.scene, clipMap };
       if (kind === 'customer') this.customerTemplates.set(spec.id, bundle);
       else this.kidTemplates.set(spec.id, bundle);
     };
 
-    const concurrency = 1;
+    const concurrency = 4;
     let cursor = 0;
     const worker = async () => {
       while (cursor < allSpecs.length) {
@@ -478,9 +517,14 @@ export class CharacterAssetPool {
     const visual = normalizeGLBToFit(
       srcScene,
       { targetHeight: spec.targetHeight },
-      { isSkinned: true, castShadow: true, receiveShadow: true, meshyKey: spec.id }
+      { isSkinned: true, castShadow: PERF_PROFILE.useShadows, receiveShadow: PERF_PROFILE.useShadows, meshyKey: spec.id }
     );
     group.add(visual);
+
+    if (PERF_PROFILE.useContactShadows) {
+      const r = isKid ? 0.36 : 0.48;
+      group.add(getContactShadowMesh(r, r));
+    }
 
     const animController = new NonRepeatingAnimationController(
       visual.userData.visualRoot,
@@ -503,10 +547,10 @@ export class CharacterAssetPool {
       group.add(nameSprite);
     }
 
-    // Generous invisible hit cylinder for smooth XR/mouse raycasting
+    // Generous invisible hit cylinder for smooth O(1) XR/mouse/touch raycasting
     const hitProxy = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.42, 0.42, h + 0.25, 10),
-      new THREE.MeshBasicMaterial({ visible: false })
+      isKid ? SHARED_KID_HIT_GEO : SHARED_ADULT_HIT_GEO,
+      getSharedHitboxMaterial()
     );
     hitProxy.position.y = (h + 0.25) * 0.5;
     group.add(hitProxy);
@@ -519,6 +563,7 @@ export class CharacterAssetPool {
     return {
       group,
       visual,
+      hitProxy,
       variantId: spec.id,
       label: spec.label,
       isKid,
@@ -534,6 +579,12 @@ export class CharacterAssetPool {
     const shopperChar = this.shopperPool.spawnUniqueVariant(position);
     if (shopperChar) {
       shopperChar.group.userData.isCheckoutShopper = true;
+      if (shopperChar.hitProxy) {
+        shopperChar.hitProxy.userData.isCheckoutShopper = true;
+        shopperChar.hitProxy.userData.isCheckoutArea = true;
+        shopperChar.hitProxy.userData.interactable = true;
+        shopperChar.hitProxy.userData.kind = 'checkout_scan';
+      }
       if (shopperChar.animController) {
         shopperChar.animController.resetForSpawn('locomotion');
       }
@@ -544,6 +595,12 @@ export class CharacterAssetPool {
   despawnShopper(shopperChar, itemPool = null) {
     if (!shopperChar || !this.shopperPool) return;
     delete shopperChar.group.userData.isCheckoutShopper;
+    if (shopperChar.hitProxy) {
+      delete shopperChar.hitProxy.userData.isCheckoutShopper;
+      delete shopperChar.hitProxy.userData.isCheckoutArea;
+      delete shopperChar.hitProxy.userData.interactable;
+      delete shopperChar.hitProxy.userData.kind;
+    }
     this._clearCharacterHandAnchor(shopperChar, itemPool);
     if (shopperChar.animController) shopperChar.animController.mixer.stopAllAction();
     this.shopperPool.despawn(shopperChar);
@@ -574,6 +631,10 @@ export class CharacterAssetPool {
     if (!this.lostKidPool) return null;
     const kidChar = this.lostKidPool.spawnUniqueVariant(position);
     if (kidChar) {
+      if (kidChar.hitProxy) {
+        kidChar.hitProxy.userData.interactable = true;
+        kidChar.hitProxy.userData.kind = 'lost_kid';
+      }
       if (kidChar.nameSprite) {
         updateNameTagSprite(kidChar.nameSprite, name, '#ffc220', '#0f172a');
       }
@@ -586,6 +647,10 @@ export class CharacterAssetPool {
 
   despawnLostKid(kidChar, itemPool = null) {
     if (!kidChar || !this.lostKidPool) return;
+    if (kidChar.hitProxy) {
+      delete kidChar.hitProxy.userData.interactable;
+      delete kidChar.hitProxy.userData.kind;
+    }
     this._clearCharacterHandAnchor(kidChar, itemPool);
     if (kidChar.animController) kidChar.animController.mixer.stopAllAction();
     this.lostKidPool.despawn(kidChar);
@@ -662,6 +727,8 @@ export class CharacterAssetPool {
 // SEPARATE POOL #3: ItemPropPool (Restock Items, Rewards, Keys & Particles)
 // ---------------------------------------------------------------------------
 
+const SHARED_ITEM_HIT_GEO = new THREE.BoxGeometry(0.46, 0.46, 0.46);
+
 export class ItemPropPool {
   constructor(scene) {
     this.scene = scene;
@@ -678,15 +745,17 @@ export class ItemPropPool {
     this.totalCount = Object.keys(ITEM_GLB_MANIFEST).length;
     this.ready = false;
 
-    // Pre-allocate 120 Sparkle / Confetti / Money-Rain Particle Pool immediately
+    // Pre-allocate Sparkle / Confetti / Money-Rain Particle Pool (sized per device tier!)
     this.sharedParticleGeo = new THREE.OctahedronGeometry(0.068, 0);
     this.particlePool = new MeshObjectPool(
       scene,
       'meshy_particles',
-      120,
+      PERF_PROFILE.poolParticleSize,
       () => {
         const mat = new THREE.MeshBasicMaterial({ color: 0xffc220, transparent: true, opacity: 1 });
-        return new THREE.Mesh(this.sharedParticleGeo, mat);
+        const m = new THREE.Mesh(this.sharedParticleGeo, mat);
+        m.raycast = () => {};
+        return m;
       },
       null
     );
@@ -697,7 +766,7 @@ export class ItemPropPool {
     this.totalCount = entries.length;
     this.loadedCount = 0;
 
-    const concurrency = 4;
+    const concurrency = 6;
     let cursor = 0;
     const worker = async () => {
       while (cursor < entries.length) {
@@ -705,16 +774,7 @@ export class ItemPropPool {
         const [key, spec] = entries[idx];
         try {
           const gltf = await loadGltfAsync(this.loader, spec.url);
-          gltf.scene.traverse((c) => {
-            if (c.isMesh && c.material) {
-              const mats = Array.isArray(c.material) ? c.material : [c.material];
-              mats.forEach((m) => {
-                m.userData = m.userData || {};
-                m.userData.meshyAsset = key;
-                m.userData.meshyTexturesDir = spec.texturesDir;
-              });
-            }
-          });
+          optimizeTemplateMaterials(gltf.scene, key, 'item');
           this.templates.set(key, { scene: gltf.scene, fit: spec.fit || {}, spec });
         } catch (err) {
           console.warn(`[ItemPropPool] Failed to load Meshy item GLB ${key}:`, err);
@@ -726,19 +786,24 @@ export class ItemPropPool {
     };
     await Promise.all(Array.from({ length: concurrency }, () => worker()));
 
-    // 1. Pre-allocate 6 dedicated Meshy GLB restockable item pools (14 instances each = 84 ready items!)
+    // 1. Pre-allocate 6 dedicated Meshy GLB restockable item pools with lightweight O(1) hit proxies!
+    const perItemCount = PERF_PROFILE.poolItemSize;
     for (const itemType of ITEM_LIST) {
       const glbKey = ITEM_META[itemType].glbKey;
       const tpl = this.templates.get(glbKey);
       const pool = new MeshObjectPool(
         this.scene,
         `meshy_item_${itemType}`,
-        14,
+        perItemCount,
         () => {
           const obj = tpl
-            ? normalizeGLBToFit(tpl.scene, tpl.fit, { isSkinned: false, castShadow: true, receiveShadow: true, meshyKey: glbKey })
+            ? normalizeGLBToFit(tpl.scene, tpl.fit, { isSkinned: false, castShadow: false, receiveShadow: PERF_PROFILE.useShadows, meshyKey: glbKey })
             : new THREE.Group();
+          const hitProxy = new THREE.Mesh(SHARED_ITEM_HIT_GEO, getSharedHitboxMaterial());
+          hitProxy.position.y = 0.2;
+          obj.add(hitProxy);
           obj.userData.itemType = itemType;
+          obj.userData.hitProxy = hitProxy;
           return obj;
         },
         null
@@ -751,8 +816,8 @@ export class ItemPropPool {
     this.freeFoodPool = new MeshObjectPool(
       this.scene,
       'meshy_free_food',
-      4,
-      () => foodTpl ? normalizeGLBToFit(foodTpl.scene, foodTpl.fit, { castShadow: true, meshyKey: 'addy_free_food_tray' }) : new THREE.Group(),
+      3,
+      () => foodTpl ? normalizeGLBToFit(foodTpl.scene, foodTpl.fit, { castShadow: false, receiveShadow: false, meshyKey: 'addy_free_food_tray' }) : new THREE.Group(),
       null
     );
 
@@ -760,9 +825,9 @@ export class ItemPropPool {
     this.tipBundlePool = new MeshObjectPool(
       this.scene,
       'meshy_tip_100k',
-      3,
+      2,
       () => {
-        const g = tipTpl ? normalizeGLBToFit(tipTpl.scene, tipTpl.fit, { castShadow: true, meshyKey: 'addy_tip_100k' }) : new THREE.Group();
+        const g = tipTpl ? normalizeGLBToFit(tipTpl.scene, tipTpl.fit, { castShadow: false, receiveShadow: false, meshyKey: 'addy_tip_100k' }) : new THREE.Group();
         const label = createNameTagSprite('$100,000.00!', '#15803d', '#fef08a');
         label.position.set(0, 0.44, 0);
         label.scale.set(1.25, 0.38, 1);
@@ -776,14 +841,14 @@ export class ItemPropPool {
     this.shoppingBagPool = new MeshObjectPool(
       this.scene,
       'meshy_shopping_bag',
-      5,
-      () => bagTpl ? normalizeGLBToFit(bagTpl.scene, bagTpl.fit, { castShadow: true, meshyKey: 'addy_shopping_bag' }) : new THREE.Group(),
+      4,
+      () => bagTpl ? normalizeGLBToFit(bagTpl.scene, bagTpl.fit, { castShadow: false, receiveShadow: false, meshyKey: 'addy_shopping_bag' }) : new THREE.Group(),
       null
     );
 
     const keysTpl = this.templates.get('addy_store_keys');
     this.storeKeysMesh = keysTpl
-      ? normalizeGLBToFit(keysTpl.scene, keysTpl.fit, { castShadow: false, meshyKey: 'addy_store_keys' })
+      ? normalizeGLBToFit(keysTpl.scene, keysTpl.fit, { castShadow: false, receiveShadow: false, meshyKey: 'addy_store_keys' })
       : new THREE.Group();
 
     this.ready = true;
@@ -795,7 +860,7 @@ export class ItemPropPool {
     if (!meta) return null;
     const tpl = this.templates.get(meta.glbKey);
     if (!tpl) return null;
-    return normalizeGLBToFit(tpl.scene, tpl.fit, { isSkinned: false, castShadow: false, receiveShadow: true, meshyKey: meta.glbKey });
+    return normalizeGLBToFit(tpl.scene, tpl.fit, { isSkinned: false, castShadow: false, receiveShadow: false, meshyKey: meta.glbKey });
   }
 
   spawnItem(itemType, position = null, targetParent = null) {
@@ -817,6 +882,13 @@ export class ItemPropPool {
       delete mesh.userData.cartEntry;
       delete mesh.userData.checkoutItem;
       delete mesh.userData.isCheckoutArea;
+      if (mesh.userData.hitProxy) {
+        delete mesh.userData.hitProxy.userData.interactable;
+        delete mesh.userData.hitProxy.userData.kind;
+        delete mesh.userData.hitProxy.userData.cartEntry;
+        delete mesh.userData.hitProxy.userData.checkoutItem;
+        delete mesh.userData.hitProxy.userData.isCheckoutArea;
+      }
       pool.despawn(mesh);
     }
   }

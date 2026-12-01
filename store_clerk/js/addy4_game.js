@@ -15,6 +15,7 @@ import * as THREE from 'three';
 import { XRControllerModelFactory } from 'three/addons/webxr/XRControllerModelFactory.js';
 import { createAddyAudioEngine } from './addy4_audio.js';
 import {
+  PERF_PROFILE,
   ITEM_LIST,
   ITEM_META,
   LOST_KID_NAMES,
@@ -22,6 +23,8 @@ import {
   createWalmartEnvironment,
   createStoreWallClock,
   createWalmartAisleBay,
+  buildInstancedDecorativeItems,
+  freezeStaticMatrices,
   createStockCart,
   createPaMicStation,
   createCheckoutAisle,
@@ -48,8 +51,14 @@ import {
   const reticleEl = document.getElementById('reticle');
   const paBannerEl = document.getElementById('pa-banner');
   const paTextEl = document.getElementById('pa-text');
-  const poolLoaderEl = document.getElementById('pool-loader');
-  const poolLoaderTextEl = document.getElementById('pool-loader-text');
+  const fullLoaderEl = document.getElementById('full-page-loader');
+  const loaderBarEl = document.getElementById('loader-bar');
+  const loaderProgressEl = document.getElementById('loader-progress');
+  const loaderPercentEl = document.getElementById('loader-percent');
+  const loaderStatusEl = document.getElementById('loader-status');
+  const loaderStageEnvEl = document.getElementById('loader-stage-env');
+  const loaderStageItemsEl = document.getElementById('loader-stage-items');
+  const loaderStageCharsEl = document.getElementById('loader-stage-chars');
   const btnMute = document.getElementById('btn-mute');
   const btnEnterVr = document.getElementById('btn-enter-vr');
   const btnEnterAr = document.getElementById('btn-enter-ar');
@@ -72,6 +81,14 @@ import {
 
   const audio = createAddyAudioEngine();
 
+  // Main-thread yield helper (scheduler.yield with setTimeout fallback per web perf guidance)
+  function yieldToMain() {
+    if (typeof window !== 'undefined' && 'scheduler' in window && typeof window.scheduler.yield === 'function') {
+      return window.scheduler.yield();
+    }
+    return new Promise((resolve) => setTimeout(resolve, 0));
+  }
+
   // ---------------------------------------------------------------------------
   // Shift Timeline Constants
   // 0 min = 11:30 AM (Walmart Opens!)
@@ -87,6 +104,7 @@ import {
   const state = {
     worldReady: false,
     charactersReady: false,
+    gameReady: false,
     shiftMinutes: 0,
     hasEnteredStore: false,
     phase: 'arriving',
@@ -157,10 +175,10 @@ import {
       Boolean(navigator.userAgentData && navigator.userAgentData.mobile)) {
       return true;
     }
-    if (window.matchMedia && window.matchMedia('(pointer: coarse), (hover: none)').matches) {
+    const hasTouch = ('ontouchstart' in window) || (navigator.maxTouchPoints > 0);
+    if (hasTouch && window.matchMedia && window.matchMedia('(pointer: coarse)').matches) {
       return true;
     }
-    const hasTouch = ('ontouchstart' in window) || (navigator.maxTouchPoints > 0);
     if (hasTouch && (hasTouchInteraction || Math.min(window.innerWidth, window.innerHeight) <= 1024)) {
       return true;
     }
@@ -215,28 +233,33 @@ import {
   }
 
   // ---------------------------------------------------------------------------
-  // Three.js Renderer, Scene & Lighting
+  // Three.js Renderer (Adaptive Mobile / Tablet / Desktop), Scene & Lighting
   // ---------------------------------------------------------------------------
   let renderer;
   try {
     renderer = new THREE.WebGLRenderer({
       canvas,
-      antialias: true,
-      alpha: true,
+      antialias: PERF_PROFILE.antialias,
+      alpha: false,
+      stencil: false,
       powerPreference: 'high-performance'
     });
   } catch (err) {
     console.error('[Addy4WalmartMeshyXR] WebGL unavailable:', err);
+    if (loaderStatusEl) loaderStatusEl.textContent = 'WebGL is unavailable in this browser.';
     return;
   }
 
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  let currentDpr = Math.min(window.devicePixelRatio || 1, PERF_PROFILE.maxDpr);
+  renderer.setPixelRatio(currentDpr);
   renderer.setSize(window.innerWidth, window.innerHeight, false);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.06;
-  renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.toneMapping = PERF_PROFILE.isMobile ? THREE.LinearToneMapping : THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = PERF_PROFILE.isMobile ? 1.04 : 1.06;
+  renderer.shadowMap.enabled = PERF_PROFILE.useShadows;
+  if (PERF_PROFILE.useShadows) {
+    renderer.shadowMap.type = THREE.PCFShadowMap;
+  }
   renderer.xr.enabled = true;
 
   const scene = new THREE.Scene();
@@ -246,14 +269,14 @@ import {
   const skyColorDawn = new THREE.Color(0xfda4af);
   const activeSkyColor = skyColorDay.clone();
   scene.background = activeSkyColor;
-  scene.fog = new THREE.FogExp2(0x7dd3fc, 0.0082);
+  scene.fog = new THREE.FogExp2(0x7dd3fc, PERF_PROFILE.isMobile ? 0.011 : 0.0082);
 
   // Player Rig — Starts outside in the Walmart Parking Lot facing the Walmart Storefront!
   const playerRig = new THREE.Group();
   playerRig.position.set(0, 0, 25.5);
   scene.add(playerRig);
 
-  const camera = new THREE.PerspectiveCamera(65, window.innerWidth / window.innerHeight, 0.05, 115);
+  const camera = new THREE.PerspectiveCamera(65, window.innerWidth / window.innerHeight, 0.08, PERF_PROFILE.cameraFar);
   camera.position.set(0, 1.56, 0);
   playerRig.add(camera);
 
@@ -262,37 +285,59 @@ import {
   heldAnchorDesktop.position.set(0.36, -0.26, -0.62);
   camera.add(heldAnchorDesktop);
 
-  // Lighting
-  const hemiLight = new THREE.HemisphereLight(0xfffdf5, 0xcbd5e1, 1.02);
+  // Adaptive Lighting Budget (cuts fragment shader light loops by >50% on mobile & tablet!)
+  const hemiLight = new THREE.HemisphereLight(0xfffdf5, 0xcbd5e1, PERF_PROFILE.isMobile ? 1.42 : (PERF_PROFILE.isTablet ? 1.18 : 1.02));
   scene.add(hemiLight);
 
-  const sunDirLight = new THREE.DirectionalLight(0xffffff, 1.35);
+  const sunDirLight = new THREE.DirectionalLight(0xffffff, PERF_PROFILE.isMobile ? 1.22 : 1.35);
   sunDirLight.position.set(12, 18, 16);
-  sunDirLight.castShadow = true;
-  sunDirLight.shadow.mapSize.set(1024, 1024);
-  sunDirLight.shadow.camera.near = 1;
-  sunDirLight.shadow.camera.far = 55;
-  sunDirLight.shadow.camera.left = -22;
-  sunDirLight.shadow.camera.right = 22;
-  sunDirLight.shadow.camera.top = 22;
-  sunDirLight.shadow.camera.bottom = -22;
+  if (PERF_PROFILE.useShadows) {
+    sunDirLight.castShadow = true;
+    sunDirLight.shadow.mapSize.set(1024, 1024);
+    sunDirLight.shadow.camera.near = 1;
+    sunDirLight.shadow.camera.far = 55;
+    sunDirLight.shadow.camera.left = -22;
+    sunDirLight.shadow.camera.right = 22;
+    sunDirLight.shadow.camera.top = 22;
+    sunDirLight.shadow.camera.bottom = -22;
+  }
   scene.add(sunDirLight);
 
-  const interiorLight1 = new THREE.PointLight(0xfffaf0, 1.2, 28);
-  interiorLight1.position.set(0, 5.2, 2);
-  scene.add(interiorLight1);
+  let interiorLight1 = null;
+  let interiorLight2 = null;
+  let lunchSpotLight = null;
+  let lockGlowLight = null;
 
-  const interiorLight2 = new THREE.PointLight(0xfffaf0, 1.15, 28);
-  interiorLight2.position.set(0, 5.2, -10);
-  scene.add(interiorLight2);
+  if (PERF_PROFILE.isMobile) {
+    // Single bright interior fill light on mobile keeps store crisp with minimal PBR cost
+    interiorLight1 = new THREE.PointLight(0xfffaf0, 0.95, 36);
+    interiorLight1.position.set(0, 5.4, -3);
+    scene.add(interiorLight1);
+  } else if (PERF_PROFILE.isTablet) {
+    interiorLight1 = new THREE.PointLight(0xfffaf0, 1.15, 28);
+    interiorLight1.position.set(0, 5.2, 2);
+    scene.add(interiorLight1);
 
-  const lunchSpotLight = new THREE.PointLight(0xfef08a, 0.35, 10);
-  lunchSpotLight.position.set(-14.6, 3.8, 7.6);
-  scene.add(lunchSpotLight);
+    interiorLight2 = new THREE.PointLight(0xfffaf0, 1.1, 28);
+    interiorLight2.position.set(0, 5.2, -10);
+    scene.add(interiorLight2);
+  } else {
+    interiorLight1 = new THREE.PointLight(0xfffaf0, 1.2, 28);
+    interiorLight1.position.set(0, 5.2, 2);
+    scene.add(interiorLight1);
 
-  const lockGlowLight = new THREE.PointLight(0xffc220, 0.0, 8);
-  lockGlowLight.position.set(2.26, 2.0, 13.0);
-  scene.add(lockGlowLight);
+    interiorLight2 = new THREE.PointLight(0xfffaf0, 1.15, 28);
+    interiorLight2.position.set(0, 5.2, -10);
+    scene.add(interiorLight2);
+
+    lunchSpotLight = new THREE.PointLight(0xfef08a, 0.35, 10);
+    lunchSpotLight.position.set(-14.6, 3.8, 7.6);
+    scene.add(lunchSpotLight);
+
+    lockGlowLight = new THREE.PointLight(0xffc220, 0.0, 8);
+    lockGlowLight.position.set(2.26, 2.0, 13.0);
+    scene.add(lockGlowLight);
+  }
 
   // ---------------------------------------------------------------------------
   // STRICTLY SEPARATE POOLS: Environment Pool, Character Pool & Item Pool!
@@ -309,20 +354,45 @@ import {
 
   let envProg = { done: 0, total: envPool.totalCount };
   let itemProg = { done: 0, total: itemPool.totalCount };
-  let charProg = { done: 0, total: 56 };
+  let charProg = { done: 0, total: characterPool.totalFiles };
+  let hydrationWeight = 0; // 0..10 for hydration + shader warmup
 
-  function updatePoolLoaderUi() {
-    if (!poolLoaderEl || !poolLoaderTextEl) return;
-    if (envPool.ready && itemPool.ready && characterPool.ready) {
-      poolLoaderTextEl.textContent = 'Meshy 3D Pools Ready!';
-      poolLoaderEl.classList.add('is-done');
-      setTimeout(() => {
-        if (poolLoaderEl) poolLoaderEl.hidden = true;
-      }, 650);
-      return;
+  function updateFullPageLoaderUi(customStatus = null) {
+    const envFrac = envProg.total > 0 ? Math.min(1, envProg.done / envProg.total) : 1;
+    const itemFrac = itemProg.total > 0 ? Math.min(1, itemProg.done / itemProg.total) : 1;
+    const charFrac = charProg.total > 0 ? Math.min(1, charProg.done / charProg.total) : 1;
+    const pct = Math.min(100, Math.round(envFrac * 35 + itemFrac * 25 + charFrac * 30 + hydrationWeight));
+
+    if (loaderBarEl) loaderBarEl.style.width = `${pct}%`;
+    if (loaderProgressEl) loaderProgressEl.setAttribute('aria-valuenow', String(pct));
+    if (loaderPercentEl) loaderPercentEl.textContent = `${pct}%`;
+
+    if (loaderStageEnvEl) loaderStageEnvEl.classList.toggle('is-ready', envPool.ready || envFrac >= 1);
+    if (loaderStageItemsEl) loaderStageItemsEl.classList.toggle('is-ready', itemPool.ready || itemFrac >= 1);
+    if (loaderStageCharsEl) loaderStageCharsEl.classList.toggle('is-ready', characterPool.ready || charFrac >= 1);
+
+    if (loaderStatusEl) {
+      if (customStatus) {
+        loaderStatusEl.textContent = customStatus;
+      } else if (!envPool.ready || !itemPool.ready) {
+        loaderStatusEl.textContent = `Loading 3D Store (${envProg.done}/${envProg.total}) & Items (${itemProg.done}/${itemProg.total})...`;
+      } else if (!characterPool.ready) {
+        loaderStatusEl.textContent = `Loading Animated Characters (${charProg.done}/${charProg.total})...`;
+      } else {
+        loaderStatusEl.textContent = 'Preparing Storefront...';
+      }
     }
-    poolLoaderTextEl.textContent =
-      `Env Pool ${envProg.done}/${envProg.total} • Items ${itemProg.done}/${itemProg.total} • Chars ${charProg.done}/${charProg.total}`;
+  }
+
+  function dismissFullPageLoader() {
+    hydrationWeight = 10;
+    updateFullPageLoaderUi('Store Open — Welcome, Addy!');
+    if (fullLoaderEl) {
+      fullLoaderEl.classList.add('is-done');
+      setTimeout(() => {
+        if (fullLoaderEl) fullLoaderEl.hidden = true;
+      }, 420);
+    }
   }
 
   // World component references (hydrated once envPool + itemPool finish)
@@ -372,7 +442,8 @@ import {
       state.cartEntries.filter((e) => e.cartIndex === cartIndex).map((e) => e.slotIndex)
     );
 
-    for (let s = 0; s < cart.slotPositions.length; s++) {
+    const maxSlots = Math.min(cart.slotPositions.length, PERF_PROFILE.cartItemsPerCart || cart.slotPositions.length);
+    for (let s = 0; s < maxSlots; s++) {
       if (usedSlots.has(s)) continue;
       const itemType = ITEM_LIST[(s + cartIndex * 2) % ITEM_LIST.length];
       const homePos = cart.slotPositions[s].clone();
@@ -390,6 +461,11 @@ import {
       mesh.userData.interactable = true;
       mesh.userData.kind = 'cart_item';
       mesh.userData.cartEntry = entry;
+      if (mesh.userData.hitProxy) {
+        mesh.userData.hitProxy.userData.interactable = true;
+        mesh.userData.hitProxy.userData.kind = 'cart_item';
+        mesh.userData.hitProxy.userData.cartEntry = entry;
+      }
       state.cartEntries.push(entry);
     }
   }
@@ -416,6 +492,11 @@ import {
     mesh.userData.interactable = false;
     delete mesh.userData.kind;
     delete mesh.userData.cartEntry;
+    if (mesh.userData.hitProxy) {
+      mesh.userData.hitProxy.userData.interactable = false;
+      delete mesh.userData.hitProxy.userData.kind;
+      delete mesh.userData.hitProxy.userData.cartEntry;
+    }
 
     const anchor = getActiveHoldAnchor();
     anchor.add(mesh);
@@ -559,6 +640,12 @@ import {
       mesh.userData.kind = 'checkout_scan';
       mesh.userData.checkoutItem = true;
       mesh.userData.isCheckoutArea = true;
+      if (mesh.userData.hitProxy) {
+        mesh.userData.hitProxy.userData.interactable = true;
+        mesh.userData.hitProxy.userData.kind = 'checkout_scan';
+        mesh.userData.hitProxy.userData.checkoutItem = true;
+        mesh.userData.hitProxy.userData.isCheckoutArea = true;
+      }
       state.beltItems.push({
         mesh,
         itemType: type,
@@ -906,11 +993,82 @@ import {
   }
 
   // ---------------------------------------------------------------------------
-  // Primary Interaction Raycast & Zero-Slide Checkout Protection
+  // Primary Interaction Raycast (O(1) Lightweight Hitboxes — ZERO high-poly traversals!)
+  // & Zero-Slide Checkout Protection
   // ---------------------------------------------------------------------------
   const raycaster = new THREE.Raycaster();
+  raycaster.far = 22;
   const tempVec = new THREE.Vector3();
   const tempVec2 = new THREE.Vector3();
+  const _vForward = new THREE.Vector3();
+  const _vRight = new THREE.Vector3();
+  const _vUp = new THREE.Vector3(0, 1, 0);
+  const _vPlayerWorld = new THREE.Vector3();
+  const _vOne = new THREE.Vector3(1, 1, 1);
+  const _vDest = new THREE.Vector3();
+  const _vCenterNdc = new THREE.Vector2(0, 0);
+  const _vClickNdc = new THREE.Vector2(0, 0);
+
+  let staticInteractableTargets = [];
+  let floorAndBlockerTargets = [];
+  const _dynTargetBuf = [];
+
+  function rebuildStaticRaycastLists() {
+    staticInteractableTargets = [];
+    floorAndBlockerTargets = [];
+
+    if (env) {
+      if (env.doorLockHitBox) staticInteractableTargets.push(env.doorLockHitBox);
+      if (env.floorMeshes) {
+        for (const fm of env.floorMeshes) floorAndBlockerTargets.push(fm);
+      }
+    }
+    if (paMic && paMic.hitBox) {
+      staticInteractableTargets.push(paMic.hitBox);
+      floorAndBlockerTargets.push(paMic.hitBox);
+    }
+    if (checkout) {
+      if (checkout.scanHitBox) {
+        staticInteractableTargets.push(checkout.scanHitBox);
+        floorAndBlockerTargets.push(checkout.scanHitBox);
+      }
+      if (checkout.clerkMatMesh) {
+        floorAndBlockerTargets.push(checkout.clerkMatMesh);
+      }
+    }
+    if (breakroom && breakroom.foodHitBoxes) {
+      for (const fhb of breakroom.foodHitBoxes) staticInteractableTargets.push(fhb);
+    }
+    for (const bay of aisleBays) {
+      if (bay.blockerBox) floorAndBlockerTargets.push(bay.blockerBox);
+    }
+    for (const slot of allShelfSlots) {
+      if (slot.hitBox) staticInteractableTargets.push(slot.hitBox);
+    }
+  }
+
+  function collectInteractableTargets() {
+    _dynTargetBuf.length = 0;
+    for (let i = 0; i < staticInteractableTargets.length; i++) {
+      _dynTargetBuf.push(staticInteractableTargets[i]);
+    }
+    for (let i = 0; i < state.cartEntries.length; i++) {
+      const hp = state.cartEntries[i].mesh && state.cartEntries[i].mesh.userData.hitProxy;
+      if (hp) _dynTargetBuf.push(hp);
+    }
+    for (let i = 0; i < state.beltItems.length; i++) {
+      const hp = state.beltItems[i].mesh && state.beltItems[i].mesh.userData.hitProxy;
+      if (hp) _dynTargetBuf.push(hp);
+    }
+    for (let i = 0; i < state.checkoutShoppers.length; i++) {
+      const hp = state.checkoutShoppers[i].char && state.checkoutShoppers[i].char.hitProxy;
+      if (hp) _dynTargetBuf.push(hp);
+    }
+    if (state.activeLostKid && state.activeLostKid.char && state.activeLostKid.char.hitProxy) {
+      _dynTargetBuf.push(state.activeLostKid.char.hitProxy);
+    }
+    return _dynTargetBuf;
+  }
 
   function findOwnerInteractable(obj) {
     let cur = obj;
@@ -940,7 +1098,7 @@ import {
 
   function performPrimaryInteraction(customRay = null, clickFloorAllowed = false) {
     audio.unlock();
-    if (!state.worldReady) return;
+    if (!state.worldReady || !state.gameReady) return;
 
     if (state.phase === 'complete') {
       restartNewShift();
@@ -950,15 +1108,16 @@ import {
     if (customRay) {
       raycaster.ray.copy(customRay);
     } else {
-      raycaster.setFromCamera(new THREE.Vector2(0, 0), camera);
+      raycaster.setFromCamera(_vCenterNdc, camera);
     }
 
-    const playerWorldPos = new THREE.Vector3();
-    playerRig.getWorldPosition(playerWorldPos);
+    playerRig.getWorldPosition(_vPlayerWorld);
 
-    // 1. Direct Raycast Hit Priority
-    const hits = raycaster.intersectObjects(scene.children, true);
-    for (const hit of hits) {
+    // 1. Direct Raycast Hit Priority against lightweight hitboxes ONLY (0 high-poly Meshy mesh traversals!)
+    const targets = collectInteractableTargets();
+    const hits = raycaster.intersectObjects(targets, false);
+    for (let i = 0; i < hits.length; i++) {
+      const hit = hits[i];
       if (hit.distance > 6.2) break;
 
       // ZERO-SLIDE CHECKOUT PROTECTION:
@@ -996,9 +1155,12 @@ import {
         }
         return;
       }
-      if (kind === 'lunch_food' && owner.visible) {
-        eatLunchItem(owner);
-        return;
+      if (kind === 'lunch_food') {
+        const fg = owner.userData.foodGroup || owner;
+        if (fg && fg.visible) {
+          eatLunchItem(fg);
+          return;
+        }
       }
       if (kind === 'cart_item' && !state.heldItem && !state.holdingKeys) {
         grabCartItem(owner.userData.cartEntry);
@@ -1012,7 +1174,7 @@ import {
     // 2. Smart Proximity Fallbacks
     if (state.phase === 'lock_up_ready' && env) {
       env.doorLockGroup.getWorldPosition(tempVec);
-      if (tempVec.distanceTo(playerWorldPos) < 4.5) {
+      if (tempVec.distanceTo(_vPlayerWorld) < 4.5) {
         lockDoorsAndGoHome();
         return;
       }
@@ -1020,7 +1182,7 @@ import {
 
     if (checkout) {
       checkout.group.getWorldPosition(tempVec);
-      const distToCheckout = tempVec.distanceTo(playerWorldPos);
+      const distToCheckout = tempVec.distanceTo(_vPlayerWorld);
       if (distToCheckout < 4.4) {
         if (state.beltItems.length > 0) {
           state.moveTarget = null;
@@ -1037,7 +1199,7 @@ import {
 
     if (paMic) {
       paMic.group.getWorldPosition(tempVec);
-      if (tempVec.distanceTo(playerWorldPos) < 3.6) {
+      if (tempVec.distanceTo(_vPlayerWorld) < 3.6) {
         usePaMicrophone();
         return;
       }
@@ -1045,7 +1207,7 @@ import {
 
     if (state.activeLostKid && !state.activeLostKid.following) {
       state.activeLostKid.char.group.getWorldPosition(tempVec);
-      if (tempVec.distanceTo(playerWorldPos) < 3.4) {
+      if (tempVec.distanceTo(_vPlayerWorld) < 3.4) {
         state.activeLostKid.following = true;
         audio.playLostKidCue();
         vibrateGamepad(65, 0.2, 0.45);
@@ -1056,7 +1218,7 @@ import {
 
     if (breakroom) {
       breakroom.group.getWorldPosition(tempVec);
-      if (tempVec.distanceTo(playerWorldPos) < 3.2) {
+      if (tempVec.distanceTo(_vPlayerWorld) < 3.2) {
         const nextFood = breakroom.foodItems.find((f) => f.visible);
         if (nextFood) {
           eatLunchItem(nextFood);
@@ -1068,10 +1230,11 @@ import {
     if (state.heldItem) {
       let bestSlot = null;
       let bestDist = 3.4;
-      for (const slot of allShelfSlots) {
+      for (let i = 0; i < allShelfSlots.length; i++) {
+        const slot = allShelfSlots[i];
         if (slot.occupied || slot.itemType !== state.heldItem.itemType) continue;
         tempVec.copy(slot.localPos).applyMatrix4(slot.parentBay.matrixWorld);
-        const d = tempVec.distanceTo(playerWorldPos);
+        const d = tempVec.distanceTo(_vPlayerWorld);
         if (d < bestDist) {
           bestDist = d;
           bestSlot = slot;
@@ -1084,9 +1247,10 @@ import {
     } else if (!state.holdingKeys) {
       let bestEntry = null;
       let bestDist = 3.0;
-      for (const entry of state.cartEntries) {
+      for (let i = 0; i < state.cartEntries.length; i++) {
+        const entry = state.cartEntries[i];
         entry.mesh.getWorldPosition(tempVec);
-        const d = tempVec.distanceTo(playerWorldPos);
+        const d = tempVec.distanceTo(_vPlayerWorld);
         if (d < bestDist) {
           bestDist = d;
           bestEntry = entry;
@@ -1103,40 +1267,33 @@ import {
       return;
     }
 
-    // 3. Click/Tap Floor to Walk Smoothly — ONLY when the FIRST visible hit is actually the floor!
-    // Never raycast through solid checkout counters, registers, shoppers, or shelves onto the floor behind them!
-    if (clickFloorAllowed) {
-      const firstVisibleHit = hits.find((h) => {
-        const o = h.object;
-        if (!o || !o.visible) return false;
-        if (o.material && o.material.visible === false) return false;
-        if (o.isSprite) return false;
-        return true;
-      });
+    // 3. Click/Tap Floor to Walk Smoothly — raycasts ONLY floor planes + lightweight blocker boxes!
+    if (clickFloorAllowed && floorAndBlockerTargets.length > 0) {
+      const floorHits = raycaster.intersectObjects(floorAndBlockerTargets, false);
+      const firstHit = floorHits[0];
 
-      if (firstVisibleHit && isCheckoutObject(firstVisibleHit.object)) {
+      if (firstHit && isCheckoutObject(firstHit.object)) {
         state.moveTarget = null;
         scanNextCheckoutItem();
         return;
       }
 
       if (
-        firstVisibleHit &&
-        firstVisibleHit.object.userData &&
-        firstVisibleHit.object.userData.isFloor &&
-        firstVisibleHit.distance < 22
+        firstHit &&
+        firstHit.object.userData &&
+        firstHit.object.userData.isFloor &&
+        firstHit.distance < 22
       ) {
-        // If already standing at the clerk mat behind checkout, clicking the mat shouldn't slide you around
-        if (firstVisibleHit.object.userData.isCheckoutClerkMat && checkout) {
+        if (firstHit.object.userData.isCheckoutClerkMat && checkout) {
           checkout.group.getWorldPosition(tempVec);
-          if (tempVec.distanceTo(playerWorldPos) < 2.8) {
+          if (tempVec.distanceTo(_vPlayerWorld) < 2.8) {
             state.moveTarget = null;
             scanNextCheckoutItem();
             return;
           }
         }
-        state.moveTarget = new THREE.Vector3(firstVisibleHit.point.x, 0, firstVisibleHit.point.z);
-        spawnSparkleBurst(firstVisibleHit.point.clone().add(new THREE.Vector3(0, 0.08, 0)), [0x0071ce, 0xffc220], 5);
+        state.moveTarget = new THREE.Vector3(firstHit.point.x, 0, firstHit.point.z);
+        spawnSparkleBurst(tempVec.copy(firstHit.point).setY(firstHit.point.y + 0.08), [0x0071ce, 0xffc220], 5);
       } else if (state.heldItem) {
         playWithHeldItem();
       }
@@ -1257,13 +1414,13 @@ import {
     if (e.pointerId !== activeCanvasPointerId) return;
     activeCanvasPointerId = null;
     try { canvas.releasePointerCapture(e.pointerId); } catch (_) {}
-    if (!isCancel && !pointerDragged && !state.isInXR) {
+    if (!isCancel && !pointerDragged && !state.isInXR && state.gameReady) {
       const rect = canvas.getBoundingClientRect();
-      const ndc = new THREE.Vector2(
+      _vClickNdc.set(
         ((e.clientX - rect.left) / rect.width) * 2 - 1,
         -((e.clientY - rect.top) / rect.height) * 2 + 1
       );
-      raycaster.setFromCamera(ndc, camera);
+      raycaster.setFromCamera(_vClickNdc, camera);
       performPrimaryInteraction(raycaster.ray.clone(), true);
     }
   }
@@ -1642,10 +1799,16 @@ import {
   });
 
   // ---------------------------------------------------------------------------
-  // Parallel Hydration of Strictly Separate Meshy Pools!
+  // Parallel Hydration of Strictly Separate Meshy Pools + Shader Warmup!
   // ---------------------------------------------------------------------------
-  function hydrateWorldFromEnvAndItemPools() {
+  let instancedDecoGroup = null;
+
+  async function hydrateWorldFromEnvAndItemPools() {
     if (state.worldReady) return;
+
+    hydrationWeight = 2;
+    updateFullPageLoaderUi('Building Walmart Store & Parking Lot...');
+    await yieldToMain();
 
     env = createWalmartEnvironment(envPool);
     scene.add(env.group);
@@ -1659,6 +1822,10 @@ import {
     frontClock.group.rotation.y = Math.PI;
     scene.add(frontClock.group);
 
+    hydrationWeight = 4;
+    updateFullPageLoaderUi('Stocking 10 Aisles...');
+    await yieldToMain();
+
     aisleBays = [];
     allShelfSlots = [];
     for (const cfg of AISLE_CONFIGS) {
@@ -1670,6 +1837,10 @@ import {
         allShelfSlots.push(slot);
       }
     }
+
+    // Batch ALL static decorative shelf items into <= 6 GPU InstancedMesh draw calls!
+    instancedDecoGroup = buildInstancedDecorativeItems(aisleBays, itemPool);
+    scene.add(instancedDecoGroup);
 
     const cartZPositions = [1.6, -5.6, -12.6];
     stockCarts = cartZPositions.map((cz, idx) => {
@@ -1697,42 +1868,125 @@ import {
     }
 
     populateAllCarts();
+    rebuildStaticRaycastLists();
+
+    // Freeze matrix recomputations on static world fixtures (massive CPU savings on mobile!)
+    const dynamicEnvNodes = new Set([
+      env.leftDoor,
+      env.rightDoor,
+      env.lockCylinder,
+      env.sunMesh,
+      env.moonMesh,
+      ...(env.cloudGroup ? env.cloudGroup.children : [])
+    ]);
+    freezeStaticMatrices(env.group, dynamicEnvNodes);
+    freezeStaticMatrices(backClock.group);
+    freezeStaticMatrices(frontClock.group);
+    freezeStaticMatrices(instancedDecoGroup);
+    for (const bay of aisleBays) {
+      const dynSlots = new Set();
+      for (const s of bay.slots) dynSlots.add(s.pad);
+      freezeStaticMatrices(bay.group, dynSlots);
+    }
+
     state.worldReady = true;
     lastClockStr = '';
   }
 
   // Launch ALL THREE SEPARATE POOLS concurrently (independent GLTFLoaders & pools!)
+  updateFullPageLoaderUi('Loading 3D Store, Items & Characters...');
+
   const envLoadPromise = envPool.preloadAll((done, total) => {
     envProg = { done, total };
-    updatePoolLoaderUi();
+    updateFullPageLoaderUi();
   });
 
   const itemLoadPromise = itemPool.preloadAll((done, total) => {
     itemProg = { done, total };
-    updatePoolLoaderUi();
+    updateFullPageLoaderUi();
   });
 
   const charLoadPromise = characterPool.preloadAll((done, total) => {
     charProg = { done, total };
-    updatePoolLoaderUi();
+    updateFullPageLoaderUi();
   });
 
-  Promise.all([envLoadPromise, itemLoadPromise]).then(() => {
-    hydrateWorldFromEnvAndItemPools();
-    updatePoolLoaderUi();
+  const worldHydratePromise = Promise.all([envLoadPromise, itemLoadPromise]).then(async () => {
+    await hydrateWorldFromEnvAndItemPools();
+    updateFullPageLoaderUi();
   });
 
   charLoadPromise.then(() => {
     state.charactersReady = true;
-    updatePoolLoaderUi();
+    updateFullPageLoaderUi();
+  });
+
+  // Dismiss the full-page loading screen ONLY after world + characters + GPU shader warmup finish!
+  Promise.all([worldHydratePromise, charLoadPromise]).then(async () => {
+    hydrationWeight = 8;
+    updateFullPageLoaderUi('Warming Up 3D Shaders...');
+    await yieldToMain();
+
+    try {
+      updateZoneCulling();
+      if (typeof renderer.compileAsync === 'function') {
+        await renderer.compileAsync(scene, camera);
+      } else {
+        renderer.compile(scene, camera);
+      }
+      renderer.render(scene, camera);
+    } catch (err) {
+      console.warn('[Addy4WalmartMeshyXR] Shader warmup skipped:', err);
+    }
+
+    prevTime = performance.now();
+    state.gameReady = true;
+    dismissFullPageLoader();
   });
 
   // ---------------------------------------------------------------------------
-  // Main Frame Loop
+  // Main Frame Loop, Smart Zone Culling & Adaptive Dynamic Resolution Scaling
   // ---------------------------------------------------------------------------
   let prevTime = performance.now();
   let lastClockStr = '';
   let xrSnapCooldown = 0;
+  let lastReticleCheckAt = 0;
+  let lastHeldItemRef = null;
+  let frameTimeAccum = 0;
+  let frameCountAccum = 0;
+
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) {
+      prevTime = performance.now();
+      frameTimeAccum = 0;
+      frameCountAccum = 0;
+    }
+  });
+
+  function updateZoneCulling() {
+    if (!env || !env.exteriorGroup) return;
+    const pz = playerRig.position.z;
+    camera.getWorldDirection(_vForward);
+
+    // Hide exterior parking lot when deep inside the store or inside facing away from front glass
+    const hideExterior = (pz < -3.0) || (pz < 8.5 && _vForward.z < -0.25);
+    if (env.exteriorGroup.visible === hideExterior) {
+      env.exteriorGroup.visible = !hideExterior;
+    }
+
+    // Hide far back aisles & decorative shelf instances when outside in the parking lot
+    // (keeps all 10 aisles & their instanced shelf items 100% synced inside the store — zero floating items!)
+    const hideFarAisles = pz > 14.2;
+    for (let i = 0; i < aisleBays.length; i++) {
+      const bay = aisleBays[i];
+      if (bay.config.z < -5.0) {
+        bay.group.visible = !hideFarAisles;
+      }
+    }
+    if (instancedDecoGroup) {
+      instancedDecoGroup.visible = !hideFarAisles;
+    }
+  }
 
   function updateGamepadAndMovement(dt) {
     let moveX = 0;
@@ -1792,8 +2046,8 @@ import {
       if (justPressed(1) || justPressed(6) || justPressed(3)) {
         if (state.heldItem) {
           let nearCart = false;
-          for (const cart of stockCarts) {
-            if (cart.group.position.distanceTo(playerRig.position) < 2.6) {
+          for (let i = 0; i < stockCarts.length; i++) {
+            if (stockCarts[i].group.position.distanceTo(playerRig.position) < 2.6) {
               nearCart = true;
               break;
             }
@@ -1851,15 +2105,14 @@ import {
       const fx = moveX * norm;
       const fz = moveZ * norm;
 
-      const forward = new THREE.Vector3();
-      camera.getWorldDirection(forward);
-      forward.y = 0;
-      if (forward.lengthSq() > 0.0001) forward.normalize();
-      else forward.set(0, 0, -1);
+      camera.getWorldDirection(_vForward);
+      _vForward.y = 0;
+      if (_vForward.lengthSq() > 0.0001) _vForward.normalize();
+      else _vForward.set(0, 0, -1);
 
-      const right = new THREE.Vector3().crossVectors(forward, new THREE.Vector3(0, 1, 0)).normalize();
-      playerRig.position.addScaledVector(right, fx * speed * dt);
-      playerRig.position.addScaledVector(forward, -fz * speed * dt);
+      _vRight.crossVectors(_vForward, _vUp).normalize();
+      playerRig.position.addScaledVector(_vRight, fx * speed * dt);
+      playerRig.position.addScaledVector(_vForward, -fz * speed * dt);
       clampPlayerPosition();
 
       state.footstepAccum += dt * moveMag;
@@ -1903,23 +2156,30 @@ import {
     scene.background = activeSkyColor;
     if (scene.fog) scene.fog.color.copy(activeSkyColor);
 
-    env.sunMesh.position.set(Math.sin(dayFraction * Math.PI * 2) * 32, sunElev * 30, 38);
-    env.moonMesh.position.set(-Math.sin(dayFraction * Math.PI * 2) * 32, -sunElev * 28, 38);
+    if (env.exteriorGroup && env.exteriorGroup.visible) {
+      env.sunMesh.position.set(Math.sin(dayFraction * Math.PI * 2) * 32, sunElev * 30, 38);
+      env.moonMesh.position.set(-Math.sin(dayFraction * Math.PI * 2) * 32, -sunElev * 28, 38);
 
-    const nightFactor = Math.max(0, Math.min(1, (-sunElev + 0.1) * 1.4));
-    env.starMat.opacity = nightFactor * 0.92;
-    env.cloudGroup.children.forEach((c, idx) => {
-      c.position.x += dt * (0.28 + (idx % 3) * 0.12);
-      if (c.position.x > 42) c.position.x = -42;
-    });
+      const nightFactor = Math.max(0, Math.min(1, (-sunElev + 0.1) * 1.4));
+      env.starMat.opacity = nightFactor * 0.92;
+      const clouds = env.cloudGroup.children;
+      for (let i = 0; i < clouds.length; i++) {
+        clouds[i].position.x += dt * (0.28 + (i % 3) * 0.12);
+        if (clouds[i].position.x > 42) clouds[i].position.x = -42;
+      }
 
-    env.streetLampBulbs.forEach((m) => { m.emissiveIntensity = 0.15 + nightFactor * 1.6; });
-    env.streetLampLights.forEach((l) => { l.intensity = nightFactor * 2.2; });
+      for (let i = 0; i < env.streetLampBulbs.length; i++) {
+        env.streetLampBulbs[i].emissiveIntensity = 0.15 + nightFactor * 1.6;
+      }
+      for (let i = 0; i < env.streetLampLights.length; i++) {
+        env.streetLampLights[i].intensity = nightFactor * 2.2;
+      }
+    }
     sunDirLight.intensity = 0.45 + Math.max(0, sunElev) * 0.95;
   }
 
   function updateShiftTimeline(dt) {
-    if (!state.worldReady || state.phase === 'complete') return;
+    if (!state.worldReady || !state.gameReady || state.phase === 'complete') return;
 
     if (state.phase === 'shift_day') {
       state.shiftMinutes += dt * 5.8;
@@ -1975,7 +2235,7 @@ import {
     }
   }
 
-  function updateWorldAnimations(dt, elapsed) {
+  function updateWorldAnimations(dt, elapsed, nowMs) {
     if (!state.worldReady || !env) return;
 
     // 1. Automatic Sliding Glass Entrance Doors
@@ -1987,7 +2247,8 @@ import {
       if (state.activeParent && state.activeParent.char.group.position.z > 8.5 && state.activeParent.char.group.position.z < 16.0) {
         someoneAtDoor = true;
       }
-      for (const ls of leavingShoppers) {
+      for (let i = 0; i < leavingShoppers.length; i++) {
+        const ls = leavingShoppers[i];
         if (ls.char.group.position.z > 8.5 && ls.char.group.position.z < 16.0) {
           someoneAtDoor = true;
           break;
@@ -2000,15 +2261,19 @@ import {
     state.doorsWereOpen = someoneAtDoor;
 
     const targetOpen = someoneAtDoor ? 1.65 : 0;
-    state.doorOpenAmount = THREE.MathUtils.lerp(state.doorOpenAmount, targetOpen, Math.min(1, dt * 4.5));
-    env.leftDoor.position.x = -0.98 - state.doorOpenAmount;
-    env.rightDoor.position.x = 0.98 + state.doorOpenAmount;
+    if (Math.abs(state.doorOpenAmount - targetOpen) > 0.002) {
+      state.doorOpenAmount = THREE.MathUtils.lerp(state.doorOpenAmount, targetOpen, Math.min(1, dt * 4.5));
+      env.leftDoor.position.x = -0.98 - state.doorOpenAmount;
+      env.rightDoor.position.x = 0.98 + state.doorOpenAmount;
+    }
 
     // 11:46 AM Door Lock Glow & Addy's Keys Animation
     const lockReady = state.phase === 'lock_up_ready';
     env.lockRingMat.opacity = lockReady ? (0.45 + 0.4 * Math.sin(elapsed * 7)) : 0;
     env.exitPadMat.opacity = lockReady ? (0.4 + 0.35 * Math.sin(elapsed * 5.5)) : 0;
-    lockGlowLight.intensity = lockReady ? (1.8 + 0.8 * Math.sin(elapsed * 6)) : 0;
+    if (lockGlowLight) {
+      lockGlowLight.intensity = lockReady ? (1.8 + 0.8 * Math.sin(elapsed * 6)) : 0;
+    }
     if (state.holdingKeys && storeKeysMesh.visible) {
       storeKeysMesh.rotation.z = Math.sin(elapsed * 4.2) * 0.14;
       storeKeysMesh.rotation.y = Math.sin(elapsed * 2.5) * 0.25;
@@ -2018,7 +2283,8 @@ import {
     }
 
     // 2. Cart Items Float & Held Item Squish / Click Animation
-    for (const entry of state.cartEntries) {
+    for (let i = 0; i < state.cartEntries.length; i++) {
+      const entry = state.cartEntries[i];
       entry.bobPhase += dt * 2.5;
       entry.mesh.position.y = entry.homePos.y + Math.sin(entry.bobPhase) * 0.018;
       entry.mesh.rotation.y = Math.sin(entry.bobPhase * 0.5) * 0.16;
@@ -2031,25 +2297,38 @@ import {
         const s = Math.sin(h.squishTime * 28) * (h.squishTime * 0.45);
         h.mesh.scale.set(1 + s, Math.max(0.65, 1 - s * 1.15), 1 + s);
       } else {
-        h.mesh.scale.lerp(new THREE.Vector3(1, 1, 1), Math.min(1, dt * 12));
+        h.mesh.scale.lerp(_vOne, Math.min(1, dt * 12));
       }
       h.mesh.rotation.y = Math.sin(elapsed * 2.0) * 0.12;
     }
 
-    // 3. 10-Aisle Shelf Slots Pulse when Holding Matching Item
-    for (const slot of allShelfSlots) {
+    // 3. 10-Aisle Shelf Slots Pulse (fast path: skip static resets when heldItem unchanged!)
+    const heldChanged = state.heldItem !== lastHeldItemRef;
+    lastHeldItemRef = state.heldItem;
+    const pulseSin = state.heldItem ? Math.sin(elapsed * 8) : 0;
+    for (let i = 0; i < allShelfSlots.length; i++) {
+      const slot = allShelfSlots[i];
       if (slot.occupied && slot.itemMesh) {
-        slot.pad.material.opacity = 0.08;
-        slot.dot.material.opacity = 0.03;
+        if (heldChanged) {
+          slot.pad.material.opacity = 0.08;
+          slot.dot.material.opacity = 0.03;
+          slot.pad.scale.setScalar(1.0);
+        }
         if (slot.itemMesh.userData.landingPop > 0) {
           slot.itemMesh.userData.landingPop = Math.max(0, slot.itemMesh.userData.landingPop - dt);
-          slot.itemMesh.scale.lerp(new THREE.Vector3(1, 1, 1), Math.min(1, dt * 14));
+          slot.itemMesh.scale.lerp(_vOne, Math.min(1, dt * 14));
         }
       } else {
         const match = state.heldItem && state.heldItem.itemType === slot.itemType;
-        slot.pad.material.opacity = match ? (0.68 + 0.32 * Math.sin(elapsed * 8)) : 0.32;
-        slot.dot.material.opacity = match ? 0.45 : 0.12;
-        slot.pad.scale.setScalar(match ? (1.08 + 0.1 * Math.sin(elapsed * 8)) : 1.0);
+        if (match) {
+          slot.pad.material.opacity = 0.68 + 0.32 * pulseSin;
+          slot.dot.material.opacity = 0.45;
+          slot.pad.scale.setScalar(1.08 + 0.1 * pulseSin);
+        } else if (heldChanged) {
+          slot.pad.material.opacity = 0.32;
+          slot.dot.material.opacity = 0.12;
+          slot.pad.scale.setScalar(1.0);
+        }
       }
     }
 
@@ -2065,7 +2344,8 @@ import {
     if (checkout) {
       if (state.beltItems.length > 0) {
         checkout.beltTex.offset.y -= dt * 0.55;
-        for (const b of state.beltItems) {
+        for (let i = 0; i < state.beltItems.length; i++) {
+          const b = state.beltItems[i];
           b.mesh.position.z = THREE.MathUtils.lerp(b.mesh.position.z, b.targetZ, Math.min(1, dt * 3.5));
         }
       }
@@ -2104,7 +2384,8 @@ import {
         }
       }
 
-      for (const shopper of state.checkoutShoppers) {
+      for (let i = 0; i < state.checkoutShoppers.length; i++) {
+        const shopper = state.checkoutShoppers[i];
         const targetPos = QUEUE_POSITIONS[Math.min(shopper.queueIndex, QUEUE_POSITIONS.length - 1)];
         const pos = shopper.char.group.position;
         const toT = tempVec.copy(targetPos).sub(pos);
@@ -2166,23 +2447,26 @@ import {
       if (kidWaitingForMic || state.micActiveTimer > 0 || state.paAnnouncementInProgress) {
         const p = 0.5 + 0.5 * Math.sin(elapsed * 9);
         paMic.beaconMat.emissiveIntensity = 0.85 + p * 1.6;
-        paMic.beaconLight.intensity = 1.4 + p * 2.2;
+        if (paMic.beaconLight) paMic.beaconLight.intensity = 1.4 + p * 2.2;
       } else {
         paMic.beaconMat.emissiveIntensity = 0.3;
-        paMic.beaconLight.intensity = 0.35;
+        if (paMic.beaconLight) paMic.beaconLight.intensity = 0.35;
       }
 
       if (state.micActiveTimer > 0 || state.paAnnouncementInProgress) {
         if (!state.paAnnouncementInProgress) {
           state.micActiveTimer = Math.max(0, state.micActiveTimer - dt);
         }
-        paMic.soundRings.forEach((ring, idx) => {
+        for (let idx = 0; idx < paMic.soundRings.length; idx++) {
+          const ring = paMic.soundRings[idx];
           const ph = (elapsed * 1.7 + idx * 0.33) % 1;
           ring.scale.setScalar(0.5 + ph * 2.6);
           ring.material.opacity = (1 - ph) * 0.85;
-        });
+        }
       } else {
-        paMic.soundRings.forEach((ring) => { ring.material.opacity = 0; });
+        for (let idx = 0; idx < paMic.soundRings.length; idx++) {
+          paMic.soundRings[idx].material.opacity = 0;
+        }
       }
     }
 
@@ -2220,7 +2504,6 @@ import {
         const toK = tempVec.copy(kPos).sub(pPos);
         toK.y = 0;
         const d = toK.length();
-        // Also double-guard: parent cannot trigger arrival/reunion while PA mic audio is still speaking!
         if (d > 1.15 || state.paAnnouncementInProgress || audio.isMicAnnouncementActive()) {
           if (d > 1.15) {
             toK.normalize();
@@ -2262,7 +2545,7 @@ import {
 
           parent.foodMesh = itemPool.spawnFreeFood(new THREE.Vector3(0, 0.04, 0.06), parent.char.handAnchor);
 
-          spawnSparkleBurst(kPos.clone().add(new THREE.Vector3(0, 1.4, 0)), [0x22c55e, 0xffd700, 0xffc220, 0x38bdf8, 0xf472b6], 34);
+          spawnSparkleBurst(_vDest.set(kPos.x, kPos.y + 1.4, kPos.z), [0x22c55e, 0xffd700, 0xffc220, 0x38bdf8, 0xf472b6], PERF_PROFILE.isMobile ? 20 : 34);
           advanceShiftProgress(45);
         }
       } else if (parent.state === 'rewarding') {
@@ -2284,7 +2567,7 @@ import {
         } else {
           dir.normalize();
           pPos.addScaledVector(dir, 3.2 * dt);
-          kPos.copy(pPos).add(new THREE.Vector3(-0.7, 0, 0.2));
+          kPos.set(pPos.x - 0.7, pPos.y, pPos.z + 0.2);
           parent.char.group.lookAt(target.x, 0, target.z);
           kid.char.group.lookAt(target.x, 0, target.z);
           if (parent.char.animController) parent.char.animController.setMode('locomotion');
@@ -2304,8 +2587,8 @@ import {
         itemPool.tipBundlePool.despawn(f.mesh);
         state.flyingTipAnim = null;
       } else {
-        const dest = playerRig.position.clone().add(new THREE.Vector3(0, 1.35, 0));
-        f.mesh.position.lerpVectors(f.startPos, dest, f.progress);
+        _vDest.set(playerRig.position.x, playerRig.position.y + 1.35, playerRig.position.z);
+        f.mesh.position.lerpVectors(f.startPos, _vDest, f.progress);
         f.mesh.position.y += Math.sin(f.progress * Math.PI) * 1.1;
         f.mesh.rotation.y += dt * 7;
       }
@@ -2314,11 +2597,16 @@ import {
     // 7. 11:00 PM Breakroom Glow & Bobbing Lunch Food
     if (breakroom) {
       const isLunch = state.phase === 'lunch';
-      lunchSpotLight.intensity = THREE.MathUtils.lerp(lunchSpotLight.intensity, isLunch ? 2.6 : 0.35, dt * 3);
+      if (lunchSpotLight) {
+        lunchSpotLight.intensity = THREE.MathUtils.lerp(lunchSpotLight.intensity, isLunch ? 2.6 : 0.35, dt * 3);
+      }
       breakroom.lunchRingMat.opacity = isLunch ? (0.48 + 0.38 * Math.sin(elapsed * 5.5)) : 0.1;
-      breakroom.foodItems.forEach((food, idx) => {
-        if (food.visible && isLunch) food.rotation.y = elapsed * 0.9 + idx;
-      });
+      if (isLunch) {
+        for (let idx = 0; idx < breakroom.foodItems.length; idx++) {
+          const food = breakroom.foodItems[idx];
+          if (food.visible) food.rotation.y = elapsed * 0.9 + idx;
+        }
+      }
     }
 
     // 8. PA Banner auto-hide
@@ -2343,14 +2631,16 @@ import {
       }
     }
 
-    // 10. Subtle Reticle Glow
-    if (reticleEl && !state.isInXR) {
-      raycaster.setFromCamera(new THREE.Vector2(0, 0), camera);
-      const hitList = raycaster.intersectObjects(scene.children, true);
+    // 10. Throttled Reticle Glow against lightweight primitive hitboxes ONLY (ZERO high-poly raycasts!)
+    const reticleIntervalMs = PERF_PROFILE.isMobile ? 200 : 125;
+    if (reticleEl && !state.isInXR && (nowMs - lastReticleCheckAt >= reticleIntervalMs)) {
+      lastReticleCheckAt = nowMs;
+      raycaster.setFromCamera(_vCenterNdc, camera);
+      const hitList = raycaster.intersectObjects(collectInteractableTargets(), false);
       let isTarget = false;
-      for (const h of hitList) {
-        if (h.distance > 6.2) break;
-        if (findOwnerInteractable(h.object) || isCheckoutObject(h.object)) {
+      for (let i = 0; i < hitList.length; i++) {
+        if (hitList[i].distance > 6.2) break;
+        if (findOwnerInteractable(hitList[i].object) || isCheckoutObject(hitList[i].object)) {
           isTarget = true;
           break;
         }
@@ -2359,7 +2649,8 @@ import {
       if (touchBtnInteract) touchBtnInteract.classList.toggle('is-ready', isTarget);
     }
     if (touchBtnSquish) {
-      touchBtnSquish.hidden = !state.heldItem;
+      const shouldHide = !state.heldItem;
+      if (touchBtnSquish.hidden !== shouldHide) touchBtnSquish.hidden = shouldHide;
     }
   }
 
@@ -2367,6 +2658,7 @@ import {
   if (typeof window !== 'undefined') {
     window.__addy4WalmartDebug = {
       state,
+      perfProfile: PERF_PROFILE,
       envPool,
       characterPool,
       itemPool,
@@ -2379,9 +2671,21 @@ import {
       usePaMicrophone,
       scanNextCheckoutItem,
       performPrimaryInteraction,
+      getPerfInfo: () => ({
+        tier: PERF_PROFILE.tier,
+        currentDpr,
+        antialias: PERF_PROFILE.antialias,
+        shadows: renderer.shadowMap.enabled,
+        calls: renderer.info.render.calls,
+        triangles: renderer.info.render.triangles,
+        geometries: renderer.info.memory.geometries,
+        textures: renderer.info.memory.textures
+      }),
       getStats: () => ({
         worldReady: state.worldReady,
         charactersReady: state.charactersReady,
+        gameReady: state.gameReady,
+        tier: PERF_PROFILE.tier,
         aisleCount: aisleBays.length,
         shelfSlotCount: allShelfSlots.length,
         envPool: envPool.getStats(),
@@ -2392,15 +2696,40 @@ import {
   }
 
   renderer.setAnimationLoop(() => {
+    // Pause background WebGL rendering when tab is hidden (battery & CPU friendly!)
+    if (document.hidden && !state.isInXR) return;
+    // Do not burn GPU rendering empty frames before world + shaders finish hydrating
+    if (!state.gameReady && !state.isInXR) return;
+
     const now = performance.now();
-    const dt = Math.min(0.05, (now - prevTime) / 1000);
+    const rawDtMs = now - prevTime;
+    const dt = Math.min(0.05, rawDtMs / 1000);
     prevTime = now;
     const elapsed = now * 0.001;
 
+    // Adaptive Dynamic Resolution Scaling on Mobile & Tablet (keeps Moto 2024 silky smooth!)
+    if (PERF_PROFILE.isTouchPerf && !state.isInXR && rawDtMs > 4 && rawDtMs < 200) {
+      frameTimeAccum += rawDtMs;
+      frameCountAccum++;
+      if (frameCountAccum >= 24) {
+        const avgMs = frameTimeAccum / frameCountAccum;
+        frameTimeAccum = 0;
+        frameCountAccum = 0;
+        if (avgMs > 22 && currentDpr > PERF_PROFILE.minDpr) {
+          currentDpr = Math.max(PERF_PROFILE.minDpr, Number((currentDpr - 0.08).toFixed(2)));
+          renderer.setPixelRatio(currentDpr);
+        } else if (avgMs < 14.5 && currentDpr < PERF_PROFILE.maxDpr) {
+          currentDpr = Math.min(PERF_PROFILE.maxDpr, Number((currentDpr + 0.05).toFixed(2)));
+          renderer.setPixelRatio(currentDpr);
+        }
+      }
+    }
+
     updateGamepadAndMovement(dt);
+    updateZoneCulling();
     updateShiftTimeline(dt);
     updateSkyAndLighting(dt);
-    updateWorldAnimations(dt, elapsed);
+    updateWorldAnimations(dt, elapsed, now);
 
     renderer.render(scene, camera);
   });

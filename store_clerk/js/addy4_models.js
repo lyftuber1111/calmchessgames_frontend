@@ -15,6 +15,108 @@ import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 
 export const MESHY_MODEL_BASE = '../meshy_test_0/models';
 
+// ---------------------------------------------------------------------------
+// Adaptive Multi-Device Performance Profile (Mobile / Tablet / Desktop / XR)
+// ---------------------------------------------------------------------------
+
+function detectDeviceTier() {
+  if (typeof window === 'undefined') return 'desktop';
+  const ua = (typeof navigator !== 'undefined' && navigator.userAgent) || '';
+  if (/Quest|Oculus|Vision|Pico|Vive|Wolvic/i.test(ua)) return 'desktop';
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const perfParam = (params.get('perf') || '').toLowerCase();
+    if (perfParam === 'low' || perfParam === 'mobile') return 'mobile';
+    if (perfParam === 'med' || perfParam === 'tablet') return 'tablet';
+    if (perfParam === 'high' || perfParam === 'desktop') return 'desktop';
+    if (params.get('mobile') === '1') return 'mobile';
+    if (params.get('mobile') === '0') return 'desktop';
+  } catch (_) {}
+
+  const shortSide = Math.min(window.innerWidth || 1024, window.innerHeight || 768);
+  const isIPad = /iPad/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const isAndroidTablet = /Android/i.test(ua) && !/Mobile/i.test(ua);
+  const isPhoneUA = /iPhone|iPod|BlackBerry|IEMobile|Opera Mini|Mobi|Moto/i.test(ua) ||
+    (/Android/i.test(ua) && /Mobile/i.test(ua));
+  const isUADataMobile = Boolean(typeof navigator !== 'undefined' && navigator.userAgentData && navigator.userAgentData.mobile);
+  const hasTouch = ('ontouchstart' in window) || (navigator.maxTouchPoints > 0);
+  const isCoarse = Boolean(window.matchMedia && window.matchMedia('(pointer: coarse)').matches) && hasTouch;
+
+  if (isPhoneUA || isUADataMobile || (isCoarse && shortSide <= 620)) {
+    return 'mobile';
+  }
+  if (isIPad || isAndroidTablet || (isCoarse && shortSide > 620)) {
+    return 'tablet';
+  }
+  return 'desktop';
+}
+
+const DEVICE_TIER = detectDeviceTier();
+const IS_MOBILE = DEVICE_TIER === 'mobile';
+const IS_TABLET = DEVICE_TIER === 'tablet';
+
+export const PERF_PROFILE = {
+  tier: DEVICE_TIER,
+  isMobile: IS_MOBILE,
+  isTablet: IS_TABLET,
+  isTouchPerf: IS_MOBILE || IS_TABLET,
+  maxDpr: IS_MOBILE ? 1.0 : (IS_TABLET ? 1.45 : 1.75),
+  minDpr: IS_MOBILE ? 0.75 : (IS_TABLET ? 0.95 : 1.0),
+  antialias: !IS_MOBILE,
+  useShadows: DEVICE_TIER === 'desktop',
+  useContactShadows: DEVICE_TIER !== 'desktop',
+  cameraFar: IS_MOBILE ? 56 : (IS_TABLET ? 86 : 112),
+  decoItemsPerAisle: IS_MOBILE ? 2 : (IS_TABLET ? 4 : 8),
+  cartItemsPerCart: IS_MOBILE ? 4 : 6,
+  parkedCarCount: IS_MOBILE ? 4 : (IS_TABLET ? 6 : 8),
+  poolItemSize: IS_MOBILE ? 8 : (IS_TABLET ? 10 : 14),
+  poolParticleSize: IS_MOBILE ? 48 : (IS_TABLET ? 72 : 110),
+  simplifySmallMaterials: IS_MOBILE || IS_TABLET,
+  simplifyEnvMaterials: IS_MOBILE,
+  simplifyCharMaterials: IS_MOBILE
+};
+
+// ---------------------------------------------------------------------------
+// Shared Baked Radial Contact Shadow (Zero dynamic shadow-map cost!)
+// ---------------------------------------------------------------------------
+
+let sharedContactShadowMat = null;
+let sharedContactShadowGeo = null;
+
+export function getContactShadowMesh(radiusX = 0.55, radiusZ = 0.55) {
+  if (!sharedContactShadowMat) {
+    const c = document.createElement('canvas');
+    c.width = 64;
+    c.height = 64;
+    const g = c.getContext('2d');
+    const grad = g.createRadialGradient(32, 32, 4, 32, 32, 30);
+    grad.addColorStop(0, 'rgba(15, 23, 42, 0.34)');
+    grad.addColorStop(0.55, 'rgba(15, 23, 42, 0.16)');
+    grad.addColorStop(1, 'rgba(15, 23, 42, 0.0)');
+    g.fillStyle = grad;
+    g.fillRect(0, 0, 64, 64);
+    const tex = new THREE.CanvasTexture(c);
+    sharedContactShadowMat = new THREE.MeshBasicMaterial({
+      map: tex,
+      transparent: true,
+      depthWrite: false
+    });
+    sharedContactShadowGeo = new THREE.PlaneGeometry(2, 2);
+    sharedContactShadowGeo.rotateX(-Math.PI / 2);
+  }
+  const mesh = new THREE.Mesh(sharedContactShadowGeo, sharedContactShadowMat);
+  mesh.scale.set(radiusX, 1, radiusZ);
+  mesh.position.y = 0.015;
+  mesh.raycast = () => {};
+  return mesh;
+}
+
+// Shared invisible hitbox material (zero allocations per hitbox!)
+const SHARED_HITBOX_MAT = new THREE.MeshBasicMaterial({ visible: false });
+export function getSharedHitboxMaterial() {
+  return SHARED_HITBOX_MAT;
+}
+
 export const ITEM_TYPES = {
   NEEDOH: 'needoh',
   SQUISHY: 'squishy',
@@ -272,6 +374,7 @@ export const CUSTOMER_CHARACTER_MANIFEST = [
     id: 'addy_shopper',
     label: 'Friendly Casual Shopper',
     url: meshyGlbUrl('addy_shopper', 'addy_shopper_addy4_rig.glb'),
+    clipsPackUrl: meshyGlbUrl('addy_shopper', 'addy_shopper_clips.glb'),
     texturesDir: meshyTexturesLink('addy_shopper'),
     targetHeight: 1.66,
     clips: {
@@ -292,6 +395,7 @@ export const CUSTOMER_CHARACTER_MANIFEST = [
     id: 'addy_shopper_2',
     label: 'Weekend Jacket Shopper',
     url: meshyGlbUrl('addy_shopper_2', 'addy_shopper_2_addy4_rig.glb'),
+    clipsPackUrl: meshyGlbUrl('addy_shopper_2', 'addy_shopper_2_clips.glb'),
     texturesDir: meshyTexturesLink('addy_shopper_2'),
     targetHeight: 1.72,
     clips: {
@@ -312,6 +416,7 @@ export const CUSTOMER_CHARACTER_MANIFEST = [
     id: 'addy_shopper_3',
     label: 'Vibrant Hoodie Shopper',
     url: meshyGlbUrl('addy_shopper_3', 'addy_shopper_3_addy4_rig.glb'),
+    clipsPackUrl: meshyGlbUrl('addy_shopper_3', 'addy_shopper_3_clips.glb'),
     texturesDir: meshyTexturesLink('addy_shopper_3'),
     targetHeight: 1.62,
     clips: {
@@ -332,6 +437,7 @@ export const CUSTOMER_CHARACTER_MANIFEST = [
     id: 'addy_shopper_4',
     label: 'Classic Polo Shopper',
     url: meshyGlbUrl('addy_shopper_4', 'addy_shopper_4_addy4_rig.glb'),
+    clipsPackUrl: meshyGlbUrl('addy_shopper_4', 'addy_shopper_4_clips.glb'),
     texturesDir: meshyTexturesLink('addy_shopper_4'),
     targetHeight: 1.74,
     clips: {
@@ -355,6 +461,7 @@ export const KID_CHARACTER_MANIFEST = [
     id: 'addy_lost_kid',
     label: 'Curious Backpack Kid',
     url: meshyGlbUrl('addy_lost_kid', 'addy_lost_kid_addy4_rig.glb'),
+    clipsPackUrl: meshyGlbUrl('addy_lost_kid', 'addy_lost_kid_clips.glb'),
     texturesDir: meshyTexturesLink('addy_lost_kid'),
     targetHeight: 1.12,
     clips: {
@@ -376,6 +483,7 @@ export const KID_CHARACTER_MANIFEST = [
     id: 'addy_lost_kid_2',
     label: 'Sporty Cap Kid',
     url: meshyGlbUrl('addy_lost_kid_2', 'addy_lost_kid_2_addy4_rig.glb'),
+    clipsPackUrl: meshyGlbUrl('addy_lost_kid_2', 'addy_lost_kid_2_clips.glb'),
     texturesDir: meshyTexturesLink('addy_lost_kid_2'),
     targetHeight: 1.10,
     clips: {
@@ -397,6 +505,7 @@ export const KID_CHARACTER_MANIFEST = [
     id: 'addy_lost_kid_3',
     label: 'Star Sweater Kid',
     url: meshyGlbUrl('addy_lost_kid_3', 'addy_lost_kid_3_addy4_rig.glb'),
+    clipsPackUrl: meshyGlbUrl('addy_lost_kid_3', 'addy_lost_kid_3_clips.glb'),
     texturesDir: meshyTexturesLink('addy_lost_kid_3'),
     targetHeight: 1.14,
     clips: {
@@ -418,6 +527,7 @@ export const KID_CHARACTER_MANIFEST = [
     id: 'addy_lost_kid_4',
     label: 'Bright Hoodie Kid',
     url: meshyGlbUrl('addy_lost_kid_4', 'addy_lost_kid_4_addy4_rig.glb'),
+    clipsPackUrl: meshyGlbUrl('addy_lost_kid_4', 'addy_lost_kid_4_clips.glb'),
     texturesDir: meshyTexturesLink('addy_lost_kid_4'),
     targetHeight: 1.08,
     clips: {
@@ -446,54 +556,136 @@ export function createMeshyGLTFLoader() {
 }
 
 /**
- * Normalizes a loaded Meshy GLB scene so it sits cleanly at Y=0 (or centered Y),
- * horizontally centered at X=0, Z=0, and scaled to exact target real-world dimensions.
+ * Optimizes a GLB template's materials ONCE right after loading (NOT on every clone!),
+ * simplifying multi-texture PBR shaders on mobile/tablet and freeing unused GPU maps.
  */
-export function normalizeGLBToFit(sourceRoot, fit = {}, options = {}) {
-  const wrapper = new THREE.Group();
-  const clone = options.isSkinned ? SkeletonUtils.clone(sourceRoot) : sourceRoot.clone(true);
+export function optimizeTemplateMaterials(sourceRoot, meshyKey, category = 'env') {
+  if (!sourceRoot || (sourceRoot.userData && sourceRoot.userData.__matsOptimized)) return;
+  const stripExtraMaps =
+    (category === 'item' && PERF_PROFILE.simplifySmallMaterials) ||
+    (category === 'env' && PERF_PROFILE.simplifyEnvMaterials) ||
+    (category === 'character' && PERF_PROFILE.simplifyCharMaterials);
+  const toLambert =
+    category === 'item' && PERF_PROFILE.isMobile;
 
-  clone.traverse((child) => {
-    if (child.isMesh) {
-      child.castShadow = options.castShadow !== false;
-      child.receiveShadow = options.receiveShadow !== false;
-      child.frustumCulled = !options.isSkinned; // Prevent rigged meshes popping during animation
-      if (child.material) {
-        const mats = Array.isArray(child.material) ? child.material : [child.material];
-        for (const m of mats) {
-          if (m.map) m.map.colorSpace = THREE.SRGBColorSpace;
-          if (m.emissiveMap) m.emissiveMap.colorSpace = THREE.SRGBColorSpace;
-          if (options.meshyKey) {
-            m.userData = m.userData || {};
-            m.userData.meshyAsset = options.meshyKey;
-            m.userData.meshyTexturesDir = meshyTexturesLink(options.meshyKey);
-          }
-          m.needsUpdate = true;
-        }
+  const texDir = meshyKey ? meshyTexturesLink(meshyKey) : null;
+  const disposedTex = new Set();
+
+  sourceRoot.traverse((child) => {
+    if (!child.isMesh || !child.material) return;
+    const isArr = Array.isArray(child.material);
+    const mats = isArr ? child.material : [child.material];
+    const nextMats = mats.map((m) => {
+      if (!m) return m;
+      if (m.map) {
+        m.map.colorSpace = THREE.SRGBColorSpace;
+        if (PERF_PROFILE.isMobile) m.map.anisotropy = 1;
       }
-    }
+      if (m.emissiveMap) m.emissiveMap.colorSpace = THREE.SRGBColorSpace;
+
+      if (toLambert && m.isMeshStandardMaterial) {
+        const lm = new THREE.MeshLambertMaterial({
+          color: m.color ? m.color.clone() : new THREE.Color(0xffffff),
+          map: m.map || null,
+          emissive: m.emissive ? m.emissive.clone() : new THREE.Color(0x000000),
+          emissiveMap: m.emissiveMap || null,
+          emissiveIntensity: m.emissiveIntensity || 1,
+          transparent: m.transparent,
+          opacity: m.opacity,
+          alphaTest: m.alphaTest,
+          side: m.side
+        });
+        if (m.normalMap) disposedTex.add(m.normalMap);
+        if (m.roughnessMap) disposedTex.add(m.roughnessMap);
+        if (m.metalnessMap) disposedTex.add(m.metalnessMap);
+        if (m.aoMap) disposedTex.add(m.aoMap);
+        lm.userData = { ...(m.userData || {}) };
+        if (meshyKey) {
+          lm.userData.meshyAsset = meshyKey;
+          lm.userData.meshyTexturesDir = texDir;
+        }
+        m.dispose();
+        return lm;
+      }
+
+      if (stripExtraMaps && m.isMeshStandardMaterial) {
+        if (m.normalMap) { disposedTex.add(m.normalMap); m.normalMap = null; }
+        if (m.roughnessMap) { disposedTex.add(m.roughnessMap); m.roughnessMap = null; }
+        if (m.metalnessMap) { disposedTex.add(m.metalnessMap); m.metalnessMap = null; }
+        if (typeof m.metalness === 'number' && m.metalness > 0.22) m.metalness = 0.18;
+        if (typeof m.roughness === 'number' && m.roughness < 0.45) m.roughness = 0.62;
+        m.needsUpdate = true;
+      } else if (PERF_PROFILE.isTouchPerf && m.isMeshStandardMaterial) {
+        if (typeof m.metalness === 'number' && m.metalness > 0.3) m.metalness = 0.25;
+        if (typeof m.roughness === 'number' && m.roughness < 0.35) m.roughness = 0.42;
+      }
+
+      if (meshyKey) {
+        m.userData = m.userData || {};
+        m.userData.meshyAsset = meshyKey;
+        m.userData.meshyTexturesDir = texDir;
+      }
+      return m;
+    });
+
+    child.material = isArr ? nextMats : nextMats[0];
   });
 
-  // Auto-align long horizontal axis if requested (for non-skinned Meshy props)
-  clone.updateMatrixWorld(true);
-  if (!options.isSkinned && (fit.alignLongAxis === 'x' || fit.alignLongAxis === 'z')) {
-    const preBox = new THREE.Box3().setFromObject(clone);
+  for (const t of disposedTex) {
+    try { t.dispose(); } catch (_) {}
+  }
+
+  sourceRoot.userData = sourceRoot.userData || {};
+  sourceRoot.userData.__matsOptimized = true;
+}
+
+/**
+ * Freezes world/local matrix recomputation on static scene subtrees after placement
+ * so Three.js skips hundreds of unnecessary 4x4 matrix updates every single frame!
+ */
+export function freezeStaticMatrices(root, excludeSet = null) {
+  if (!root || typeof root.traverse !== 'function') return;
+  root.updateMatrixWorld(true);
+  root.traverse((obj) => {
+    if (excludeSet && excludeSet.has(obj)) return;
+    obj.matrixAutoUpdate = false;
+    obj.updateMatrix();
+  });
+}
+
+/**
+ * Computes and caches the normalization transform ONCE per GLB template + fit spec
+ * so cloning 100+ pooled instances runs 0 redundant Box3 vertex traversals!
+ */
+export function computeTemplateNormTransform(sourceRoot, fit = {}, isSkinned = false) {
+  sourceRoot.userData = sourceRoot.userData || {};
+  sourceRoot.userData.__normCache = sourceRoot.userData.__normCache || new Map();
+  const cacheKey = `${isSkinned ? 1 : 0}|${fit.targetWidth || 0}|${fit.targetHeight || 0}|${fit.targetDepth || 0}|${fit.exactStretch ? 1 : 0}|${fit.alignLongAxis || ''}|${fit.centerY ? 1 : 0}`;
+  const cached = sourceRoot.userData.__normCache.get(cacheKey);
+  if (cached) return cached;
+
+  const probe = isSkinned ? SkeletonUtils.clone(sourceRoot) : sourceRoot.clone(true);
+  probe.updateMatrixWorld(true);
+
+  let rotY = 0;
+  if (!isSkinned && (fit.alignLongAxis === 'x' || fit.alignLongAxis === 'z')) {
+    const preBox = new THREE.Box3().setFromObject(probe);
     const preSize = new THREE.Vector3();
     preBox.getSize(preSize);
     if (fit.alignLongAxis === 'z' && preSize.x > preSize.z * 1.12) {
-      clone.rotation.y += Math.PI / 2;
-      clone.updateMatrixWorld(true);
+      rotY = Math.PI / 2;
+      probe.rotation.y += rotY;
+      probe.updateMatrixWorld(true);
     } else if (fit.alignLongAxis === 'x' && preSize.z > preSize.x * 1.12) {
-      clone.rotation.y += Math.PI / 2;
-      clone.updateMatrixWorld(true);
+      rotY = Math.PI / 2;
+      probe.rotation.y += rotY;
+      probe.updateMatrixWorld(true);
     }
   }
 
-  const box = new THREE.Box3().setFromObject(clone);
+  const box = new THREE.Box3().setFromObject(probe);
   const size = new THREE.Vector3();
-  const center = new THREE.Vector3();
   box.getSize(size);
-  box.getCenter(center);
 
   const sx = Math.max(size.x, 0.0001);
   const sy = Math.max(size.y, 0.0001);
@@ -515,20 +707,51 @@ export function normalizeGLBToFit(sourceRoot, fit = {}, options = {}) {
     scaleX = scaleY = scaleZ = uniform;
   }
 
-  clone.scale.set(scaleX, scaleY, scaleZ);
-  clone.updateMatrixWorld(true);
+  probe.scale.set(scaleX, scaleY, scaleZ);
+  probe.updateMatrixWorld(true);
 
-  const finalBox = new THREE.Box3().setFromObject(clone);
+  const finalBox = new THREE.Box3().setFromObject(probe);
   const finalCenter = new THREE.Vector3();
   finalBox.getCenter(finalCenter);
 
-  clone.position.x -= finalCenter.x;
-  clone.position.z -= finalCenter.z;
-  if (fit.centerY) {
-    clone.position.y -= finalCenter.y;
-  } else {
-    clone.position.y -= finalBox.min.y;
-  }
+  const result = {
+    rotY,
+    scaleX,
+    scaleY,
+    scaleZ,
+    offsetX: -finalCenter.x,
+    offsetY: fit.centerY ? -finalCenter.y : -finalBox.min.y,
+    offsetZ: -finalCenter.z
+  };
+  sourceRoot.userData.__normCache.set(cacheKey, result);
+  return result;
+}
+
+/**
+ * Normalizes a loaded Meshy GLB scene so it sits cleanly at Y=0 (or centered Y),
+ * horizontally centered at X=0, Z=0, and scaled to exact target real-world dimensions.
+ */
+export function normalizeGLBToFit(sourceRoot, fit = {}, options = {}) {
+  const wrapper = new THREE.Group();
+  const norm = computeTemplateNormTransform(sourceRoot, fit, Boolean(options.isSkinned));
+  const clone = options.isSkinned ? SkeletonUtils.clone(sourceRoot) : sourceRoot.clone(true);
+
+  const allowCast = PERF_PROFILE.useShadows && options.castShadow !== false;
+  const allowReceive = PERF_PROFILE.useShadows && options.receiveShadow !== false;
+
+  clone.traverse((child) => {
+    if (child.isMesh) {
+      child.castShadow = allowCast;
+      child.receiveShadow = allowReceive;
+      child.frustumCulled = !options.isSkinned; // Prevent rigged meshes popping during animation
+    }
+  });
+
+  if (norm.rotY) clone.rotation.y += norm.rotY;
+  clone.scale.set(norm.scaleX, norm.scaleY, norm.scaleZ);
+  clone.position.x += norm.offsetX;
+  clone.position.y += norm.offsetY;
+  clone.position.z += norm.offsetZ;
 
   const yaw = options.yawOffset ?? fit.yawOffset ?? 0;
   if (yaw) {
@@ -547,6 +770,85 @@ export function normalizeGLBToFit(sourceRoot, fit = {}, options = {}) {
     wrapper.userData.meshyTexturesDir = meshyTexturesLink(options.meshyKey);
   }
   return wrapper;
+}
+
+/**
+ * Batches ALL static decorative shelf items across all 10 aisles into at most
+ * 6 GPU THREE.InstancedMesh draw calls (1 per itemType instead of up to 80 draw calls!).
+ */
+export function buildInstancedDecorativeItems(aisleBays, itemPool) {
+  const group = new THREE.Group();
+  group.name = 'InstancedDecorativeItems';
+  if (!aisleBays || !itemPool || !itemPool.templates) return group;
+
+  const placementsByType = new Map();
+  for (const bay of aisleBays) {
+    if (!bay || !bay.decoPlacements) continue;
+    bay.group.updateMatrixWorld(true);
+    for (const p of bay.decoPlacements) {
+      if (!placementsByType.has(p.itemType)) placementsByType.set(p.itemType, []);
+      placementsByType.get(p.itemType).push({
+        bayGroup: bay.group,
+        pos: p.pos,
+        rotY: p.rotY
+      });
+    }
+  }
+
+  const dummy = new THREE.Object3D();
+  const childWorldMat = new THREE.Matrix4();
+  const finalMat = new THREE.Matrix4();
+
+  for (const [itemType, list] of placementsByType.entries()) {
+    const meta = ITEM_META[itemType];
+    if (!meta) continue;
+    const tpl = itemPool.templates.get(meta.glbKey);
+    if (!tpl || !tpl.scene) continue;
+
+    // Extract normalized local mesh transform once from a single normalized prototype
+    const proto = normalizeGLBToFit(tpl.scene, tpl.fit, {
+      isSkinned: false,
+      castShadow: false,
+      receiveShadow: false,
+      meshyKey: meta.glbKey
+    });
+    proto.updateMatrixWorld(true);
+
+    const meshParts = [];
+    proto.traverse((c) => {
+      if (c.isMesh && c.geometry && c.material) {
+        meshParts.push({
+          geometry: c.geometry,
+          material: c.material,
+          localMatrix: c.matrixWorld.clone()
+        });
+      }
+    });
+
+    for (const part of meshParts) {
+      const inst = new THREE.InstancedMesh(part.geometry, part.material, list.length);
+      inst.castShadow = false;
+      inst.receiveShadow = false;
+      inst.frustumCulled = true;
+      inst.raycast = () => {}; // Decorative shelf props never need CPU raycast!
+
+      for (let i = 0; i < list.length; i++) {
+        const pl = list[i];
+        dummy.position.copy(pl.pos);
+        dummy.rotation.set(0, pl.rotY || 0, 0);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        childWorldMat.multiplyMatrices(pl.bayGroup.matrixWorld, dummy.matrix);
+        finalMat.multiplyMatrices(childWorldMat, part.localMatrix);
+        inst.setMatrixAt(i, finalMat);
+      }
+      inst.instanceMatrix.needsUpdate = true;
+      inst.computeBoundingSphere();
+      group.add(inst);
+    }
+  }
+
+  return group;
 }
 
 /**
@@ -979,34 +1281,55 @@ export function createNameTagSprite(name, bgHex = '#ffc220', textHex = '#0f172a'
 // Walmart Parking Lot + Store Architecture + Meshy Environment Pool Assets
 // ---------------------------------------------------------------------------
 
+function makeSurfaceMat(opts) {
+  if (PERF_PROFILE.isMobile) {
+    const lambertOpts = {};
+    if (opts.color !== undefined) lambertOpts.color = opts.color;
+    if (opts.map !== undefined) lambertOpts.map = opts.map;
+    if (opts.emissive !== undefined) lambertOpts.emissive = opts.emissive;
+    if (opts.emissiveIntensity !== undefined) lambertOpts.emissiveIntensity = opts.emissiveIntensity;
+    if (opts.transparent !== undefined) lambertOpts.transparent = opts.transparent;
+    if (opts.opacity !== undefined) lambertOpts.opacity = opts.opacity;
+    if (opts.side !== undefined) lambertOpts.side = opts.side;
+    return new THREE.MeshLambertMaterial(lambertOpts);
+  }
+  return new THREE.MeshStandardMaterial(opts);
+}
+
 export function createWalmartEnvironment(envPool) {
   const group = new THREE.Group();
+  const exteriorGroup = new THREE.Group();
+  exteriorGroup.name = 'ExteriorParkingZone';
+  group.add(exteriorGroup);
 
   // ---- Dynamic Sky Dome, Sun, Moon & Stars ----
   const skyGroup = new THREE.Group();
   const sunMesh = new THREE.Mesh(
-    new THREE.SphereGeometry(2.6, 20, 16),
+    new THREE.SphereGeometry(2.6, 14, 12),
     new THREE.MeshBasicMaterial({ color: 0xfff3a1 })
   );
   sunMesh.position.set(18, 28, 36);
   skyGroup.add(sunMesh);
 
   const moonMesh = new THREE.Mesh(
-    new THREE.SphereGeometry(2.0, 20, 16),
+    new THREE.SphereGeometry(2.0, 14, 12),
     new THREE.MeshBasicMaterial({ color: 0xe2e8f0 })
   );
   moonMesh.position.set(-18, -10, 36);
   skyGroup.add(moonMesh);
 
   const cloudGroup = new THREE.Group();
-  const cloudMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, transparent: true, opacity: 0.92 });
-  for (let i = 0; i < 8; i++) {
+  const cloudMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9 });
+  const cloudGeoSmall = new THREE.SphereGeometry(1.9, 10, 8);
+  const cloudGeoMid = new THREE.SphereGeometry(2.6, 10, 8);
+  const cloudCount = PERF_PROFILE.isMobile ? 5 : 8;
+  for (let i = 0; i < cloudCount; i++) {
     const cloud = new THREE.Group();
-    const cx = -32 + i * 9.5 + (i % 2) * 3;
+    const cx = -32 + i * (64 / cloudCount) + (i % 2) * 3;
     const cy = 17 + (i % 3) * 3.5;
     const cz = 26 + (i % 4) * 7;
     for (let p = 0; p < 3; p++) {
-      const puff = new THREE.Mesh(new THREE.SphereGeometry(1.9 + (p === 1 ? 0.7 : 0), 12, 10), cloudMat);
+      const puff = new THREE.Mesh(p === 1 ? cloudGeoMid : cloudGeoSmall, cloudMat);
       puff.position.set((p - 1) * 1.8, p === 1 ? 0.5 : 0, 0);
       puff.scale.set(1.2, 0.7, 0.9);
       cloud.add(puff);
@@ -1018,7 +1341,8 @@ export function createWalmartEnvironment(envPool) {
 
   const starGeo = new THREE.BufferGeometry();
   const starPts = [];
-  for (let i = 0; i < 180; i++) {
+  const starCount = PERF_PROFILE.isMobile ? 90 : 180;
+  for (let i = 0; i < starCount; i++) {
     const sx = (Math.random() - 0.5) * 90;
     const sy = 12 + Math.random() * 28;
     const sz = 18 + Math.random() * 40;
@@ -1028,24 +1352,25 @@ export function createWalmartEnvironment(envPool) {
   const starMat = new THREE.PointsMaterial({ color: 0xffffff, size: 0.35, transparent: true, opacity: 0 });
   const stars = new THREE.Points(starGeo, starMat);
   skyGroup.add(stars);
-  group.add(skyGroup);
+  exteriorGroup.add(skyGroup);
 
   // ---- Walmart Interior Floor (x: -19..19, z: -18..12) ----
   const floorTex = createStoreFloorTexture();
   const interiorFloor = new THREE.Mesh(
     new THREE.PlaneGeometry(38, 30),
-    new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.32, metalness: 0.05 })
+    makeSurfaceMat({ map: floorTex, roughness: 0.32, metalness: 0.05 })
   );
   interiorFloor.rotation.x = -Math.PI / 2;
   interiorFloor.position.set(0, 0, -3);
-  interiorFloor.receiveShadow = true;
+  interiorFloor.receiveShadow = PERF_PROFILE.useShadows;
   interiorFloor.userData = { isFloor: true };
   group.add(interiorFloor);
 
   // Action Alley blue guide strips
-  const alleyStripMat = new THREE.MeshStandardMaterial({ color: 0x0071ce, roughness: 0.4 });
+  const alleyStripMat = makeSurfaceMat({ color: 0x0071ce, roughness: 0.4 });
+  const alleyStripGeo = new THREE.PlaneGeometry(0.14, 24);
   [-2.6, 2.6].forEach((sx) => {
-    const strip = new THREE.Mesh(new THREE.PlaneGeometry(0.14, 24), alleyStripMat);
+    const strip = new THREE.Mesh(alleyStripGeo, alleyStripMat);
     strip.rotation.x = -Math.PI / 2;
     strip.position.set(sx, 0.004, -4);
     group.add(strip);
@@ -1055,69 +1380,72 @@ export function createWalmartEnvironment(envPool) {
   const asphaltTex = createAsphaltTexture();
   const parkingLot = new THREE.Mesh(
     new THREE.PlaneGeometry(72, 30),
-    new THREE.MeshStandardMaterial({ map: asphaltTex, roughness: 0.92, metalness: 0.02 })
+    makeSurfaceMat({ map: asphaltTex, roughness: 0.92, metalness: 0.02 })
   );
   parkingLot.rotation.x = -Math.PI / 2;
   parkingLot.position.set(0, -0.01, 27);
-  parkingLot.receiveShadow = true;
+  parkingLot.receiveShadow = PERF_PROFILE.useShadows;
   parkingLot.userData = { isFloor: true };
   group.add(parkingLot);
 
   // Concrete Sidewalk Apron right outside front doors (z: 12..15.2)
   const sidewalk = new THREE.Mesh(
     new THREE.BoxGeometry(40, 0.08, 3.2),
-    new THREE.MeshStandardMaterial({ color: 0xdbe2ea, roughness: 0.78 })
+    makeSurfaceMat({ color: 0xdbe2ea, roughness: 0.78 })
   );
   sidewalk.position.set(0, 0.02, 13.6);
-  sidewalk.receiveShadow = true;
+  sidewalk.receiveShadow = PERF_PROFILE.useShadows;
   sidewalk.userData = { isFloor: true };
   group.add(sidewalk);
 
   const curb = new THREE.Mesh(
     new THREE.BoxGeometry(40, 0.1, 0.24),
-    new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.65 })
+    makeSurfaceMat({ color: 0xfacc15, roughness: 0.65 })
   );
   curb.position.set(0, 0.03, 15.16);
-  group.add(curb);
+  exteriorGroup.add(curb);
 
   // White Zebra Crosswalk straight to Walmart front doors
   const stripeMat = new THREE.MeshBasicMaterial({ color: 0xf8fafc });
+  const crosswalkGeo = new THREE.PlaneGeometry(0.42, 3.8);
   for (let i = 0; i < 6; i++) {
-    const zStripe = new THREE.Mesh(new THREE.PlaneGeometry(0.42, 3.8), stripeMat);
+    const zStripe = new THREE.Mesh(crosswalkGeo, stripeMat);
     zStripe.rotation.x = -Math.PI / 2;
     zStripe.position.set(-2.2 + i * 0.88, 0.015, 17.5);
-    group.add(zStripe);
+    exteriorGroup.add(zStripe);
   }
 
   // Painted Parking Stall Lines
+  const stallLineGeo = new THREE.PlaneGeometry(0.14, 4.8);
   for (let row = 0; row < 2; row++) {
     const rz = row === 0 ? 22.8 : 30.2;
     for (let s = -16; s <= 16; s += 3.4) {
       if (Math.abs(s) < 3.5) continue;
-      const line = new THREE.Mesh(new THREE.PlaneGeometry(0.14, 4.8), stripeMat);
+      const line = new THREE.Mesh(stallLineGeo, stripeMat);
       line.rotation.x = -Math.PI / 2;
       line.position.set(s, 0.012, rz);
-      group.add(line);
+      exteriorGroup.add(line);
     }
   }
 
   // Blue & Yellow Safety Bollards flanking entrance
-  const bollardGeo = new THREE.CylinderGeometry(0.11, 0.11, 1.0, 12);
-  const bollardMat = new THREE.MeshStandardMaterial({ color: 0x0071ce, roughness: 0.35 });
-  const bollardCapMat = new THREE.MeshStandardMaterial({ color: 0xffc220, roughness: 0.3 });
+  const bollardGeo = new THREE.CylinderGeometry(0.11, 0.11, 1.0, 10);
+  const bollardCapGeo = new THREE.SphereGeometry(0.115, 10, 8);
+  const bollardMat = makeSurfaceMat({ color: 0x0071ce, roughness: 0.35 });
+  const bollardCapMat = makeSurfaceMat({ color: 0xffc220, roughness: 0.3 });
   [-3.8, -2.5, 2.5, 3.8, -7.2, 7.2].forEach((bx) => {
     const b = new THREE.Mesh(bollardGeo, bollardMat);
     b.position.set(bx, 0.52, 14.85);
-    b.castShadow = true;
-    group.add(b);
-    const cap = new THREE.Mesh(new THREE.SphereGeometry(0.115, 12, 8), bollardCapMat);
+    b.castShadow = PERF_PROFILE.useShadows;
+    exteriorGroup.add(b);
+    const cap = new THREE.Mesh(bollardCapGeo, bollardCapMat);
     cap.position.set(bx, 1.02, 14.85);
-    group.add(cap);
+    exteriorGroup.add(cap);
   });
 
-  // ---- Parked Meshy GLB Cars from Environment Pool (Addy's Car + Shopper Cars & SUVs!) ----
+  // ---- Parked Meshy GLB Cars from Environment Pool (Adaptive count per device tier!) ----
   const parkedCars = [];
-  const carConfigs = [
+  const allCarConfigs = [
     { x: 7.4, z: 22.8, rot: Math.PI, key: 'addy_parked_car', isAddy: true },
     { x: -7.4, z: 22.8, rot: Math.PI, key: 'addy_car_suv', isAddy: false },
     { x: -10.8, z: 22.8, rot: Math.PI, key: 'addy_parked_car', isAddy: false },
@@ -1127,6 +1455,7 @@ export function createWalmartEnvironment(envPool) {
     { x: -7.4, z: 30.2, rot: 0, key: 'addy_parked_car', isAddy: false },
     { x: 10.8, z: 30.2, rot: 0, key: 'addy_car_suv', isAddy: false }
   ];
+  const carConfigs = allCarConfigs.slice(0, PERF_PROFILE.parkedCarCount);
 
   let addyCar = null;
   for (const cfg of carConfigs) {
@@ -1134,6 +1463,9 @@ export function createWalmartEnvironment(envPool) {
     carHolder.position.set(cfg.x, 0, cfg.z);
     carHolder.rotation.y = cfg.rot;
     const glbCar = envPool.spawnEnvAsset(cfg.key, new THREE.Vector3(0, 0, 0), carHolder);
+    if (PERF_PROFILE.useContactShadows) {
+      carHolder.add(getContactShadowMesh(1.35, 2.35));
+    }
     if (cfg.isAddy) {
       const tag = createNameTagSprite("Addy's Car", '#0071ce', '#ffc220');
       tag.position.set(0, 2.25, 0);
@@ -1141,20 +1473,22 @@ export function createWalmartEnvironment(envPool) {
       carHolder.add(tag);
       addyCar = { group: carHolder, glb: glbCar };
     }
-    group.add(carHolder);
+    exteriorGroup.add(carHolder);
     parkedCars.push({ group: carHolder, glb: glbCar });
   }
 
   // ---- Parking Lot Shopping Cart Corral with Meshy GLB Shopping Carts ----
   const corral = new THREE.Group();
   corral.position.set(-4.2, 0, 22.8);
-  const railMat = new THREE.MeshStandardMaterial({ color: 0x0071ce, metalness: 0.4, roughness: 0.35 });
+  const railMat = makeSurfaceMat({ color: 0x0071ce, metalness: 0.4, roughness: 0.35 });
+  const railGeo = new THREE.BoxGeometry(0.08, 0.08, 4.2);
+  const corralPostGeo = new THREE.CylinderGeometry(0.04, 0.04, 0.96, 8);
   [-0.85, 0.85].forEach((rx) => {
-    const topRail = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, 4.2), railMat);
+    const topRail = new THREE.Mesh(railGeo, railMat);
     topRail.position.set(rx, 0.95, 0);
     corral.add(topRail);
     [-1.9, 0, 1.9].forEach((pz) => {
-      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.96, 8), railMat);
+      const post = new THREE.Mesh(corralPostGeo, railMat);
       post.position.set(rx, 0.48, pz);
       corral.add(post);
     });
@@ -1165,47 +1499,56 @@ export function createWalmartEnvironment(envPool) {
   );
   corralSign.position.set(0, 1.45, -2.0);
   corral.add(corralSign);
-  for (let c = 0; c < 3; c++) {
+  const cartCorralCount = PERF_PROFILE.isMobile ? 2 : 3;
+  for (let c = 0; c < cartCorralCount; c++) {
     envPool.spawnEnvAsset('addy_shopping_cart', new THREE.Vector3(0, 0, -1.15 + c * 0.95), corral);
   }
-  group.add(corral);
+  exteriorGroup.add(corral);
 
   // ---- Parking Lot Meshy GLB Streetlamps (glow warmly at night!) ----
   const streetLampBulbs = [];
   const streetLampLights = [];
-  [[-12, 18.5], [12, 18.5], [-12, 27.5], [12, 27.5]].forEach(([lx, lz]) => {
-    envPool.spawnEnvAsset('addy_streetlamp', new THREE.Vector3(lx, 0, lz), group);
+  const lampBulbGeo = new THREE.SphereGeometry(0.18, 8, 6);
+  const lampCoords = PERF_PROFILE.isMobile
+    ? [[-12, 18.5], [12, 18.5]]
+    : [[-12, 18.5], [12, 18.5], [-12, 27.5], [12, 27.5]];
+  lampCoords.forEach(([lx, lz]) => {
+    envPool.spawnEnvAsset('addy_streetlamp', new THREE.Vector3(lx, 0, lz), exteriorGroup);
 
-    const bulbMat = new THREE.MeshStandardMaterial({
+    const bulbMat = makeSurfaceMat({
       color: 0xfef08a,
       emissive: 0xfef08a,
       emissiveIntensity: 0.15
     });
-    const glowCap = new THREE.Mesh(new THREE.SphereGeometry(0.18, 10, 8), bulbMat);
+    const glowCap = new THREE.Mesh(lampBulbGeo, bulbMat);
     glowCap.position.set(lx, 6.45, lz);
-    group.add(glowCap);
+    exteriorGroup.add(glowCap);
     streetLampBulbs.push(bulbMat);
 
-    if (lz < 22) {
+    // Only spawn dynamic PointLights on Desktop (emissive glow works everywhere at 0 shader cost!)
+    if (!PERF_PROFILE.isTouchPerf && lz < 22) {
       const pl = new THREE.PointLight(0xfff1c1, 0.0, 22);
       pl.position.set(lx, 6.2, lz);
-      group.add(pl);
+      exteriorGroup.add(pl);
       streetLampLights.push(pl);
     }
   });
 
   // ---- Meshy GLB Curbside Trees from Environment Pool ----
-  [[-18.5, 16.5], [18.5, 16.5], [-20, 26], [20, 26]].forEach(([tx, tz], idx) => {
-    const tree = envPool.spawnEnvAsset('addy_tree', new THREE.Vector3(tx, 0, tz), group);
+  const treeCoords = PERF_PROFILE.isMobile
+    ? [[-18.5, 16.5], [18.5, 16.5]]
+    : [[-18.5, 16.5], [18.5, 16.5], [-20, 26], [20, 26]];
+  treeCoords.forEach(([tx, tz], idx) => {
+    const tree = envPool.spawnEnvAsset('addy_tree', new THREE.Vector3(tx, 0, tz), exteriorGroup);
     if (tree) {
       tree.rotation.y = idx * 1.4;
     }
   });
 
   // ---- Walmart Building Walls & Ceiling ----
-  const wallMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.7 });
-  const blueBandMat = new THREE.MeshStandardMaterial({ color: 0x0071ce, roughness: 0.45 });
-  const yellowBandMat = new THREE.MeshStandardMaterial({ color: 0xffc220, roughness: 0.35 });
+  const wallMat = makeSurfaceMat({ color: 0xf1f5f9, roughness: 0.7 });
+  const blueBandMat = makeSurfaceMat({ color: 0x0071ce, roughness: 0.45 });
+  const yellowBandMat = makeSurfaceMat({ color: 0xffc220, roughness: 0.35 });
 
   const backWall = new THREE.Mesh(new THREE.BoxGeometry(38, 6.4, 0.5), wallMat);
   backWall.position.set(0, 3.2, -18);
@@ -1218,35 +1561,44 @@ export function createWalmartEnvironment(envPool) {
   backYellow.position.set(0, 4.92, -17.68);
   group.add(backYellow);
 
+  const sideWallGeo = new THREE.BoxGeometry(0.5, 6.4, 30.4);
+  const sideStripeGeo = new THREE.BoxGeometry(0.12, 0.75, 29.8);
   [-19, 19].forEach((wx) => {
-    const sideWall = new THREE.Mesh(new THREE.BoxGeometry(0.5, 6.4, 30.4), wallMat);
+    const sideWall = new THREE.Mesh(sideWallGeo, wallMat);
     sideWall.position.set(wx, 3.2, -3);
     group.add(sideWall);
 
-    const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.75, 29.8), blueBandMat);
+    const stripe = new THREE.Mesh(sideStripeGeo, blueBandMat);
     stripe.position.set(wx > 0 ? wx - 0.28 : wx + 0.28, 5.4, -3);
     group.add(stripe);
   });
 
   const ceiling = new THREE.Mesh(
     new THREE.PlaneGeometry(38, 30),
-    new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.9 })
+    makeSurfaceMat({ color: 0xe2e8f0, roughness: 0.9 })
   );
   ceiling.rotation.x = Math.PI / 2;
   ceiling.position.set(0, 6.3, -3);
   group.add(ceiling);
 
   const ledMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+  const ledGeo = new THREE.BoxGeometry(3.2, 0.1, 0.36);
+  const ledInst = new THREE.InstancedMesh(ledGeo, ledMat, 20);
+  const ledDummy = new THREE.Object3D();
+  let ledIdx = 0;
   for (let lz = -15; lz <= 9; lz += 6) {
     for (let lx = -12; lx <= 12; lx += 8) {
-      const fixture = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.1, 0.36), ledMat);
-      fixture.position.set(lx, 6.18, lz);
-      group.add(fixture);
+      ledDummy.position.set(lx, 6.18, lz);
+      ledDummy.updateMatrix();
+      ledInst.setMatrixAt(ledIdx++, ledDummy.matrix);
     }
   }
+  ledInst.instanceMatrix.needsUpdate = true;
+  ledInst.raycast = () => {};
+  group.add(ledInst);
 
   // ---- Front Storefront Wall (z = 12) with Big Glass Windows & Sliding Entrance Doors ----
-  const frontGlassMat = new THREE.MeshStandardMaterial({
+  const frontGlassMat = makeSurfaceMat({
     color: 0xbae6fd,
     transparent: true,
     opacity: 0.3,
@@ -1297,42 +1649,49 @@ export function createWalmartEnvironment(envPool) {
   }
   updateStoreMarquee('OPEN 11:30 AM • WELCOME!', '#15803d', '#fef08a');
 
+  const kickGeo = new THREE.BoxGeometry(17.0, 0.9, 0.35);
+  const frontGlassGeo = new THREE.BoxGeometry(17.0, 2.75, 0.14);
   [-10.5, 10.5].forEach((fx) => {
-    const kick = new THREE.Mesh(new THREE.BoxGeometry(17.0, 0.9, 0.35), wallMat);
+    const kick = new THREE.Mesh(kickGeo, wallMat);
     kick.position.set(fx, 0.45, 12);
     group.add(kick);
 
-    const glass = new THREE.Mesh(new THREE.BoxGeometry(17.0, 2.75, 0.14), frontGlassMat);
+    const glass = new THREE.Mesh(frontGlassGeo, frontGlassMat);
     glass.position.set(fx, 2.28, 12);
     group.add(glass);
   });
 
-  const frameMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.65, roughness: 0.3 });
+  const frameMat = makeSurfaceMat({ color: 0x1e293b, metalness: 0.65, roughness: 0.3 });
+  const postGeo = new THREE.BoxGeometry(0.18, 3.65, 0.36);
   [-2.05, 2.05].forEach((dx) => {
-    const post = new THREE.Mesh(new THREE.BoxGeometry(0.18, 3.65, 0.36), frameMat);
+    const post = new THREE.Mesh(postGeo, frameMat);
     post.position.set(dx, 1.82, 12);
     group.add(post);
   });
 
-  const doorGlassMat = new THREE.MeshStandardMaterial({
+  const doorGlassMat = makeSurfaceMat({
     color: 0xe0f2fe,
     transparent: true,
     opacity: 0.38,
     roughness: 0.12,
     metalness: 0.12
   });
+  const doorPaneGeo = new THREE.BoxGeometry(1.92, 3.2, 0.08);
+  const doorTopGeo = new THREE.BoxGeometry(1.96, 0.12, 0.12);
+  const doorBotGeo = new THREE.BoxGeometry(1.96, 0.22, 0.12);
+  const doorStripeGeo = new THREE.BoxGeometry(1.88, 0.1, 0.1);
   function buildSlidingDoor(xPos) {
     const dGroup = new THREE.Group();
-    const pane = new THREE.Mesh(new THREE.BoxGeometry(1.92, 3.2, 0.08), doorGlassMat);
+    const pane = new THREE.Mesh(doorPaneGeo, doorGlassMat);
     pane.position.y = 1.65;
     dGroup.add(pane);
-    const frameTop = new THREE.Mesh(new THREE.BoxGeometry(1.96, 0.12, 0.12), frameMat);
+    const frameTop = new THREE.Mesh(doorTopGeo, frameMat);
     frameTop.position.y = 3.22;
     dGroup.add(frameTop);
-    const frameBot = new THREE.Mesh(new THREE.BoxGeometry(1.96, 0.22, 0.12), frameMat);
+    const frameBot = new THREE.Mesh(doorBotGeo, frameMat);
     frameBot.position.y = 0.11;
     dGroup.add(frameBot);
-    const yellowStripe = new THREE.Mesh(new THREE.BoxGeometry(1.88, 0.1, 0.1), yellowBandMat);
+    const yellowStripe = new THREE.Mesh(doorStripeGeo, yellowBandMat);
     yellowStripe.position.y = 1.25;
     dGroup.add(yellowStripe);
     dGroup.position.set(xPos, 0, 12);
@@ -1347,13 +1706,13 @@ export function createWalmartEnvironment(envPool) {
   doorLockGroup.position.set(2.26, 1.35, 12.24);
   const lockPlate = new THREE.Mesh(
     new THREE.BoxGeometry(0.36, 0.56, 0.12),
-    new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.7, roughness: 0.25 })
+    makeSurfaceMat({ color: 0xe2e8f0, metalness: 0.7, roughness: 0.25 })
   );
   doorLockGroup.add(lockPlate);
 
   const lockCylinder = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.085, 0.085, 0.14, 16),
-    new THREE.MeshStandardMaterial({ color: 0xfacc15, metalness: 0.8, roughness: 0.2 })
+    new THREE.CylinderGeometry(0.085, 0.085, 0.14, 14),
+    makeSurfaceMat({ color: 0xfacc15, metalness: 0.8, roughness: 0.2 })
   );
   lockCylinder.rotation.x = Math.PI / 2;
   lockCylinder.position.z = 0.06;
@@ -1366,12 +1725,12 @@ export function createWalmartEnvironment(envPool) {
   keySlot.position.z = 0.125;
   doorLockGroup.add(keySlot);
 
-  const lockIndicatorMat = new THREE.MeshStandardMaterial({
+  const lockIndicatorMat = makeSurfaceMat({
     color: 0x22c55e,
     emissive: 0x22c55e,
     emissiveIntensity: 0.8
   });
-  const lockIndicator = new THREE.Mesh(new THREE.SphereGeometry(0.055, 12, 10), lockIndicatorMat);
+  const lockIndicator = new THREE.Mesh(new THREE.SphereGeometry(0.055, 10, 8), lockIndicatorMat);
   lockIndicator.position.set(0, 0.18, 0.08);
   doorLockGroup.add(lockIndicator);
 
@@ -1381,9 +1740,16 @@ export function createWalmartEnvironment(envPool) {
     opacity: 0.0,
     side: THREE.DoubleSide
   });
-  const lockGlowRing = new THREE.Mesh(new THREE.RingGeometry(0.24, 0.38, 28), lockRingMat);
+  const lockGlowRing = new THREE.Mesh(new THREE.RingGeometry(0.24, 0.38, 24), lockRingMat);
   lockGlowRing.position.z = 0.09;
   doorLockGroup.add(lockGlowRing);
+
+  const doorLockHitBox = new THREE.Mesh(
+    new THREE.BoxGeometry(0.8, 0.9, 0.5),
+    SHARED_HITBOX_MAT
+  );
+  doorLockHitBox.userData = { interactable: true, kind: 'door_lock' };
+  doorLockGroup.add(doorLockHitBox);
 
   doorLockGroup.userData = { interactable: true, kind: 'door_lock' };
   group.add(doorLockGroup);
@@ -1394,16 +1760,19 @@ export function createWalmartEnvironment(envPool) {
     opacity: 0.0,
     side: THREE.DoubleSide
   });
-  const exitPad = new THREE.Mesh(new THREE.RingGeometry(0.85, 1.35, 32), exitPadMat);
+  const exitPad = new THREE.Mesh(new THREE.RingGeometry(0.85, 1.35, 28), exitPadMat);
   exitPad.rotation.x = -Math.PI / 2;
   exitPad.position.set(2.1, 0.07, 13.6);
   group.add(exitPad);
 
   return {
     group,
+    exteriorGroup,
+    floorMeshes: [interiorFloor, parkingLot, sidewalk],
     leftDoor,
     rightDoor,
     doorLockGroup,
+    doorLockHitBox,
     lockCylinder,
     lockIndicatorMat,
     lockRingMat,
@@ -1473,63 +1842,90 @@ export function createStoreWallClock() {
 // 10 Numbered Walmart Aisles (Meshy GLB Gondola Bays + Hanging Aisle Signs)
 // ---------------------------------------------------------------------------
 
+// Shared geometries across all 10 Walmart aisles (zero duplicate BufferGeometries!)
+let _aisleShared = null;
+function getAisleSharedGeos() {
+  if (_aisleShared) return _aisleShared;
+  _aisleShared = {
+    headerGeo: new THREE.BoxGeometry(4.82, 0.16, 0.24),
+    hangSignGeo: new THREE.BoxGeometry(2.5, 0.84, 0.12),
+    bannerGeo: new THREE.BoxGeometry(3.2, 0.68, 0.1),
+    wireGeo: new THREE.CylinderGeometry(0.015, 0.015, 2.2, 6),
+    wireMat: new THREE.MeshBasicMaterial({ color: 0x94a3b8 }),
+    padGeo: new THREE.RingGeometry(0.14, 0.21, 18),
+    dotGeo: new THREE.CircleGeometry(0.13, 14),
+    slotHitGeo: new THREE.BoxGeometry(0.65, 0.5, 0.6),
+    blockerGeo: new THREE.BoxGeometry(4.9, 2.45, 1.05)
+  };
+  return _aisleShared;
+}
+
 export function createWalmartAisleBay(config, envPool, itemPool) {
   const group = new THREE.Group();
   const xPos = config.side < 0 ? -8.6 : 8.6;
   group.position.set(xPos, 0, config.z);
 
+  const shared = getAisleSharedGeos();
+
   // Spawn Meshy GLB Retail Gondola Shelving Unit from Environment Pool!
   envPool.spawnEnvAsset('addy_gondola_shelf', new THREE.Vector3(0, 0, 0), group);
 
+  // Lightweight blocker box so floor-click raycasting never tests 16,592 gondola triangles!
+  const blockerBox = new THREE.Mesh(shared.blockerGeo, SHARED_HITBOX_MAT);
+  blockerBox.position.set(0, 1.22, 0);
+  blockerBox.userData = { isBlocker: true };
+  group.add(blockerBox);
+
   // Color accent header bar for aisle category identification
-  const accentMat = new THREE.MeshStandardMaterial({ color: config.color, roughness: 0.4 });
-  const header = new THREE.Mesh(new THREE.BoxGeometry(4.82, 0.16, 0.24), accentMat);
+  const accentMat = makeSurfaceMat({ color: config.color, roughness: 0.4 });
+  const header = new THREE.Mesh(shared.headerGeo, accentMat);
   header.position.y = 2.42;
   group.add(header);
 
   // Overhead Hanging Walmart Aisle Number Sign
   const signTex = createSignTexture(config.title, config.subtitle, '#0071ce', '#ffffff', '#ffc220');
-  const hangSign = new THREE.Mesh(
-    new THREE.BoxGeometry(2.5, 0.84, 0.12),
-    new THREE.MeshBasicMaterial({ map: signTex })
-  );
+  const signMat = new THREE.MeshBasicMaterial({ map: signTex });
+  const hangSign = new THREE.Mesh(shared.hangSignGeo, signMat);
   hangSign.position.set(config.side < 0 ? 2.55 : -2.55, 3.65, 0);
   hangSign.rotation.y = config.side < 0 ? Math.PI / 2 : -Math.PI / 2;
   group.add(hangSign);
 
-  const bayBanner = new THREE.Mesh(
-    new THREE.BoxGeometry(3.2, 0.68, 0.1),
-    new THREE.MeshBasicMaterial({ map: signTex })
-  );
+  const bayBanner = new THREE.Mesh(shared.bannerGeo, signMat);
   bayBanner.position.set(0, 2.92, 0);
   group.add(bayBanner);
 
-  const wireGeo = new THREE.CylinderGeometry(0.015, 0.015, 2.2, 6);
-  const wireMat = new THREE.MeshBasicMaterial({ color: 0x94a3b8 });
   [-0.9, 0.9].forEach((wx) => {
-    const w = new THREE.Mesh(wireGeo, wireMat);
+    const w = new THREE.Mesh(shared.wireGeo, shared.wireMat);
     w.position.set(config.side < 0 ? 2.55 : -2.55, 5.05, wx);
     group.add(w);
   });
 
-  // Pre-stock decorative Meshy GLB items on top shelf so aisles look lush and full!
+  // Record decorative item placements (batched later into 6 GPU InstancedMeshes via buildInstancedDecorativeItems!)
   const slots = [];
+  const decoPlacements = [];
   const slotXPositions = [-1.65, -0.55, 0.55, 1.65];
 
-  slotXPositions.forEach((sx, idx) => {
-    const type = config.types[idx % config.types.length];
-    const decoFront = itemPool.createDecorativeItem(type);
-    if (decoFront) {
-      decoFront.position.set(sx, 1.84, 0.34);
-      group.add(decoFront);
-    }
-    const decoBack = itemPool.createDecorativeItem(type);
-    if (decoBack) {
-      decoBack.position.set(sx, 1.32, -0.34);
-      decoBack.rotation.y = Math.PI;
-      group.add(decoBack);
-    }
-  });
+  const decoTarget = PERF_PROFILE.decoItemsPerAisle;
+  if (decoTarget <= 2) {
+    // Mobile: 2 well-spaced front top-shelf items per aisle (20 total across 10 aisles, 6 GPU draw calls!)
+    [0, 3].forEach((idx) => {
+      const type = config.types[idx % config.types.length];
+      decoPlacements.push({ itemType: type, pos: new THREE.Vector3(slotXPositions[idx], 1.84, 0.34), rotY: 0 });
+    });
+  } else if (decoTarget <= 4) {
+    // Tablet: 4 front top-shelf items per aisle (40 total across 10 aisles, 6 GPU draw calls!)
+    slotXPositions.forEach((sx, idx) => {
+      const type = config.types[idx % config.types.length];
+      decoPlacements.push({ itemType: type, pos: new THREE.Vector3(sx, 1.84, 0.34), rotY: 0 });
+    });
+  } else {
+    // Desktop: full 8 decorative items per aisle (80 total across 10 aisles, STILL only 6 GPU draw calls!)
+    slotXPositions.forEach((sx, idx) => {
+      const type = config.types[idx % config.types.length];
+      decoPlacements.push({ itemType: type, pos: new THREE.Vector3(sx, 1.84, 0.34), rotY: 0 });
+      decoPlacements.push({ itemType: type, pos: new THREE.Vector3(sx, 1.32, -0.34), rotY: Math.PI });
+    });
+  }
 
   // 4 Interactive Restock Slots facing +Z towards the shopper aisle
   slotXPositions.forEach((sx, idx) => {
@@ -1540,10 +1936,10 @@ export function createWalmartAisleBay(config, envPool, itemPool) {
     const padMat = new THREE.MeshBasicMaterial({
       color: ITEM_META[itemType].colorHex,
       transparent: true,
-      opacity: 0.38,
+      opacity: 0.32,
       side: THREE.DoubleSide
     });
-    const pad = new THREE.Mesh(new THREE.RingGeometry(0.14, 0.21, 22), padMat);
+    const pad = new THREE.Mesh(shared.padGeo, padMat);
     pad.rotation.x = -Math.PI / 2;
     pad.position.set(sx, sy + 0.005, sz);
     group.add(pad);
@@ -1551,18 +1947,15 @@ export function createWalmartAisleBay(config, envPool, itemPool) {
     const dotMat = new THREE.MeshBasicMaterial({
       color: 0xffc220,
       transparent: true,
-      opacity: 0.16,
+      opacity: 0.12,
       side: THREE.DoubleSide
     });
-    const dot = new THREE.Mesh(new THREE.CircleGeometry(0.13, 18), dotMat);
+    const dot = new THREE.Mesh(shared.dotGeo, dotMat);
     dot.rotation.x = -Math.PI / 2;
     dot.position.set(sx, sy + 0.004, sz);
     group.add(dot);
 
-    const hitBox = new THREE.Mesh(
-      new THREE.BoxGeometry(0.65, 0.5, 0.6),
-      new THREE.MeshBasicMaterial({ visible: false })
-    );
+    const hitBox = new THREE.Mesh(shared.slotHitGeo, SHARED_HITBOX_MAT);
     hitBox.position.set(sx, sy + 0.22, sz);
     group.add(hitBox);
 
@@ -1581,7 +1974,7 @@ export function createWalmartAisleBay(config, envPool, itemPool) {
     slots.push(slotObj);
   });
 
-  return { group, config, slots };
+  return { group, config, slots, decoPlacements, blockerBox };
 }
 
 // ---------------------------------------------------------------------------
@@ -1591,6 +1984,9 @@ export function createWalmartAisleBay(config, envPool, itemPool) {
 export function createStockCart(cartIndex, envPool) {
   const group = new THREE.Group();
   envPool.spawnEnvAsset('addy_stock_cart', new THREE.Vector3(0, 0, 0), group);
+  if (PERF_PROFILE.useContactShadows) {
+    group.add(getContactShadowMesh(0.92, 0.56));
+  }
 
   const slotPositions = [
     new THREE.Vector3(-0.52, 0.96, -0.22),
@@ -1631,6 +2027,7 @@ export function createPaMicStation(envPool, itemPool) {
 
   // Expanding Sound-Wave Rings above the PA Microphone
   const soundRings = [];
+  const soundRingGeo = new THREE.RingGeometry(0.14, 0.2, 20);
   for (let i = 0; i < 3; i++) {
     const rMat = new THREE.MeshBasicMaterial({
       color: 0xffc220,
@@ -1638,7 +2035,7 @@ export function createPaMicStation(envPool, itemPool) {
       opacity: 0,
       side: THREE.DoubleSide
     });
-    const ring = new THREE.Mesh(new THREE.RingGeometry(0.14, 0.2, 24), rMat);
+    const ring = new THREE.Mesh(soundRingGeo, rMat);
     ring.position.set(0, 0.68, 0.08);
     micAssembly.add(ring);
     soundRings.push(ring);
@@ -1646,23 +2043,26 @@ export function createPaMicStation(envPool, itemPool) {
   group.add(micAssembly);
 
   // Glowing PA Beacon Pole
-  const chromeMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.85, roughness: 0.18 });
-  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 2.2, 10), chromeMat);
+  const chromeMat = makeSurfaceMat({ color: 0xe2e8f0, metalness: 0.85, roughness: 0.18 });
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 2.2, 8), chromeMat);
   pole.position.set(-1.45, 2.15, -0.35);
   group.add(pole);
 
-  const beaconMat = new THREE.MeshStandardMaterial({
+  const beaconMat = makeSurfaceMat({
     color: 0xffc220,
     emissive: 0xffc220,
     emissiveIntensity: 0.35
   });
-  const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.18, 16, 14), beaconMat);
+  const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.18, 12, 10), beaconMat);
   beacon.position.set(-1.45, 3.3, -0.35);
   group.add(beacon);
 
-  const beaconLight = new THREE.PointLight(0xffc220, 0.4, 8);
-  beaconLight.position.set(-1.45, 3.35, -0.2);
-  group.add(beaconLight);
+  let beaconLight = null;
+  if (!PERF_PROFILE.isTouchPerf) {
+    beaconLight = new THREE.PointLight(0xffc220, 0.4, 8);
+    beaconLight.position.set(-1.45, 3.35, -0.2);
+    group.add(beaconLight);
+  }
 
   // Free Food Display Tray from Item Pool perched solidly on the countertop ledge
   const foodDisplay = itemPool.spawnFreeFood(new THREE.Vector3(0.85, 1.12, -0.30), group);
@@ -1676,14 +2076,15 @@ export function createPaMicStation(envPool, itemPool) {
 
   const hitBox = new THREE.Mesh(
     new THREE.BoxGeometry(3.6, 2.4, 1.6),
-    new THREE.MeshBasicMaterial({ visible: false })
+    SHARED_HITBOX_MAT
   );
   hitBox.position.set(0, 1.2, 0);
-  hitBox.userData = { interactable: true, kind: 'pa_mic' };
+  hitBox.userData = { interactable: true, kind: 'pa_mic', isBlocker: true };
   group.add(hitBox);
 
   return {
     group,
+    hitBox,
     micAssembly,
     soundRings,
     beaconMat,
@@ -1721,21 +2122,21 @@ export function createCheckoutAisle(envPool) {
     });
   }
 
-  const darkMetal = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.5, roughness: 0.35 });
-  const steelMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, metalness: 0.6, roughness: 0.25 });
+  const darkMetal = makeSurfaceMat({ color: 0x334155, metalness: 0.5, roughness: 0.35 });
+  const steelMat = makeSurfaceMat({ color: 0xcbd5e1, metalness: 0.6, roughness: 0.25 });
 
   // Interactive Animated Conveyor Belt surface overlay (smooth UV scroll feedback!)
   const beltTex = createConveyorTexture();
   const belt = new THREE.Mesh(
     new THREE.BoxGeometry(0.74, 0.04, 2.4),
-    new THREE.MeshStandardMaterial({ map: beltTex, roughness: 0.78 })
+    makeSurfaceMat({ map: beltTex, roughness: 0.78 })
   );
   belt.position.set(0, 1.04, -0.95);
   belt.userData = { isCheckoutArea: true };
   group.add(belt);
 
   // Red Laser Scanner Window & Beam Flash
-  const laserGlassMat = new THREE.MeshStandardMaterial({
+  const laserGlassMat = makeSurfaceMat({
     color: 0xff2244,
     emissive: 0xff1133,
     emissiveIntensity: 0.85,
@@ -1766,7 +2167,7 @@ export function createCheckoutAisle(envPool) {
   const posTex = new THREE.CanvasTexture(posCanvas);
   posTex.colorSpace = THREE.SRGBColorSpace;
 
-  const posStand = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.05, 0.28, 10), darkMetal);
+  const posStand = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.05, 0.28, 8), darkMetal);
   posStand.position.set(0.35, 1.18, 0.96);
   group.add(posStand);
 
@@ -1829,11 +2230,11 @@ export function createCheckoutAisle(envPool) {
   group.add(cashDrawer);
 
   // Overhead Glowing "LANE 1" Pole & Light Box
-  const lanePole = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 2.3, 10), steelMat);
+  const lanePole = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 2.3, 8), steelMat);
   lanePole.position.set(0, 2.05, 1.85);
   group.add(lanePole);
 
-  const laneBoxMat = new THREE.MeshStandardMaterial({
+  const laneBoxMat = makeSurfaceMat({
     color: 0xffc220,
     emissive: 0xffc220,
     emissiveIntensity: 0.75
@@ -1850,7 +2251,7 @@ export function createCheckoutAisle(envPool) {
   // Clerk Standing Floor Mat on the +X side
   const clerkMatMesh = new THREE.Mesh(
     new THREE.BoxGeometry(1.15, 0.025, 2.2),
-    new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.9 })
+    makeSurfaceMat({ color: 0x1e293b, roughness: 0.9 })
   );
   clerkMatMesh.position.set(1.22, 0.015, 0.55);
   clerkMatMesh.userData = { isFloor: true, isCheckoutClerkMat: true };
@@ -1862,18 +2263,18 @@ export function createCheckoutAisle(envPool) {
     opacity: 0.45,
     side: THREE.DoubleSide
   });
-  const clerkRing = new THREE.Mesh(new THREE.RingGeometry(0.42, 0.55, 28), clerkRingMat);
+  const clerkRing = new THREE.Mesh(new THREE.RingGeometry(0.42, 0.55, 22), clerkRingMat);
   clerkRing.rotation.x = -Math.PI / 2;
   clerkRing.position.set(1.22, 0.032, 0.55);
   group.add(clerkRing);
 
   // Generous invisible checkout interaction hitbox covering counter, belt, scanner & register
   const scanHitBox = new THREE.Mesh(
-    new THREE.BoxGeometry(1.75, 1.95, 4.5),
-    new THREE.MeshBasicMaterial({ visible: false })
+    new THREE.BoxGeometry(1.85, 2.05, 4.6),
+    SHARED_HITBOX_MAT
   );
   scanHitBox.position.set(0, 1.05, 0.0);
-  scanHitBox.userData = { interactable: true, kind: 'checkout_scan', isCheckoutArea: true };
+  scanHitBox.userData = { interactable: true, kind: 'checkout_scan', isCheckoutArea: true, isBlocker: true };
   group.add(scanHitBox);
 
   const beltStartLocal = new THREE.Vector3(0, 1.08, -1.9);
@@ -1882,6 +2283,8 @@ export function createCheckoutAisle(envPool) {
 
   return {
     group,
+    scanHitBox,
+    clerkMatMesh,
     beltTex,
     laserGlassMat,
     laserBeamMat,
@@ -1907,6 +2310,9 @@ export function createBreakroomArea(envPool) {
   envPool.spawnEnvAsset('addy_bistro_table', new THREE.Vector3(0, 0, 0), group);
   envPool.spawnEnvAsset('addy_bar_stool', new THREE.Vector3(-1.25, 0, 0.1), group);
   envPool.spawnEnvAsset('addy_bar_stool', new THREE.Vector3(1.25, 0, 0.1), group);
+  if (PERF_PROFILE.useContactShadows) {
+    group.add(getContactShadowMesh(0.95, 0.95));
+  }
 
   // Glowing Lunch Floor Ring
   const lunchRingMat = new THREE.MeshBasicMaterial({
@@ -1915,7 +2321,7 @@ export function createBreakroomArea(envPool) {
     opacity: 0.15,
     side: THREE.DoubleSide
   });
-  const lunchRing = new THREE.Mesh(new THREE.RingGeometry(1.15, 1.45, 32), lunchRingMat);
+  const lunchRing = new THREE.Mesh(new THREE.RingGeometry(1.15, 1.45, 26), lunchRingMat);
   lunchRing.rotation.x = -Math.PI / 2;
   lunchRing.position.y = 0.015;
   group.add(lunchRing);
@@ -1945,7 +2351,9 @@ export function createBreakroomArea(envPool) {
     { key: 'addy_lunch_burger', pos: new THREE.Vector3(-0.22, 0.91, -0.26), isDrink: false, label: 'Burger' }
   ];
 
+  const foodHitGeo = new THREE.BoxGeometry(0.38, 0.34, 0.38);
   const foodItems = [];
+  const foodHitBoxes = [];
   for (const spec of foodSpecs) {
     const item = envPool.spawnEnvAsset(spec.key, spec.pos, group);
     if (item) {
@@ -1954,8 +2362,14 @@ export function createBreakroomArea(envPool) {
       item.userData.isDrink = spec.isDrink;
       item.userData.label = spec.label;
       foodItems.push(item);
+
+      const hb = new THREE.Mesh(foodHitGeo, SHARED_HITBOX_MAT);
+      hb.position.set(spec.pos.x, spec.pos.y + 0.14, spec.pos.z);
+      hb.userData = { interactable: true, kind: 'lunch_food', foodGroup: item };
+      group.add(hb);
+      foodHitBoxes.push(hb);
     }
   }
 
-  return { group, foodItems, lunchRingMat };
+  return { group, foodItems, foodHitBoxes, lunchRingMat };
 }

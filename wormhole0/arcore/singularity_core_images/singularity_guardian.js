@@ -1730,3 +1730,120 @@ export function createSingularityGuardian(api = {}) {
 export default function createProcedural(api = {}) {
   return createSingularityGuardian(api);
 }
+
+// =============================================================================
+// POOLED ENEMY MESH FACTORY (moved out of singularity_core_pool.js)
+// =============================================================================
+
+function deduplicateStaticProceduralTextures(rootObj, enemyKind, sharedTexMap) {
+  if (!rootObj || !sharedTexMap || typeof rootObj.traverse !== 'function') return;
+  const slots = ['map', 'bumpMap', 'roughnessMap', 'emissiveMap'];
+  const redundant = new Set();
+
+  rootObj.traverse((child) => {
+    if (!child || !child.material) return;
+    const mats = Array.isArray(child.material) ? child.material : [child.material];
+    for (let i = 0; i < mats.length; i++) {
+      const m = mats[i];
+      if (!m) continue;
+      for (let s = 0; s < slots.length; s++) {
+        const slot = slots[s];
+        const tex = m[slot];
+        if (!tex || !tex.isTexture || !tex.name) continue;
+        const key = `${enemyKind}::${tex.name}`;
+        if (sharedTexMap.has(key)) {
+          const canonical = sharedTexMap.get(key);
+          if (canonical && canonical !== tex) {
+            m[slot] = canonical;
+            redundant.add(tex);
+          }
+        } else {
+          tex.userData = tex.userData || {};
+          tex.userData._isSharedAsset = true;
+          sharedTexMap.set(key, tex);
+        }
+      }
+    }
+  });
+
+  for (const dupTex of redundant) {
+    try { dupTex.dispose(); } catch (_) {}
+  }
+}
+
+export function createSingularityGuardianMesh(config = {}, factoryOrSharedTex = null, sharedTexArg = null) {
+  const buildFn = (typeof factoryOrSharedTex === 'function') ? factoryOrSharedTex : createSingularityGuardian;
+  const sharedTexMap = (typeof factoryOrSharedTex === 'function') ? sharedTexArg : factoryOrSharedTex;
+
+  const guardian = buildFn({ THREE });
+  const rootObj = guardian && guardian.object ? guardian.object : new THREE.Group();
+
+  const dimsMeta = (guardian && guardian.metadata && guardian.metadata.dimensions)
+    || (metadata && metadata.dimensions)
+    || { width: 3.80, height: 3.80, depth: 3.80 };
+  const halfHeight = (Number(dimsMeta.height) || 3.80) * 0.5;
+
+  rootObj.position.set(0, -halfHeight, 0);
+
+  rootObj.traverse((child) => {
+    if (child.isLight) {
+      child.visible = false;
+    } else if (child.isMesh) {
+      child.castShadow = false;
+      child.receiveShadow = false;
+    }
+  });
+
+  if (sharedTexMap) {
+    deduplicateStaticProceduralTextures(rootObj, 'singularity_guardian', sharedTexMap);
+  }
+
+  const weaponDecalMesh = (
+    rootObj.userData &&
+    rootObj.userData.singularityGuardian &&
+    rootObj.userData.singularityGuardian.weaponDecalMesh
+  ) || (typeof rootObj.getObjectByName === 'function' ? rootObj.getObjectByName(weaponDecalName) : null);
+
+  if (weaponDecalMesh) {
+    weaponDecalMesh.visible = false;
+  }
+
+  const initialElapsed = Math.random() * ((guardian && guardian.duration) || 6.0);
+  if (guardian && typeof guardian.update === 'function') {
+    guardian.update(0, initialElapsed);
+  }
+
+  const group = new THREE.Group();
+  group.name = 'SingularityGuardian_Enemy';
+  group.add(rootObj);
+
+  const userScale = Math.max(0.05, Math.min(20.0, parseFloat(config && config.scale !== undefined && config.scale !== null ? config.scale : 0.75) || 0.75));
+  const length = Number(dimsMeta.width) || 3.80;
+  const height = Number(dimsMeta.height) || 3.80;
+  const depth = Number(dimsMeta.depth) || 3.80;
+  const circumference = (guardian && guardian.metadata && guardian.metadata.circumferenceOval) || 11.94;
+
+  group.userData = group.userData || {};
+  group.userData.isSingularityGuardian = true;
+  group.userData.isProceduralEnemyGraphic = true;
+  group.userData.proceduralEnemyKind = 'singularity_guardian';
+  group.userData.singularityGuardian = guardian;
+  group.userData.proceduralController = guardian;
+  group.userData.weaponDecalName = weaponDecalName;
+  group.userData.weaponDecalMesh = weaponDecalMesh;
+  group.userData.proceduralElapsed = initialElapsed;
+  group.userData._centralWeaponFiring = false;
+  group.userData._centralWeaponFireRemaining = 0;
+  group.userData._centralWeaponFireEndTime = 0;
+  group.userData.config = config || {};
+  group.userData.dimensions = {
+    scale: userScale,
+    length,
+    height,
+    depth,
+    circumference,
+    radius: halfHeight
+  };
+
+  return group;
+}

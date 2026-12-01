@@ -2038,3 +2038,132 @@ export function createDronePhaseInterceptor3(api = {}) {
 export default function createProcedural(api = {}) {
   return createDronePhaseInterceptor3(api);
 }
+
+// =============================================================================
+// POOLED ENEMY MESH FACTORY (moved out of warp_origin_pool.js)
+// =============================================================================
+
+function deduplicateStaticProceduralTextures(rootObj, enemyKind, sharedTexMap) {
+  if (!rootObj || !sharedTexMap || typeof rootObj.traverse !== 'function') return;
+  const slots = ['map', 'bumpMap', 'roughnessMap', 'emissiveMap'];
+  const redundant = new Set();
+
+  rootObj.traverse((child) => {
+    if (!child || !child.material) return;
+    const mats = Array.isArray(child.material) ? child.material : [child.material];
+    for (let i = 0; i < mats.length; i++) {
+      const m = mats[i];
+      if (!m) continue;
+      for (let s = 0; s < slots.length; s++) {
+        const slot = slots[s];
+        const tex = m[slot];
+        if (!tex || !tex.isTexture || !tex.name) continue;
+        const key = `${enemyKind}::${tex.name}`;
+        if (sharedTexMap.has(key)) {
+          const canonical = sharedTexMap.get(key);
+          if (canonical && canonical !== tex) {
+            m[slot] = canonical;
+            redundant.add(tex);
+          }
+        } else {
+          tex.userData = tex.userData || {};
+          tex.userData._isSharedAsset = true;
+          sharedTexMap.set(key, tex);
+        }
+      }
+    }
+  });
+
+  for (const dupTex of redundant) {
+    try { dupTex.dispose(); } catch (_) {}
+  }
+}
+
+export function createDronePhaseInterceptor3Mesh(config = {}, factoryOrSharedTex = null, sharedTexArg = null) {
+  const buildFn = (typeof factoryOrSharedTex === 'function') ? factoryOrSharedTex : createDronePhaseInterceptor3;
+  const sharedTexMap = (typeof factoryOrSharedTex === 'function') ? sharedTexArg : factoryOrSharedTex;
+
+  const interceptor = buildFn({ THREE });
+  const rootObj = interceptor && interceptor.object ? interceptor.object : new THREE.Group();
+
+  const dimsMeta = (interceptor && interceptor.metadata && interceptor.metadata.dimensions)
+    || (metadata && metadata.dimensions)
+    || { width: 2.11, height: 0.98, depth: 2.63 };
+  const width = Number(dimsMeta.width) || 2.11;
+  const height = Number(dimsMeta.height) || 0.98;
+  const depth = Number(dimsMeta.depth) || 2.63;
+  const halfHeight = height * 0.5;
+
+  rootObj.position.set(0, -halfHeight, 0);
+
+  rootObj.traverse((child) => {
+    if (child.isLight) {
+      child.visible = false;
+    } else if (child.isMesh) {
+      child.castShadow = false;
+      child.receiveShadow = false;
+    }
+  });
+
+  if (sharedTexMap) {
+    deduplicateStaticProceduralTextures(rootObj, 'drone_phase_interceptor_3', sharedTexMap);
+  }
+
+  const weaponDecalMesh = (
+    rootObj.userData &&
+    rootObj.userData.dronePhaseInterceptor3 &&
+    rootObj.userData.dronePhaseInterceptor3.weaponDecalMesh
+  ) || (typeof rootObj.getObjectByName === 'function' ? rootObj.getObjectByName(weaponDecalName) : null);
+
+  if (weaponDecalMesh) {
+    weaponDecalMesh.visible = false;
+  }
+
+  const initialElapsed = Math.random() * ((interceptor && interceptor.duration) || 6.0);
+  if (interceptor && typeof interceptor.update === 'function') {
+    interceptor.update(0, initialElapsed);
+  }
+
+  const group = new THREE.Group();
+  group.name = 'DronePhaseInterceptor3_Enemy';
+  group.add(rootObj);
+
+  const defaultScale = 1.25;
+  const userScale = Math.max(
+    0.05,
+    Math.min(
+      20.0,
+      parseFloat(config && config.scale !== undefined && config.scale !== null ? config.scale : defaultScale) || defaultScale
+    )
+  );
+  group.scale.set(userScale, userScale, userScale);
+
+  const circumference = Number((Math.PI * width).toFixed(2));
+  const radius = Math.max(width, height, depth) * 0.5;
+
+  group.userData = group.userData || {};
+  group.userData.isDronePhaseInterceptor3 = true;
+  group.userData.isProceduralEnemyGraphic = true;
+  group.userData.isProceduralWarpOriginEnemy = true;
+  group.userData.proceduralEnemyKind = 'drone_phase_interceptor_3';
+  group.userData.dronePhaseInterceptor3 = interceptor;
+  group.userData.proceduralController = interceptor;
+  group.userData.proceduralCenterOffsetY = -halfHeight;
+  group.userData.weaponDecalName = weaponDecalName;
+  group.userData.weaponDecalMesh = weaponDecalMesh;
+  group.userData.proceduralElapsed = initialElapsed;
+  group.userData._tipLaserFiring = false;
+  group.userData._tipLaserFireRemaining = 0;
+  group.userData._tipLaserFireEndTime = 0;
+  group.userData.config = { ...(config || {}), scale: userScale };
+  group.userData.dimensions = {
+    scale: userScale,
+    length: width,
+    height,
+    depth,
+    circumference,
+    radius
+  };
+
+  return group;
+}

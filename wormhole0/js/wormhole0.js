@@ -16,33 +16,68 @@ import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
 import {
   MeshPool,
   StageObjectPool,
-  setupCockpitCracksHierarchy,
-  setupCockpitOverlayHierarchy,
   fitCockpitCracksToCamera,
-  fitCockpitOverlayToCamera,
-  toggleRandomWeaponDecal,
-  toggleBrokenCoreDecal,
-  toggleGameOverDecals,
-  resetCockpitOverlayDecals,
-  hasAnyCockpitDecalActive,
-  clearCockpitDecalsIfFullDefense
+  fitCockpitOverlayToCamera
 } from './object_pool.js';
+
+// Delegate cockpit overlay decal on/off operations to the active stage .js module
+function callStageDecalHelper(fnName, ...args) {
+  if (typeof activeStageModule !== 'undefined' && activeStageModule) {
+    if (typeof activeStageModule[fnName] === 'function') {
+      return activeStageModule[fnName](...args);
+    }
+    if (activeStageModule.default && typeof activeStageModule.default[fnName] === 'function') {
+      return activeStageModule.default[fnName](...args);
+    }
+  }
+  if (typeof window !== 'undefined' && typeof window[fnName] === 'function' && !window[fnName]._isEngineStageForwarder) {
+    return window[fnName](...args);
+  }
+  return undefined;
+}
+
+function setupCockpitCracksHierarchy(root, forceReset = false) {
+  return callStageDecalHelper('setupCockpitCracksHierarchy', root, forceReset);
+}
+setupCockpitCracksHierarchy._isEngineStageForwarder = true;
+
+function toggleRandomWeaponDecal(mesh, weaponType = 'laser') {
+  return callStageDecalHelper('toggleRandomWeaponDecal', mesh, weaponType);
+}
+toggleRandomWeaponDecal._isEngineStageForwarder = true;
+
+function toggleBrokenCoreDecal(mesh, visible = true) {
+  return callStageDecalHelper('toggleBrokenCoreDecal', mesh, visible);
+}
+toggleBrokenCoreDecal._isEngineStageForwarder = true;
+
+function toggleGameOverDecals(mesh, durationMs = 4000) {
+  return callStageDecalHelper('toggleGameOverDecals', mesh, durationMs);
+}
+toggleGameOverDecals._isEngineStageForwarder = true;
+
+function resetCockpitOverlayDecals(mesh) {
+  return callStageDecalHelper('resetCockpitOverlayDecals', mesh);
+}
+resetCockpitOverlayDecals._isEngineStageForwarder = true;
+
+function hasAnyCockpitDecalActive(mesh = null) {
+  return Boolean(callStageDecalHelper('hasAnyCockpitDecalActive', mesh));
+}
+hasAnyCockpitDecalActive._isEngineStageForwarder = true;
+
+function clearCockpitDecalsIfFullDefense(mesh = null, shieldPct = null, healthPct = null) {
+  return Boolean(callStageDecalHelper('clearCockpitDecalsIfFullDefense', mesh, shieldPct, healthPct));
+}
+clearCockpitDecalsIfFullDefense._isEngineStageForwarder = true;
 
 // Expose THREE and ObjectPool globally on window for dynamic stage modules and decoupled enemy systems
 if (typeof window !== 'undefined') {
   if (!window.THREE) window.THREE = THREE;
   window.MeshPool = MeshPool;
   window.StageObjectPool = StageObjectPool;
-  window.setupCockpitCracksHierarchy = setupCockpitCracksHierarchy;
-  window.setupCockpitOverlayHierarchy = setupCockpitOverlayHierarchy;
   window.fitCockpitCracksToCamera = fitCockpitCracksToCamera;
   window.fitCockpitOverlayToCamera = fitCockpitOverlayToCamera;
-  window.toggleRandomWeaponDecal = toggleRandomWeaponDecal;
-  window.toggleBrokenCoreDecal = toggleBrokenCoreDecal;
-  window.toggleGameOverDecals = toggleGameOverDecals;
-  window.resetCockpitOverlayDecals = resetCockpitOverlayDecals;
-  window.hasAnyCockpitDecalActive = hasAnyCockpitDecalActive;
-  window.clearCockpitDecalsIfFullDefense = clearCockpitDecalsIfFullDefense;
   window.getActiveCockpitCracksOverlay = function() {
     if (typeof cockpitOverlayCamera !== 'undefined' && cockpitOverlayCamera) {
       const ovObj = cockpitOverlayCamera.getObjectByName('cockpit_overlay_object') || cockpitOverlayCamera.getObjectByName('cockpit_cracks_overlay');
@@ -5702,6 +5737,17 @@ async function loadStageDeviceModule(stageLevel = 1, deviceType = 'desktop', tra
       console.warn('[Wormhole XR Engine] 3D model preloading warning:', preloadErr);
     }
 
+    // -------------------------------------------------------------------------
+    // 1B. LOAD DEVICE-LOCAL PROCEDURAL ENEMY GRAPHICS MODULES (<device>/<stage>_images/*.js)
+    // Ensures all procedural enemy graphics used to populate pools come from
+    // their respective mobile/desktop/vr/arcore <stage>_images folders.
+    // -------------------------------------------------------------------------
+    try {
+      await loadDeviceProceduralEnemyBuilders(deviceType);
+    } catch (procLoadErr) {
+      console.warn('[Wormhole XR Engine] Device procedural enemy builder preload warning:', procLoadErr);
+    }
+
     if (mySeq !== activeStageTransitionSeq) return null;
 
     // -------------------------------------------------------------------------
@@ -5724,11 +5770,12 @@ async function loadStageDeviceModule(stageLevel = 1, deviceType = 'desktop', tra
         window.stageReconDroneEnemyPool = null;
         window.stageRelativisticEnemyShipPool = null;
       }
+      // Prioritize the device-local pool module so each device populates from its own <stage>_images/*.js
       const candidatePoolPaths = [
-        `./${stage.slug}_pool.js?t=${timestamp}`,
-        `../js/${stage.slug}_pool.js?t=${timestamp}`,
         `../${deviceType}/${stage.slug}_pool.js?t=${timestamp}`,
-        `./${deviceType}/${stage.slug}_pool.js?t=${timestamp}`
+        `./${deviceType}/${stage.slug}_pool.js?t=${timestamp}`,
+        `./${stage.slug}_pool.js?t=${timestamp}`,
+        `../js/${stage.slug}_pool.js?t=${timestamp}`
       ];
       let poolMod = null;
       for (const pPath of candidatePoolPaths) {
@@ -5744,22 +5791,31 @@ async function loadStageDeviceModule(stageLevel = 1, deviceType = 'desktop', tra
       if (mySeq !== activeStageTransitionSeq) return null;
 
       const stagePoolCfg = activeCfg || (STAGE_REGISTRY[stage.level] ? { ...STAGE_REGISTRY[stage.level], enemies: window.activeStageEnemies } : stage);
+      const stageOverlaySetupHook = (mod && typeof mod.setupCockpitCracksHierarchy === 'function')
+        ? (root) => mod.setupCockpitCracksHierarchy(root, false)
+        : (mod && mod.default && typeof mod.default.setupCockpitCracksHierarchy === 'function')
+          ? (root) => mod.default.setupCockpitCracksHierarchy(root, false)
+          : null;
 
       let newPool = null;
       if (poolMod) {
         const createPoolFn = poolMod.createStagePool || poolMod.default;
         if (typeof createPoolFn === 'function') {
           newPool = createPoolFn(scene, stagePoolCfg, {
+            device: deviceType,
             createEnemyMeshFn: (cfg) => create3DEnemyMesh(cfg),
             createPlayerLaserMeshFn: (wpn) => createPlayerLaserMesh(wpn),
-            createEnemyWeaponMeshFn: (wpn, cfg) => createEnemyWeaponMesh(wpn, cfg)
+            createEnemyWeaponMeshFn: (wpn, cfg) => createEnemyWeaponMesh(wpn, cfg),
+            onCockpitOverlayLoaded: stageOverlaySetupHook
           });
         }
       } else {
         newPool = new StageObjectPool(scene, stagePoolCfg, {
+          device: deviceType,
           createEnemyMeshFn: (cfg) => create3DEnemyMesh(cfg),
           createPlayerLaserMeshFn: (wpn) => createPlayerLaserMesh(wpn),
-          createEnemyWeaponMeshFn: (wpn, cfg) => createEnemyWeaponMesh(wpn, cfg)
+          createEnemyWeaponMeshFn: (wpn, cfg) => createEnemyWeaponMesh(wpn, cfg),
+          onCockpitOverlayLoaded: stageOverlaySetupHook
         });
       }
 
@@ -6081,9 +6137,7 @@ async function abortCurrentStageAndStartFresh(targetStage = 1, options = {}) {
     if (cracks && typeof resetCockpitOverlayDecals === 'function') {
       resetCockpitOverlayDecals(cracks);
     }
-    if (currentStageObjectPool && typeof currentStageObjectPool.hideCockpitCracks === 'function') {
-      currentStageObjectPool.hideCockpitCracks();
-    } else if (typeof window !== 'undefined' && typeof window.hideCockpitCracks === 'function') {
+    if (typeof window !== 'undefined' && typeof window.hideCockpitCracks === 'function') {
       try { window.hideCockpitCracks(); } catch (e) {}
     } else if (cracks) {
       cracks.traverse((child) => {
@@ -10260,44 +10314,78 @@ function runGarbageCollection() {
   }
 }
 
-function create3DEnemyMesh(config) {
-  const group = new THREE.Group();
-  const modelType = (config.model_3d_type || 'scout_drone').toLowerCase();
-  const rawColor = config.color_hex || config.color || '#00f0ff';
-  const colorHex = parseInt(rawColor.replace('#', '0x'), 16) || 0x00f0ff;
+// Registry of device-local procedural enemy graphic builders loaded from
+// respective mobile/desktop/vr/arcore <stage>_images/*.js files.
+const deviceProceduralEnemyBuilderCache = new Map();
+let activeProceduralEnemyBuilders = {};
 
-  // Extract configured 3D dimensions (Overall Scale, Length X, Height Y, Depth Z, Circumference)
+async function loadDeviceProceduralEnemyBuilders(deviceType = 'desktop') {
+  const dev = ['mobile', 'desktop', 'vr', 'arcore'].includes(String(deviceType || '').toLowerCase())
+    ? String(deviceType).toLowerCase()
+    : 'desktop';
+
+  if (deviceProceduralEnemyBuilderCache.has(dev)) {
+    activeProceduralEnemyBuilders = deviceProceduralEnemyBuilderCache.get(dev);
+    return activeProceduralEnemyBuilders;
+  }
+
+  const moduleSpecs = [
+    { keys: ['scout_drone', 'default'], rel: `../${dev}/warp_origin_images/scout_drone.js`, exportName: 'createScoutDroneMesh', proxyExport: 'createEnemyProxyPlaceholder' },
+    { keys: ['interceptor', 'delta_interceptor'], rel: `../${dev}/warp_origin_images/delta_interceptor.js`, exportName: 'createDeltaInterceptorMesh' },
+    { keys: ['cruiser', 'horizon_cruiser'], rel: `../${dev}/event_horizon_images/horizon_cruiser.js`, exportName: 'createHorizonCruiserMesh' },
+    { keys: ['singularity_probe'], rel: `../${dev}/singularity_core_images/singularity_probe.js`, exportName: 'createSingularityProbeMesh' },
+    { keys: ['dreadnought', 'quantum_dreadnought'], rel: `../${dev}/quantum_realm_images/quantum_dreadnought.js`, exportName: 'createQuantumDreadnoughtMesh' },
+    { keys: ['boss_escort_fighter'], rel: `../${dev}/final_boss_stage_images/boss_escort_fighter.js`, exportName: 'createBossEscortFighterMesh' },
+    { keys: ['final_boss_titan'], rel: `../${dev}/final_boss_stage_images/final_boss_titan.js`, exportName: 'createFinalBossTitanMesh' },
+    { keys: ['stage_6_recon_drone', 'nebula_recon_drone'], rel: `../${dev}/nebula_outpost_images/nebula_recon_drone.js`, exportName: 'createNebulaReconDroneMesh' },
+    { keys: ['stage_6_interceptor', 'nebula_interceptor'], rel: `../${dev}/nebula_outpost_images/nebula_interceptor.js`, exportName: 'createNebulaInterceptorMesh' }
+  ];
+
+  const builders = {};
+  await Promise.all(moduleSpecs.map(async (spec) => {
+    try {
+      const mod = await import(spec.rel);
+      const fn = mod && typeof mod[spec.exportName] === 'function' ? mod[spec.exportName] : null;
+      if (fn) {
+        for (const k of spec.keys) {
+          builders[k] = fn;
+        }
+      }
+      if (spec.proxyExport && mod && typeof mod[spec.proxyExport] === 'function') {
+        builders.proxy = mod[spec.proxyExport];
+      }
+    } catch (err) {
+      console.warn(`[Wormhole XR Engine] Procedural enemy graphic module load skipped (${spec.rel}):`, err);
+    }
+  }));
+
+  deviceProceduralEnemyBuilderCache.set(dev, builders);
+  activeProceduralEnemyBuilders = builders;
+  return builders;
+}
+
+function buildProceduralEnemyFromDeviceModule(modelType, config = {}) {
+  const key = String(modelType || 'scout_drone').toLowerCase();
+  const idKey = String((config && (config.enemy_id || config.id)) || '').toLowerCase();
+  const fn = activeProceduralEnemyBuilders[key]
+    || activeProceduralEnemyBuilders[idKey]
+    || activeProceduralEnemyBuilders.scout_drone
+    || activeProceduralEnemyBuilders.default
+    || null;
+  if (typeof fn === 'function') {
+    return fn(config, { THREE });
+  }
+  return new THREE.Group();
+}
+
+function create3DEnemyMesh(config = {}) {
+  const modelType = (config.model_3d_type || 'scout_drone').toLowerCase();
   const userScale = Math.max(0.05, Math.min(20.0, parseFloat(config.scale !== undefined && config.scale !== null ? config.scale : 1.0) || 1.0));
   const userLength = Math.max(0.2, Math.min(100.0, parseFloat(config.length !== undefined && config.length !== null ? config.length : 3.0) || 3.0));
   const userHeight = Math.max(0.2, Math.min(100.0, parseFloat(config.height !== undefined && config.height !== null ? config.height : 1.5) || 1.5));
   const userDepth = Math.max(0.2, Math.min(100.0, parseFloat(config.depth !== undefined && config.depth !== null ? config.depth : 3.0) || 3.0));
   const userCircumference = Math.max(0.5, Math.min(200.0, parseFloat(config.circumference !== undefined && config.circumference !== null ? config.circumference : 6.0) || 6.0));
-  // Radius derived from circumference: C = 2 * PI * r => r = C / (2 * PI)
   const userRadius = Math.max(0.1, userCircumference / (2 * Math.PI));
-
-  const hullMat = new THREE.MeshStandardMaterial({
-    color: colorHex,
-    metalness: 0.85,
-    roughness: 0.28,
-    emissive: colorHex,
-    emissiveIntensity: 0.35
-  });
-
-  const glowMat = new THREE.MeshBasicMaterial({
-    color: colorHex,
-    transparent: true,
-    opacity: 0.88,
-    blending: THREE.AdditiveBlending
-  });
-
-  const weaponBoltColor = config.weapon_color || '#ff0055';
-  const weaponBoltHex = parseInt(weaponBoltColor.replace('#', '0x'), 16) || 0xff0055;
-  const weaponGlowMat = new THREE.MeshBasicMaterial({
-    color: weaponBoltHex,
-    transparent: true,
-    opacity: 0.95,
-    blending: THREE.AdditiveBlending
-  });
 
   const customModelUrl = (config.model_3d_url || '').trim();
   const isCustomModel = customModelUrl !== '' ||
@@ -10307,11 +10395,11 @@ function create3DEnemyMesh(config) {
     modelType === 'obj';
 
   if (isCustomModel && customModelUrl) {
+    const group = new THREE.Group();
     const normUrl = normalizeAssetUrl(customModelUrl);
 
     const attachLoadedModel = (loadedModel) => {
       try {
-        // Use cached bounding box center & max dimension from setupLoadedModelHierarchy (avoid repeated Box3 scans)
         let center = loadedModel.userData && loadedModel.userData.boundingBoxCenter;
         let maxDim = loadedModel.userData && loadedModel.userData.boundingMaxDim;
         if (!center || !maxDim) {
@@ -10322,14 +10410,12 @@ function create3DEnemyMesh(config) {
         }
         loadedModel.position.sub(center);
 
-        // Requirement: Front natively faces the player (+Z):
         const targetRotY = getCustomModelRotationY(normUrl || config.model_3d_url || config.id);
         loadedModel.rotation.y = targetRotY;
         loadedModel.userData = loadedModel.userData || {};
         loadedModel.userData.targetRotY = targetRotY;
         group.userData.modelUrl = normUrl;
 
-        // Compute target span and auto-scale (calibrated directly to admin console physical meter dimensions)
         const targetSpan = (userLength || (userRadius * 2.4));
         const autoScale = targetSpan / maxDim;
 
@@ -10338,7 +10424,6 @@ function create3DEnemyMesh(config) {
         pivot.add(loadedModel);
         pivot.scale.set(autoScale, autoScale, autoScale);
 
-        // Remove procedural placeholders so ONLY the clean 3D GLB model is visible
         for (let ci = group.children.length - 1; ci >= 0; ci--) {
           const c = group.children[ci];
           if (c && !c.isLight && c !== pivot && c !== loadedModel) {
@@ -10357,19 +10442,13 @@ function create3DEnemyMesh(config) {
     };
 
     if (cached3DAssetModels.has(normUrl)) {
-      // Model is already preloaded & cached: attach immediately without any placeholders!
       load3DAssetModel(normUrl, attachLoadedModel);
     } else {
-      // 1. Build a procedural proxy placeholder while the 3D asset loads asynchronously
-      const proxyHull = new THREE.Mesh(new THREE.OctahedronGeometry(userRadius), hullMat);
-      proxyHull.name = 'enemy_proxy_placeholder';
-      group.add(proxyHull);
-
-      const coreProxy = new THREE.Mesh(new THREE.SphereGeometry(userRadius * 0.4, 12, 12), glowMat);
-      coreProxy.name = 'enemy_proxy_core';
-      group.add(coreProxy);
-
-      // 2. Load the custom .glb, .obj, or .gltf model
+      // Attach procedural proxy placeholder loaded from device's warp_origin_images/scout_drone.js
+      if (typeof activeProceduralEnemyBuilders.proxy === 'function') {
+        const proxyObj = activeProceduralEnemyBuilders.proxy(config, { THREE });
+        if (proxyObj) group.add(proxyObj);
+      }
       load3DAssetModel(
         normUrl,
         attachLoadedModel,
@@ -10378,119 +10457,31 @@ function create3DEnemyMesh(config) {
         }
       );
     }
-  } else if (modelType === 'interceptor') {
-    // 3D Delta-Wing Fighter using configured length (wingspan), height, depth, circumference
-    const bodyGeom = new THREE.ConeGeometry(Math.max(0.25, userRadius * 0.7), userDepth, 4);
-    bodyGeom.rotateX(-Math.PI / 2);
-    const body = new THREE.Mesh(bodyGeom, hullMat);
-    group.add(body);
 
-    const wingGeom = new THREE.BoxGeometry(userLength, Math.max(0.04, userHeight * 0.08), Math.max(0.5, userDepth * 0.45));
-    const wings = new THREE.Mesh(wingGeom, hullMat);
-    wings.position.set(0, 0, userDepth * 0.08);
-    group.add(wings);
-
-    const engRadius = Math.max(0.1, userRadius * 0.18);
-    const engGeom = new THREE.CylinderGeometry(engRadius, engRadius * 1.6, Math.max(0.3, userDepth * 0.28), 8);
-    engGeom.rotateX(Math.PI / 2);
-    const engL = new THREE.Mesh(engGeom, glowMat);
-    engL.position.set(-userLength * 0.18, 0, userDepth * 0.42);
-    const engR = new THREE.Mesh(engGeom, glowMat);
-    engR.position.set(userLength * 0.18, 0, userDepth * 0.42);
-    group.add(engL, engR);
-
-    // Twin Wingtip Weapon Emitters
-    const gunGeom = new THREE.CylinderGeometry(0.08, 0.12, Math.max(0.4, userDepth * 0.32), 6);
-    gunGeom.rotateX(Math.PI / 2);
-    const gunL = new THREE.Mesh(gunGeom, weaponGlowMat);
-    gunL.position.set(-userLength * 0.42, -0.05, -userDepth * 0.08);
-    const gunR = new THREE.Mesh(gunGeom, weaponGlowMat);
-    gunR.position.set(userLength * 0.42, -0.05, -userDepth * 0.08);
-    group.add(gunL, gunR);
-  } else if (modelType === 'cruiser') {
-    // 3D Heavy Hexagonal Battlecruiser using configured depth, height, length, circumference
-    const hullGeom = new THREE.CylinderGeometry(Math.max(0.4, userRadius * 0.8), Math.max(0.6, userRadius * 1.15), userDepth, 6);
-    hullGeom.rotateX(-Math.PI / 2);
-    const hull = new THREE.Mesh(hullGeom, hullMat);
-    group.add(hull);
-
-    const bridgeGeom = new THREE.BoxGeometry(Math.max(0.4, userLength * 0.35), Math.max(0.3, userHeight * 0.4), Math.max(0.6, userDepth * 0.32));
-    const bridge = new THREE.Mesh(bridgeGeom, hullMat);
-    bridge.position.set(0, userHeight * 0.45, userDepth * 0.12);
-    group.add(bridge);
-
-    const coreGeom = new THREE.SphereGeometry(Math.max(0.3, userRadius * 0.5), 12, 12);
-    const core = new THREE.Mesh(coreGeom, glowMat);
-    group.add(core);
-
-    const gunFront = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.25, Math.max(0.8, userDepth * 0.4), 8), weaponGlowMat);
-    gunFront.geometry.rotateX(Math.PI / 2);
-    gunFront.position.set(0, -userHeight * 0.2, -userDepth * 0.48);
-    group.add(gunFront);
-  } else if (modelType === 'dreadnought') {
-    // 3D Massive Capital Dreadnought using configured dimensions
-    const citGeom = new THREE.DodecahedronGeometry(Math.max(0.7, userRadius));
-    const citadel = new THREE.Mesh(citGeom, hullMat);
-    group.add(citadel);
-
-    const wingGeom = new THREE.BoxGeometry(userLength, Math.max(0.08, userHeight * 0.12), Math.max(0.8, userDepth * 0.42));
-    const wings = new THREE.Mesh(wingGeom, hullMat);
-    group.add(wings);
-
-    const orbGeom = new THREE.SphereGeometry(Math.max(0.4, userRadius * 0.55), 16, 16);
-    const orb = new THREE.Mesh(orbGeom, glowMat);
-    group.add(orb);
-
-    const turretGeom = new THREE.ConeGeometry(Math.max(0.15, userRadius * 0.18), Math.max(0.5, userDepth * 0.25), 6);
-    turretGeom.rotateX(-Math.PI / 2);
-    const turret1 = new THREE.Mesh(turretGeom, weaponGlowMat);
-    turret1.position.set(-userLength * 0.32, userHeight * 0.12, -userDepth * 0.2);
-    const turret2 = new THREE.Mesh(turretGeom, weaponGlowMat);
-    turret2.position.set(userLength * 0.32, userHeight * 0.12, -userDepth * 0.2);
-    group.add(turret1, turret2);
-  } else if (modelType === 'singularity_probe') {
-    // 3D Spherical Probe with Orbiting Stabilizers using circumference & depth
-    const sphereGeom = new THREE.SphereGeometry(userRadius, 16, 16);
-    const sphere = new THREE.Mesh(sphereGeom, hullMat);
-    group.add(sphere);
-
-    const eyeGeom = new THREE.SphereGeometry(Math.max(0.2, userRadius * 0.5), 12, 12);
-    const eye = new THREE.Mesh(eyeGeom, glowMat);
-    eye.position.set(0, 0, -userRadius * 0.75);
-    group.add(eye);
-
-    const ringGeom = new THREE.TorusGeometry(userRadius * 1.45, Math.max(0.04, userRadius * 0.07), 8, 24);
-    const ring = new THREE.Mesh(ringGeom, glowMat);
-    group.add(ring);
-    group.userData.spinRing = ring;
-
-    const probeEmitter = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.16, Math.max(0.6, userDepth * 0.55), 8), weaponGlowMat);
-    probeEmitter.geometry.rotateX(Math.PI / 2);
-    probeEmitter.position.set(0, 0, -userRadius - userDepth * 0.25);
-    group.add(probeEmitter);
-  } else {
-    // Scout Drone (Default 3D Mesh) using configured circumference & dimensions
-    const hullGeom = new THREE.OctahedronGeometry(userRadius);
-    const hull = new THREE.Mesh(hullGeom, hullMat);
-    group.add(hull);
-
-    const coreGeom = new THREE.SphereGeometry(Math.max(0.2, userRadius * 0.4), 12, 12);
-    const core = new THREE.Mesh(coreGeom, glowMat);
-    group.add(core);
-
-    const ringGeom = new THREE.TorusGeometry(userRadius * 1.4, Math.max(0.03, userRadius * 0.06), 6, 24);
-    const ring = new THREE.Mesh(ringGeom, glowMat);
-    group.add(ring);
-    group.userData.spinRing = ring;
-
-    const gun = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.15, Math.max(0.5, userDepth * 0.45), 6), weaponGlowMat);
-    gun.geometry.rotateX(Math.PI / 2);
-    gun.position.set(0, 0, -userRadius - 0.2);
-    group.add(gun);
+    group.userData.config = config;
+    group.userData.dimensions = {
+      scale: userScale,
+      length: userLength,
+      height: userHeight,
+      depth: userDepth,
+      circumference: userCircumference,
+      radius: userRadius
+    };
+    return group;
   }
 
-  group.userData.config = config;
-  group.userData.dimensions = {
+  // Delegate all procedural enemy graphics to the active stage's or device-local <stage>_images/*.js module
+  let group = null;
+  if (activeStageModule && typeof activeStageModule.createEnemyMesh === 'function') {
+    group = activeStageModule.createEnemyMesh(config);
+  }
+  if (!group) {
+    group = buildProceduralEnemyFromDeviceModule(modelType, config);
+  }
+
+  group.userData = group.userData || {};
+  group.userData.config = group.userData.config || config;
+  group.userData.dimensions = group.userData.dimensions || {
     scale: userScale,
     length: userLength,
     height: userHeight,
@@ -10499,7 +10490,6 @@ function create3DEnemyMesh(config) {
     radius: userRadius
   };
 
-  // Attach configured Quick Special Effects (Plasma Aura, Sparks, Tachyon Trail, etc.) only for procedural models
   if (typeof attachQuickEffectsToMesh === 'function' && !isCustomModel) {
     attachQuickEffectsToMesh(group, config);
   }

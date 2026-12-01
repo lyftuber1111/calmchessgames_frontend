@@ -2312,3 +2312,147 @@ export function createReconDrone(api = {}) {
 export default function createProcedural(api = {}) {
   return createReconDrone(api);
 }
+
+// =============================================================================
+// POOLED ENEMY MESH FACTORY (moved out of warp_origin_pool.js)
+// =============================================================================
+
+function deduplicateStaticProceduralTextures(rootObj, enemyKind, sharedTexMap) {
+  if (!rootObj || !sharedTexMap || typeof rootObj.traverse !== 'function') return;
+  const slots = ['map', 'bumpMap', 'roughnessMap', 'emissiveMap'];
+  const redundant = new Set();
+
+  rootObj.traverse((child) => {
+    if (!child || !child.material) return;
+    const mats = Array.isArray(child.material) ? child.material : [child.material];
+    for (let i = 0; i < mats.length; i++) {
+      const m = mats[i];
+      if (!m) continue;
+      for (let s = 0; s < slots.length; s++) {
+        const slot = slots[s];
+        const tex = m[slot];
+        if (!tex || !tex.isTexture || !tex.name) continue;
+        const key = `${enemyKind}::${tex.name}`;
+        if (sharedTexMap.has(key)) {
+          const canonical = sharedTexMap.get(key);
+          if (canonical && canonical !== tex) {
+            m[slot] = canonical;
+            redundant.add(tex);
+          }
+        } else {
+          tex.userData = tex.userData || {};
+          tex.userData._isSharedAsset = true;
+          sharedTexMap.set(key, tex);
+        }
+      }
+    }
+  });
+
+  for (const dupTex of redundant) {
+    try { dupTex.dispose(); } catch (_) {}
+  }
+}
+
+export function createReconDroneMesh(config = {}, factoryOrSharedTex = null, sharedTexArg = null) {
+  const buildFn = (typeof factoryOrSharedTex === 'function') ? factoryOrSharedTex : createReconDrone;
+  const sharedTexMap = (typeof factoryOrSharedTex === 'function') ? sharedTexArg : factoryOrSharedTex;
+
+  const reconDrone = buildFn({ THREE });
+  const rootObj = reconDrone && reconDrone.object ? reconDrone.object : new THREE.Group();
+
+  const dimsMeta = (reconDrone && reconDrone.metadata && reconDrone.metadata.dimensions)
+    || (metadata && metadata.dimensions)
+    || { width: 2.80, height: 2.80, depth: 2.80 };
+  const width = Number(dimsMeta.width) || 2.80;
+  const height = Number(dimsMeta.height) || 2.80;
+  const depth = Number(dimsMeta.depth) || 2.80;
+  const halfHeight = height * 0.5;
+
+  rootObj.position.set(0, -halfHeight, 0);
+
+  rootObj.traverse((child) => {
+    if (child.isLight) {
+      child.visible = false;
+    } else if (child.isMesh) {
+      child.castShadow = false;
+      child.receiveShadow = false;
+    }
+  });
+
+  if (sharedTexMap) {
+    deduplicateStaticProceduralTextures(rootObj, 'recon_drone_2.8m', sharedTexMap);
+  }
+
+  const portDecalName = (Array.isArray(weaponDecalNames) && weaponDecalNames[0]) || 'Decal_MissileStrike_Port_Weapon';
+  const starboardDecalName = (Array.isArray(weaponDecalNames) && weaponDecalNames[1]) || 'Decal_MissileStrike_Starboard_Weapon';
+
+  const portDecalMesh = (
+    rootObj.userData &&
+    rootObj.userData.decals &&
+    rootObj.userData.decals.portWeapon
+  ) || (typeof rootObj.getObjectByName === 'function' ? rootObj.getObjectByName(portDecalName) : null);
+
+  const starboardDecalMesh = (
+    rootObj.userData &&
+    rootObj.userData.decals &&
+    rootObj.userData.decals.starboardWeapon
+  ) || (typeof rootObj.getObjectByName === 'function' ? rootObj.getObjectByName(starboardDecalName) : null);
+
+  if (portDecalMesh) portDecalMesh.visible = false;
+  if (starboardDecalMesh) starboardDecalMesh.visible = false;
+
+  const initialElapsed = Math.random() * ((reconDrone && reconDrone.duration) || 6.0);
+  if (reconDrone && typeof reconDrone.update === 'function') {
+    reconDrone.update(0, initialElapsed);
+  }
+
+  const group = new THREE.Group();
+  group.name = 'ReconDrone28m_Enemy';
+  group.add(rootObj);
+
+  const defaultScale = 1.25;
+  const userScale = Math.max(
+    0.05,
+    Math.min(
+      20.0,
+      parseFloat(config && config.scale !== undefined && config.scale !== null ? config.scale : defaultScale) || defaultScale
+    )
+  );
+  group.scale.set(userScale, userScale, userScale);
+
+  const circumference = (reconDrone && reconDrone.metadata && reconDrone.metadata.circumference) || 8.80;
+
+  group.userData = group.userData || {};
+  group.userData.isReconDrone28m = true;
+  group.userData.isProceduralEnemyGraphic = true;
+  group.userData.isProceduralWarpOriginEnemy = true;
+  group.userData.proceduralEnemyKind = 'recon_drone_2.8m';
+  group.userData.reconDrone = reconDrone;
+  group.userData.proceduralController = reconDrone;
+  group.userData.proceduralCenterOffsetY = -halfHeight;
+  group.userData.weaponDecalNames = [...weaponDecalNames];
+  group.userData.reconWeaponDecals = {
+    port: portDecalMesh,
+    starboard: starboardDecalMesh
+  };
+  group.userData.proceduralElapsed = initialElapsed;
+  group.userData._portMissileFiring = false;
+  group.userData._portMissileFireRemaining = 0;
+  group.userData._portMissileFireEndTime = 0;
+  group.userData._portSecondSalvoPending = false;
+  group.userData._starboardMissileFiring = false;
+  group.userData._starboardMissileFireRemaining = 0;
+  group.userData._starboardMissileFireEndTime = 0;
+  group.userData._starboardSecondSalvoPending = false;
+  group.userData.config = { ...(config || {}), scale: userScale };
+  group.userData.dimensions = {
+    scale: userScale,
+    length: width,
+    height,
+    depth,
+    circumference,
+    radius: halfHeight
+  };
+
+  return group;
+}

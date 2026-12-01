@@ -3,22 +3,10 @@ import {
   MeshPool,
   StageObjectPool,
   COCKPIT_CRACKS_GLB_URL,
-  setupCockpitCracksHierarchy,
-  setupCockpitOverlayHierarchy,
   fitCockpitCracksToCamera,
   fitCockpitOverlayToCamera,
   loadCockpitCracksGlbAsset,
-  loadCockpitCracksAsset,
-  flashCockpitCracksOverlay,
-  showGameOverCockpitCracksOverlay,
-  toggleRandomWeaponDecal,
-  toggleBrokenCoreDecal,
-  toggleGameOverDecals,
-  resetCockpitOverlayDecals,
-  triggerCockpitCracksHit,
-  triggerShieldDepletedCockpitCracks,
-  triggerGameOverCockpitCracks,
-  hideCockpitCracks
+  loadCockpitCracksAsset
 } from './object_pool.js';
 
 export const STAGE_COCKPIT_CRACKS_GLB_URL = "scene_images/screen_decals_spider_web_overlay_4.glb";
@@ -27,22 +15,10 @@ export const STAGE_COCKPIT_CRACKS_ASSET_TYPE = "3d_model";
 
 export {
   COCKPIT_CRACKS_GLB_URL,
-  setupCockpitCracksHierarchy,
-  setupCockpitOverlayHierarchy,
   fitCockpitCracksToCamera,
   fitCockpitOverlayToCamera,
   loadCockpitCracksGlbAsset,
-  loadCockpitCracksAsset,
-  flashCockpitCracksOverlay,
-  showGameOverCockpitCracksOverlay,
-  toggleRandomWeaponDecal,
-  toggleBrokenCoreDecal,
-  toggleGameOverDecals,
-  resetCockpitOverlayDecals,
-  triggerCockpitCracksHit,
-  triggerShieldDepletedCockpitCracks,
-  triggerGameOverCockpitCracks,
-  hideCockpitCracks
+  loadCockpitCracksAsset
 };
 
 /**

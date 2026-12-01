@@ -3,22 +3,10 @@ import {
   MeshPool,
   StageObjectPool,
   COCKPIT_CRACKS_GLB_URL,
-  setupCockpitCracksHierarchy,
-  setupCockpitOverlayHierarchy,
   fitCockpitCracksToCamera,
   fitCockpitOverlayToCamera,
   loadCockpitCracksGlbAsset,
-  loadCockpitCracksAsset,
-  flashCockpitCracksOverlay,
-  showGameOverCockpitCracksOverlay,
-  toggleRandomWeaponDecal,
-  toggleBrokenCoreDecal,
-  toggleGameOverDecals,
-  resetCockpitOverlayDecals,
-  triggerCockpitCracksHit,
-  triggerShieldDepletedCockpitCracks,
-  triggerGameOverCockpitCracks,
-  hideCockpitCracks
+  loadCockpitCracksAsset
 } from './object_pool.js';
 
 export const STAGE_COCKPIT_CRACKS_GLB_URL = "desktop/warp_origin_images/cockpit_cracks_overlay.png";
@@ -27,22 +15,10 @@ export const STAGE_COCKPIT_CRACKS_ASSET_TYPE = "image_overlay";
 
 export {
   COCKPIT_CRACKS_GLB_URL,
-  setupCockpitCracksHierarchy,
-  setupCockpitOverlayHierarchy,
   fitCockpitCracksToCamera,
   fitCockpitOverlayToCamera,
   loadCockpitCracksGlbAsset,
-  loadCockpitCracksAsset,
-  flashCockpitCracksOverlay,
-  showGameOverCockpitCracksOverlay,
-  toggleRandomWeaponDecal,
-  toggleBrokenCoreDecal,
-  toggleGameOverDecals,
-  resetCockpitOverlayDecals,
-  triggerCockpitCracksHit,
-  triggerShieldDepletedCockpitCracks,
-  triggerGameOverCockpitCracks,
-  hideCockpitCracks
+  loadCockpitCracksAsset
 };
 
 /**

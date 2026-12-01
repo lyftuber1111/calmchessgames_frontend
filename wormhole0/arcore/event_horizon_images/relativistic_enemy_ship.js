@@ -2807,3 +2807,150 @@ export function createRelativisticEnemyShip(api = {}) {
 export default function createProcedural(api = {}) {
   return createRelativisticEnemyShip(api);
 }
+
+// =============================================================================
+// POOLED ENEMY MESH FACTORY (moved out of event_horizon_pool.js)
+// =============================================================================
+
+function deduplicateStaticProceduralTextures(rootObj, enemyKind, sharedTexMap) {
+  if (!rootObj || !sharedTexMap || typeof rootObj.traverse !== 'function') return;
+  const slots = ['map', 'bumpMap', 'roughnessMap', 'emissiveMap'];
+  const redundant = new Set();
+
+  rootObj.traverse((child) => {
+    if (!child || !child.material) return;
+    const mats = Array.isArray(child.material) ? child.material : [child.material];
+    for (let i = 0; i < mats.length; i++) {
+      const m = mats[i];
+      if (!m) continue;
+      for (let s = 0; s < slots.length; s++) {
+        const slot = slots[s];
+        const tex = m[slot];
+        if (!tex || !tex.isTexture || !tex.name) continue;
+        const key = `${enemyKind}::${tex.name}`;
+        if (sharedTexMap.has(key)) {
+          const canonical = sharedTexMap.get(key);
+          if (canonical && canonical !== tex) {
+            m[slot] = canonical;
+            redundant.add(tex);
+          }
+        } else {
+          tex.userData = tex.userData || {};
+          tex.userData._isSharedAsset = true;
+          sharedTexMap.set(key, tex);
+        }
+      }
+    }
+  });
+
+  for (const dupTex of redundant) {
+    try { dupTex.dispose(); } catch (_) {}
+  }
+}
+
+export function createRelativisticEnemyShipMesh(config = {}, factoryOrSharedTex = null, sharedTexArg = null) {
+  const buildFn = (typeof factoryOrSharedTex === 'function') ? factoryOrSharedTex : createRelativisticEnemyShip;
+  const sharedTexMap = (typeof factoryOrSharedTex === 'function') ? sharedTexArg : factoryOrSharedTex;
+
+  const ship = buildFn({ THREE });
+  const rootObj = ship && ship.object ? ship.object : new THREE.Group();
+
+  const dimsMeta = (ship && ship.metadata && ship.metadata.dimensions)
+    || (metadata && metadata.dimensions)
+    || { width: 4.64, height: 2.52, depth: 6.00 };
+  const width = Number(dimsMeta.width) || 4.64;
+  const height = Number(dimsMeta.height) || 2.52;
+  const depth = Number(dimsMeta.depth) || 6.00;
+  const halfHeight = height * 0.5;
+
+  rootObj.position.set(0, -halfHeight, 0);
+
+  rootObj.traverse((child) => {
+    if (child.isLight) {
+      child.visible = false;
+    } else if (child.isMesh) {
+      child.castShadow = false;
+      child.receiveShadow = false;
+    }
+  });
+
+  if (sharedTexMap) {
+    deduplicateStaticProceduralTextures(rootObj, 'relativistic_enemy_ship', sharedTexMap);
+  }
+
+  if (ship && typeof ship.setWeaponsEnabled === 'function') {
+    ship.setWeaponsEnabled(false);
+  } else {
+    for (let i = 0; i < weaponDecalNames.length; i++) {
+      const dm = typeof rootObj.getObjectByName === 'function'
+        ? rootObj.getObjectByName(weaponDecalNames[i])
+        : null;
+      if (dm) dm.visible = false;
+    }
+  }
+
+  const initialElapsed = Math.random() * ((ship && ship.duration) || 6.0);
+  if (ship && typeof ship.update === 'function') {
+    ship.update(0, initialElapsed);
+  }
+
+  const group = new THREE.Group();
+  group.name = 'RelativisticEnemyShip_Enemy';
+  group.add(rootObj);
+
+  const defaultScale = 1.0;
+  const userScale = Math.max(
+    0.05,
+    Math.min(
+      20.0,
+      parseFloat(config && config.scale !== undefined && config.scale !== null ? config.scale : defaultScale) || defaultScale
+    )
+  );
+  group.scale.set(userScale, userScale, userScale);
+
+  const circumference = (ship && ship.metadata && ship.metadata.circumference)
+    || Number((Math.PI * ((width + depth) * 0.5)).toFixed(2));
+  const radius = Math.max(width, height, depth) * 0.5;
+
+  const decalList = weaponDecalNames.map((n, idx) => {
+    if (rootObj.userData && Array.isArray(rootObj.userData.weaponDecalMeshes) && rootObj.userData.weaponDecalMeshes[idx]) {
+      return rootObj.userData.weaponDecalMeshes[idx];
+    }
+    return typeof rootObj.getObjectByName === 'function' ? rootObj.getObjectByName(n) : null;
+  });
+
+  group.userData = group.userData || {};
+  group.userData.isRelativisticEnemyShip = true;
+  group.userData.isProceduralEnemyGraphic = true;
+  group.userData.isProceduralEventHorizonEnemy = true;
+  group.userData.proceduralEnemyKind = 'relativistic_enemy_ship';
+  group.userData.relativisticEnemyShip = ship;
+  group.userData.proceduralController = ship;
+  group.userData.proceduralCenterOffsetY = -halfHeight;
+  group.userData.weaponDecalNames = [...weaponDecalNames];
+  group.userData.weaponDecalMeshes = decalList;
+  group.userData.relativisticWeaponDecals = {
+    list: decalList,
+    portUpper: decalList[0] || null,
+    portLower: decalList[1] || null,
+    starboardUpper: decalList[2] || null,
+    starboardLower: decalList[3] || null
+  };
+  group.userData.proceduralElapsed = initialElapsed;
+  group.userData._missileWeaponFiring = false;
+  group.userData._missileWeaponFireElapsed = 0;
+  group.userData._missileWeaponFireRemaining = 0;
+  group.userData._missileWeaponFireEndTime = 0;
+  group.userData._emitterSchedules = null;
+  group.userData.config = { ...(config || {}), scale: userScale };
+  group.userData.dimensions = {
+    scale: userScale,
+    length: width,
+    height,
+    depth,
+    circumference,
+    radius
+  };
+
+  return group;
+}

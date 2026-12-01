@@ -4,223 +4,42 @@ import * as THREE from 'three';
  * Wormhole XR - Universal Three.js Object Pool
  * Calm Chess Games / Brian Berry (C) 2026. All Rights Reserved.
  *
- * Pre-allocates graphics objects for enemies and weapons at stage load time
- * to prevent frame drops, Garbage Collection pauses, and scene graph thrashing.
+ * Pure graphical asset pooling module: pre-allocates and recycles enemy, weapon,
+ * and cockpit overlay graphics objects loaded into it at stage load time.
+ * All decal toggling logic lives in the stage .js files, and all procedural enemy
+ * graphics live in their respective device <stage>_images/*.js modules.
  */
 
 export const COCKPIT_CRACKS_GLB_URL = 'scene_images/screen_decals_spider_web_overlay_4.glb';
 
-let activeFlashTimer = null;
-let activeFadeRaf = null;
 let sharedCockpitOverlayTemplate = null;
 let sharedCockpitOverlayLoadPromise = null;
 let sharedCockpitOverlayLoadPromiseKey = null;
 
-function convertToLightweightOverlayMaterial(mat, defaultOpacity = 1.0) {
-  if (!mat) {
-    return new THREE.MeshBasicMaterial({
-      color: 0xffffff,
-      transparent: true,
-      opacity: defaultOpacity,
-      depthTest: false,
-      depthWrite: false,
-      side: THREE.DoubleSide
-    });
+function isMissileWeaponAsset(weaponLike = 'laser') {
+  if (typeof weaponLike === 'string') {
+    return /missile|strike|torpedo|rocket|warhead|ordnance|bomb/i.test(weaponLike);
   }
-  const texMap = mat.map || mat.emissiveMap || null;
-  if (texMap) {
-    if ('channel' in texMap && texMap.channel < 0) texMap.channel = 0;
-    if ('colorSpace' in texMap) texMap.colorSpace = THREE.SRGBColorSpace;
+  if (weaponLike && typeof weaponLike === 'object') {
+    const parts = [
+      weaponLike.type,
+      weaponLike.weaponType,
+      weaponLike.weapon_type,
+      weaponLike.weaponName,
+      weaponLike.weapon_name,
+      weaponLike.name,
+      weaponLike.id,
+      weaponLike.weaponId,
+      weaponLike.model_url,
+      weaponLike.mesh && weaponLike.mesh.name,
+      weaponLike.mesh && weaponLike.mesh.userData && weaponLike.mesh.userData.weaponType,
+      weaponLike.mesh && weaponLike.mesh.userData && weaponLike.mesh.userData.weaponId,
+      weaponLike.userData && weaponLike.userData.weaponType,
+      weaponLike.userData && weaponLike.userData.weaponId
+    ].filter(v => typeof v === 'string' && v.length > 0);
+    return /missile|strike|torpedo|rocket|warhead|ordnance|bomb/i.test(parts.join(' '));
   }
-  const baseColor = texMap
-    ? new THREE.Color(0xffffff)
-    : (mat.color ? mat.color.clone() : (mat.emissive ? mat.emissive.clone() : new THREE.Color(0xffffff)));
-
-  const basicMat = new THREE.MeshBasicMaterial({
-    color: baseColor,
-    map: texMap,
-    transparent: true,
-    opacity: defaultOpacity,
-    depthTest: false,
-    depthWrite: false,
-    side: THREE.DoubleSide,
-    blending: THREE.NormalBlending,
-    toneMapped: false
-  });
-  return basicMat;
-}
-
-/**
- * Traverses and configures the Cockpit Overlay / Decals 3D mesh hierarchy.
- * The .glb contains toggleable decals burn 01 thru burn 08 for laser burns,
- * strike 01 thru strike 08 for missile strikes, and two special decals
- * BrokenSpiderWeb Core and Broken SpiderWeb Screen. All decals are toggled off by default.
- * Converts overlay materials to lightweight unlit MeshBasicMaterial to eliminate
- * KHR_materials_transmission double-scene render passes and PBR shader compilation lag.
- */
-export function setupCockpitCracksHierarchy(root, forceReset = false) {
-  if (!root) return;
-  root.name = 'cockpit_overlay_object';
-  root.visible = true;
-  root.userData = root.userData || {};
-  root.userData.isCockpitCracks = true;
-  root.userData.isCockpitOverlay = true;
-  root.userData.isOverlay = true;
-
-  // If already initialized and not explicitly forcing a full reset, preserve currently active decals
-  if (!forceReset && root._cockpitDecals && root.userData._cockpitHierarchyInitialized) {
-    if (!root._cockpitDecalThreshold) {
-      const win = typeof window !== 'undefined' ? window : null;
-      root._cockpitDecalThreshold = (win && win.__cockpitDecalThreshold)
-        ? win.__cockpitDecalThreshold
-        : createDefaultDecalThresholdState(100, 100);
-      if (win) win.__cockpitDecalThreshold = root._cockpitDecalThreshold;
-    }
-    if (!root.userData.decals) {
-      Object.defineProperty(root.userData, 'decals', {
-        value: root._cockpitDecals,
-        writable: true,
-        configurable: true,
-        enumerable: false
-      });
-    }
-    return root._cockpitDecals;
-  }
-
-  const decals = {
-    laserBurns: [],
-    missileStrikes: [],
-    brokenCore: null,
-    brokenScreen: null
-  };
-
-  root.traverse((child) => {
-    if (child.isMesh) {
-      child.castShadow = false;
-      child.receiveShadow = false;
-      child.frustumCulled = false;
-      child.renderOrder = 9999;
-      // Prevent 3D raycaster from intersecting full-screen cockpit overlay
-      child.raycast = () => {};
-
-      if (child.material && (!child.userData._overlayBasicMatConfigured || child.material._ownerMesh !== child)) {
-        const srcMat = Array.isArray(child.material) ? child.material[0] : child.material;
-        child.material = convertToLightweightOverlayMaterial(srcMat, 1.0);
-        child.material._ownerMesh = child;
-        child.userData._overlayBasicMatConfigured = true;
-      }
-
-      const name = (child.name || '').toLowerCase();
-
-      // Solid back/front panels must never obscure the player cockpit view
-      if (name.includes('solid_back') || name.includes('solid_front') || name.includes('solid_panel')) {
-        child.visible = false;
-        if (child.material) child.material.opacity = 0.0;
-        return;
-      }
-
-      // Laser burns: burn 01 thru burn N (toggled off by default)
-      if (name.includes('laserburn') || (name.includes('burn') && /\d+/.test(name))) {
-        child.visible = false;
-        child.renderOrder = 10000;
-        if (child.material) {
-          child.material.opacity = 0.0;
-        }
-        child.userData.isDecal = true;
-        child.userData.decalType = 'laser';
-        decals.laserBurns.push(child);
-        return;
-      }
-
-      // Missile strikes: strike 01 thru strike N (toggled off by default)
-      if (name.includes('missilestrike') || (name.includes('strike') && /\d+/.test(name))) {
-        child.visible = false;
-        child.renderOrder = 10000;
-        if (child.material) {
-          child.material.opacity = 0.0;
-        }
-        child.userData.isDecal = true;
-        child.userData.decalType = 'missile';
-        decals.missileStrikes.push(child);
-        return;
-      }
-
-      // Special decal: BrokenSpiderWeb Core (toggled off by default)
-      if (name.includes('brokenspiderweb_core') || (name.includes('spiderweb') && name.includes('core'))) {
-        child.visible = false;
-        child.renderOrder = 10000;
-        if (child.material) {
-          child.material.opacity = 0.0;
-        }
-        child.userData.isDecal = true;
-        child.userData.decalType = 'core';
-        decals.brokenCore = child;
-        return;
-      }
-
-      // Special decal: BrokenSpiderWeb Screen (toggled off by default)
-      if (name.includes('brokenspiderweb_screen') || (name.includes('spiderweb') && name.includes('screen'))) {
-        child.visible = false;
-        child.renderOrder = 10000;
-        if (child.material) {
-          child.material.opacity = 0.0;
-        }
-        child.userData.isDecal = true;
-        child.userData.decalType = 'screen';
-        decals.brokenScreen = child;
-        return;
-      }
-
-      // Non-decal HUD elements: subtle cockpit frame / glass / accents
-      if (name.includes('translucent') || name.includes('clear_screen') || name.includes('glass')) {
-        child.visible = true;
-        child.renderOrder = 9998;
-        if (child.material) {
-          child.material.opacity = 0.03;
-          child.material.transparent = true;
-          child.material.depthTest = false;
-          child.material.depthWrite = false;
-        }
-      } else if (name.includes('cyan') || name.includes('accent')) {
-        child.visible = true;
-        child.renderOrder = 9999;
-        if (child.material) {
-          child.material.opacity = 0.85;
-          child.material.transparent = true;
-          child.material.depthTest = false;
-          child.material.depthWrite = false;
-        }
-      } else if (name.includes('frame')) {
-        child.visible = true;
-        child.renderOrder = 9999;
-        if (child.material) {
-          child.material.opacity = 0.95;
-          child.material.transparent = true;
-          child.material.depthTest = false;
-          child.material.depthWrite = false;
-        }
-      }
-    }
-  });
-
-  decals.laserBurns.sort((a, b) => a.name.localeCompare(b.name));
-  decals.missileStrikes.sort((a, b) => a.name.localeCompare(b.name));
-  root._cockpitDecals = decals;
-  if (forceReset || !root._cockpitDecalThreshold) {
-    const win = typeof window !== 'undefined' ? window : null;
-    root._cockpitDecalThreshold = (forceReset || !win || !win.__cockpitDecalThreshold)
-      ? createDefaultDecalThresholdState(100, 100)
-      : win.__cockpitDecalThreshold;
-    if (win) win.__cockpitDecalThreshold = root._cockpitDecalThreshold;
-  }
-  root.userData._cockpitHierarchyInitialized = true;
-  Object.defineProperty(root.userData, 'decals', {
-    value: decals,
-    writable: true,
-    configurable: true,
-    enumerable: false
-  });
-  return decals;
+  return false;
 }
 
 export function getCockpitOverlayHostCamera(fallbackCamera = null) {
@@ -235,22 +54,6 @@ export function getCockpitOverlayHostCamera(fallbackCamera = null) {
     return fallbackCamera || window.camera || null;
   }
   return fallbackCamera;
-}
-
-function findCockpitOverlayOnCameras(camera = null) {
-  const cams = [];
-  if (typeof window !== 'undefined') {
-    if (window.cockpitOverlayCamera) cams.push(window.cockpitOverlayCamera);
-    if (window.camera && !cams.includes(window.camera)) cams.push(window.camera);
-  }
-  if (camera && !cams.includes(camera)) cams.push(camera);
-  for (const c of cams) {
-    if (c && typeof c.getObjectByName === 'function') {
-      const found = c.getObjectByName('cockpit_overlay_object') || c.getObjectByName('cockpit_cracks_overlay');
-      if (found) return found;
-    }
-  }
-  return null;
 }
 
 function computeOverlayLocalBounds(mesh) {
@@ -374,9 +177,7 @@ function computeOverlayLocalBounds(mesh) {
 }
 
 /**
- * Fits the Cockpit Overlay 3D mesh across the camera frustum dynamically scaling with FOV
- * (supporting pre-offset curved visor geometry like screen_decals_spider_web_overlay_4.glb
- * as well as flat overlays and asymmetric WebXR projection matrices).
+ * Fits the pooled Cockpit Overlay 3D mesh across the camera frustum dynamically scaling with FOV.
  */
 export function fitCockpitCracksToCamera(mesh, camera) {
   if (!mesh) return;
@@ -460,519 +261,36 @@ export function fitCockpitCracksToCamera(mesh, camera) {
 }
 
 export const fitCockpitOverlayToCamera = fitCockpitCracksToCamera;
-export const setupCockpitOverlayHierarchy = setupCockpitCracksHierarchy;
 
-function getOrInitDecals(mesh) {
-  if (!mesh) return null;
-  let decals = mesh._cockpitDecals || (mesh.userData && mesh.userData.decals) || null;
-  if (!decals) {
-    setupCockpitCracksHierarchy(mesh, false);
-    decals = mesh._cockpitDecals || (mesh.userData && mesh.userData.decals) || null;
-  }
-  return decals;
-}
-
-function createDefaultDecalThresholdState(shieldPct = 100, healthPct = 100) {
-  const s = Math.max(0, Math.min(100, Number.isFinite(shieldPct) ? shieldPct : 100));
-  const h = Math.max(0, Math.min(100, Number.isFinite(healthPct) ? healthPct : 100));
-  return {
-    anchorShieldPct: s,
-    anchorHealthPct: h,
-    lastObservedShieldPct: s,
-    lastObservedHealthPct: h
-  };
-}
-
-function getDecalThresholdTracker(mesh = null) {
-  const win = typeof window !== 'undefined' ? window : null;
-  if (mesh) {
-    if (!mesh._cockpitDecalThreshold) {
-      mesh._cockpitDecalThreshold = (win && win.__cockpitDecalThreshold)
-        ? win.__cockpitDecalThreshold
-        : createDefaultDecalThresholdState(100, 100);
-    }
-    if (win) {
-      win.__cockpitDecalThreshold = mesh._cockpitDecalThreshold;
-    }
-    return mesh._cockpitDecalThreshold;
-  }
-  if (win) {
-    if (!win.__cockpitDecalThreshold) {
-      win.__cockpitDecalThreshold = createDefaultDecalThresholdState(100, 100);
-    }
-    return win.__cockpitDecalThreshold;
-  }
-  return createDefaultDecalThresholdState(100, 100);
-}
-
-export function getAvailableCockpitDecalCount(mesh = null) {
-  let target = mesh;
-  if (!target && typeof window !== 'undefined' && typeof window.getActiveCockpitCracksOverlay === 'function') {
-    target = window.getActiveCockpitCracksOverlay();
-  }
-  if (!target) return 18;
-  const decals = getOrInitDecals(target);
-  if (!decals) return 18;
-  const count =
-    (Array.isArray(decals.laserBurns) ? decals.laserBurns.length : 0) +
-    (Array.isArray(decals.missileStrikes) ? decals.missileStrikes.length : 0) +
-    (decals.brokenCore ? 1 : 0) +
-    (decals.brokenScreen ? 1 : 0);
-  return count > 0 ? count : 18;
-}
-
-export function resetCockpitDecalThreshold(mesh = null) {
-  const fresh = createDefaultDecalThresholdState(100, 100);
-  let target = mesh;
-  if (!target && typeof window !== 'undefined' && typeof window.getActiveCockpitCracksOverlay === 'function') {
-    target = window.getActiveCockpitCracksOverlay();
-  }
-  if (target) {
-    target._cockpitDecalThreshold = fresh;
-  }
-  if (typeof window !== 'undefined') {
-    window.__cockpitDecalThreshold = fresh;
-  }
-  return fresh;
-}
-
-export function hasAnyCockpitDecalActive(mesh = null) {
-  let target = mesh;
-  if (!target && typeof window !== 'undefined' && typeof window.getActiveCockpitCracksOverlay === 'function') {
-    target = window.getActiveCockpitCracksOverlay();
-  }
-  if (!target && typeof window !== 'undefined' && window.stageObjectPool && window.stageObjectPool.cockpitCracksMesh) {
-    target = window.stageObjectPool.cockpitCracksMesh;
-  }
-  if (!target) return false;
-  const decals = target._cockpitDecals || (target.userData && target.userData.decals) || null;
-  if (decals) {
-    const list = [
-      ...(Array.isArray(decals.laserBurns) ? decals.laserBurns : []),
-      ...(Array.isArray(decals.missileStrikes) ? decals.missileStrikes : []),
-      decals.brokenCore,
-      decals.brokenScreen
-    ];
-    for (let i = 0; i < list.length; i++) {
-      const d = list[i];
-      if (!d) continue;
-      if (d.visible || (d.material && d.material.opacity > 0.001)) {
-        return true;
-      }
-    }
-  }
-  let found = false;
-  if (typeof target.traverse === 'function') {
-    target.traverse((child) => {
-      if (found) return;
-      if (child && child.isMesh && child.userData && child.userData.isDecal) {
-        if (child.visible || (child.material && child.material.opacity > 0.001)) {
-          found = true;
-        }
-      }
-    });
-  }
-  return found;
-}
-
-/**
- * Turns off all active cockpit decals whenever both health and shield reach 100%
- * (either never been hit or fully restored by powerups).
- */
-export function clearCockpitDecalsIfFullDefense(mesh = null, shieldPct = null, healthPct = null) {
-  const EPS = 1e-6;
-  const st = (typeof window !== 'undefined' && window.state) ? window.state : null;
-  if (st && st.isGameOver) return false;
-
-  const maxS = (st && st.maxShield > 0) ? st.maxShield : 100;
-  const maxH = (st && st.maxHealth > 0) ? st.maxHealth : 100;
-
-  const sPct = (typeof shieldPct === 'number' && Number.isFinite(shieldPct))
-    ? Math.max(0, Math.min(100, shieldPct))
-    : ((st && typeof st.playerShield === 'number') ? Math.max(0, Math.min(100, (st.playerShield / maxS) * 100)) : null);
-  const hPct = (typeof healthPct === 'number' && Number.isFinite(healthPct))
-    ? Math.max(0, Math.min(100, healthPct))
-    : ((st && typeof st.playerHealth === 'number') ? Math.max(0, Math.min(100, (st.playerHealth / maxH) * 100)) : null);
-
-  if (sPct === null || hPct === null) return false;
-  if (sPct < 100 - EPS || hPct < 100 - EPS) return false;
-
-  let target = mesh;
-  if (!target && typeof window !== 'undefined' && typeof window.getActiveCockpitCracksOverlay === 'function') {
-    target = window.getActiveCockpitCracksOverlay();
-  }
-  if (!target && typeof window !== 'undefined' && window.stageObjectPool && window.stageObjectPool.cockpitCracksMesh) {
-    target = window.stageObjectPool.cockpitCracksMesh;
-  }
-
-  let cleared = false;
-  if (target && hasAnyCockpitDecalActive(target)) {
-    resetCockpitOverlayDecals(target);
-    cleared = true;
-  } else if (!target && typeof window !== 'undefined' && window.stageObjectPool && typeof window.stageObjectPool.hideCockpitCracks === 'function') {
-    window.stageObjectPool.hideCockpitCracks();
-    cleared = true;
-  } else if (target) {
-    const tracker = getDecalThresholdTracker(target);
-    tracker.anchorShieldPct = 100;
-    tracker.anchorHealthPct = 100;
-    tracker.lastObservedShieldPct = 100;
-    tracker.lastObservedHealthPct = 100;
-  }
-
-  if (typeof document !== 'undefined') {
-    const htmlOverlay = document.getElementById('cockpit-cracks-overlay');
-    if (htmlOverlay && htmlOverlay.style.opacity && htmlOverlay.style.opacity !== '0') {
-      htmlOverlay.style.opacity = '0';
-      cleared = true;
-    }
-  }
-  return cleared;
-}
-
-export function syncCockpitDecalThreshold(mesh = null, shieldPct = null, healthPct = null) {
-  const EPS = 1e-6;
-  let target = mesh;
-  if (!target && typeof window !== 'undefined' && typeof window.getActiveCockpitCracksOverlay === 'function') {
-    target = window.getActiveCockpitCracksOverlay();
-  }
-  const tracker = getDecalThresholdTracker(target);
-  const st = (typeof window !== 'undefined' && window.state) ? window.state : null;
-  const maxS = (st && st.maxShield > 0) ? st.maxShield : 100;
-  const maxH = (st && st.maxHealth > 0) ? st.maxHealth : 100;
-
-  if (typeof shieldPct === 'number' && Number.isFinite(shieldPct)) {
-    const sPct = Math.max(0, Math.min(100, shieldPct));
-    if (sPct > tracker.lastObservedShieldPct + EPS || sPct >= 100 - EPS) {
-      tracker.anchorShieldPct = sPct;
-    }
-    tracker.lastObservedShieldPct = sPct;
-  } else if (st && typeof st.playerShield === 'number') {
-    const sPct = Math.max(0, Math.min(100, (st.playerShield / maxS) * 100));
-    if (sPct > tracker.lastObservedShieldPct + EPS || sPct >= 100 - EPS) {
-      tracker.anchorShieldPct = sPct;
-    }
-    tracker.lastObservedShieldPct = sPct;
-  }
-
-  if (typeof healthPct === 'number' && Number.isFinite(healthPct)) {
-    const hPct = Math.max(0, Math.min(100, healthPct));
-    if (hPct > tracker.lastObservedHealthPct + EPS || hPct >= 100 - EPS) {
-      tracker.anchorHealthPct = hPct;
-    }
-    tracker.lastObservedHealthPct = hPct;
-  } else if (st && typeof st.playerHealth === 'number') {
-    const hPct = Math.max(0, Math.min(100, (st.playerHealth / maxH) * 100));
-    if (hPct > tracker.lastObservedHealthPct + EPS || hPct >= 100 - EPS) {
-      tracker.anchorHealthPct = hPct;
-    }
-    tracker.lastObservedHealthPct = hPct;
-  }
-
-  if ((!st || !st.isGameOver) && tracker.lastObservedShieldPct >= 100 - EPS && tracker.lastObservedHealthPct >= 100 - EPS) {
-    clearCockpitDecalsIfFullDefense(target, tracker.lastObservedShieldPct, tracker.lastObservedHealthPct);
-  }
-
-  return tracker;
-}
-
-export function evaluateWeaponDecalThreshold(mesh = null, damageContext = null) {
-  const EPS = 1e-6;
-  let target = mesh;
-  if (!target && typeof window !== 'undefined' && typeof window.getActiveCockpitCracksOverlay === 'function') {
-    target = window.getActiveCockpitCracksOverlay();
-  }
-  const tracker = getDecalThresholdTracker(target);
-  const availableDecals = getAvailableCockpitDecalCount(target);
-  const stepPct = 100 / Math.max(1, availableDecals);
-
-  const ctx = (damageContext && typeof damageContext === 'object') ? damageContext : {};
-  const st = (typeof window !== 'undefined' && window.state) ? window.state : null;
-  const maxShield = (typeof ctx.maxShield === 'number' && ctx.maxShield > 0)
-    ? ctx.maxShield
-    : ((st && st.maxShield > 0) ? st.maxShield : 100);
-  const maxHealth = (typeof ctx.maxHealth === 'number' && ctx.maxHealth > 0)
-    ? ctx.maxHealth
-    : ((st && st.maxHealth > 0) ? st.maxHealth : 100);
-
-  const rawShieldAfter = (typeof ctx.shieldAfter === 'number' && Number.isFinite(ctx.shieldAfter))
-    ? (ctx.shieldAfter / maxShield) * 100
-    : ((st && typeof st.playerShield === 'number') ? (st.playerShield / maxShield) * 100 : tracker.lastObservedShieldPct);
-  const rawHealthAfter = (typeof ctx.healthAfter === 'number' && Number.isFinite(ctx.healthAfter))
-    ? (ctx.healthAfter / maxHealth) * 100
-    : ((st && typeof st.playerHealth === 'number') ? (st.playerHealth / maxHealth) * 100 : tracker.lastObservedHealthPct);
-
-  const shieldAfterPct = Math.max(0, Math.min(100, rawShieldAfter));
-  const healthAfterPct = Math.max(0, Math.min(100, rawHealthAfter));
-
-  const shieldBeforePct = (typeof ctx.shieldBefore === 'number' && Number.isFinite(ctx.shieldBefore))
-    ? Math.max(0, Math.min(100, (ctx.shieldBefore / maxShield) * 100))
-    : tracker.lastObservedShieldPct;
-  const healthBeforePct = (typeof ctx.healthBefore === 'number' && Number.isFinite(ctx.healthBefore))
-    ? Math.max(0, Math.min(100, (ctx.healthBefore / maxHealth) * 100))
-    : tracker.lastObservedHealthPct;
-
-  if (shieldBeforePct > tracker.lastObservedShieldPct + EPS) {
-    tracker.anchorShieldPct = shieldBeforePct;
-  }
-  if (healthBeforePct > tracker.lastObservedHealthPct + EPS) {
-    tracker.anchorHealthPct = healthBeforePct;
-  }
-  if (shieldAfterPct > tracker.lastObservedShieldPct + EPS) {
-    tracker.anchorShieldPct = shieldAfterPct;
-  }
-  if (healthAfterPct > tracker.lastObservedHealthPct + EPS) {
-    tracker.anchorHealthPct = healthAfterPct;
-  }
-
-  const shieldReduced = shieldAfterPct < shieldBeforePct - EPS;
-  const healthReduced = healthAfterPct < healthBeforePct - EPS;
-
-  let shouldTrigger = false;
-  if (shieldReduced) {
-    const shieldDrop = tracker.anchorShieldPct - shieldAfterPct;
-    if (shieldDrop >= stepPct - EPS) {
-      const stepsCrossed = Math.floor((shieldDrop + EPS) / stepPct);
-      tracker.anchorShieldPct = Math.max(0, tracker.anchorShieldPct - stepsCrossed * stepPct);
-      shouldTrigger = true;
-    }
-  }
-  if (healthReduced) {
-    const healthDrop = tracker.anchorHealthPct - healthAfterPct;
-    if (healthDrop >= stepPct - EPS) {
-      const stepsCrossed = Math.floor((healthDrop + EPS) / stepPct);
-      tracker.anchorHealthPct = Math.max(0, tracker.anchorHealthPct - stepsCrossed * stepPct);
-      shouldTrigger = true;
-    }
-  }
-
-  tracker.lastObservedShieldPct = shieldAfterPct;
-  tracker.lastObservedHealthPct = healthAfterPct;
-
-  if ((!st || !st.isGameOver) && shieldAfterPct >= 100 - EPS && healthAfterPct >= 100 - EPS) {
-    shouldTrigger = false;
-    clearCockpitDecalsIfFullDefense(target, shieldAfterPct, healthAfterPct);
-  }
-
-  return {
-    shouldTrigger,
-    availableDecals,
-    stepPct,
-    shieldAfterPct,
-    healthAfterPct,
-    anchorShieldPct: tracker.anchorShieldPct,
-    anchorHealthPct: tracker.anchorHealthPct
-  };
-}
-
-export function detectWeaponDecalType(weaponType = 'laser') {
-  if (typeof weaponType === 'string') {
-    const s = weaponType.toLowerCase();
-    if (/missile|strike|torpedo|rocket|warhead|ordnance|bomb/i.test(s)) {
-      return 'missile';
-    }
-    return 'laser';
-  }
-  if (weaponType && typeof weaponType === 'object') {
-    const parts = [
-      weaponType.type,
-      weaponType.weaponType,
-      weaponType.weapon_type,
-      weaponType.weaponName,
-      weaponType.weapon_name,
-      weaponType.name,
-      weaponType.id,
-      weaponType.weaponId,
-      weaponType.model_url,
-      weaponType.mesh && weaponType.mesh.name,
-      weaponType.mesh && weaponType.mesh.userData && weaponType.mesh.userData.weaponType,
-      weaponType.mesh && weaponType.mesh.userData && weaponType.mesh.userData.weaponId,
-      weaponType.userData && weaponType.userData.weaponType,
-      weaponType.userData && weaponType.userData.weaponId
-    ].filter(v => typeof v === 'string' && v.length > 0);
-    const combined = parts.join(' ').toLowerCase();
-    if (/missile|strike|torpedo|rocket|warhead|ordnance|bomb/i.test(combined)) {
-      return 'missile';
-    }
-  }
-  return 'laser';
-}
-
-/**
- * Toggles on a random decal for the detected weapon type (laser burns vs missile strikes).
- * Handles both string ('laser', 'missile') and weapon/bolt objects.
- */
-export function toggleRandomWeaponDecal(mesh, weaponType = 'laser') {
-  if (!mesh) return;
-  mesh.visible = true;
-  const decals = getOrInitDecals(mesh);
-  if (!decals) return;
-
-  const typeStr = detectWeaponDecalType(weaponType);
-  const targetList = (typeStr === 'missile') ? decals.missileStrikes : decals.laserBurns;
-  if (!targetList || targetList.length === 0) return;
-
-  const inactive = targetList.filter(d => !d.visible || (d.material && d.material.opacity <= 0.05));
-  let chosen = null;
-  if (inactive.length > 0) {
-    const idx = Math.floor(Math.random() * inactive.length);
-    chosen = inactive[idx];
-  } else {
-    const idx = Math.floor(Math.random() * targetList.length);
-    chosen = targetList[idx];
-  }
-
-  if (chosen) {
-    chosen.visible = true;
-    let p = chosen.parent;
-    while (p && p !== mesh) {
-      p.visible = true;
-      p = p.parent;
-    }
-    mesh.visible = true;
-    if (chosen.material) {
-      chosen.material.opacity = 1.0;
-      chosen.material.transparent = true;
-      chosen.material.depthTest = false;
-      chosen.material.depthWrite = false;
-      chosen.material.needsUpdate = true;
-    }
+function invokeOverlayPrepareHook(root, prepareFn = null) {
+  if (!root) return;
+  root.name = 'cockpit_overlay_object';
+  root.userData = root.userData || {};
+  root.userData.isCockpitCracks = true;
+  root.userData.isCockpitOverlay = true;
+  root.userData.isOverlay = true;
+  if (typeof prepareFn === 'function') {
+    try { prepareFn(root); } catch (_) {}
   }
 }
 
 /**
- * Sets the BrokenSpiderWeb Core decal visibility state.
- * Remains ON (visible = true) when player shield reaches 0% and while shield <= 0%.
- * Turns back OFF (visible = false) when player shield % increases back above 0%.
- */
-export function toggleBrokenCoreDecal(mesh, visible = true) {
-  if (!mesh) return;
-  mesh.visible = true;
-  const decals = getOrInitDecals(mesh);
-  if (decals && decals.brokenCore) {
-    const isOn = Boolean(visible);
-    decals.brokenCore.visible = isOn;
-    if (isOn) {
-      let p = decals.brokenCore.parent;
-      while (p && p !== mesh) {
-        p.visible = true;
-        p = p.parent;
-      }
-    }
-    if (decals.brokenCore.material) {
-      decals.brokenCore.material.opacity = isOn ? 1.0 : 0.0;
-      decals.brokenCore.material.transparent = true;
-      decals.brokenCore.material.depthTest = false;
-      decals.brokenCore.material.depthWrite = false;
-      decals.brokenCore.material.needsUpdate = true;
-    }
-  }
-}
-
-/**
- * Turns on Both BrokenSpiderWeb Core and BrokenSpiderWeb Screen decals for 4 seconds
- * when player health reaches 0% before the game over screen displays.
- */
-export function toggleGameOverDecals(mesh, durationMs = 4000) {
-  if (!mesh) return;
-  mesh.visible = true;
-  const decals = getOrInitDecals(mesh);
-  if (decals) {
-    if (decals.brokenCore) {
-      decals.brokenCore.visible = true;
-      if (decals.brokenCore.parent && !decals.brokenCore.parent.visible) decals.brokenCore.parent.visible = true;
-      if (decals.brokenCore.material) {
-        decals.brokenCore.material.opacity = 1.0;
-        decals.brokenCore.material.transparent = true;
-        decals.brokenCore.material.depthTest = false;
-        decals.brokenCore.material.depthWrite = false;
-        decals.brokenCore.material.needsUpdate = true;
-      }
-    }
-    if (decals.brokenScreen) {
-      decals.brokenScreen.visible = true;
-      if (decals.brokenScreen.parent && !decals.brokenScreen.parent.visible) decals.brokenScreen.parent.visible = true;
-      if (decals.brokenScreen.material) {
-        decals.brokenScreen.material.opacity = 1.0;
-        decals.brokenScreen.material.transparent = true;
-        decals.brokenScreen.material.depthTest = false;
-        decals.brokenScreen.material.depthWrite = false;
-        decals.brokenScreen.material.needsUpdate = true;
-      }
-    }
-  }
-}
-
-/**
- * Resets all decals to off (toggled off by default).
- * Note: The screen overlay mesh itself remains visible at all times.
- */
-export function resetCockpitOverlayDecals(mesh) {
-  if (mesh) {
-    mesh.visible = true;
-    const decals = getOrInitDecals(mesh);
-    if (decals) {
-      (decals.laserBurns || []).forEach(d => {
-        d.visible = false;
-        if (d.material) {
-          d.material.opacity = 0.0;
-          d.material.needsUpdate = true;
-        }
-      });
-      (decals.missileStrikes || []).forEach(d => {
-        d.visible = false;
-        if (d.material) {
-          d.material.opacity = 0.0;
-          d.material.needsUpdate = true;
-        }
-      });
-      if (decals.brokenCore) {
-        decals.brokenCore.visible = false;
-        if (decals.brokenCore.material) {
-          decals.brokenCore.material.opacity = 0.0;
-          decals.brokenCore.material.needsUpdate = true;
-        }
-      }
-      if (decals.brokenScreen) {
-        decals.brokenScreen.visible = false;
-        if (decals.brokenScreen.material) {
-          decals.brokenScreen.material.opacity = 0.0;
-          decals.brokenScreen.material.needsUpdate = true;
-        }
-      }
-    }
-    if (typeof mesh.traverse === 'function') {
-      mesh.traverse((child) => {
-        if (child && child.isMesh && child.userData && child.userData.isDecal) {
-          child.visible = false;
-          if (child.material) {
-            child.material.opacity = 0.0;
-            child.material.needsUpdate = true;
-          }
-        }
-      });
-    }
-  }
-  resetCockpitDecalThreshold(mesh);
-}
-
-/**
- * Loads the Cockpit Cracks & Impact Overlay Graphics Asset.
+ * Loads the Cockpit Overlay Graphics Asset into the pool.
  * Supports: .glb, .gltf, .obj (3D meshes) and .png, .jpg, .webp, .svg (2D HUD overlays).
  */
-export async function loadCockpitCracksAsset(assetUrl = COCKPIT_CRACKS_GLB_URL) {
+export async function loadCockpitCracksAsset(assetUrl = COCKPIT_CRACKS_GLB_URL, onAssetLoaded = null) {
   if (!assetUrl) {
     assetUrl = COCKPIT_CRACKS_GLB_URL;
   }
   const normalizedKey = assetUrl.replace(/^(\.\/|\/)?(wormhole0\/)?/, '');
   if (sharedCockpitOverlayTemplate && sharedCockpitOverlayTemplate.userData && sharedCockpitOverlayTemplate.userData._cachedOverlayKey === normalizedKey) {
-    setupCockpitCracksHierarchy(sharedCockpitOverlayTemplate);
+    invokeOverlayPrepareHook(sharedCockpitOverlayTemplate, onAssetLoaded);
     return sharedCockpitOverlayTemplate;
   }
   if (sharedCockpitOverlayLoadPromise && sharedCockpitOverlayLoadPromiseKey === normalizedKey) {
     const existing = await sharedCockpitOverlayLoadPromise;
     if (existing) {
-      setupCockpitCracksHierarchy(existing);
+      invokeOverlayPrepareHook(existing, onAssetLoaded);
       return existing;
     }
   }
@@ -982,7 +300,6 @@ export async function loadCockpitCracksAsset(assetUrl = COCKPIT_CRACKS_GLB_URL) 
     const cleanPath = assetUrl.replace(/[?#].*$/, '');
     const ext = (cleanPath.split('.').pop() || '').toLowerCase();
 
-    // 1. Handle 2D Image Overlay formats (.png, .jpg, .jpeg, .webp, .svg)
     if (['png', 'jpg', 'jpeg', 'webp', 'svg'].includes(ext)) {
       const textureLoader = new THREE.TextureLoader();
       const candidatePaths = [
@@ -994,7 +311,7 @@ export async function loadCockpitCracksAsset(assetUrl = COCKPIT_CRACKS_GLB_URL) 
 
       function tryLoadTexture(idx = 0) {
         if (idx >= candidatePaths.length) {
-          console.warn(`[CockpitCracks] Failed to load 2D texture from all candidate paths for: ${assetUrl}`);
+          console.warn(`[CockpitOverlayPool] Failed to load 2D texture from all candidate paths for: ${assetUrl}`);
           resolve(null);
           return;
         }
@@ -1022,9 +339,8 @@ export async function loadCockpitCracksAsset(assetUrl = COCKPIT_CRACKS_GLB_URL) 
               assetUrl: curPath,
               _cachedOverlayKey: normalizedKey
             };
-            setupCockpitCracksHierarchy(planeMesh);
+            invokeOverlayPrepareHook(planeMesh, onAssetLoaded);
             sharedCockpitOverlayTemplate = planeMesh;
-            console.log(`[CockpitCracks] Successfully loaded 2D overlay texture: ${curPath}`);
             resolve(planeMesh);
           },
           undefined,
@@ -1036,7 +352,6 @@ export async function loadCockpitCracksAsset(assetUrl = COCKPIT_CRACKS_GLB_URL) 
       return;
     }
 
-    // 2. Handle OBJ 3D Model format (.obj)
     if (ext === 'obj') {
       const candidatePaths = [
         assetUrl,
@@ -1046,7 +361,7 @@ export async function loadCockpitCracksAsset(assetUrl = COCKPIT_CRACKS_GLB_URL) 
 
       function tryLoadObj(idx = 0) {
         if (idx >= candidatePaths.length) {
-          console.warn(`[CockpitCracks] Failed to load OBJ from all candidate paths for: ${assetUrl}`);
+          console.warn(`[CockpitOverlayPool] Failed to load OBJ from all candidate paths for: ${assetUrl}`);
           resolve(null);
           return;
         }
@@ -1064,9 +379,8 @@ export async function loadCockpitCracksAsset(assetUrl = COCKPIT_CRACKS_GLB_URL) 
                 obj.userData.assetType = 'obj_model';
                 obj.userData.assetUrl = curPath;
                 obj.userData._cachedOverlayKey = normalizedKey;
-                setupCockpitCracksHierarchy(obj);
+                invokeOverlayPrepareHook(obj, onAssetLoaded);
                 sharedCockpitOverlayTemplate = obj;
-                console.log(`[CockpitCracks] Successfully loaded OBJ mesh: ${curPath}`);
                 resolve(obj);
               },
               undefined,
@@ -1094,7 +408,6 @@ export async function loadCockpitCracksAsset(assetUrl = COCKPIT_CRACKS_GLB_URL) 
       return;
     }
 
-    // 3. Handle GLB / GLTF 3D Model formats (.glb, .gltf)
     const candidateUrls = [
       normalizedKey,
       assetUrl,
@@ -1119,7 +432,7 @@ export async function loadCockpitCracksAsset(assetUrl = COCKPIT_CRACKS_GLB_URL) 
           if (cloned) {
             cloned.userData = cloned.userData || {};
             cloned.userData._cachedOverlayKey = normalizedKey;
-            setupCockpitCracksHierarchy(cloned);
+            invokeOverlayPrepareHook(cloned, onAssetLoaded);
             sharedCockpitOverlayTemplate = cloned;
             resolve(cloned);
             return;
@@ -1135,7 +448,7 @@ export async function loadCockpitCracksAsset(assetUrl = COCKPIT_CRACKS_GLB_URL) 
 
     function fallbackLoader(index = 0) {
       if (index >= candidateUrls.length) {
-        console.warn(`[CockpitCracks] Failed to load GLB/GLTF from all candidate paths for: ${assetUrl}`);
+        console.warn(`[CockpitOverlayPool] Failed to load GLB/GLTF from all candidate paths for: ${assetUrl}`);
         resolve(null);
         return;
       }
@@ -1150,18 +463,16 @@ export async function loadCockpitCracksAsset(assetUrl = COCKPIT_CRACKS_GLB_URL) 
               const scene = gltf.scene || gltf.scenes[0] || gltf;
               scene.userData = scene.userData || {};
               scene.userData._cachedOverlayKey = normalizedKey;
-              setupCockpitCracksHierarchy(scene);
+              invokeOverlayPrepareHook(scene, onAssetLoaded);
               sharedCockpitOverlayTemplate = scene;
               resolve(scene);
             },
             undefined,
-            () => {
-              fallbackLoader(index + 1);
-            }
+            () => fallbackLoader(index + 1)
           );
         })
         .catch((e) => {
-          console.warn('[CockpitCracks] Failed to import GLTFLoader:', e);
+          console.warn('[CockpitOverlayPool] Failed to import GLTFLoader:', e);
           resolve(null);
         });
     }
@@ -1173,197 +484,23 @@ export async function loadCockpitCracksAsset(assetUrl = COCKPIT_CRACKS_GLB_URL) 
   return res;
 }
 
-/**
- * Loads the Cockpit Cracks 3D GLB model asset with multi-path fallbacks.
- * Retained as alias to loadCockpitCracksAsset for backwards compatibility.
- */
-export async function loadCockpitCracksGlbAsset(glbUrl = COCKPIT_CRACKS_GLB_URL) {
-  return loadCockpitCracksAsset(glbUrl);
-}
-
-/**
- * Triggers an instant flash of hit feedback on the Cockpit Overlay.
- * Note: The screen overlay mesh itself remains visible at all times; only decals toggle on/off.
- */
-export function flashCockpitCracksOverlay(mesh, durationMs = 280) {
-  if (!mesh) return;
-
-  if (activeFlashTimer) {
-    clearTimeout(activeFlashTimer);
-    activeFlashTimer = null;
-  }
-  if (activeFadeRaf) {
-    cancelAnimationFrame(activeFadeRaf);
-    activeFadeRaf = null;
-  }
-
-  mesh.visible = true;
-
-  if (mesh.userData && mesh.userData.is2DOverlay) {
-    mesh.traverse((child) => {
-      if (child.isMesh && child.material) {
-        child.material.transparent = true;
-        child.material.opacity = 0.95;
-        child.material.depthTest = false;
-        child.material.depthWrite = false;
-        child.material.needsUpdate = true;
-      }
-    });
-
-    activeFlashTimer = setTimeout(() => {
-      const startTime = performance.now();
-      const fadeDuration = 100;
-
-      function fade(now) {
-        const elapsed = now - startTime;
-        const progress = Math.min(1.0, elapsed / fadeDuration);
-        const curOpacity = 0.95 * (1.0 - progress);
-
-        mesh.traverse((child) => {
-          if (child.isMesh && child.material) {
-            child.material.opacity = curOpacity;
-            child.material.needsUpdate = true;
-          }
-        });
-
-        if (progress < 1.0) {
-          activeFadeRaf = requestAnimationFrame(fade);
-        } else {
-          mesh.visible = false;
-          mesh.traverse((child) => {
-            if (child.isMesh && child.material) {
-              child.material.opacity = 0.0;
-              child.material.needsUpdate = true;
-            }
-          });
-        }
-      }
-      activeFadeRaf = requestAnimationFrame(fade);
-    }, durationMs);
-  } else {
-    // 3D GLB Overlay: The screen overlay is always visible; flash red border feedback
-    if (typeof document !== 'undefined') {
-      const redEdges = document.getElementById('cockpit-edges-red');
-      if (redEdges) {
-        redEdges.style.opacity = '1.0';
-        setTimeout(() => {
-          redEdges.style.opacity = '0';
-        }, durationMs);
-      }
-    }
-  }
-}
-
-/**
- * Sets the Cockpit Overlay across the cockpit view for 4 seconds before game over screen.
- * Both BrokenSpiderWeb Core and BrokenSpiderWeb Screen decals turn on for 4 seconds.
- */
-export function showGameOverCockpitCracksOverlay(mesh, durationMs = 4000) {
-  if (!mesh) return;
-
-  if (activeFlashTimer) {
-    clearTimeout(activeFlashTimer);
-    activeFlashTimer = null;
-  }
-  if (activeFadeRaf) {
-    cancelAnimationFrame(activeFadeRaf);
-    activeFadeRaf = null;
-  }
-
-  mesh.visible = true;
-  toggleGameOverDecals(mesh, durationMs);
-}
-
-export function triggerCockpitCracksHit(weapon = null, durationMs = 280, damageContext = null) {
-  const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
-  if (weapon && typeof weapon === 'object') {
-    const lastEval = weapon._decalEvaluatedAt || weapon._decalTriggeredAt || 0;
-    if (lastEval && (now - lastEval) < 50) return false;
-    weapon._decalEvaluatedAt = now;
-    weapon._decalTriggeredAt = now;
-    weapon._decalTriggered = true;
-  }
-  const weaponType = detectWeaponDecalType(weapon);
-  const overlayMesh = (typeof window !== 'undefined' && typeof window.getActiveCockpitCracksOverlay === 'function' && window.getActiveCockpitCracksOverlay())
-    || (typeof window !== 'undefined' && window.stageObjectPool && window.stageObjectPool.cockpitCracksMesh)
-    || null;
-
-  const evalResult = evaluateWeaponDecalThreshold(overlayMesh, damageContext);
-  const st = (typeof window !== 'undefined' && window.state) ? window.state : null;
-  if ((!st || !st.isGameOver) && evalResult.shieldAfterPct >= 100 - 1e-6 && evalResult.healthAfterPct >= 100 - 1e-6) {
-    clearCockpitDecalsIfFullDefense(overlayMesh, evalResult.shieldAfterPct, evalResult.healthAfterPct);
-    return false;
-  }
-  if (evalResult.shouldTrigger) {
-    if (typeof window !== 'undefined' && window.stageObjectPool && typeof window.stageObjectPool.triggerWeaponDecal === 'function') {
-      window.stageObjectPool.triggerWeaponDecal(weaponType);
-    } else if (overlayMesh) {
-      toggleRandomWeaponDecal(overlayMesh, weaponType);
-    }
-  }
-
-  if (typeof document !== 'undefined') {
-    const redEdges = document.getElementById('cockpit-edges-red');
-    if (redEdges) {
-      redEdges.style.opacity = '1.0';
-      setTimeout(() => {
-        redEdges.style.opacity = '0';
-      }, durationMs);
-    }
-  }
-  return evalResult.shouldTrigger;
-}
-
-export function triggerShieldDepletedCockpitCracks(visible = true) {
-  if (typeof window !== 'undefined' && window.stageObjectPool && typeof window.stageObjectPool.triggerShieldDepletedDecal === 'function') {
-    window.stageObjectPool.triggerShieldDepletedDecal(visible);
-  } else if (typeof window !== 'undefined' && typeof window.getActiveCockpitCracksOverlay === 'function') {
-    const mesh = window.getActiveCockpitCracksOverlay();
-    if (mesh) toggleBrokenCoreDecal(mesh, visible);
-  }
-}
-
-export function triggerGameOverCockpitCracks(durationMs = 4000) {
-  if (typeof window !== 'undefined' && window.stageObjectPool && typeof window.stageObjectPool.showGameOverCockpitCracks === 'function') {
-    window.stageObjectPool.showGameOverCockpitCracks(durationMs);
-  } else if (typeof window !== 'undefined' && typeof window.getActiveCockpitCracksOverlay === 'function') {
-    const mesh = window.getActiveCockpitCracksOverlay();
-    if (mesh) toggleGameOverDecals(mesh, durationMs);
-  }
-  if (typeof document !== 'undefined') {
-    const redEdges = document.getElementById('cockpit-edges-red');
-    if (redEdges) {
-      redEdges.style.opacity = '1.0';
-    }
-  }
-}
-
-export function hideCockpitCracks() {
-  if (typeof window !== 'undefined' && window.stageObjectPool && typeof window.stageObjectPool.hideCockpitCracks === 'function') {
-    window.stageObjectPool.hideCockpitCracks();
-  } else if (typeof window !== 'undefined' && typeof window.getActiveCockpitCracksOverlay === 'function') {
-    const mesh = window.getActiveCockpitCracksOverlay();
-    if (mesh) resetCockpitOverlayDecals(mesh);
-  }
-  if (typeof document !== 'undefined') {
-    const redEdges = document.getElementById('cockpit-edges-red');
-    if (redEdges) {
-      redEdges.style.opacity = '0';
-    }
-  }
+export async function loadCockpitCracksGlbAsset(glbUrl = COCKPIT_CRACKS_GLB_URL, onAssetLoaded = null) {
+  return loadCockpitCracksAsset(glbUrl, onAssetLoaded);
 }
 
 export class MeshPool {
-  constructor(scene, geometry, material, initialSize = 50, createFn = null) {
+  constructor(scene, geometry, material, initialSize = 50, createFn = null, lifecycleHooks = null) {
     this.scene = scene;
     this.geometry = geometry;
     this.material = material;
     this.initialSize = initialSize;
     this.createFn = createFn;
+    this.onCreate = (lifecycleHooks && typeof lifecycleHooks.onCreate === 'function') ? lifecycleHooks.onCreate : null;
+    this.onSpawn = (lifecycleHooks && typeof lifecycleHooks.onSpawn === 'function') ? lifecycleHooks.onSpawn : null;
+    this.onDespawn = (lifecycleHooks && typeof lifecycleHooks.onDespawn === 'function') ? lifecycleHooks.onDespawn : null;
     this.pool = [];
     this.active = new Set();
 
-    // 1. Pre-allocate during load time
     for (let i = 0; i < initialSize; i++) {
       this.createObject();
     }
@@ -1373,24 +510,28 @@ export class MeshPool {
     let mesh;
     if (typeof this.createFn === 'function') {
       mesh = this.createFn(this.geometry, this.material);
-    } else {
+    } else if (this.geometry && this.material) {
       mesh = new THREE.Mesh(this.geometry, this.material);
+    } else {
+      mesh = new THREE.Group();
     }
 
-    // Inactive objects in the pool held at -1000 and visibility set to false
     mesh.position.set(0, -1000, 0);
-    mesh.visible = false; // Keep in scene graph, just hidden
+    mesh.visible = false;
     mesh.frustumCulled = true;
     mesh.updateMatrix();
     mesh.matrixAutoUpdate = false;
 
-    // Movement logic, physics, weapons actions set to be inactive
     mesh.userData = mesh.userData || {};
     mesh.userData.inPool = true;
     mesh.userData.isActive = false;
     mesh.userData.movementActive = false;
     mesh.userData.physicsActive = false;
     mesh.userData.weaponsActive = false;
+
+    if (typeof this.onCreate === 'function') {
+      try { this.onCreate(mesh); } catch (_) {}
+    }
 
     if (this.scene && mesh.parent !== this.scene) {
       this.scene.add(mesh);
@@ -1401,12 +542,10 @@ export class MeshPool {
   }
 
   spawn(position, quaternion, scale = null) {
-    // Grab from pool or expand if empty
     const mesh = this.pool.length > 0 ? this.pool.pop() : this.createObject();
 
     mesh.matrixAutoUpdate = true;
 
-    // Reset transform without allocating new vectors
     if (position) mesh.position.copy(position);
     if (quaternion) mesh.quaternion.copy(quaternion);
 
@@ -1425,8 +564,7 @@ export class MeshPool {
     } else {
       mesh.scale.set(1, 1, 1);
     }
-    
-    // Only becomes active when pulled from the pool
+
     mesh.visible = true;
     mesh.userData = mesh.userData || {};
     mesh.userData.inPool = false;
@@ -1434,6 +572,11 @@ export class MeshPool {
     mesh.userData.movementActive = true;
     mesh.userData.physicsActive = true;
     mesh.userData.weaponsActive = true;
+
+    if (typeof this.onSpawn === 'function') {
+      try { this.onSpawn(mesh); } catch (_) {}
+    }
+
     this.active.add(mesh);
     return mesh;
   }
@@ -1441,7 +584,10 @@ export class MeshPool {
   despawn(mesh) {
     if (!mesh) return;
 
-    // Return to pool: held at -1000, visibility false, movement/physics/weapons inactive
+    if (typeof this.onDespawn === 'function') {
+      try { this.onDespawn(mesh); } catch (_) {}
+    }
+
     mesh.position.set(0, -1000, 0);
     mesh.visible = false;
     mesh.updateMatrix();
@@ -1461,6 +607,9 @@ export class MeshPool {
 
   despawnAll() {
     for (const mesh of this.active) {
+      if (typeof this.onDespawn === 'function') {
+        try { this.onDespawn(mesh); } catch (_) {}
+      }
       mesh.position.set(0, -1000, 0);
       mesh.visible = false;
       mesh.updateMatrix();
@@ -1525,7 +674,8 @@ export class MeshPool {
 
 /**
  * Base Stage Object Pool
- * Coordinates enemy and weapon graphic object pools for an individual stage.
+ * Strictly handles pooling graphical assets (enemies, player weapons, enemy weapons,
+ * and cockpit overlay asset) loaded into it for a stage.
  */
 export class StageObjectPool {
   constructor(scene, stageConfig = {}, options = {}) {
@@ -1536,15 +686,12 @@ export class StageObjectPool {
     this.stageLevel = stageConfig.stage_level || 1;
     this.stageSlug = stageConfig.stage_slug || 'stage_' + this.stageLevel;
 
-    // Separate pool maps for enemies and weapon graphics objects
     this.enemyPools = new Map();
     this.playerWeaponPools = new Map();
     this.enemyWeaponPools = new Map();
 
-    // Pre-allocate when stage loads
     this.initPools();
 
-    // Pre-allocate Cockpit Cracks 3D GLB Overlay Pool
     this.cockpitCracksOverlayPool = null;
     this.cockpitCracksMesh = null;
     this.cockpitOverlayReadyPromise = this.initCockpitCracksPool();
@@ -1595,7 +742,6 @@ export class StageObjectPool {
     if (weaponsCfg.initial) weaponList.push(weaponsCfg.initial);
     if (Array.isArray(weaponsCfg.acquirable)) weaponList.push(...weaponsCfg.acquirable);
 
-    // Default player weapon types fallback
     if (weaponList.length === 0) {
       weaponList.push(
         { id: 'red_laser', color: '#ff2244', boltRadius: 0.14, boltLength: 7.5 },
@@ -1639,7 +785,6 @@ export class StageObjectPool {
           if (typeof this.options.createPlayerLaserMeshFn === 'function') {
             return this.options.createPlayerLaserMeshFn(wpn);
           }
-          // Default high-performance player laser bolt graphic object (shared geometry/material, no per-bolt PointLight)
           const bolt = new THREE.Mesh(sharedGeom, sharedMat);
           const coreMesh = new THREE.Mesh(sharedCoreGeom, sharedCoreMat);
           bolt.add(coreMesh);
@@ -1658,7 +803,6 @@ export class StageObjectPool {
   }
 
   initEnemyWeaponPools() {
-    // 1. Enemy Beam / Plasma Pulse Pool (Size = 40, shared geometry/material, no PointLight)
     const sharedBeamGeom = new THREE.CylinderGeometry(0.12, 0.12, 6.0, 6);
     sharedBeamGeom.rotateX(Math.PI / 2);
     const sharedBeamMat = new THREE.MeshBasicMaterial({
@@ -1688,7 +832,6 @@ export class StageObjectPool {
     );
     this.enemyWeaponPools.set('beam', beamPool);
 
-    // 2. Enemy Missile / Torpedo Pool (Size = 25, shared geometry/material, no PointLight)
     const sharedMissileBodyGeom = new THREE.CylinderGeometry(0.2, 0.25, 2.8, 8);
     sharedMissileBodyGeom.rotateX(Math.PI / 2);
     const sharedMissileBodyMat = new THREE.MeshBasicMaterial({ color: 0xef476f });
@@ -1706,10 +849,8 @@ export class StageObjectPool {
           return this.options.createEnemyWeaponMeshFn({ type: 'missile' }, {});
         }
         const group = new THREE.Group();
-        const body = new THREE.Mesh(sharedMissileBodyGeom, sharedMissileBodyMat);
-        group.add(body);
-        const nose = new THREE.Mesh(sharedMissileNoseGeom, sharedMissileNoseMat);
-        group.add(nose);
+        group.add(new THREE.Mesh(sharedMissileBodyGeom, sharedMissileBodyMat));
+        group.add(new THREE.Mesh(sharedMissileNoseGeom, sharedMissileNoseMat));
 
         group.name = 'pooled_enemy_missile';
         group.userData.isEnemyBolt = true;
@@ -1722,7 +863,6 @@ export class StageObjectPool {
     );
     this.enemyWeaponPools.set('missile', missilePool);
 
-    // 3. Pre-allocate dedicated weapon pools for all enemy weapon graphics objects in this stage
     const enemies = Array.isArray(this.stageConfig.enemies) ? this.stageConfig.enemies : [];
     for (const enemyCfg of enemies) {
       const weaponList = Array.isArray(enemyCfg.weapons) && enemyCfg.weapons.length > 0
@@ -1740,8 +880,8 @@ export class StageObjectPool {
             size_x: enemyCfg.weapon_size_x || 1.0,
             size_y: enemyCfg.weapon_size_y || 1.0,
             size_z: enemyCfg.weapon_size_z || 1.0,
-            special_fx: enemyCfg.weapon_special_fx || 'cockpit_cracks_red_edges',
-            special_fx_file: enemyCfg.weapon_special_fx_file || 'desktop/warp_origin_images/cockpit_cracks_overlay.png',
+            special_fx: enemyCfg.weapon_special_fx || 'cockpit_overlay_decals',
+            special_fx_file: enemyCfg.weapon_special_fx_file || 'scene_images/screen_decals_spider_web_overlay_4.glb',
             special_fx_type: enemyCfg.weapon_special_fx_type || 'overlay'
           }];
 
@@ -1749,7 +889,7 @@ export class StageObjectPool {
         const wpnKey = wpn.id || wpn.name || 'ew_primary';
         if (this.enemyWeaponPools.has(wpnKey)) continue;
 
-        const isMiss = (detectWeaponDecalType(wpn) === 'missile');
+        const isMiss = isMissileWeaponAsset(wpn);
         const rawCol = wpn.color || enemyCfg.weapon_color || '#ff0055';
         const colHex = parseInt(rawCol.replace('#', '0x'), 16) || 0xff0055;
         const wpnGeom = new THREE.CylinderGeometry(0.1 * (wpn.size_x || 1.0), 0.1 * (wpn.size_y || 1.0), 2.2 * (wpn.size_z || 1.0), 6);
@@ -1808,8 +948,21 @@ export class StageObjectPool {
           }
         ];
 
+    const enemyBuilderFn = (typeof this.options.createEnemyMeshFn === 'function')
+      ? this.options.createEnemyMeshFn
+      : (this.stageConfig && typeof this.stageConfig.createEnemyMeshFn === 'function')
+        ? this.stageConfig.createEnemyMeshFn
+        : (this.stageConfig && typeof this.stageConfig.createProceduralEnemyMeshFn === 'function')
+          ? this.stageConfig.createProceduralEnemyMeshFn
+          : null;
+
+    const lifecycleHooks = {
+      onCreate: (this.options && this.options.onEnemyCreate) || (this.stageConfig && this.stageConfig.onEnemyCreate) || null,
+      onSpawn: (this.options && this.options.onEnemySpawn) || (this.stageConfig && this.stageConfig.onEnemySpawn) || null,
+      onDespawn: (this.options && this.options.onEnemyDespawn) || (this.stageConfig && this.stageConfig.onEnemyDespawn) || null
+    };
+
     for (const enemyCfg of enemies) {
-      // Prioritize semantic string slug (e.g. 'phase_interceptor', 'void_recon_drone') over numeric DB IDs
       const primaryKey = (enemyCfg.enemy_id && isNaN(enemyCfg.enemy_id))
         ? enemyCfg.enemy_id
         : (enemyCfg.id && isNaN(enemyCfg.id))
@@ -1825,43 +978,20 @@ export class StageObjectPool {
         null,
         poolSize,
         () => {
-          if (typeof this.options.createEnemyMeshFn === 'function') {
-            const mesh = this.options.createEnemyMeshFn(enemyCfg);
-            mesh.userData.pooledEnemyKey = primaryKey;
-            mesh.userData.isEnemyGraphic = true;
-            return mesh;
+          let mesh = null;
+          if (enemyBuilderFn) {
+            mesh = enemyBuilderFn(enemyCfg);
           }
-
-          // Fallback procedural enemy ship graphic object
-          const rawColor = enemyCfg.color_hex || enemyCfg.color || '#00f0ff';
-          const colorHex = parseInt(rawColor.replace('#', '0x'), 16) || 0x00f0ff;
-          const group = new THREE.Group();
-          const hullGeom = new THREE.OctahedronGeometry(1.6);
-          const hullMat = new THREE.MeshStandardMaterial({
-            color: colorHex,
-            metalness: 0.85,
-            roughness: 0.3,
-            emissive: colorHex,
-            emissiveIntensity: 0.35
-          });
-          const hull = new THREE.Mesh(hullGeom, hullMat);
-          group.add(hull);
-
-          const coreGeom = new THREE.SphereGeometry(0.7, 12, 12);
-          const coreMat = new THREE.MeshBasicMaterial({
-            color: colorHex,
-            transparent: true,
-            opacity: 0.85,
-            blending: THREE.AdditiveBlending
-          });
-          const core = new THREE.Mesh(coreGeom, coreMat);
-          group.add(core);
-
-          group.name = `pooled_enemy_${primaryKey}`;
-          group.userData.pooledEnemyKey = primaryKey;
-          group.userData.isEnemyGraphic = true;
-          return group;
-        }
+          if (!mesh) {
+            mesh = new THREE.Group();
+            mesh.name = `pooled_enemy_${primaryKey}`;
+          }
+          mesh.userData = mesh.userData || {};
+          mesh.userData.pooledEnemyKey = primaryKey;
+          mesh.userData.isEnemyGraphic = true;
+          return mesh;
+        },
+        lifecycleHooks
       );
 
       this.enemyPools.set(primaryKey, pool);
@@ -1882,24 +1012,21 @@ export class StageObjectPool {
     }
   }
 
-  // --- SPAWN METHODS ---
+  // --- SPAWN & DESPAWN METHODS ---
 
   getEnemyPool(enemyConfig) {
     if (!enemyConfig) return this.enemyPools.values().next().value || null;
 
-    // 1. Direct match by enemy_id (slug like 'phase_interceptor' or 'void_recon_drone')
     if (enemyConfig.enemy_id) {
       if (this.enemyPools.has(enemyConfig.enemy_id)) return this.enemyPools.get(enemyConfig.enemy_id);
       if (this.enemyPools.has(String(enemyConfig.enemy_id))) return this.enemyPools.get(String(enemyConfig.enemy_id));
     }
 
-    // 2. Direct match by id
     if (enemyConfig.id) {
       if (this.enemyPools.has(enemyConfig.id)) return this.enemyPools.get(enemyConfig.id);
       if (this.enemyPools.has(String(enemyConfig.id))) return this.enemyPools.get(String(enemyConfig.id));
     }
 
-    // 3. Match without device suffix (e.g. 'void_recon_drone_mobile' -> 'void_recon_drone')
     const candidates = [enemyConfig.enemy_id, enemyConfig.id, enemyConfig.enemy_name, enemyConfig.name]
       .filter(k => typeof k === 'string' && k.trim());
     for (const cand of candidates) {
@@ -1907,7 +1034,6 @@ export class StageObjectPool {
       if (this.enemyPools.has(stripped)) return this.enemyPools.get(stripped);
     }
 
-    // 4. Match by model 3D asset URL keywords
     if (enemyConfig.model_3d_url) {
       const urlLower = enemyConfig.model_3d_url.toLowerCase();
       if (urlLower.includes('interceptor') && (this.enemyPools.has('phase_interceptor') || this.enemyPools.has('phase_interceptor_all'))) {
@@ -1918,7 +1044,6 @@ export class StageObjectPool {
       }
     }
 
-    // 5. Substring match
     for (const cand of candidates) {
       const lower = cand.toLowerCase();
       for (const [key, pool] of this.enemyPools.entries()) {
@@ -1929,12 +1054,10 @@ export class StageObjectPool {
       }
     }
 
-    // 6. Match by model_3d_type
     if (enemyConfig.model_3d_type && this.enemyPools.has(enemyConfig.model_3d_type)) {
       return this.enemyPools.get(enemyConfig.model_3d_type);
     }
 
-    // Fallback: pick first available pool
     return this.enemyPools.values().next().value || null;
   }
 
@@ -1964,7 +1087,6 @@ export class StageObjectPool {
       pool.despawn(mesh);
       return;
     }
-    // Search all enemy pools
     for (const p of this.enemyPools.values()) {
       if (p.active.has(mesh)) {
         p.despawn(mesh);
@@ -2044,7 +1166,7 @@ export class StageObjectPool {
   spawnEnemyWeapon(weaponConfig, enemyConfig, position, quaternion = null, typeOverride = null) {
     const wpn = weaponConfig || {};
     const combinedStr = `${typeOverride || ''} ${wpn.type || ''} ${wpn.name || ''} ${wpn.id || ''} ${wpn.model_url || ''} ${(enemyConfig && enemyConfig.weapon_name) || ''}`;
-    const isMissileWpn = (detectWeaponDecalType(combinedStr) === 'missile');
+    const isMissileWpn = isMissileWeaponAsset(combinedStr);
     const poolKey = isMissileWpn ? 'missile' : 'beam';
     const wpnId = wpn.id || wpn.name || '';
     const pool = (wpn.model_url && this.enemyWeaponPools.get(wpn.model_url))
@@ -2068,10 +1190,7 @@ export class StageObjectPool {
 
     const mesh = pool.spawn(position, quaternion, { x: finalScaleX, y: finalScaleY, z: finalScaleZ });
     mesh.scale.set(finalScaleX, finalScaleY, finalScaleZ);
-    mesh._decalTriggered = false;
-    mesh._decalTriggeredAt = 0;
     mesh.userData.fromPool = true;
-    mesh.userData._decalTriggered = false;
     mesh.userData.weaponType = poolKey;
     mesh.userData.weaponId = wpnId || poolKey;
     mesh.userData.poolKey = (wpn.model_url && this.enemyWeaponPools.has(wpn.model_url)) ? wpn.model_url : (wpnId && this.enemyWeaponPools.has(wpnId)) ? wpnId : poolKey;
@@ -2083,8 +1202,8 @@ export class StageObjectPool {
     mesh.userData.size_y = sizeY;
     mesh.userData.size_z = sizeZ;
     mesh.userData.dimensions = { x: sizeX, y: sizeY, z: sizeZ };
-    mesh.userData.special_fx = wpn.special_fx || (enemyConfig && enemyConfig.weapon_special_fx) || 'cockpit_cracks_red_edges';
-    mesh.userData.special_fx_file = wpn.special_fx_file || (enemyConfig && enemyConfig.weapon_special_fx_file) || 'desktop/warp_origin_images/cockpit_cracks_overlay.png';
+    mesh.userData.special_fx = wpn.special_fx || (enemyConfig && enemyConfig.weapon_special_fx) || 'cockpit_overlay_decals';
+    mesh.userData.special_fx_file = wpn.special_fx_file || (enemyConfig && enemyConfig.weapon_special_fx_file) || 'scene_images/screen_decals_spider_web_overlay_4.glb';
     mesh.userData.special_fx_type = wpn.special_fx_type || (enemyConfig && enemyConfig.weapon_special_fx_type) || 'overlay';
     return mesh;
   }
@@ -2097,7 +1216,6 @@ export class StageObjectPool {
       pool.despawn(mesh);
       return;
     }
-    // Search across all pools
     for (const p of this.enemyWeaponPools.values()) {
       if (p.active.has(mesh)) {
         p.despawn(mesh);
@@ -2160,7 +1278,7 @@ export class StageObjectPool {
     this.cockpitCracksMesh = null;
   }
 
-  // --- COCKPIT CRACKS OVERLAY POOL METHODS ---
+  // --- COCKPIT OVERLAY ASSET POOLING ONLY ---
 
   async initCockpitCracksPool() {
     try {
@@ -2174,10 +1292,13 @@ export class StageObjectPool {
       || COCKPIT_CRACKS_GLB_URL
       || 'wormhole0/scene_images/screen_decals_spider_web_overlay_4.glb';
 
-      const loadedMesh = await loadCockpitCracksAsset(glbUrl);
+      const prepareOverlayFn = (this.options && this.options.onCockpitOverlayLoaded)
+        || (this.stageConfig && this.stageConfig.onCockpitOverlayLoaded)
+        || null;
+
+      const loadedMesh = await loadCockpitCracksAsset(glbUrl, prepareOverlayFn);
       if (this._disposed) return null;
       if (loadedMesh) {
-        setupCockpitCracksHierarchy(loadedMesh);
         let usedPrimaryInstance = false;
         this.cockpitCracksOverlayPool = new MeshPool(
           this.scene,
@@ -2190,7 +1311,7 @@ export class StageObjectPool {
               return loadedMesh;
             }
             const clone = loadedMesh.clone(true);
-            setupCockpitCracksHierarchy(clone);
+            invokeOverlayPrepareHook(clone, prepareOverlayFn);
             return clone;
           }
         );
@@ -2240,8 +1361,11 @@ export class StageObjectPool {
     }
 
     if (this.cockpitCracksMesh && hostCam) {
-      if (!this.cockpitCracksMesh._cockpitDecals || !this.cockpitCracksMesh.userData || !this.cockpitCracksMesh.userData._cockpitHierarchyInitialized) {
-        setupCockpitCracksHierarchy(this.cockpitCracksMesh, false);
+      const prepareOverlayFn = (this.options && this.options.onCockpitOverlayLoaded)
+        || (this.stageConfig && this.stageConfig.onCockpitOverlayLoaded)
+        || null;
+      if (!this.cockpitCracksMesh.userData || !this.cockpitCracksMesh.userData._cockpitHierarchyInitialized) {
+        invokeOverlayPrepareHook(this.cockpitCracksMesh, prepareOverlayFn);
       }
       if (this.cockpitCracksMesh.parent && this.cockpitCracksMesh.parent !== hostCam) {
         this.cockpitCracksMesh.parent.remove(this.cockpitCracksMesh);
@@ -2260,49 +1384,5 @@ export class StageObjectPool {
 
   getCockpitOverlay(camera = null) {
     return this.getCockpitCracksOverlay(camera);
-  }
-
-  triggerWeaponDecal(weaponType = 'laser') {
-    const cam = (typeof window !== 'undefined' && window.camera) ? window.camera : null;
-    const mesh = findCockpitOverlayOnCameras(cam) || this.cockpitCracksMesh;
-    if (mesh) {
-      toggleRandomWeaponDecal(mesh, weaponType);
-    }
-  }
-
-  triggerShieldDepletedDecal(visible = true) {
-    const cam = (typeof window !== 'undefined' && window.camera) ? window.camera : null;
-    const mesh = findCockpitOverlayOnCameras(cam) || this.cockpitCracksMesh;
-    if (mesh) {
-      toggleBrokenCoreDecal(mesh, visible);
-    }
-  }
-
-  flashCockpitCracks(durationMs = 280) {
-    this.triggerWeaponDecal('laser');
-  }
-
-  showGameOverCockpitCracks(durationMs = 4000) {
-    const cam = (typeof window !== 'undefined' && window.camera) ? window.camera : null;
-    const mesh = findCockpitOverlayOnCameras(cam) || this.cockpitCracksMesh;
-    if (mesh) {
-      mesh.visible = true;
-      toggleGameOverDecals(mesh, durationMs);
-      if (cam) fitCockpitCracksToCamera(mesh, cam);
-    }
-  }
-
-  hideCockpitCracks() {
-    const cam = (typeof window !== 'undefined' && window.camera) ? window.camera : null;
-    const mesh = findCockpitOverlayOnCameras(cam) || this.cockpitCracksMesh;
-    if (mesh) {
-      resetCockpitOverlayDecals(mesh);
-    }
-  }
-
-  clearCockpitDecalsIfFullDefense(shieldPct = null, healthPct = null) {
-    const cam = (typeof window !== 'undefined' && window.camera) ? window.camera : null;
-    const mesh = findCockpitOverlayOnCameras(cam) || this.cockpitCracksMesh;
-    return clearCockpitDecalsIfFullDefense(mesh, shieldPct, healthPct);
   }
 }

@@ -275,8 +275,8 @@ export const stageConfig = {
     separatePool: true,
     poolName: PROCEDURAL_ENEMY_POOL_NAME,
     enemyKey: 'singularity_guardian',
-    initialSize: 12,
-    maxSize: 16
+    initialSize: 20,
+    maxSize: 24
   },
   enemies: [
     {
@@ -374,7 +374,7 @@ export const stageConfig = {
         "threat_level": "High",
         "piercing": "plasma_torpedo",
         "piercing_weapon_id": "plasma_torpedo",
-        "pool_size": 12,
+        "pool_size": 20,
         "quick_effect_primary": "gravitational_vortex",
         "quick_effect_secondary": "arc_lightning",
         "quick_effect_color": "#a855f7",
@@ -1992,7 +1992,7 @@ export function ensureStageProceduralEnemyPool(engineApi = null, scene = null) {
         const primaryEnemy = (stageConfig.enemies && stageConfig.enemies[0]) || {};
         procPool = createProceduralEnemyPool(poolScene, primaryEnemy, {
           poolName: PROCEDURAL_ENEMY_POOL_NAME,
-          initialSize: (stageConfig.proceduralEnemyPoolConfig && stageConfig.proceduralEnemyPoolConfig.initialSize) || primaryEnemy.pool_size || 12,
+          initialSize: (stageConfig.proceduralEnemyPoolConfig && stageConfig.proceduralEnemyPoolConfig.initialSize) || primaryEnemy.pool_size || 20,
           createProceduralEnemyMeshFn: createEnemyMesh,
           onCreate: resetSingularityGuardianMeshState,
           onSpawn: resetSingularityGuardianMeshState,
@@ -2143,16 +2143,43 @@ export function updateStageWaves(engineApi, context = {}) {
 
   const now = context.now || performance.now();
   const activeEnemies = context.activeEnemies || (typeof api.getActiveEnemies === 'function' ? api.getActiveEnemies() : []);
+  const liveActiveEnemies = activeEnemies.filter(e =>
+    e && e.isActive !== false && e.mesh &&
+    !(e.mesh.userData && e.mesh.userData.inPool) &&
+    !(e.mesh.userData && e.mesh.userData.isActive === false)
+  );
   const totalWaves = stageConfig.total_waves || (Array.isArray(stageConfig.waves) ? stageConfig.waves.length : 2);
   const waveIntervalMs = (stageConfig.wave_interval_seconds || 15) * 1000;
+  const requiredKills = Number(
+    st.stageRequiredKills !== undefined && st.stageRequiredKills !== null
+      ? st.stageRequiredKills
+      : (stageConfig.required_enemy_kills ?? 20)
+  ) || 20;
+  const killsDone = Number(st.stageKills) || 0;
 
   if (st.currentWave === 0) {
     pullEnemyWave(1, api, context);
   } else if (st.currentWave < totalWaves) {
     const waveElapsed = now - (st.waveStartTime || 0);
-    const curWaveRemaining = activeEnemies.filter(e => e && e.isActive && e.waveNumber === st.currentWave).length;
+    const curWaveRemaining = liveActiveEnemies.filter(e => e.waveNumber === st.currentWave).length;
     if (waveElapsed >= waveIntervalMs || (curWaveRemaining === 0 && waveElapsed >= 4500)) {
       pullEnemyWave(st.currentWave + 1, api, context);
+    }
+  } else if (requiredKills > 0 && killsDone + liveActiveEnemies.length < requiredKills) {
+    const waveElapsed = now - (st.waveStartTime || 0);
+    const deficit = requiredKills - (killsDone + liveActiveEnemies.length);
+    const minDelay = liveActiveEnemies.length === 0 ? 1500 : 4500;
+    if (deficit > 0 && waveElapsed >= minDelay) {
+      ensureSingularityGuardianOnlyStageEnemy();
+      const targetScene = (context && context.scene) || (api && api.scene) || (typeof window !== 'undefined' && window.scene) || null;
+      ensureStageProceduralEnemyPool(api, targetScene);
+      api.spawnEnemyWaveFromPool(deficit, {
+        wave_number: totalWaves,
+        enemy_count: deficit,
+        interval_seconds: 0,
+        isReinforcement: true,
+        description: `Reinforcement Wave (${deficit} Hostile${deficit === 1 ? '' : 's'})`
+      }, stageConfig.enemies);
     }
   }
 }

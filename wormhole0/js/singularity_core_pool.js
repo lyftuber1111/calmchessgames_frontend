@@ -78,7 +78,7 @@ export const SINGULARITY_GUARDIAN_ENEMY_TEMPLATE = {
   "threat_level": "High",
   "piercing": "plasma_torpedo",
   "piercing_weapon_id": "plasma_torpedo",
-  "pool_size": 12
+  "pool_size": 20
 };
 
 /**
@@ -99,8 +99,8 @@ export class SingularityProceduralEnemyPool extends MeshPool {
     }
 
     const initialSize = Math.max(
-      12,
-      Math.min(Number(options.initialSize || normalizedEnemyConfig.pool_size) || 12, 16)
+      20,
+      Math.min(Number(options.initialSize || normalizedEnemyConfig.pool_size) || 20, 24)
     );
     const poolName = options.poolName || PROCEDURAL_ENEMY_POOL_NAME;
     const ownsSharedTextures = !options.sharedTextures;
@@ -233,7 +233,7 @@ export class SingularityCoreObjectPool extends StageObjectPool {
     primaryStageEnemy.model_3d_type = 'singularity_guardian';
     primaryStageEnemy.model_3d_url = '';
     primaryStageEnemy.procedural_model_url = primaryStageEnemy.procedural_model_url || `${stageDevice}/singularity_core_images/singularity_guardian.js`;
-    primaryStageEnemy.pool_size = Math.max(12, Math.min(Number(primaryStageEnemy.pool_size) || 12, 16));
+    primaryStageEnemy.pool_size = Math.max(20, Math.min(Number(primaryStageEnemy.pool_size) || 20, 24));
 
     const configWithDefaults = {
       stage_level: 3,
@@ -252,7 +252,7 @@ export class SingularityCoreObjectPool extends StageObjectPool {
         asset_type: "3d_model"
       },
       initial_weapon_pool_size: 300,
-      initial_enemy_pool_size: 12,
+      initial_enemy_pool_size: 20,
       waves: [
         { "wave_number": 1, "enemy_count": 6, "interval_seconds": 0, "delay_ms": 0, "description": "Wave 1: Sector Assault (6 Enemies)" },
         { "wave_number": 2, "enemy_count": 10, "interval_seconds": 15, "delay_ms": 15000, "description": "Wave 2: Sector Assault (10 Enemies)" },
@@ -306,7 +306,7 @@ export class SingularityCoreObjectPool extends StageObjectPool {
     this.proceduralEnemyPool = this.initProceduralEnemyPool(primaryStageEnemy, {
       device: stageDevice,
       poolName: proceduralPoolCfg.poolName || PROCEDURAL_ENEMY_POOL_NAME,
-      initialSize: proceduralPoolCfg.initialSize || primaryStageEnemy.pool_size || 12,
+      initialSize: proceduralPoolCfg.initialSize || primaryStageEnemy.pool_size || 20,
       createProceduralEnemyMeshFn: guardianMeshBuilder
         ? (cfg, sharedTexMap) => guardianMeshBuilder({ ...primaryStageEnemy, ...(cfg || {}) }, sharedTexMap)
         : null,

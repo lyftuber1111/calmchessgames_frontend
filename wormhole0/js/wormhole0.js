@@ -10725,7 +10725,10 @@ function spawnEnemyWaveFromPool(forcedCount = null, waveConfig = null, enemyPool
     spawnedList.push(enemyObj);
   }
 
-    showToast(`⚠️ WAVE ${waveNum}/${state.totalWaves}: ${swarmCount} HOSTILES ENGAGED!`);
+    const waveToastLabel = (waveConfig && waveConfig.isReinforcement)
+      ? 'REINFORCEMENT WAVE'
+      : `WAVE ${waveNum}/${state.totalWaves}`;
+    showToast(`⚠️ ${waveToastLabel}: ${swarmCount} HOSTILES ENGAGED!`);
     console.log(`[Wormhole XR Engine] Pulled Wave ${waveNum} (${swarmCount} enemies) from pool. Active enemies: ${active3DEnemies.length}`);
     return spawnedList;
   } finally {
@@ -11127,17 +11130,37 @@ function updateEnemiesCombat(delta) {
     }
   }
 
-  // Built-in wave progression guarantee (ensures Wave 1 & Wave 2 always spawn even if stage wave handler is a stub)
+  // Built-in wave progression guarantee (ensures all scheduled waves and any missing required kills spawn)
   const waveIntervalMs = (state.waveIntervalSeconds || 15) * 1000;
-  if (state.currentWave === 0 && active3DEnemies.length === 0 && state.hasStarted && !state.isGameOver && !state.isPaused) {
+  const liveActiveEnemies = active3DEnemies.filter(e =>
+    e && e.isActive !== false && e.mesh &&
+    !(e.mesh.userData && e.mesh.userData.inPool) &&
+    !(e.mesh.userData && e.mesh.userData.isActive === false)
+  );
+  if (state.currentWave === 0 && liveActiveEnemies.length === 0 && state.hasStarted && !state.isGameOver && !state.isPaused) {
     const wave1Cfg = (state.stageWaves && state.stageWaves[0]) || { wave_number: 1, enemy_count: 5 };
     spawnEnemyWaveFromPool(wave1Cfg.enemy_count || 5, wave1Cfg);
-  } else if (state.currentWave === 1 && state.totalWaves >= 2) {
+  } else if (state.currentWave >= 1 && state.currentWave < state.totalWaves) {
     const waveElapsed = now - state.waveStartTime;
-    const wave1EnemiesLeft = active3DEnemies.filter(e => e.isActive && e.waveNumber === 1).length;
-    if (waveElapsed >= waveIntervalMs || (wave1EnemiesLeft === 0 && waveElapsed >= 5000)) {
-      const wave2Cfg = (state.stageWaves && state.stageWaves[1]) || { wave_number: 2, enemy_count: 10 };
-      spawnEnemyWaveFromPool(wave2Cfg.enemy_count || 10, wave2Cfg);
+    const curWaveEnemiesLeft = liveActiveEnemies.filter(e => e.waveNumber === state.currentWave).length;
+    if (waveElapsed >= waveIntervalMs || (curWaveEnemiesLeft === 0 && waveElapsed >= 5000)) {
+      const nextWaveNum = state.currentWave + 1;
+      const nextWaveCfg = (state.stageWaves && (state.stageWaves.find(w => w.wave_number === nextWaveNum) || state.stageWaves[nextWaveNum - 1]))
+        || { wave_number: nextWaveNum, enemy_count: 10 };
+      spawnEnemyWaveFromPool(nextWaveCfg.enemy_count || 10, nextWaveCfg);
+    }
+  } else if (state.currentWave >= state.totalWaves && state.stageRequiredKills > 0 && state.stageKills + liveActiveEnemies.length < state.stageRequiredKills) {
+    const waveElapsed = now - state.waveStartTime;
+    const deficit = state.stageRequiredKills - (state.stageKills + liveActiveEnemies.length);
+    const minDelay = liveActiveEnemies.length === 0 ? 2000 : 5000;
+    if (deficit > 0 && waveElapsed >= minDelay) {
+      spawnEnemyWaveFromPool(deficit, {
+        wave_number: state.totalWaves,
+        enemy_count: deficit,
+        interval_seconds: 0,
+        isReinforcement: true,
+        description: `Reinforcement Wave (${deficit} Hostile${deficit === 1 ? '' : 's'})`
+      });
     }
   }
 

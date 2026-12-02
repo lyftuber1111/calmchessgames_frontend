@@ -506,7 +506,7 @@ export class MeshPool {
     }
   }
 
-  createObject() {
+  createObject(addToPool = true) {
     let mesh;
     if (typeof this.createFn === 'function') {
       mesh = this.createFn(this.geometry, this.material);
@@ -537,12 +537,23 @@ export class MeshPool {
       this.scene.add(mesh);
     }
 
-    this.pool.push(mesh);
+    if (addToPool) {
+      this.pool.push(mesh);
+    }
     return mesh;
   }
 
   spawn(position, quaternion, scale = null) {
-    const mesh = this.pool.length > 0 ? this.pool.pop() : this.createObject();
+    let mesh = null;
+    while (this.pool.length > 0 && !mesh) {
+      const candidate = this.pool.pop();
+      if (candidate && !this.active.has(candidate)) {
+        mesh = candidate;
+      }
+    }
+    if (!mesh) {
+      mesh = this.createObject(false);
+    }
 
     mesh.matrixAutoUpdate = true;
 
@@ -620,7 +631,9 @@ export class MeshPool {
       mesh.userData.movementActive = false;
       mesh.userData.physicsActive = false;
       mesh.userData.weaponsActive = false;
-      this.pool.push(mesh);
+      if (!this.pool.includes(mesh)) {
+        this.pool.push(mesh);
+      }
     }
     this.active.clear();
   }

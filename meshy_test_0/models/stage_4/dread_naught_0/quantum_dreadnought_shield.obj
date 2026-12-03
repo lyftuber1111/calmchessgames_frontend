@@ -1,7 +1,7 @@
 # Blender 5.2.0 LTS
 # www.blender.org
 mtllib quantum_dreadnought_shield.mtl
-o Quantum_Dreadnought_Energy_Shield
+o Decal_QuantumShield_Barrier
 v 0.000000 1.048363 0.000462
 v 0.000000 1.028208 -0.791500
 v 0.000000 0.741137 -2.870012
@@ -1787,7 +1787,7 @@ f 403/479/403 402/477/402 416/21/416 3/25/3
 f 411/480/411 410/478/410 420/23/420 7/27/7
 f 404/481/404 403/479/403 3/25/3 417/29/417
 f 412/482/412 411/480/411 7/27/7 8/31/8
-o Quantum_Shield_Emitter_Ring
+o Decal_QuantumShield_EmitterRing
 v 2.893767 -0.000573 0.000462
 v 2.878781 0.005435 0.000462
 v 2.842601 0.007923 0.000462

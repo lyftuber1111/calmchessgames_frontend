@@ -45,8 +45,12 @@ export const weaponDecalNames = [
   'Decal_LaserBurn_Wing_Port_Emitter',
   'Decal_LaserBurn_Wing_Starboard_Emitter'
 ];
-export const shieldDecalName = 'Decal_QuantumShield_Barrier';
-export const allDecalNames = [...weaponDecalNames, shieldDecalName];
+export const shieldDecalNames = [
+  'Decal_QuantumShield_Barrier',
+  'Decal_QuantumShield_EmitterRing'
+];
+export const shieldDecalName = shieldDecalNames[0];
+export const allDecalNames = [...weaponDecalNames, ...shieldDecalNames];
 export const weaponDecalName = weaponDecalNames[0];
 
 const TARGET_WIDTH = 5.03;
@@ -821,26 +825,52 @@ export function createQuantumOmegaDreadnought(api = {}) {
   bodyGroup.add(wakePoints);
 
   // ===========================================================================
-  // 5. TOGGLEABLE MASSIVE QUANTUM ENERGY SHIELD DECAL (Decal_QuantumShield_Barrier)
+  // 5. TOGGLEABLE MASSIVE QUANTUM ENERGY SHIELD DECALS (2 independent decals)
+  //    - Decal_QuantumShield_Barrier     (Translucent cyan hex barrier shell)
+  //    - Decal_QuantumShield_EmitterRing (Equatorial glowing cyan emitter ring)
   // ===========================================================================
   const shieldGroup = new T.Group();
   shieldGroup.name = 'QuantumDreadnought_ShieldGroup';
   bodyGroup.add(shieldGroup);
 
+  const SHIELD_BASE_OPACITY = 0.62;
+  const RING_BASE_OPACITY = 0.72;
+  let _shieldOpacityScale = 1.0;
+  let _ringOpacityScale = 1.0;
+  let _shieldPulseFactor = 1.0;
+  let _ringPulseFactor = 1.0;
+
   const shieldShellMat = new T.MeshBasicMaterial({
     color: 0x1ef6ff,
     map: texPack.shieldHex,
     transparent: true,
-    opacity: 0.62,
+    opacity: SHIELD_BASE_OPACITY,
     blending: T.AdditiveBlending,
     depthWrite: false,
-    side: T.DoubleSide
+    side: T.DoubleSide,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1
+  });
+
+  // Intercept opacity writes from meshy_test_0/index.html DECAL_CONFIG.opacity slider so
+  // live pulse animation scales cleanly instead of overwriting user/API opacity!
+  let _rawShieldMatOpacity = SHIELD_BASE_OPACITY;
+  Object.defineProperty(shieldShellMat, 'opacity', {
+    configurable: true,
+    enumerable: true,
+    get() { return _rawShieldMatOpacity; },
+    set(val) {
+      const clamped = Math.max(0, Math.min(1, Number.isFinite(val) ? val : 1.0));
+      _shieldOpacityScale = clamped;
+      _rawShieldMatOpacity = SHIELD_BASE_OPACITY * _shieldOpacityScale * _shieldPulseFactor;
+    }
   });
 
   const shieldGeo = new T.SphereGeometry(1.0, 28, 16);
   shieldGeo.scale(2.88, 1.06, 4.12);
   const shieldDecalMesh = new T.Mesh(shieldGeo, shieldShellMat);
-  shieldDecalMesh.name = shieldDecalName;
+  shieldDecalMesh.name = shieldDecalNames[0];
   shieldDecalMesh.userData.isDecal = true;
   shieldDecalMesh.userData.decalType = 'shield';
   shieldGroup.add(shieldDecalMesh);
@@ -848,33 +878,37 @@ export function createQuantumOmegaDreadnought(api = {}) {
   const shieldRingMat = new T.MeshBasicMaterial({
     color: 0x22f6ff,
     transparent: true,
-    opacity: 0.58,
+    opacity: RING_BASE_OPACITY,
     blending: T.AdditiveBlending,
-    depthWrite: false
+    depthWrite: false,
+    side: T.DoubleSide,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1
   });
+
+  let _rawRingMatOpacity = RING_BASE_OPACITY;
+  Object.defineProperty(shieldRingMat, 'opacity', {
+    configurable: true,
+    enumerable: true,
+    get() { return _rawRingMatOpacity; },
+    set(val) {
+      const clamped = Math.max(0, Math.min(1, Number.isFinite(val) ? val : 1.0));
+      _ringOpacityScale = clamped;
+      _rawRingMatOpacity = RING_BASE_OPACITY * _ringOpacityScale * _ringPulseFactor;
+    }
+  });
+
   const shieldRingGeo = new T.TorusGeometry(1.0, 0.022, 8, 40);
   shieldRingGeo.rotateX(Math.PI * 0.5);
   shieldRingGeo.scale(2.90, 1.0, 4.14);
   const shieldRingMesh = new T.Mesh(shieldRingGeo, shieldRingMat);
-  shieldRingMesh.name = 'QuantumShield_EquatorialRing';
-  shieldDecalMesh.add(shieldRingMesh);
+  shieldRingMesh.name = shieldDecalNames[1];
+  shieldRingMesh.userData.isDecal = true;
+  shieldRingMesh.userData.decalType = 'shield';
+  shieldGroup.add(shieldRingMesh);
 
-  // Hook shield visibility & opacity so meshy_test_0/index.html updates it instantaneously
-  let _shieldVisible = true;
-  let _shieldOpacity = 0.52;
-  const _origShieldVisDesc = Object.getOwnPropertyDescriptor(T.Object3D.prototype, 'visible');
-  Object.defineProperty(shieldDecalMesh, 'visible', {
-    configurable: true,
-    enumerable: true,
-    get() { return _shieldVisible; },
-    set(val) {
-      _shieldVisible = Boolean(val);
-      if (_origShieldVisDesc && _origShieldVisDesc.set) {
-        _origShieldVisDesc.set.call(this, _shieldVisible);
-      }
-      shieldRingMesh.visible = _shieldVisible;
-    }
-  });
+  const shieldDecalMeshes = [shieldDecalMesh, shieldRingMesh];
 
   // ===========================================================================
   // 6. ROBUST RAPIDLY FIRING 28.0-METER LASER WEAPONS SYSTEM (6 DECAL BATTERIES)
@@ -1416,12 +1450,16 @@ export function createQuantumOmegaDreadnought(api = {}) {
     }
     wakePosAttr.needsUpdate = true;
 
-    // 4. Quantum Energy Shield Hex-Scroll & Harmonic Pulse (when visible)
-    if (_shieldVisible && texPack.shieldHex) {
+    // 4. Quantum Energy Shield Decals Hex-Scroll & Harmonic Pulse (respects DECAL_CONFIG.opacity!)
+    if (shieldDecalMesh.visible && texPack.shieldHex) {
       texPack.shieldHex.offset.x = (elapsed * 0.08) % 1.0;
       texPack.shieldHex.offset.y = (elapsed * 0.05) % 1.0;
-      shieldShellMat.opacity = _shieldOpacity * (0.88 + 0.18 * Math.sin(phase * 3.0));
-      shieldRingMat.opacity = 0.55 + 0.25 * Math.sin(phase * 4.0);
+      _shieldPulseFactor = 0.88 + 0.16 * Math.sin(phase * 3.0);
+      _rawShieldMatOpacity = SHIELD_BASE_OPACITY * _shieldOpacityScale * _shieldPulseFactor;
+    }
+    if (shieldRingMesh.visible) {
+      _ringPulseFactor = 0.78 + 0.22 * Math.sin(phase * 4.0);
+      _rawRingMatOpacity = RING_BASE_OPACITY * _ringOpacityScale * _ringPulseFactor;
     }
 
     // 5. Update all 6 Rapid-Fire 28.0m Laser Weapon Batteries
@@ -1466,7 +1504,9 @@ export function createQuantumOmegaDreadnought(api = {}) {
   }
 
   function setShieldEnabled(enabled) {
-    shieldDecalMesh.visible = Boolean(enabled);
+    const val = Boolean(enabled);
+    shieldDecalMesh.visible = val;
+    shieldRingMesh.visible = val;
   }
 
   function setDecalOpacity(opacity) {
@@ -1474,9 +1514,8 @@ export function createQuantumOmegaDreadnought(api = {}) {
     for (let i = 0; i < weaponSystems.length; i++) {
       weaponSystems[i].decalControlMat.opacity = clamped;
     }
-    _shieldOpacity = clamped * 0.58;
-    shieldShellMat.opacity = _shieldOpacity;
-    shieldShellMat.needsUpdate = true;
+    shieldShellMat.opacity = clamped;
+    shieldRingMat.opacity = clamped;
   }
 
   function getDecalState() {
@@ -1489,14 +1528,24 @@ export function createQuantumOmegaDreadnought(api = {}) {
       opacity: w.opacity,
       laserRange: LASER_RANGE
     }));
-    list.push({
-      index: weaponSystems.length,
-      id: 'quantum_shield',
-      decalName: shieldDecalName,
-      category: 'shield',
-      visible: _shieldVisible,
-      opacity: shieldShellMat.opacity
-    });
+    list.push(
+      {
+        index: weaponSystems.length,
+        id: 'quantum_shield_barrier',
+        decalName: shieldDecalNames[0],
+        category: 'shield',
+        visible: shieldDecalMesh.visible,
+        opacity: _shieldOpacityScale
+      },
+      {
+        index: weaponSystems.length + 1,
+        id: 'quantum_shield_ring',
+        decalName: shieldDecalNames[1],
+        category: 'shield',
+        visible: shieldRingMesh.visible,
+        opacity: _ringOpacityScale
+      }
+    );
     return list;
   }
 
@@ -1566,13 +1615,16 @@ export function createQuantumOmegaDreadnought(api = {}) {
 
   rootGroup.userData.decals = {
     laserBurns: weaponSystems.map((w) => w.decalMesh),
+    shields: [...shieldDecalMeshes],
     shield: shieldDecalMesh,
-    all: [...weaponSystems.map((w) => w.decalMesh), shieldDecalMesh]
+    shieldRing: shieldRingMesh,
+    all: [...weaponSystems.map((w) => w.decalMesh), ...shieldDecalMeshes]
   };
   rootGroup.userData.decalController = decalController;
   rootGroup.userData.dreadnought00 = {
     metadata,
     weaponDecalNames: [...weaponDecalNames],
+    shieldDecalNames: [...shieldDecalNames],
     shieldDecalName,
     allDecalNames: [...allDecalNames],
     decalController,

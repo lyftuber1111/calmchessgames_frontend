@@ -27,5 +27,15 @@
   "textures": {
     "base_color_alpha": "./quantum_dreadnought_shield_textures/shield_hex_base_color.png",
     "emissive": "./quantum_dreadnought_shield_textures/shield_hex_emissive.png"
+  },
+  "decal_category": "shield",
+  "decal_meshes": [
+    "Decal_QuantumShield_Barrier",
+    "Decal_QuantumShield_EmitterRing"
+  ],
+  "code_toggle_examples": {
+    "toggle_barrier": "window.toggleDecalMesh('Decal_QuantumShield_Barrier', false)",
+    "toggle_ring": "window.toggleDecalMesh('Decal_QuantumShield_EmitterRing', false)",
+    "toggle_all_shields": "window.DECAL_CONFIG.shieldsEnabled = false; window.applyDecalsVisibility();"
   }
 }

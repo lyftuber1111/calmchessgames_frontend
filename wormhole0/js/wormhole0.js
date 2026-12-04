@@ -127,17 +127,31 @@ function normalizeAssetUrl(url) {
     url = url.substring(10);
   }
 
-  // Handle known models and redirect to active device directory
-  if (url.includes('recon_drone_2.8m.glb')) {
-    const dev = (typeof currentActiveDeviceType !== 'undefined' && currentActiveDeviceType) ? currentActiveDeviceType : 'desktop';
-    return `${dev}/warp_origin_images/recon_drone_2.8m.glb`;
-  }
-  if (url.includes('drone_phase_interceptor_3.glb')) {
-    const dev = (typeof currentActiveDeviceType !== 'undefined' && currentActiveDeviceType) ? currentActiveDeviceType : 'desktop';
-    return `${dev}/warp_origin_images/drone_phase_interceptor_3.glb`;
-  }
-  if (url.includes('screen_decals_spider_web_overlay_4.glb')) {
-    return 'scene_images/screen_decals_spider_web_overlay_4.glb';
+  // Handle known shared GLB models and route to canonical single copy in scene_images/
+  const sharedSceneGlbs = [
+    'recon_drone_2.8m.glb',
+    'drone_phase_interceptor_3.glb',
+    'screen_decals_spider_web_overlay_4.glb',
+    'screen_decals_spider_web_overlay_44.glb',
+    'screen_decals_spider_web_overlay.glb',
+    'cockpit_cracks.glb',
+    'relativistic_reinforced_hull.glb',
+    'reinforced_particle_shield.glb',
+    'tachyon_lance_pierced_shield.glb',
+    'tachyon_lance.glb',
+    'horizon_tachyon_cruiser.glb',
+    'cyan_laser_rod.glb',
+    'cyan_laser_rod_1.glb',
+    'cyan_laser_rod_2.glb',
+    'cyan_laser_rod_3.glb',
+    'cyan_laser_rod_4.glb',
+    'cyan_laser_rod_5.glb'
+  ];
+  const cleanUrlNoQuery = url.split('?')[0].split('#')[0];
+  for (const glbName of sharedSceneGlbs) {
+    if (cleanUrlNoQuery === glbName || cleanUrlNoQuery.endsWith('/' + glbName)) {
+      return `scene_images/${glbName}`;
+    }
   }
 
   // If path starts with meshy_test_0/ without leading slash, add leading slash so it resolves from domain root

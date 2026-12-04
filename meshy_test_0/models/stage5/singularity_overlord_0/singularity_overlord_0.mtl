@@ -1,0 +1,13 @@
+# Singularity Overlord Titan (Stage 5 Boss) Material
+newmtl SingularityOverlordTitanMat
+Ka 1.000000 1.000000 1.000000
+Kd 1.000000 1.000000 1.000000
+Ks 0.500000 0.500000 0.500000
+Ns 250.000000
+d 1.000000
+illum 2
+map_Kd ./singularity_overlord_0_textures/texture_0_base_color.png
+map_Pm ./singularity_overlord_0_textures/texture_0_metallic.png
+map_Pr ./singularity_overlord_0_textures/texture_0_roughness.png
+map_Bump ./singularity_overlord_0_textures/texture_0_normal.png
+map_Ke ./singularity_overlord_0_textures/texture_0_emissive.png

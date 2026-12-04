@@ -1,0 +1,84 @@
+{
+  "model": "singularity_overlord_0",
+  "enemy_id": "final_boss_titan",
+  "name": "Singularity Overlord Titan (Stage 5 Boss) (Universal)",
+  "enemy_class": "Boss Dreadnought",
+  "stage": 5,
+  "device": "Universal",
+  "description": "Colossal multi-phase titan armed with twin Gravitational Torpedo pods and a concentrated Overlord Annihilator beam.",
+  "directory": "meshy_test_0/models/stage5/singularity_overlord_0",
+  "generator": "Meshy API v2 Text-to-3D (Preview + PBR Refine) + Blender 5.2 WebXR Optimization",
+  "meshy_tasks": {
+    "preview_task_id": "01a23fc8-3354-757b-93a1-45f3a3d67eae",
+    "refine_task_id": "01a23fc8-fcdf-70ca-880a-295478d5e48c"
+  },
+  "coordinate_system": {
+    "forward": "+Z",
+    "up": "+Y",
+    "right": "-X",
+    "handedness": "right-handed (glTF 2.0)"
+  },
+  "target_platforms": [
+    "mobile",
+    "desktop",
+    "vr",
+    "arcore",
+    "webxr"
+  ],
+  "stats": {
+    "size_bytes": 795708,
+    "vertices": 11869,
+    "triangles": 9600,
+    "dimensions_gltf_xyz_m": {
+      "x": 6.6677,
+      "y": 2.5909,
+      "z": 9.0289
+    },
+    "materials": 1,
+    "extensions_used": [
+      "KHR_materials_emissive_strength"
+    ]
+  },
+  "weapon_hardpoints_gltf_xyz_m": {
+    "overlord_annihilator_beam_muzzle": [
+      0.0083,
+      -0.585,
+      4.5
+    ],
+    "gravitational_torpedo_pod_left": [
+      2.9261,
+      -0.6471,
+      -0.8585
+    ],
+    "gravitational_torpedo_pod_right": [
+      -2.9244,
+      -0.6583,
+      -0.8697
+    ],
+    "dorsal_singularity_core": [
+      0.0,
+      0.4381,
+      -1.4371
+    ],
+    "stern_plasma_thrusters": [
+      -0.0026,
+      -0.4173,
+      -4.5289
+    ]
+  },
+  "palette": {
+    "armor": "High-contrast crimson red (#ef4444) and brushed silver-titanium metallic dreadnought armor with dark gunmetal seams",
+    "weapons_and_engines": "Emissive crimson-red Overlord Annihilator bow beam & dorsal singularity core + hot-magenta (#ff0055) twin wingtip Gravitational Torpedo pods & rear quad plasma thrusters",
+    "background_contrast": "Tuned albedo lift, satin metallic clamp (<=0.72), and 3D-enhanced emissive map for pure #000000 black space"
+  },
+  "textures_dir": "./singularity_overlord_0_textures",
+  "textures": {
+    "base_color": "./singularity_overlord_0_textures/texture_0_base_color.png",
+    "metallic": "./singularity_overlord_0_textures/texture_0_metallic.png",
+    "roughness": "./singularity_overlord_0_textures/texture_0_roughness.png",
+    "normal": "./singularity_overlord_0_textures/texture_0_normal.png",
+    "emissive": "./singularity_overlord_0_textures/texture_0_emissive.png",
+    "thumbnail": "./singularity_overlord_0_textures/thumbnail.png",
+    "black_bg_preview": "./singularity_overlord_0_textures/preview_black_bg_4view.png"
+  }
+}

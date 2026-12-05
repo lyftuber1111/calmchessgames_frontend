@@ -2,7 +2,7 @@
  * Calm Chess Games — Addy's Walmart Store Clerk XR (Meshy 3D GLB Models, Rigged Characters & Non-Repeating Animations)
  * Duplicated & upgraded from addy_models.js for store_clerk/addy4.html:
  *  - All procedural props, environment furniture, vehicles, items, and characters replaced with Meshy-generated GLBs
- *    stored under ../meshy_test_0/models/<name>/<name>.glb with textures linked to ./meshy_test_0/models/<name>/<name>_textures
+ *    stored locally under ./models_addy4/{environment,items,characters}/ (self-contained with embedded PBR textures)
  *  - 4 unique Meshy Auto-Rigged customers (addy_shopper..4) and 4 unique Meshy Auto-Rigged kids (addy_lost_kid..4)
  *  - 48 industry-standard Meshy animation GLB clips (6 unique clips per character: 2 locomotion + 4 expressive/idle/celebrate)
  *  - NonRepeatingAnimationController ensures smooth cross-fading across clips with ZERO back-to-back repeats
@@ -13,7 +13,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 
-export const MESHY_MODEL_BASE = '../meshy_test_0/models';
+export const MESHY_MODEL_BASE = './models_addy4';
 
 // ---------------------------------------------------------------------------
 // Adaptive Multi-Device Performance Profile (Mobile / Tablet / Desktop / XR)
@@ -212,99 +212,99 @@ export const AISLE_CONFIGS = [
 // Meshy GLB Asset Manifests (Strictly Separated by Pool Domain!)
 // ---------------------------------------------------------------------------
 
-function meshyGlbUrl(key, file = `${key}.glb`) {
-  return `${MESHY_MODEL_BASE}/${key}/${file}`;
+function meshyGlbUrl(category, file) {
+  return `${MESHY_MODEL_BASE}/${category}/${file}`;
 }
 
 function meshyTexturesLink(key) {
-  return `./meshy_test_0/models/${key}/${key}_textures`;
+  return `${MESHY_MODEL_BASE}/${key}`;
 }
 
 /** SEPARATE POOL #1: Environment Pool GLB Manifest (17 Meshy GLB Assets) */
 export const ENVIRONMENT_GLB_MANIFEST = {
   addy_gondola_shelf: {
-    url: meshyGlbUrl('addy_gondola_shelf'),
-    texturesDir: meshyTexturesLink('addy_gondola_shelf'),
+    url: meshyGlbUrl('environment', 'addy_gondola_shelf.glb'),
+    texturesDir: meshyTexturesLink('environment/addy_gondola_shelf'),
     fit: { targetWidth: 4.8, targetHeight: 2.35, targetDepth: 1.0, exactStretch: true, alignLongAxis: 'x' }
   },
   addy_stock_cart: {
-    url: meshyGlbUrl('addy_stock_cart'),
-    texturesDir: meshyTexturesLink('addy_stock_cart'),
+    url: meshyGlbUrl('environment', 'addy_stock_cart.glb'),
+    texturesDir: meshyTexturesLink('environment/addy_stock_cart'),
     fit: { targetWidth: 1.72, targetHeight: 1.52, targetDepth: 0.92, exactStretch: true, alignLongAxis: 'x' }
   },
   addy_checkout_counter: {
-    url: meshyGlbUrl('addy_checkout_counter'),
-    texturesDir: meshyTexturesLink('addy_checkout_counter'),
+    url: meshyGlbUrl('environment', 'addy_checkout_counter.glb'),
+    texturesDir: meshyTexturesLink('environment/addy_checkout_counter'),
     fit: { targetWidth: 1.15, targetHeight: 1.04, targetDepth: 4.45, exactStretch: true, alignLongAxis: 'z' }
   },
   addy_cash_register: {
-    url: meshyGlbUrl('addy_cash_register'),
-    texturesDir: meshyTexturesLink('addy_cash_register'),
+    url: meshyGlbUrl('environment', 'addy_cash_register.glb'),
+    texturesDir: meshyTexturesLink('environment/addy_cash_register'),
     fit: { targetHeight: 0.5 }
   },
   addy_service_desk: {
-    url: meshyGlbUrl('addy_service_desk'),
-    texturesDir: meshyTexturesLink('addy_service_desk'),
+    url: meshyGlbUrl('environment', 'addy_service_desk.glb'),
+    texturesDir: meshyTexturesLink('environment/addy_service_desk'),
     fit: { targetWidth: 3.45, targetHeight: 1.12, targetDepth: 1.2, exactStretch: true, alignLongAxis: 'x' }
   },
   addy_pa_microphone: {
-    url: meshyGlbUrl('addy_pa_microphone'),
-    texturesDir: meshyTexturesLink('addy_pa_microphone'),
+    url: meshyGlbUrl('environment', 'addy_pa_microphone.glb'),
+    texturesDir: meshyTexturesLink('environment/addy_pa_microphone'),
     fit: { targetHeight: 0.58 }
   },
   addy_bistro_table: {
-    url: meshyGlbUrl('addy_bistro_table'),
-    texturesDir: meshyTexturesLink('addy_bistro_table'),
+    url: meshyGlbUrl('environment', 'addy_bistro_table.glb'),
+    texturesDir: meshyTexturesLink('environment/addy_bistro_table'),
     fit: { targetHeight: 0.9 }
   },
   addy_bar_stool: {
-    url: meshyGlbUrl('addy_bar_stool'),
-    texturesDir: meshyTexturesLink('addy_bar_stool'),
+    url: meshyGlbUrl('environment', 'addy_bar_stool.glb'),
+    texturesDir: meshyTexturesLink('environment/addy_bar_stool'),
     fit: { targetHeight: 0.62 }
   },
   addy_parked_car: {
-    url: meshyGlbUrl('addy_parked_car'),
-    texturesDir: meshyTexturesLink('addy_parked_car'),
+    url: meshyGlbUrl('environment', 'addy_parked_car.glb'),
+    texturesDir: meshyTexturesLink('environment/addy_parked_car'),
     fit: { targetDepth: 4.05, alignLongAxis: 'z' }
   },
   addy_car_suv: {
-    url: meshyGlbUrl('addy_car_suv'),
-    texturesDir: meshyTexturesLink('addy_car_suv'),
+    url: meshyGlbUrl('environment', 'addy_car_suv.glb'),
+    texturesDir: meshyTexturesLink('environment/addy_car_suv'),
     fit: { targetDepth: 4.25, alignLongAxis: 'z' }
   },
   addy_shopping_cart: {
-    url: meshyGlbUrl('addy_shopping_cart'),
-    texturesDir: meshyTexturesLink('addy_shopping_cart'),
+    url: meshyGlbUrl('environment', 'addy_shopping_cart.glb'),
+    texturesDir: meshyTexturesLink('environment/addy_shopping_cart'),
     fit: { targetHeight: 1.0, alignLongAxis: 'z' }
   },
   addy_tree: {
-    url: meshyGlbUrl('addy_tree'),
-    texturesDir: meshyTexturesLink('addy_tree'),
+    url: meshyGlbUrl('environment', 'addy_tree.glb'),
+    texturesDir: meshyTexturesLink('environment/addy_tree'),
     fit: { targetHeight: 5.2 }
   },
   addy_streetlamp: {
-    url: meshyGlbUrl('addy_streetlamp'),
-    texturesDir: meshyTexturesLink('addy_streetlamp'),
+    url: meshyGlbUrl('environment', 'addy_streetlamp.glb'),
+    texturesDir: meshyTexturesLink('environment/addy_streetlamp'),
     fit: { targetHeight: 6.9 }
   },
   addy_lunch_pizza: {
-    url: meshyGlbUrl('addy_lunch_pizza'),
-    texturesDir: meshyTexturesLink('addy_lunch_pizza'),
+    url: meshyGlbUrl('environment', 'addy_lunch_pizza.glb'),
+    texturesDir: meshyTexturesLink('environment/addy_lunch_pizza'),
     fit: { targetWidth: 0.34 }
   },
   addy_lunch_burger: {
-    url: meshyGlbUrl('addy_lunch_burger'),
-    texturesDir: meshyTexturesLink('addy_lunch_burger'),
+    url: meshyGlbUrl('environment', 'addy_lunch_burger.glb'),
+    texturesDir: meshyTexturesLink('environment/addy_lunch_burger'),
     fit: { targetWidth: 0.22 }
   },
   addy_lunch_donut: {
-    url: meshyGlbUrl('addy_lunch_donut'),
-    texturesDir: meshyTexturesLink('addy_lunch_donut'),
+    url: meshyGlbUrl('environment', 'addy_lunch_donut.glb'),
+    texturesDir: meshyTexturesLink('environment/addy_lunch_donut'),
     fit: { targetWidth: 0.22 }
   },
   addy_lunch_boba: {
-    url: meshyGlbUrl('addy_lunch_boba'),
-    texturesDir: meshyTexturesLink('addy_lunch_boba'),
+    url: meshyGlbUrl('environment', 'addy_lunch_boba.glb'),
+    texturesDir: meshyTexturesLink('environment/addy_lunch_boba'),
     fit: { targetHeight: 0.26 }
   }
 };
@@ -312,53 +312,53 @@ export const ENVIRONMENT_GLB_MANIFEST = {
 /** SEPARATE POOL #3: Item & Reward Prop Pool GLB Manifest (10 Meshy GLB Assets) */
 export const ITEM_GLB_MANIFEST = {
   addy_needoh: {
-    url: meshyGlbUrl('addy_needoh'),
-    texturesDir: meshyTexturesLink('addy_needoh'),
+    url: meshyGlbUrl('items', 'addy_needoh.glb'),
+    texturesDir: meshyTexturesLink('items/addy_needoh'),
     fit: { targetHeight: 0.28 }
   },
   addy_squishy: {
-    url: meshyGlbUrl('addy_squishy'),
-    texturesDir: meshyTexturesLink('addy_squishy'),
+    url: meshyGlbUrl('items', 'addy_squishy.glb'),
+    texturesDir: meshyTexturesLink('items/addy_squishy'),
     fit: { targetHeight: 0.34 }
   },
   addy_clicker: {
-    url: meshyGlbUrl('addy_clicker'),
-    texturesDir: meshyTexturesLink('addy_clicker'),
+    url: meshyGlbUrl('items', 'addy_clicker.glb'),
+    texturesDir: meshyTexturesLink('items/addy_clicker'),
     fit: { targetHeight: 0.19 }
   },
   addy_cup: {
-    url: meshyGlbUrl('addy_cup'),
-    texturesDir: meshyTexturesLink('addy_cup'),
+    url: meshyGlbUrl('items', 'addy_cup.glb'),
+    texturesDir: meshyTexturesLink('items/addy_cup'),
     fit: { targetHeight: 0.38 }
   },
   addy_sweatshirt_kids: {
-    url: meshyGlbUrl('addy_sweatshirt_kids'),
-    texturesDir: meshyTexturesLink('addy_sweatshirt_kids'),
+    url: meshyGlbUrl('items', 'addy_sweatshirt_kids.glb'),
+    texturesDir: meshyTexturesLink('items/addy_sweatshirt_kids'),
     fit: { targetHeight: 0.22, alignLongAxis: 'x' }
   },
   addy_sweatshirt_adult: {
-    url: meshyGlbUrl('addy_sweatshirt_adult'),
-    texturesDir: meshyTexturesLink('addy_sweatshirt_adult'),
+    url: meshyGlbUrl('items', 'addy_sweatshirt_adult.glb'),
+    texturesDir: meshyTexturesLink('items/addy_sweatshirt_adult'),
     fit: { targetHeight: 0.26, alignLongAxis: 'x' }
   },
   addy_free_food_tray: {
-    url: meshyGlbUrl('addy_free_food_tray'),
-    texturesDir: meshyTexturesLink('addy_free_food_tray'),
+    url: meshyGlbUrl('items', 'addy_free_food_tray.glb'),
+    texturesDir: meshyTexturesLink('items/addy_free_food_tray'),
     fit: { targetWidth: 0.68, alignLongAxis: 'x' }
   },
   addy_tip_100k: {
-    url: meshyGlbUrl('addy_tip_100k'),
-    texturesDir: meshyTexturesLink('addy_tip_100k'),
+    url: meshyGlbUrl('items', 'addy_tip_100k.glb'),
+    texturesDir: meshyTexturesLink('items/addy_tip_100k'),
     fit: { targetHeight: 0.24, alignLongAxis: 'x' }
   },
   addy_shopping_bag: {
-    url: meshyGlbUrl('addy_shopping_bag'),
-    texturesDir: meshyTexturesLink('addy_shopping_bag'),
+    url: meshyGlbUrl('items', 'addy_shopping_bag.glb'),
+    texturesDir: meshyTexturesLink('items/addy_shopping_bag'),
     fit: { targetHeight: 0.42 }
   },
   addy_store_keys: {
-    url: meshyGlbUrl('addy_store_keys'),
-    texturesDir: meshyTexturesLink('addy_store_keys'),
+    url: meshyGlbUrl('items', 'addy_store_keys.glb'),
+    texturesDir: meshyTexturesLink('items/addy_store_keys'),
     fit: { targetHeight: 0.22, centerY: true }
   }
 };
@@ -366,25 +366,17 @@ export const ITEM_GLB_MANIFEST = {
 /**
  * SEPARATE POOL #2: Character Pool GLB Manifest
  * 4 Unique Meshy Auto-Rigged Customers + 4 Unique Meshy Auto-Rigged Kids
- * Each character owns 6 unique industry-standard Meshy animation GLB clips
+ * Each character owns 6 unique industry-standard Meshy animation clips packed in a single clips GLB
  * (2 distinct locomotion clips + 4 distinct idle/interact/lost/celebrate clips = 48 clips total!).
  */
 export const CUSTOMER_CHARACTER_MANIFEST = [
   {
     id: 'addy_shopper',
     label: 'Friendly Casual Shopper',
-    url: meshyGlbUrl('addy_shopper', 'addy_shopper_addy4_rig.glb'),
-    clipsPackUrl: meshyGlbUrl('addy_shopper', 'addy_shopper_clips.glb'),
-    texturesDir: meshyTexturesLink('addy_shopper'),
+    url: meshyGlbUrl('characters', 'addy_shopper_addy4_rig.glb'),
+    clipsPackUrl: meshyGlbUrl('characters', 'addy_shopper_clips.glb'),
+    texturesDir: meshyTexturesLink('characters/addy_shopper'),
     targetHeight: 1.66,
-    clips: {
-      walk_woman: meshyGlbUrl('addy_shopper', 'addy_shopper_anim_walk_woman.glb'),
-      handbag_walk: meshyGlbUrl('addy_shopper', 'addy_shopper_anim_handbag_walk.glb'),
-      checkout_gesture: meshyGlbUrl('addy_shopper', 'addy_shopper_anim_checkout_gesture.glb'),
-      big_wave: meshyGlbUrl('addy_shopper', 'addy_shopper_anim_big_wave.glb'),
-      look_around: meshyGlbUrl('addy_shopper', 'addy_shopper_anim_look_around.glb'),
-      victory_cheer: meshyGlbUrl('addy_shopper', 'addy_shopper_anim_victory_cheer.glb')
-    },
     playlists: {
       locomotion: ['walk_woman', 'handbag_walk'],
       idle: ['checkout_gesture', 'big_wave', 'look_around', 'victory_cheer'],
@@ -394,18 +386,10 @@ export const CUSTOMER_CHARACTER_MANIFEST = [
   {
     id: 'addy_shopper_2',
     label: 'Weekend Jacket Shopper',
-    url: meshyGlbUrl('addy_shopper_2', 'addy_shopper_2_addy4_rig.glb'),
-    clipsPackUrl: meshyGlbUrl('addy_shopper_2', 'addy_shopper_2_clips.glb'),
-    texturesDir: meshyTexturesLink('addy_shopper_2'),
+    url: meshyGlbUrl('characters', 'addy_shopper_2_addy4_rig.glb'),
+    clipsPackUrl: meshyGlbUrl('characters', 'addy_shopper_2_clips.glb'),
+    texturesDir: meshyTexturesLink('characters/addy_shopper_2'),
     targetHeight: 1.72,
-    clips: {
-      casual_walk: meshyGlbUrl('addy_shopper_2', 'addy_shopper_2_anim_casual_walk.glb'),
-      quick_walk: meshyGlbUrl('addy_shopper_2', 'addy_shopper_2_anim_quick_walk.glb'),
-      phone_call: meshyGlbUrl('addy_shopper_2', 'addy_shopper_2_anim_phone_call.glb'),
-      agree_gesture: meshyGlbUrl('addy_shopper_2', 'addy_shopper_2_anim_agree_gesture.glb'),
-      listening: meshyGlbUrl('addy_shopper_2', 'addy_shopper_2_anim_listening.glb'),
-      cheer_both_hands: meshyGlbUrl('addy_shopper_2', 'addy_shopper_2_anim_cheer_both_hands.glb')
-    },
     playlists: {
       locomotion: ['casual_walk', 'quick_walk'],
       idle: ['phone_call', 'agree_gesture', 'listening', 'cheer_both_hands'],
@@ -415,18 +399,10 @@ export const CUSTOMER_CHARACTER_MANIFEST = [
   {
     id: 'addy_shopper_3',
     label: 'Vibrant Hoodie Shopper',
-    url: meshyGlbUrl('addy_shopper_3', 'addy_shopper_3_addy4_rig.glb'),
-    clipsPackUrl: meshyGlbUrl('addy_shopper_3', 'addy_shopper_3_clips.glb'),
-    texturesDir: meshyTexturesLink('addy_shopper_3'),
+    url: meshyGlbUrl('characters', 'addy_shopper_3_addy4_rig.glb'),
+    clipsPackUrl: meshyGlbUrl('characters', 'addy_shopper_3_clips.glb'),
+    texturesDir: meshyTexturesLink('characters/addy_shopper_3'),
     targetHeight: 1.62,
-    clips: {
-      confident_strut: meshyGlbUrl('addy_shopper_3', 'addy_shopper_3_anim_confident_strut.glb'),
-      excited_walk: meshyGlbUrl('addy_shopper_3', 'addy_shopper_3_anim_excited_walk.glb'),
-      stand_and_chat: meshyGlbUrl('addy_shopper_3', 'addy_shopper_3_anim_stand_and_chat.glb'),
-      wave_one_hand: meshyGlbUrl('addy_shopper_3', 'addy_shopper_3_anim_wave_one_hand.glb'),
-      confused_scratch: meshyGlbUrl('addy_shopper_3', 'addy_shopper_3_anim_confused_scratch.glb'),
-      motivational_cheer: meshyGlbUrl('addy_shopper_3', 'addy_shopper_3_anim_motivational_cheer.glb')
-    },
     playlists: {
       locomotion: ['confident_strut', 'excited_walk'],
       idle: ['stand_and_chat', 'wave_one_hand', 'confused_scratch', 'motivational_cheer'],
@@ -436,18 +412,10 @@ export const CUSTOMER_CHARACTER_MANIFEST = [
   {
     id: 'addy_shopper_4',
     label: 'Classic Polo Shopper',
-    url: meshyGlbUrl('addy_shopper_4', 'addy_shopper_4_addy4_rig.glb'),
-    clipsPackUrl: meshyGlbUrl('addy_shopper_4', 'addy_shopper_4_clips.glb'),
-    texturesDir: meshyTexturesLink('addy_shopper_4'),
+    url: meshyGlbUrl('characters', 'addy_shopper_4_addy4_rig.glb'),
+    clipsPackUrl: meshyGlbUrl('characters', 'addy_shopper_4_clips.glb'),
+    texturesDir: meshyTexturesLink('characters/addy_shopper_4'),
     targetHeight: 1.74,
-    clips: {
-      proud_strut: meshyGlbUrl('addy_shopper_4', 'addy_shopper_4_anim_proud_strut.glb'),
-      thoughtful_walk: meshyGlbUrl('addy_shopper_4', 'addy_shopper_4_anim_thoughtful_walk.glb'),
-      call_gesture: meshyGlbUrl('addy_shopper_4', 'addy_shopper_4_anim_call_gesture.glb'),
-      look_dumbfounded: meshyGlbUrl('addy_shopper_4', 'addy_shopper_4_anim_look_dumbfounded.glb'),
-      gentlemans_bow: meshyGlbUrl('addy_shopper_4', 'addy_shopper_4_anim_gentlemans_bow.glb'),
-      big_heart: meshyGlbUrl('addy_shopper_4', 'addy_shopper_4_anim_big_heart.glb')
-    },
     playlists: {
       locomotion: ['proud_strut', 'thoughtful_walk'],
       idle: ['call_gesture', 'look_dumbfounded', 'gentlemans_bow', 'big_heart'],
@@ -460,18 +428,10 @@ export const KID_CHARACTER_MANIFEST = [
   {
     id: 'addy_lost_kid',
     label: 'Curious Backpack Kid',
-    url: meshyGlbUrl('addy_lost_kid', 'addy_lost_kid_addy4_rig.glb'),
-    clipsPackUrl: meshyGlbUrl('addy_lost_kid', 'addy_lost_kid_clips.glb'),
-    texturesDir: meshyTexturesLink('addy_lost_kid'),
+    url: meshyGlbUrl('characters', 'addy_lost_kid_addy4_rig.glb'),
+    clipsPackUrl: meshyGlbUrl('characters', 'addy_lost_kid_clips.glb'),
+    texturesDir: meshyTexturesLink('characters/addy_lost_kid'),
     targetHeight: 1.12,
-    clips: {
-      casual_walk: meshyGlbUrl('addy_lost_kid', 'addy_lost_kid_anim_casual_walk.glb'),
-      skip_forward: meshyGlbUrl('addy_lost_kid', 'addy_lost_kid_anim_skip_forward.glb'),
-      wave_help: meshyGlbUrl('addy_lost_kid', 'addy_lost_kid_anim_wave_help.glb'),
-      look_dumbfounded: meshyGlbUrl('addy_lost_kid', 'addy_lost_kid_anim_look_dumbfounded.glb'),
-      happy_jump: meshyGlbUrl('addy_lost_kid', 'addy_lost_kid_anim_happy_jump.glb'),
-      bubble_dance: meshyGlbUrl('addy_lost_kid', 'addy_lost_kid_anim_bubble_dance.glb')
-    },
     playlists: {
       locomotion: ['casual_walk', 'skip_forward'],
       lost: ['wave_help', 'look_dumbfounded', 'happy_jump', 'bubble_dance'],
@@ -482,18 +442,10 @@ export const KID_CHARACTER_MANIFEST = [
   {
     id: 'addy_lost_kid_2',
     label: 'Sporty Cap Kid',
-    url: meshyGlbUrl('addy_lost_kid_2', 'addy_lost_kid_2_addy4_rig.glb'),
-    clipsPackUrl: meshyGlbUrl('addy_lost_kid_2', 'addy_lost_kid_2_clips.glb'),
-    texturesDir: meshyTexturesLink('addy_lost_kid_2'),
+    url: meshyGlbUrl('characters', 'addy_lost_kid_2_addy4_rig.glb'),
+    clipsPackUrl: meshyGlbUrl('characters', 'addy_lost_kid_2_clips.glb'),
+    texturesDir: meshyTexturesLink('characters/addy_lost_kid_2'),
     targetHeight: 1.10,
-    clips: {
-      run_playful: meshyGlbUrl('addy_lost_kid_2', 'addy_lost_kid_2_anim_run_playful.glb'),
-      clapping_run: meshyGlbUrl('addy_lost_kid_2', 'addy_lost_kid_2_anim_clapping_run.glb'),
-      wave_help_1: meshyGlbUrl('addy_lost_kid_2', 'addy_lost_kid_2_anim_wave_help_1.glb'),
-      confused_scratch: meshyGlbUrl('addy_lost_kid_2', 'addy_lost_kid_2_anim_confused_scratch.glb'),
-      happy_jump_male: meshyGlbUrl('addy_lost_kid_2', 'addy_lost_kid_2_anim_happy_jump_male.glb'),
-      funny_dance_1: meshyGlbUrl('addy_lost_kid_2', 'addy_lost_kid_2_anim_funny_dance_1.glb')
-    },
     playlists: {
       locomotion: ['run_playful', 'clapping_run'],
       lost: ['wave_help_1', 'confused_scratch', 'happy_jump_male', 'funny_dance_1'],
@@ -504,18 +456,10 @@ export const KID_CHARACTER_MANIFEST = [
   {
     id: 'addy_lost_kid_3',
     label: 'Star Sweater Kid',
-    url: meshyGlbUrl('addy_lost_kid_3', 'addy_lost_kid_3_addy4_rig.glb'),
-    clipsPackUrl: meshyGlbUrl('addy_lost_kid_3', 'addy_lost_kid_3_clips.glb'),
-    texturesDir: meshyTexturesLink('addy_lost_kid_3'),
+    url: meshyGlbUrl('characters', 'addy_lost_kid_3_addy4_rig.glb'),
+    clipsPackUrl: meshyGlbUrl('characters', 'addy_lost_kid_3_clips.glb'),
+    texturesDir: meshyTexturesLink('characters/addy_lost_kid_3'),
     targetHeight: 1.14,
-    clips: {
-      hello_run: meshyGlbUrl('addy_lost_kid_3', 'addy_lost_kid_3_anim_hello_run.glb'),
-      casual_walk: meshyGlbUrl('addy_lost_kid_3', 'addy_lost_kid_3_anim_casual_walk.glb'),
-      wave_help_2: meshyGlbUrl('addy_lost_kid_3', 'addy_lost_kid_3_anim_wave_help_2.glb'),
-      big_wave: meshyGlbUrl('addy_lost_kid_3', 'addy_lost_kid_3_anim_big_wave.glb'),
-      indoor_play: meshyGlbUrl('addy_lost_kid_3', 'addy_lost_kid_3_anim_indoor_play.glb'),
-      rhythmic_dance: meshyGlbUrl('addy_lost_kid_3', 'addy_lost_kid_3_anim_rhythmic_dance.glb')
-    },
     playlists: {
       locomotion: ['hello_run', 'casual_walk'],
       lost: ['wave_help_2', 'big_wave', 'indoor_play', 'rhythmic_dance'],
@@ -526,18 +470,10 @@ export const KID_CHARACTER_MANIFEST = [
   {
     id: 'addy_lost_kid_4',
     label: 'Bright Hoodie Kid',
-    url: meshyGlbUrl('addy_lost_kid_4', 'addy_lost_kid_4_addy4_rig.glb'),
-    clipsPackUrl: meshyGlbUrl('addy_lost_kid_4', 'addy_lost_kid_4_clips.glb'),
-    texturesDir: meshyTexturesLink('addy_lost_kid_4'),
+    url: meshyGlbUrl('characters', 'addy_lost_kid_4_addy4_rig.glb'),
+    clipsPackUrl: meshyGlbUrl('characters', 'addy_lost_kid_4_clips.glb'),
+    texturesDir: meshyTexturesLink('characters/addy_lost_kid_4'),
     targetHeight: 1.08,
-    clips: {
-      run_energetic: meshyGlbUrl('addy_lost_kid_4', 'addy_lost_kid_4_anim_run_energetic.glb'),
-      skip_forward: meshyGlbUrl('addy_lost_kid_4', 'addy_lost_kid_4_anim_skip_forward.glb'),
-      wave_help_3: meshyGlbUrl('addy_lost_kid_4', 'addy_lost_kid_4_anim_wave_help_3.glb'),
-      look_around: meshyGlbUrl('addy_lost_kid_4', 'addy_lost_kid_4_anim_look_around.glb'),
-      cheer_both_hands: meshyGlbUrl('addy_lost_kid_4', 'addy_lost_kid_4_anim_cheer_both_hands.glb'),
-      shake_it_off: meshyGlbUrl('addy_lost_kid_4', 'addy_lost_kid_4_anim_shake_it_off.glb')
-    },
     playlists: {
       locomotion: ['run_energetic', 'skip_forward'],
       lost: ['wave_help_3', 'look_around', 'cheer_both_hands', 'shake_it_off'],

@@ -31,7 +31,7 @@ import {
   NonRepeatingAnimationController,
   createNameTagSprite,
   updateNameTagSprite
-} from './addy4_models.js';
+} from './addy4_models.js?v=20261204_local_glbs';
 
 const OFFSCREEN_PARK_Y = -1000;
 

@@ -30,13 +30,13 @@ import {
   createCheckoutAisle,
   createBreakroomArea,
   createNameBadgeTexture
-} from './addy4_models.js';
+} from './addy4_models.js?v=20261204_local_glbs';
 import {
   createEnvironmentPool,
   createCharacterPool,
   createItemPropPool,
   deduplicateStaticProceduralTextures
-} from './addy4_pool.js';
+} from './addy4_pool.js?v=20261204_local_glbs';
 
 (function initAddy4WalmartMeshyXR() {
   'use strict';

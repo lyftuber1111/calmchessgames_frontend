@@ -138,6 +138,46 @@
             box-sizing: border-box;
         }
 
+        .flashing-lights-warning {
+            width: 100%;
+            max-width: 850px;
+            display: flex;
+            align-items: flex-start;
+            gap: 12px;
+            padding: clamp(11px, 2.2vw, 14px) clamp(14px, 3vw, 20px);
+            margin-bottom: calc(-1 * clamp(14px, 3vw, 30px));
+            border-radius: 10px;
+            background: linear-gradient(135deg, rgba(120, 53, 15, 0.34), rgba(19, 27, 46, 0.94));
+            border: 1px solid rgba(251, 191, 36, 0.52);
+            border-inline-start: 4px solid #fbbf24;
+            box-shadow: 0 6px 22px rgba(0, 0, 0, 0.45);
+            color: #f1f5f9;
+            font-size: clamp(0.84rem, 1.9vw, 0.94rem);
+            line-height: 1.5;
+            text-align: left;
+        }
+
+        .flashing-lights-warning-icon {
+            flex-shrink: 0;
+            width: 22px;
+            height: 22px;
+            margin-top: 1px;
+            color: #fbbf24;
+        }
+
+        .flashing-lights-warning strong {
+            color: #fde68a;
+            font-weight: 700;
+            letter-spacing: 0.2px;
+        }
+
+        body.xr-scene-active .flashing-lights-warning {
+            background: linear-gradient(135deg, rgba(120, 53, 15, 0.42), rgba(15, 23, 42, 0.88));
+            backdrop-filter: blur(10px);
+            -webkit-backdrop-filter: blur(10px);
+            border-color: rgba(251, 191, 36, 0.65);
+        }
+
         .ring-wrapper {
             position: relative;
             width: 100%;
@@ -1048,6 +1088,15 @@
     </header>
 
     <main>
+        <div class="flashing-lights-warning" role="note">
+            <svg class="flashing-lights-warning-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z"></path>
+                <line x1="12" y1="9" x2="12" y2="13"></line>
+                <line x1="12" y1="17" x2="12.01" y2="17"></line>
+            </svg>
+            <p><strong>Photosensitivity Warning:</strong> Some games on this site may contain flashing lights, rapid visual effects, or patterns that could trigger seizures in people with photosensitive epilepsy. Viewer discretion is advised.</p>
+        </div>
+
         <section class="ring-container-section">
             <div class="ring-wrapper">
                <img src="knight_left0.png" alt="Calm Chess Knight" class="center-logo" id="centerLogo" title="Calm Chess Knight Logo (Single click: navigate)" role="button" tabindex="0" aria-label="Calm Chess Logo">

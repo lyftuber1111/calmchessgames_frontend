@@ -3163,6 +3163,38 @@
       font-weight: 500;
     }
 
+    .splash-safety-warning {
+      margin-top: 12px;
+      padding: 10px 12px;
+      border-radius: 8px;
+      background: linear-gradient(135deg, rgba(120, 53, 15, 0.34), rgba(10, 22, 38, 0.86));
+      border: 1px solid rgba(255, 209, 102, 0.48);
+      border-left: 3px solid var(--accent-gold);
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      text-align: left;
+      color: #e6f4fa;
+      font-size: clamp(0.72rem, 1.4vmin, 0.8rem);
+      line-height: 1.45;
+      box-shadow: inset 0 0 14px rgba(255, 209, 102, 0.08);
+    }
+
+    .splash-safety-warning-icon {
+      flex-shrink: 0;
+      width: 18px;
+      height: 18px;
+      margin-top: 1px;
+      color: var(--accent-gold);
+    }
+
+    .splash-safety-warning strong {
+      color: var(--accent-gold);
+      font-weight: 700;
+      letter-spacing: 0.6px;
+      text-transform: uppercase;
+    }
+
     /* ==========================================================================
        CLOSEABLE FULL-SCREEN UNSUPPORTED DEVICE BADGE
        ========================================================================== */
@@ -3843,6 +3875,23 @@
         font-size: 0.82rem !important;
       }
 
+      #wormhole-splash-screen .splash-safety-warning {
+        margin-top: 6px !important;
+        padding: 5px 8px !important;
+        gap: 6px !important;
+        font-size: 0.62rem !important;
+        line-height: 1.3 !important;
+      }
+
+      #wormhole-splash-screen .splash-safety-warning-icon {
+        width: 14px !important;
+        height: 14px !important;
+      }
+
+      #wormhole-splash-screen .splash-action-row {
+        margin-top: 8px !important;
+      }
+
       #wormhole-splash-screen .splash-copyright {
         margin-top: 6px !important;
         font-size: 0.62rem !important;
@@ -3972,9 +4021,19 @@
           </div>
         </div>
 
+        <!-- Pre-Launch Photosensitivity / Flashing Lights Warning -->
+        <div class="splash-safety-warning" id="splash-photosensitivity-warning" role="note">
+          <svg class="splash-safety-warning-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z"></path>
+            <line x1="12" y1="9" x2="12" y2="13"></line>
+            <line x1="12" y1="17" x2="12.01" y2="17"></line>
+          </svg>
+          <span><strong>Photosensitivity Warning:</strong> This game contains flashing lights, bright laser bursts, and rapid visual effects that may trigger seizures in people with photosensitive epilepsy.</span>
+        </div>
+
         <!-- Start Mission / Launch Game Button -->
-        <div class="splash-action-row" style="margin-top: 14px; display: flex; justify-content: center;">
-          <button id="btn-splash-start" class="btn-splash-start" disabled title="Device check in progress...">
+        <div class="splash-action-row" style="margin-top: 12px; display: flex; justify-content: center;">
+          <button id="btn-splash-start" class="btn-splash-start" disabled title="Device check in progress..." aria-describedby="splash-photosensitivity-warning">
             ⏳ RUNNING DEVICE CHECK...
           </button>
         </div>

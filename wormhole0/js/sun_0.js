@@ -44,10 +44,64 @@ export const metadata = {
 };
 
 // Default celestial direction BEHIND the player when facing the wormhole at (0,0,0) from +Z.
-// Slightly elevated (+Y) and slightly offset (+X) for dramatic 3D form modeling & beveled speculars.
-const DEFAULT_SUN_DIRECTION = new THREE.Vector3(0.20, 0.25, 0.947).normalize();
+// Slightly elevated (+Y) and angled off-axis (+X) so sunlight models 3D form cleanly on both
+// dark and white hulls without flat head-on glare.
+const DEFAULT_SUN_DIRECTION = new THREE.Vector3(0.28, 0.28, 0.918).normalize();
 const DEFAULT_SUN_DISTANCE = 1080;
 const DEFAULT_SUN_RADIUS = 104;
+
+// Cache average texture luminance per Texture.uuid to avoid repeated canvas sampling
+const _textureLumaCache = new Map();
+let _probeCanvas = null;
+let _probeCtx = null;
+
+function sampleTextureAverageLuminance(tex) {
+  if (!tex) return null;
+  if (tex.uuid && _textureLumaCache.has(tex.uuid)) {
+    return _textureLumaCache.get(tex.uuid);
+  }
+  const img = tex.image;
+  if (!img || typeof document === 'undefined') return null;
+  const w = img.width || img.naturalWidth || 0;
+  const h = img.height || img.naturalHeight || 0;
+  if (w <= 0 || h <= 0) return null;
+
+  try {
+    if (!_probeCanvas) {
+      _probeCanvas = document.createElement('canvas');
+      _probeCanvas.width = 8;
+      _probeCanvas.height = 8;
+      _probeCtx = _probeCanvas.getContext('2d', { willReadFrequently: true });
+    }
+    if (!_probeCtx) return null;
+    _probeCtx.clearRect(0, 0, 8, 8);
+    _probeCtx.drawImage(img, 0, 0, 8, 8);
+    const data = _probeCtx.getImageData(0, 0, 8, 8).data;
+    let sum = 0;
+    let count = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      const a = data[i + 3] / 255;
+      if (a < 0.05) continue;
+      const r = data[i] / 255;
+      const g = data[i + 1] / 255;
+      const b = data[i + 2] / 255;
+      // Approximate linear luminance from sRGB texel
+      const lr = r * r;
+      const lg = g * g;
+      const lb = b * b;
+      sum += 0.2126 * lr + 0.7152 * lg + 0.0722 * lb;
+      count++;
+    }
+    const avg = count > 0 ? (sum / count) : null;
+    if (tex.uuid && avg !== null) {
+      _textureLumaCache.set(tex.uuid, avg);
+    }
+    return avg;
+  } catch (_) {
+    // Cross-origin image or unreadable source
+    return null;
+  }
+}
 
 // Reusable scratch vectors to guarantee zero per-frame GC allocations
 const _scratchPlayerPos = new THREE.Vector3();
@@ -532,8 +586,13 @@ function isProtectedNonEnemyObject(obj) {
 }
 
 /**
- * Ensures dark / black enemy PBR materials reflect sunlight cleanly against deep
- * black space so even pitch-black stealth enemies remain crisp and legible.
+ * Calibrates enemy PBR materials for behind-the-player sunlight across the full
+ * albedo spectrum:
+ *  - BLACK / DARK enemies receive strong solar PMREM & specular reflectance so
+ *    they stand out unmistakably against the deep black space background.
+ *  - WHITE / BRIGHT enemies (including pearl-white textured hulls) are gently
+ *    balanced in albedo headroom, envMapIntensity, and roughness so strong
+ *    sunlight and bloom NEVER wash out their panel seams, rivets, or 3D shading.
  * Strictly skips all wormhole, sun, cockpit, and additive/shader FX meshes.
  */
 export function enhanceEnemySunlightReflectance(enemyOrMesh) {
@@ -553,55 +612,87 @@ export function enhanceEnemySunlightReflectance(enemyOrMesh) {
       if (m.isShaderMaterial || m.isMeshBasicMaterial || m.blending === THREE.AdditiveBlending) continue;
 
       if (m.isMeshStandardMaterial || m.isMeshPhysicalMaterial) {
-        const lum = m.color ? (0.2126 * m.color.r + 0.7152 * m.color.g + 0.0722 * m.color.b) : 0.5;
-        const isDarkOrBlack = lum < 0.24;
+        const baseLum = m.color ? (0.2126 * m.color.r + 0.7152 * m.color.g + 0.0722 * m.color.b) : 0.5;
+        const mapLum = m.map ? sampleTextureAverageLuminance(m.map) : null;
+        const effectiveLum = (mapLum !== null) ? (baseLum * mapLum) : baseLum;
+        const emLum = m.emissive
+          ? (0.2126 * m.emissive.r + 0.7152 * m.emissive.g + 0.0722 * m.emissive.b) * (m.emissiveIntensity ?? 1.0)
+          : 0;
 
-        // Boost solar PMREM reflections so sunlit bevels pop on dark/black hulls
-        if (typeof m.envMapIntensity === 'number') {
-          m.envMapIntensity = isDarkOrBlack
-            ? Math.max(m.envMapIntensity, 1.75)
-            : Math.max(m.envMapIntensity, 1.25);
+        // Skip brightly self-emissive glow parts (thrusters, sensor eyes, weapon cores)
+        const isBrightEmitter = emLum > 0.45 && effectiveLum > 0.35;
+        if (isBrightEmitter) {
+          m.userData = m.userData || {};
+          m.userData._sunMaterialTuned = true;
+          continue;
         }
+
+        const isDarkOrBlack = effectiveLum < 0.22;
+        const isWhiteOrBright = effectiveLum >= 0.48;
 
         if (isDarkOrBlack) {
-          // A literal #000000 matte surface (roughness 1.0) or pure #000000 metal (metalness 1.0)
-          // absorbs 100% of light in PBR. Give dark/black hulls realistic satin-obsidian /
-          // dark-anodized titanium specular response so behind-player sunlight gleams off them!
-          if (!m.map && lum < 0.04) {
+          // BLACK / DARK ENEMIES: Maximize sunlit reflection readability against black space
+          if (typeof m.envMapIntensity === 'number') {
+            m.envMapIntensity = Math.max(m.envMapIntensity, 2.75);
+          }
+          if (!m.map && baseLum < 0.05) {
             m.color.setRGB(
-              Math.max(m.color.r, 0.045),
-              Math.max(m.color.g, 0.050),
-              Math.max(m.color.b, 0.062)
+              Math.max(m.color.r, 0.062),
+              Math.max(m.color.g, 0.068),
+              Math.max(m.color.b, 0.082)
             );
           }
-          if (typeof m.roughness === 'number' && m.roughness > 0.52) {
-            m.roughness = 0.46;
+          if (typeof m.roughness === 'number' && m.roughness > 0.42) {
+            m.roughness = 0.38;
           }
-          if (typeof m.metalness === 'number' && m.metalness > 0.78 && lum < 0.12) {
-            // Keep metalness high enough for bright solar sheen without blacking out F0
-            m.metalness = 0.58;
+          if (typeof m.metalness === 'number' && m.metalness > 0.78 && effectiveLum < 0.12) {
+            m.metalness = 0.60;
           }
           if (m.isMeshPhysicalMaterial) {
-            m.clearcoat = Math.max(m.clearcoat || 0, 0.45);
-            m.clearcoatRoughness = Math.min(m.clearcoatRoughness ?? 0.32, 0.28);
+            m.clearcoat = Math.max(m.clearcoat || 0, 0.60);
+            m.clearcoatRoughness = Math.min(m.clearcoatRoughness ?? 0.28, 0.22);
           }
-          // Subtle warm-slate directional bounce lift so pure black silhouettes separate from #01050a space
-          if (m.emissive) {
-            const emLum = 0.2126 * m.emissive.r + 0.7152 * m.emissive.g + 0.0722 * m.emissive.b;
-            if (emLum < 0.03) {
-              m.emissive.setHex(0x1f1d19);
-              m.emissiveIntensity = Math.max(m.emissiveIntensity || 0, 0.26);
-            }
+          if (m.emissive && emLum < 0.035) {
+            m.emissive.setHex(0x2a2620);
+            m.emissiveIntensity = Math.max(m.emissiveIntensity || 0, 0.34);
+          }
+        } else if (isWhiteOrBright) {
+          // WHITE / BRIGHT ENEMIES: Prevent sunlight & bloom washout so panel seams,
+          // rivets, contours, and 3D shading remain crisp and richly modeled while
+          // preserving a bright, clean aerospace pearl-white appearance.
+          const targetHeadroom = 0.36; // Bright pearl-white right below bloom washout knee
+          if (m.color && effectiveLum > targetHeadroom) {
+            const scaleFactor = Math.max(0.62, Math.min(0.78, Math.sqrt(targetHeadroom / Math.max(effectiveLum, 0.001))));
+            m.color.multiplyScalar(scaleFactor);
+          }
+          if (typeof m.envMapIntensity === 'number') {
+            m.envMapIntensity = Math.min(m.envMapIntensity, 0.24);
+          }
+          if (typeof m.roughness === 'number' && m.roughness < 0.54) {
+            m.roughness = 0.56;
+          }
+          // Keep non-glow white ceramic hulls from self-washing out via flat ambient emissive
+          if (m.emissive && m.emissiveMap && m.emissiveMap === m.map && m.emissiveIntensity > 0.10) {
+            m.emissiveIntensity = 0.08;
+          }
+        } else {
+          // MID-TONE ENEMIES: Balanced solar reflections without glare
+          if (typeof m.envMapIntensity === 'number') {
+            m.envMapIntensity = Math.max(0.65, Math.min(m.envMapIntensity, 0.95));
           }
         }
+
         m.userData = m.userData || {};
         m.userData._sunMaterialTuned = true;
         m.needsUpdate = true;
       } else if (m.isMeshPhongMaterial) {
         const lum = m.color ? (0.2126 * m.color.r + 0.7152 * m.color.g + 0.0722 * m.color.b) : 0.5;
-        if (lum < 0.24) {
+        if (lum < 0.22) {
           if (m.specular) m.specular.setHex(0xffe8c2);
           m.shininess = Math.max(m.shininess || 30, 68);
+        } else if (lum >= 0.48) {
+          if (m.color) m.color.multiplyScalar(0.66);
+          if (m.specular) m.specular.multiplyScalar(0.45);
         }
         m.userData = m.userData || {};
         m.userData._sunMaterialTuned = true;
@@ -812,30 +903,31 @@ export function createSunGraphic(options = {}) {
   lightsGroup.add(sunLightTarget);
 
   // A) Primary Solar Key Light directly from the Sun behind the player
-  const sunKeyLight = new THREE.DirectionalLight(0xfff6e3, 3.6);
+  // Sculptural intensity: brightly defines dark hulls without blowing out white ceramic enemies
+  const sunKeyLight = new THREE.DirectionalLight(0xfff5e4, 1.50);
   sunKeyLight.name = 'sun_0_key_directional_light';
   sunKeyLight.position.copy(sunDirection).multiplyScalar(320);
   sunKeyLight.target = sunLightTarget;
   lightsGroup.add(sunKeyLight);
 
-  // B) Behind-Left Grazing Solar Rim Light to light angled bevels & edges on black ships
-  const rimOffsetDir = new THREE.Vector3(-0.56, 0.44, 0.70).normalize();
-  const sunRimLight = new THREE.DirectionalLight(0xffe2ad, 2.35);
+  // B) Behind-Left Grazing Solar Rim Light to carve sunlit edges & bevels on black ships
+  const rimOffsetDir = new THREE.Vector3(-0.62, 0.44, 0.65).normalize();
+  const sunRimLight = new THREE.DirectionalLight(0xffe4b8, 0.78);
   sunRimLight.name = 'sun_0_rim_directional_light';
   sunRimLight.position.copy(rimOffsetDir).multiplyScalar(280);
   sunRimLight.target = sunLightTarget;
   lightsGroup.add(sunRimLight);
 
-  // C) Lower-Rear Solar Fill Light so black enemy undersides & recessed cavities read clearly
-  const bounceOffsetDir = new THREE.Vector3(-0.22, -0.52, 0.82).normalize();
-  const sunBounceLight = new THREE.DirectionalLight(0xd6ebff, 1.55);
+  // C) Lower-Rear Cool Solar Fill Light so dark enemy undersides read clearly while white hulls keep shadow depth
+  const bounceOffsetDir = new THREE.Vector3(-0.24, -0.56, 0.79).normalize();
+  const sunBounceLight = new THREE.DirectionalLight(0xcbe2ff, 0.40);
   sunBounceLight.name = 'sun_0_bounce_directional_light';
   sunBounceLight.position.copy(bounceOffsetDir).multiplyScalar(260);
   sunBounceLight.target = sunLightTarget;
   lightsGroup.add(sunBounceLight);
 
-  // D) Subtle Space Hemisphere Lift (warm solar sky zenith, cool slate bounce)
-  const sunHemiLight = new THREE.HemisphereLight(0xfff0d4, 0x2a3b52, 0.95);
+  // D) Subtle Space Hemisphere Lift (warm solar sky zenith, deep cool space shadow floor)
+  const sunHemiLight = new THREE.HemisphereLight(0xf6ead6, 0x162233, 0.34);
   sunHemiLight.name = 'sun_0_hemisphere_light';
   lightsGroup.add(sunHemiLight);
 
@@ -880,10 +972,12 @@ export function createSunGraphic(options = {}) {
       raysUniforms.uColorRay.value.setHex(0xff9829);
     }
 
-    // Ensure key/rim/bounce lights stay strong for black-enemy visibility
-    sunKeyLight.intensity = isAr ? 3.9 : 3.6;
-    sunRimLight.intensity = isAr ? 2.5 : 2.35;
-    sunBounceLight.intensity = isAr ? 1.65 : 1.55;
+    // Balanced solar key/rim/bounce intensities: illuminates black enemies clearly
+    // while preserving crisp shading & panel details on white ceramic enemies without washout.
+    sunKeyLight.intensity = isAr ? 1.65 : 1.50;
+    sunRimLight.intensity = isAr ? 0.88 : 0.78;
+    sunBounceLight.intensity = isAr ? 0.46 : 0.40;
+    sunHemiLight.intensity = isAr ? 0.38 : 0.34;
   }
 
   function update(delta = 0.016, elapsed = null, camera = null, state = null, activeEnemies = null) {
@@ -1042,8 +1136,8 @@ export function installStageSun(engineApi, stageConfig = null, options = {}) {
     }
   }
 
-  // Temper legacy static directional lights in wormhole0.js so the scene never over-exposes
-  // while keeping ambient space lighting crisp.
+  // Temper legacy static lights in wormhole0.js so total scene irradiance stays balanced
+  // (preventing white enemies from washing out while letting sun_0.js lead illumination).
   const legacyKeySun = api.keySunLight || scene.getObjectByName('stage1_sunlight');
   if (legacyKeySun && legacyKeySun.isLight) {
     legacyKeySun.intensity = 0.0;
@@ -1051,11 +1145,16 @@ export function installStageSun(engineApi, stageConfig = null, options = {}) {
   }
   const legacyHemi = api.hemiSpaceLight || scene.getObjectByName('stage1_hemilight');
   if (legacyHemi && legacyHemi.isLight) {
-    legacyHemi.intensity = 0.35;
+    legacyHemi.intensity = 0.14;
   }
   const legacyHeadlight = api.cockpitHeadlight || (camera && camera.getObjectByName && camera.getObjectByName('stage1_headlight'));
   if (legacyHeadlight && legacyHeadlight.isLight) {
-    legacyHeadlight.intensity = 0.65;
+    legacyHeadlight.intensity = 0.0;
+    legacyHeadlight.visible = false;
+  }
+  const legacyAmbient = api.ambientLight || scene.children.find(c => c && c.isAmbientLight);
+  if (legacyAmbient && legacyAmbient.isLight) {
+    legacyAmbient.intensity = 0.36;
   }
 
   sun.ensureSolarEnvironmentMap(scene, renderer);

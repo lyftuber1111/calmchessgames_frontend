@@ -2807,13 +2807,20 @@ function applyGameManagerValues(data, stageLevel = 1, deviceType = null) {
       const sKillsParsed = parseInt(s.required_enemy_kills);
       if (!isNaN(sKillsParsed)) STAGE_REGISTRY[lvl].requiredEnemyKills = Math.max(0, sKillsParsed);
       const sDistParsed = parseInt(s.warp_target_distance);
-      if (!isNaN(sDistParsed)) STAGE_REGISTRY[lvl].warpTargetDistance = Math.max(1000, sDistParsed);
+      if (!isNaN(sDistParsed)) {
+        const minDistForStage = (lvl === 5) ? 10000 : 1000;
+        STAGE_REGISTRY[lvl].warpTargetDistance = Math.max(minDistForStage, sDistParsed);
+      }
     }
 
     const currentStageRecord = dbStages.find(s => parseInt(s.stage_level) === currentStage);
     if (currentStageRecord) {
       if (currentStageRecord.mission_objectives) {
-        state.stageMissionBriefing = currentStageRecord.mission_objectives;
+        let briefingText = String(currentStageRecord.mission_objectives);
+        if (currentStage === 5) {
+          briefingText = briefingText.replace(/<\s*5,?000\s*KM/gi, '< 10,000 KM');
+        }
+        state.stageMissionBriefing = briefingText;
       }
       if (currentStageRecord.required_enemy_kills !== undefined && currentStageRecord.required_enemy_kills !== null && currentStageRecord.required_enemy_kills !== '') {
         const parsedKills = parseInt(currentStageRecord.required_enemy_kills);
@@ -2824,8 +2831,23 @@ function applyGameManagerValues(data, stageLevel = 1, deviceType = null) {
       if (currentStageRecord.warp_target_distance !== undefined && currentStageRecord.warp_target_distance !== null && currentStageRecord.warp_target_distance !== '') {
         const parsedDist = parseInt(currentStageRecord.warp_target_distance);
         if (!isNaN(parsedDist)) {
-          state.stageTargetDistance = Math.max(1000, parsedDist);
+          const minDistForStage = (currentStage === 5) ? 10000 : 1000;
+          state.stageTargetDistance = Math.max(minDistForStage, parsedDist);
         }
+      }
+      if (currentStage === 5 && Array.isArray(state.activeStageObjectives)) {
+        state.activeStageObjectives = state.activeStageObjectives.map(o => {
+          if (!o) return o;
+          const isDistObj = o.id === 'distance' || o.key === 'distance' || o.type === 'distance';
+          const nextObj = { ...o };
+          if (isDistObj) {
+            nextObj.target = Math.max(10000, Number(o.target) || 10000);
+          }
+          if (typeof nextObj.title === 'string') nextObj.title = nextObj.title.replace(/<\s*5,?000\s*KM/gi, '< 10,000 KM');
+          if (typeof nextObj.description === 'string') nextObj.description = nextObj.description.replace(/<\s*5,?000\s*KM/gi, '< 10,000 KM');
+          if (typeof nextObj.desc === 'string') nextObj.desc = nextObj.desc.replace(/<\s*5,?000\s*KM/gi, '< 10,000 KM');
+          return nextObj;
+        });
       }
       if (currentStageRecord.cockpit_overlay_asset !== undefined && currentStageRecord.cockpit_overlay_asset !== null) {
         window.activeStageConfig = window.activeStageConfig || {};
@@ -13870,7 +13892,7 @@ function getDeviceControlsHint() {
 
 function getFallbackObjectivesForStage(stageLevel) {
   const reqKills = state.stageRequiredKills || (stageLevel === 1 ? 10 : stageLevel === 2 ? 15 : stageLevel === 3 ? 20 : 25);
-  const targetDist = state.stageTargetDistance || (stageLevel === 1 ? 50000 : stageLevel === 2 ? 35000 : stageLevel === 3 ? 20000 : stageLevel === 4 ? 10000 : 5000);
+  const targetDist = state.stageTargetDistance || (stageLevel === 1 ? 50000 : stageLevel === 2 ? 35000 : stageLevel === 3 ? 20000 : (stageLevel === 4 || stageLevel === 5) ? 10000 : 5000);
 
   switch (stageLevel) {
     case 1:
@@ -13896,7 +13918,7 @@ function getFallbackObjectivesForStage(stageLevel) {
     case 5:
       return [
         { id: 'obj-kills', key: 'kills', type: 'kills', target: reqKills, requiredForWarp: true, title: `Destroy ${reqKills} Overlord Hostiles`, desc: 'Destroy 25 hostiles including heavy escort fighters and dreadnoughts.', action: 'target_hostile', actionLabel: '🎯 Target Threat' },
-        { id: 'obj-distance', key: 'distance', type: 'distance', target: targetDist, requiredForWarp: true, title: `Singularity Epicenter Proximity < ${targetDist.toLocaleString()} KM`, desc: 'Breach core epicenter perimeter threshold < 5,000 KM.', action: 'vector_lock', actionLabel: '🛰️ Lock Vector' }
+        { id: 'obj-distance', key: 'distance', type: 'distance', target: targetDist, requiredForWarp: true, title: `Singularity Epicenter Proximity < ${targetDist.toLocaleString()} KM`, desc: `Breach core epicenter perimeter threshold < ${targetDist.toLocaleString()} KM.`, action: 'vector_lock', actionLabel: '🛰️ Lock Vector' }
       ];
     case 6:
       return [

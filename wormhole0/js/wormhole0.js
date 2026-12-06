@@ -19,6 +19,15 @@ import {
   fitCockpitCracksToCamera,
   fitCockpitOverlayToCamera
 } from './object_pool.js';
+import {
+  createSunGraphic,
+  installStageSun,
+  enhanceEnemySunlightReflectance
+} from './sun_0.js';
+import {
+  createWormholeGraphic,
+  installStageWormhole
+} from './wormhole_graphic_0.js';
 
 // Delegate cockpit overlay decal on/off operations to the active stage .js module
 function callStageDecalHelper(fnName, ...args) {
@@ -1063,359 +1072,55 @@ cockpitHeadlight.name = 'stage1_headlight';
 camera.add(cockpitHeadlight);
 
 // =============================================================================
-// CUSTOM GLSL SHADERS - ACCRETION DISK & EVENT HORIZON
+// PROCEDURAL WORMHOLE GRAPHIC (wormhole_graphic_0.js) & SOLAR RIG (sun_0.js)
 // =============================================================================
 
-const accretionDiskVertexShader = `
-  varying vec2 vUv;
-  varying vec3 vWorldPosition;
-  varying vec3 vNormal;
-
-  void main() {
-    vUv = uv;
-    vNormal = normalize(normalMatrix * normal);
-    vec4 worldPos = modelMatrix * vec4(position, 1.0);
-    vWorldPosition = worldPos.xyz;
-    gl_Position = projectionMatrix * viewMatrix * worldPos;
-  }
-`;
-
-const accretionDiskFragmentShader = `
-  uniform float uTime;
-  uniform vec3 uColorCore;
-  uniform vec3 uColorEdge;
-  uniform vec3 uColorHot;
-  uniform float uNoiseScale;
-  uniform float uSpeed;
-
-  varying vec2 vUv;
-  varying vec3 vWorldPosition;
-  varying vec3 vNormal;
-
-  vec3 permute(vec3 x) { return mod(((x*34.0)+1.0)*x, 289.0); }
-
-  float snoise(vec2 v){
-    const vec4 C = vec4(0.211324865405187, 0.366025403784439,
-             -0.577350269189626, 0.024390243902439);
-    vec2 i  = floor(v + dot(v, C.yy) );
-    vec2 x0 = v -   i + dot(i, C.xx);
-    vec2 i1;
-    i1 = (x0.x > x0.y) ? vec2(1.0, 0.0) : vec2(0.0, 1.0);
-    vec4 x12 = x0.xyxy + C.xxzz;
-    x12.xy -= i1;
-    i = mod(i, 289.0);
-    vec3 p = permute( permute( i.y + vec3(0.0, i1.y, 1.0 ))
-    + i.x + vec3(0.0, i1.x, 1.0 ));
-    vec3 m = max(0.5 - vec3(dot(x0,x0), dot(x12.xy,x12.xy),
-      dot(x12.zw,x12.zw)), 0.0);
-    m = m*m ;
-    m = m*m ;
-    vec3 x = 2.0 * fract(p * C.www) - 1.0;
-    vec3 h = abs(x) - 0.5;
-    vec3 ox = floor(x + 0.5);
-    vec3 a0 = x - ox;
-    m *= 1.79284291400159 - 0.85373472095314 * ( a0*a0 + h*h );
-    vec3 g;
-    g.x  = a0.x  * x0.x  + h.x  * x0.y;
-    g.yz = a0.yz * x12.xz + h.yz * x12.yw;
-    return 130.0 * dot(m, g);
-  }
-
-  float fbm(vec2 p) {
-    float f = 0.0;
-    float w = 0.5;
-    for (int i = 0; i < 4; i++) {
-      f += w * snoise(p);
-      p *= 2.05;
-      w *= 0.5;
-    }
-    return f;
-  }
-
-  void main() {
-    vec2 p = vUv * 2.0 - 1.0;
-    float r = length(p);
-    float angle = atan(p.y, p.x);
-
-    if (r < 0.22 || r > 0.98) {
-      discard;
-    }
-
-    float spiral = angle * 2.0 + 8.0 * log(r + 0.001) - uTime * uSpeed;
-    vec2 uvSwirl = vec2(cos(spiral) * r, sin(spiral) * r) * uNoiseScale;
-
-    float n1 = fbm(uvSwirl + vec2(uTime * 0.15, -uTime * 0.25));
-    float n2 = fbm(uvSwirl * 2.0 - vec2(-uTime * 0.2, uTime * 0.1));
-    float plasma = clamp(n1 * 0.6 + n2 * 0.4 + 0.5, 0.0, 1.0);
-
-    float doppler = 1.0 + 0.45 * sin(angle + 0.8);
-    float innerEdge = smoothstep(0.22, 0.35, r);
-    float outerEdge = smoothstep(0.98, 0.65, r);
-    float radialIntensity = innerEdge * outerEdge;
-
-    float photonRing = exp(-pow((r - 0.26) * 22.0, 2.0)) * 2.8;
-
-    vec3 baseColor = mix(uColorEdge, uColorCore, pow(plasma, 1.8));
-    baseColor = mix(baseColor, uColorHot, photonRing * 0.85);
-
-    vec3 finalColor = baseColor * (radialIntensity * 2.4 + photonRing * 3.5) * doppler;
-    float alpha = radialIntensity * (0.65 + plasma * 0.35);
-    gl_FragColor = vec4(finalColor, alpha);
-  }
-`;
-
-const accretionUniforms = {
-  uTime: { value: 0 },
-  uSpeed: { value: CONFIG.rotationSpeed },
-  uNoiseScale: { value: 3.2 },
-  uColorEdge: { value: new THREE.Color(0x003366) },
-  uColorCore: { value: new THREE.Color(0x00f0ff) },
-  uColorHot: { value: new THREE.Color(0xd6ffff) }
-};
-
-const accretionDiskMaterial = new THREE.ShaderMaterial({
-  vertexShader: accretionDiskVertexShader,
-  fragmentShader: accretionDiskFragmentShader,
-  uniforms: accretionUniforms,
-  transparent: true,
-  side: THREE.DoubleSide,
-  blending: THREE.AdditiveBlending,
-  depthWrite: false,
-  fog: false
+let activeWormholeGraphic = createWormholeGraphic({
+  eventHorizonRadius: CONFIG.eventHorizonRadius,
+  accretionDiskRadius: CONFIG.accretionDiskRadius,
+  rotationSpeed: CONFIG.rotationSpeed,
+  particleCount: CONFIG.particleCount,
+  device: currentActiveDeviceType
 });
-
-const diskGeom = new THREE.RingGeometry(
-  CONFIG.eventHorizonRadius * 0.85,
-  CONFIG.accretionDiskRadius,
-  96,
-  16
-);
-const accretionDiskMesh = new THREE.Mesh(diskGeom, accretionDiskMaterial);
-accretionDiskMesh.rotation.x = Math.PI / 3.4;
-scene.add(accretionDiskMesh);
-
-const diskGeomSecondary = new THREE.RingGeometry(
-  CONFIG.eventHorizonRadius * 0.9,
-  CONFIG.accretionDiskRadius * 0.85,
-  80,
-  12
-);
-const secondaryDiskMaterial = accretionDiskMaterial.clone();
-secondaryDiskMaterial.uniforms.uSpeed = { value: -CONFIG.rotationSpeed * 0.6 };
-secondaryDiskMaterial.uniforms.uColorEdge = { value: new THREE.Color(0x001f3f) };
-const accretionDiskMesh2 = new THREE.Mesh(diskGeomSecondary, secondaryDiskMaterial);
-accretionDiskMesh2.rotation.x = -Math.PI / 3.8;
-accretionDiskMesh2.rotation.y = Math.PI / 6;
-scene.add(accretionDiskMesh2);
-
-// Event Horizon Singularity Core
-const horizonGeom = new THREE.SphereGeometry(CONFIG.eventHorizonRadius, 64, 64);
-const horizonMat = new THREE.MeshBasicMaterial({
-  color: 0x000000,
-  reflectivity: 0.0,
-  roughness: 1.0
-});
-const horizonMesh = new THREE.Mesh(horizonGeom, horizonMat);
-scene.add(horizonMesh);
-
-// Photon Ring Halo Shader
-const photonRingVertexShader = `
-  varying vec3 vNormal;
-  varying vec3 vViewPosition;
-
-  void main() {
-    vNormal = normalize(normalMatrix * normal);
-    vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
-    vViewPosition = -mvPosition.xyz;
-    gl_Position = projectionMatrix * mvPosition;
-  }
-`;
-
-const photonRingFragmentShader = `
-  uniform float uTime;
-  uniform vec3 uHaloColor;
-  uniform float uIntensity;
-
-  varying vec3 vNormal;
-  varying vec3 vViewPosition;
-
-  void main() {
-    vec3 normal = normalize(vNormal);
-    vec3 viewDir = normalize(vViewPosition);
-
-    float fresnel = 1.0 - abs(dot(normal, viewDir));
-    fresnel = pow(fresnel, 2.5);
-
-    float pulse = 0.85 + 0.15 * sin(uTime * 3.5);
-    vec3 glowColor = uHaloColor * fresnel * uIntensity * pulse;
-
-    gl_FragColor = vec4(glowColor, fresnel * 0.9);
-  }
-`;
-
-const photonRingUniforms = {
-  uTime: { value: 0 },
-  uHaloColor: { value: new THREE.Color(0x00f0ff) },
-  uIntensity: { value: 4.5 }
-};
-
-const photonRingMaterial = new THREE.ShaderMaterial({
-  vertexShader: photonRingVertexShader,
-  fragmentShader: photonRingFragmentShader,
-  uniforms: photonRingUniforms,
-  transparent: true,
-  blending: THREE.AdditiveBlending,
-  side: THREE.BackSide,
-  depthWrite: false,
-  fog: false
-});
-
-const photonSphere = new THREE.Mesh(
-  new THREE.SphereGeometry(CONFIG.eventHorizonRadius * 1.06, 64, 64),
-  photonRingMaterial
-);
-scene.add(photonSphere);
-
-// Gravitational Expanding Shockwaves
-const shockwaveCount = 3;
-const shockwaves = [];
-for (let i = 0; i < shockwaveCount; i++) {
-  const swGeom = new THREE.RingGeometry(CONFIG.eventHorizonRadius, CONFIG.accretionDiskRadius * 1.3, 64);
-  const swMat = new THREE.ShaderMaterial({
-    vertexShader: accretionDiskVertexShader,
-    fragmentShader: `
-      uniform float uProgress;
-      uniform vec3 uColor;
-      varying vec2 vUv;
-      void main() {
-        vec2 p = vUv * 2.0 - 1.0;
-        float r = length(p);
-        float ring = exp(-pow((r - uProgress) * 12.0, 2.0));
-        float fade = 1.0 - uProgress;
-        gl_FragColor = vec4(uColor * ring * 2.5 * fade, ring * fade * 0.7);
-      }
-    `,
-    uniforms: {
-      uProgress: { value: (i / shockwaveCount) },
-      uColor: { value: new THREE.Color(0x00e5ff) }
-    },
-    transparent: true,
-    blending: THREE.AdditiveBlending,
-    side: THREE.DoubleSide,
-    depthWrite: false
-  });
-  const swMesh = new THREE.Mesh(swGeom, swMat);
-  swMesh.rotation.x = Math.PI / 2.3;
-  scene.add(swMesh);
-  shockwaves.push({ mesh: swMesh, speed: 0.15 + i * 0.05 });
+scene.add(activeWormholeGraphic.rootGroup);
+scene.userData = scene.userData || {};
+scene.userData.activeWormholeGraphic = activeWormholeGraphic;
+if (typeof window !== 'undefined') {
+  window.activeWormholeGraphic = activeWormholeGraphic;
 }
 
-// Particle Vortex System
-const particleGeometry = new THREE.BufferGeometry();
-const particlePositions = new Float32Array(CONFIG.particleCount * 3);
-const particleColors = new Float32Array(CONFIG.particleCount * 3);
-const particleParams = new Float32Array(CONFIG.particleCount * 4);
+const accretionUniforms = activeWormholeGraphic.accretionUniforms;
+const accretionDiskMaterial = activeWormholeGraphic.accretionDiskMaterial;
+const accretionDiskMesh = activeWormholeGraphic.accretionDiskMesh;
+const secondaryDiskMaterial = activeWormholeGraphic.secondaryDiskMaterial;
+const accretionDiskMesh2 = activeWormholeGraphic.accretionDiskMesh2;
+const horizonMesh = activeWormholeGraphic.horizonMesh;
+const photonRingUniforms = activeWormholeGraphic.photonRingUniforms;
+const photonRingMaterial = activeWormholeGraphic.photonRingMaterial;
+const photonSphere = activeWormholeGraphic.photonSphere;
+const shockwaves = activeWormholeGraphic.shockwaves;
+const particleMaterial = activeWormholeGraphic.particleMaterial;
+const particleSystem = activeWormholeGraphic.particleSystem;
+const wormholeCorona = activeWormholeGraphic.wormholeCorona;
 
-const baseCyan = new THREE.Color(0x00f0ff);
-const deepCyan = new THREE.Color(0x0077aa);
-const brightWhite = new THREE.Color(0xf0ffff);
-
-for (let i = 0; i < CONFIG.particleCount; i++) {
-  const rNorm = Math.pow(Math.random(), 1.7);
-  const radius = CONFIG.eventHorizonRadius * 1.05 + rNorm * (CONFIG.accretionDiskRadius * 1.4);
-  const angle = Math.random() * Math.PI * 2;
-  const speed = (0.4 + (1.0 - rNorm) * 1.8) * CONFIG.rotationSpeed;
-  const heightOffset = (Math.random() - 0.5) * (radius * 0.15);
-
-  particleParams[i * 4 + 0] = radius;
-  particleParams[i * 4 + 1] = angle;
-  particleParams[i * 4 + 2] = speed;
-  particleParams[i * 4 + 3] = heightOffset;
-
-  particlePositions[i * 3 + 0] = Math.cos(angle) * radius;
-  particlePositions[i * 3 + 1] = heightOffset;
-  particlePositions[i * 3 + 2] = Math.sin(angle) * radius;
-
-  const tempCol = new THREE.Color();
-  if (rNorm < 0.25) {
-    tempCol.lerpColors(baseCyan, brightWhite, Math.random());
-  } else {
-    tempCol.lerpColors(deepCyan, baseCyan, Math.random());
-  }
-  particleColors[i * 3 + 0] = tempCol.r;
-  particleColors[i * 3 + 1] = tempCol.g;
-  particleColors[i * 3 + 2] = tempCol.b;
-}
-
-particleGeometry.setAttribute('position', new THREE.BufferAttribute(particlePositions, 3));
-particleGeometry.setAttribute('color', new THREE.BufferAttribute(particleColors, 3));
-particleGeometry.setAttribute('params', new THREE.BufferAttribute(particleParams, 4));
-
-const particleVertexShader = `
-  attribute vec4 params;
-  uniform float uTime;
-  varying vec3 vColor;
-  varying float vAlpha;
-
-  void main() {
-    vColor = color;
-    float radius = params.x;
-    float baseAngle = params.y;
-    float speed = params.z;
-    float height = params.w;
-
-    float currentAngle = baseAngle + uTime * speed;
-    float drop = -exp(-pow((radius - 7.5) * 0.35, 2.0)) * 6.0;
-
-    vec3 pos = vec3(
-      cos(currentAngle) * radius,
-      height + drop,
-      sin(currentAngle) * radius
-    );
-
-    float tiltX = 1.365;
-    float cosT = cos(tiltX);
-    float sinT = sin(tiltX);
-    vec3 tiltedPos = vec3(
-      pos.x,
-      pos.y * cosT - pos.z * sinT,
-      pos.y * sinT + pos.z * cosT
-    );
-
-    vec4 mvPosition = modelViewMatrix * vec4(tiltedPos, 1.0);
-    gl_Position = projectionMatrix * mvPosition;
-    gl_PointSize = (24.0 / -mvPosition.z) * (1.2 + sin(uTime * 4.0 + baseAngle) * 0.4);
-    vAlpha = smoothstep(50.0, 35.0, radius) * 0.95;
-  }
-`;
-
-const particleFragmentShader = `
-  varying vec3 vColor;
-  varying float vAlpha;
-
-  void main() {
-    vec2 coord = gl_PointCoord - vec2(0.5);
-    float dist = length(coord);
-    if (dist > 0.5) discard;
-    float glow = exp(-dist * 6.0);
-    gl_FragColor = vec4(vColor * 2.2, glow * vAlpha);
-  }
-`;
-
-const particleMaterial = new THREE.ShaderMaterial({
-  vertexShader: particleVertexShader,
-  fragmentShader: particleFragmentShader,
-  uniforms: { uTime: { value: 0 } },
-  transparent: true,
-  blending: THREE.AdditiveBlending,
-  depthWrite: false,
-  vertexColors: true
-});
-
-const particleSystem = new THREE.Points(particleGeometry, particleMaterial);
-particleSystem.name = 'wormhole_particle_system';
-particleSystem.userData.isPermanentEnvironment = true;
-scene.add(particleSystem);
+// Procedural Sun behind the player reflecting sunlight onto enemies (even black enemies)
+// without washing out the unlit wormhole graphic
+let activeSunGraphic = null;
+activeSunGraphic = installStageSun(
+  {
+    scene,
+    renderer,
+    camera,
+    state,
+    keySunLight,
+    hemiSpaceLight,
+    cockpitHeadlight,
+    device: currentActiveDeviceType,
+    setSunGraphic: (sg) => { activeSunGraphic = sg; }
+  },
+  null,
+  { device: currentActiveDeviceType }
+);
 
 // Full-Screen Starfield & Celestial Singularity Glow
 function createStarTexture() {
@@ -1493,37 +1198,7 @@ starfield.name = 'wormhole_starfield';
 starfield.userData.isPermanentEnvironment = true;
 scene.add(starfield);
 
-// Distant Wormhole Singularity Corona & Celestial Beacon
-function createWormholeDistantCorona() {
-  const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 256;
-  const ctx = canvas.getContext('2d');
-  const grad = ctx.createRadialGradient(128, 128, 0, 128, 128, 128);
-  grad.addColorStop(0.0, 'rgba(255, 255, 255, 1.0)');
-  grad.addColorStop(0.12, 'rgba(0, 240, 255, 0.95)');
-  grad.addColorStop(0.35, 'rgba(0, 160, 255, 0.65)');
-  grad.addColorStop(0.65, 'rgba(0, 80, 220, 0.25)');
-  grad.addColorStop(1.0, 'rgba(0, 0, 0, 0)');
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, 256, 256);
-
-  const tex = new THREE.CanvasTexture(canvas);
-  const mat = new THREE.SpriteMaterial({
-    map: tex,
-    color: 0x00f0ff,
-    transparent: true,
-    blending: THREE.AdditiveBlending,
-    fog: false,
-    depthWrite: false
-  });
-  const sprite = new THREE.Sprite(mat);
-  sprite.scale.set(160, 160, 1);
-  sprite.position.set(0, 0, 0);
-  return sprite;
-}
-const wormholeCorona = createWormholeDistantCorona();
-scene.add(wormholeCorona);
+// Distant Wormhole Singularity Corona is managed by wormhole_graphic_0.js (wormholeCorona)
 
 function createFloatingDust() {
   const dustGeom = new THREE.BufferGeometry();
@@ -3501,6 +3176,10 @@ function applyGameManagerValues(data, stageLevel = 1, deviceType = null) {
         if (!isNaN(pc)) CONFIG.particleCount = Math.max(0, pc);
       }
 
+      if (typeof activeWormholeGraphic !== 'undefined' && activeWormholeGraphic && typeof activeWormholeGraphic.applyEnvironmentConfig === 'function') {
+        activeWormholeGraphic.applyEnvironmentConfig(activeEnv);
+      }
+
       // Live 3D Mesh Scaling
       const horizonBaseR = 7.2;
       const diskBaseR = 36.0;
@@ -5284,6 +4963,25 @@ function getEngineApi() {
     shockwaves,
     particleSystem,
     particleMaterial,
+    activeWormholeGraphic,
+    activeSunGraphic,
+    getWormholeGraphic: () => activeWormholeGraphic,
+    setWormholeGraphic: (wg) => {
+      if (wg) {
+        activeWormholeGraphic = wg;
+        if (typeof window !== 'undefined') window.activeWormholeGraphic = wg;
+      }
+    },
+    getSunGraphic: () => activeSunGraphic,
+    setSunGraphic: (sg) => {
+      if (sg) {
+        activeSunGraphic = sg;
+        if (typeof window !== 'undefined') window.activeSunGraphic = sg;
+      }
+    },
+    keySunLight,
+    hemiSpaceLight,
+    cockpitHeadlight,
     ambientLight,
     wormholeCoreLight,
     secondaryLight,
@@ -5325,6 +5023,9 @@ function getEngineApi() {
       }
       if (panelBorder) {
         document.documentElement.style.setProperty('--panel-border', panelBorder);
+      }
+      if (typeof activeWormholeGraphic !== 'undefined' && activeWormholeGraphic && typeof activeWormholeGraphic.applyTheme === 'function') {
+        activeWormholeGraphic.applyTheme(visual);
       }
       const uniforms = visual.uniforms || visual.shaderUniforms;
       if (uniforms) {
@@ -5635,6 +5336,9 @@ function resetStageEnvironmentVisuals() {
   CONFIG.eventHorizonRadius = 7.2;
   CONFIG.accretionDiskRadius = 36.0;
   CONFIG.rotationSpeed = 0.85;
+  if (typeof activeWormholeGraphic !== 'undefined' && activeWormholeGraphic && typeof activeWormholeGraphic.resetScale === 'function') {
+    activeWormholeGraphic.resetScale();
+  }
   if (typeof horizonMesh !== 'undefined' && horizonMesh) horizonMesh.scale.set(1, 1, 1);
   if (typeof photonSphere !== 'undefined' && photonSphere) photonSphere.scale.set(1, 1, 1);
   if (typeof photonRingMesh !== 'undefined' && photonRingMesh) photonRingMesh.scale.set(1, 1, 1);
@@ -10240,6 +9944,8 @@ function cleanupAllWeaponsAndCombatGraphics() {
       if (typeof cameraRig !== 'undefined' && child === cameraRig) continue;
       if (typeof starfield !== 'undefined' && child === starfield) continue;
       if (typeof particleSystem !== 'undefined' && child === particleSystem) continue;
+      if (typeof activeSunGraphic !== 'undefined' && activeSunGraphic && child === activeSunGraphic.rootGroup) continue;
+      if (typeof activeWormholeGraphic !== 'undefined' && activeWormholeGraphic && child === activeWormholeGraphic.rootGroup) continue;
       if (child.userData && (child.userData.fromPool || child.userData.isEnemyGraphic || child.userData.pooledEnemyKey)) continue;
       if (child.userData && (child.userData.isWormholeMesh || child.userData.isWormholeGroup || child.userData.isPermanentEnvironment || child.userData.isWormholeRing)) continue;
 
@@ -10736,6 +10442,7 @@ function spawnEnemyWaveFromPool(forcedCount = null, waveConfig = null, enemyPool
       scene.add(mesh);
     }
     active3DEnemies.push(enemyObj);
+    enhanceEnemySunlightReflectance(enemyObj);
     spawnedList.push(enemyObj);
   }
 
@@ -15266,6 +14973,12 @@ if (renderer) {
           activeVrFrameHook(0, getEngineApi());
         } catch (e) {}
       }
+      if (typeof activeWormholeGraphic !== 'undefined' && activeWormholeGraphic) {
+        activeWormholeGraphic.update(0, state.time, camera, state);
+      }
+      if (typeof activeSunGraphic !== 'undefined' && activeSunGraphic) {
+        activeSunGraphic.update(0, state.time, camera, state, active3DEnemies);
+      }
       syncAndRenderCockpitOverlay();
       if (!state.postProcessingEnabled) {
         renderer.render(scene, camera);
@@ -15282,6 +14995,12 @@ if (renderer) {
 
     // During 5-second countdown, render the scene smoothly while holding combat and flight
     if (state.isCountdownActive) {
+      if (typeof activeWormholeGraphic !== 'undefined' && activeWormholeGraphic) {
+        activeWormholeGraphic.update(delta, state.time, camera, state);
+      }
+      if (typeof activeSunGraphic !== 'undefined' && activeSunGraphic) {
+        activeSunGraphic.update(delta, state.time, camera, state, active3DEnemies);
+      }
       updateCrosshairPosition(delta);
       syncAndRenderCockpitOverlay();
       if (!state.postProcessingEnabled) {
@@ -15327,16 +15046,11 @@ if (renderer) {
     updateActiveSpecialEffects(delta, state.time);
   }
 
-  accretionUniforms.uTime.value = state.time;
-  secondaryDiskMaterial.uniforms.uTime.value = state.time;
-  photonRingUniforms.uTime.value = state.time;
-  particleMaterial.uniforms.uTime.value = state.time;
-
-  for (let i = 0; i < shockwaves.length; i++) {
-    const sw = shockwaves[i];
-    let prog = sw.mesh.material.uniforms.uProgress.value + delta * sw.speed;
-    if (prog > 1.0) prog = 0.22;
-    sw.mesh.material.uniforms.uProgress.value = prog;
+  if (typeof activeWormholeGraphic !== 'undefined' && activeWormholeGraphic) {
+    activeWormholeGraphic.update(delta, state.time, camera, state);
+  }
+  if (typeof activeSunGraphic !== 'undefined' && activeSunGraphic) {
+    activeSunGraphic.update(delta, state.time, camera, state, active3DEnemies);
   }
 
   // Dynamic Celestial Starfield: Keep stars tiny and push them more distant as ship approaches the wormhole
@@ -15359,10 +15073,6 @@ if (renderer) {
 
   starfield.rotation.y = state.time * 0.0025;
   floatingDust.rotation.y = state.time * 0.006;
-  if (wormholeCorona) {
-    const pulseScale = 82.0 + Math.sin(state.time * 2.2) * 6.0;
-    wormholeCorona.scale.set(pulseScale, pulseScale, 1.0);
-  }
 
   if (hudFluxEl) {
     const flux = (14.2 + Math.sin(state.time * 4.0) * 1.8 + (state.isHyperWarping ? 18.0 : 0)).toFixed(1);

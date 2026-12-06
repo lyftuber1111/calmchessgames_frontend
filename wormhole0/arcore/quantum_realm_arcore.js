@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { createSunGraphic, installStageSun, enhanceEnemySunlightReflectance } from '../js/sun_0.js';
+import { createWormholeGraphic, installStageWormhole } from '../js/wormhole_graphic_0.js';
 import {
   createStagePool,
   QuantumRealmObjectPool,
@@ -2229,6 +2231,16 @@ export function applyStage(engineApi) {
 
   setupCockpitCracksOverlay(camera, pool, scene);
 
+  // Install procedural Sun behind player (sun_0.js) reflecting sunlight onto enemies
+  // (including black enemies against black space) and procedural Wormhole Graphic
+  // (wormhole_graphic_0.js) shielded from sunlight washout.
+  const stageWormholeGraphic = installStageWormhole(engineApi, stageConfig, { device: stageConfig.device });
+  const stageSunGraphic = installStageSun(engineApi, stageConfig, { device: stageConfig.device });
+  if (typeof window !== 'undefined') {
+    window.stageWormholeGraphic = stageWormholeGraphic;
+    window.stageSunGraphic = stageSunGraphic;
+  }
+
   // Resize and orientation handlers to maintain perfect cockpit fit dynamically scaling overlay with FOV
   if (typeof window !== 'undefined') {
     if (!window._cockpitCracksResizeBound) {
@@ -2429,5 +2441,18 @@ export default {
   evaluateWeaponDecalThreshold,
   hasAnyCockpitDecalActive,
   clearCockpitDecalsIfFullDefense,
-  setupDesktopPointerCapture
+  setupDesktopPointerCapture,
+  createSunGraphic,
+  installStageSun,
+  enhanceEnemySunlightReflectance,
+  createWormholeGraphic,
+  installStageWormhole
+};
+
+export {
+  createSunGraphic,
+  installStageSun,
+  enhanceEnemySunlightReflectance,
+  createWormholeGraphic,
+  installStageWormhole
 };

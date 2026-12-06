@@ -17,7 +17,7 @@ import {
   COCKPIT_CRACKS_GLB_URL,
   STAGE_COCKPIT_CRACKS_ASSET_URL,
   STAGE_COCKPIT_CRACKS_ASSET_TYPE
-} from './final_boss_stage_pool.js';
+} from './final_boss_stage_pool.js?v=20261206_stage456_proc_v2';
 import {
   createSingularityOverlordTitan,
   createSingularityOverlordMesh,
@@ -28,7 +28,7 @@ import {
   STAGE5_LASER_LOCAL_ORIGINS,
   STAGE5_MISSILE_LOCAL_ORIGINS,
   metadata as SINGULARITY_OVERLORD_METADATA
-} from './final_boss_stage_images/singularity_overlord_00.js';
+} from './final_boss_stage_images/singularity_overlord_00.js?v=20261206_stage456_proc_v2';
 
 export const STAGE5_LASER_DECAL_NAMES = Array.isArray(STAGE5_LOCAL_LASER_DECAL_NAMES)
   ? [...STAGE5_LOCAL_LASER_DECAL_NAMES]
@@ -521,13 +521,20 @@ function shuffleIndices(n) {
   return arr;
 }
 
-function buildStage5RandomWeaponSchedules(preferredType = null) {
+function buildStage5RandomWeaponSchedules(preferredType = null, lastMode = null) {
   const roll = Math.random();
-  const mode = preferredType === 'missile'
-    ? (roll < 0.7 ? 'missile' : 'combined')
-    : preferredType === 'beam'
-      ? (roll < 0.7 ? 'laser' : 'combined')
-      : (roll < 0.36 ? 'laser' : (roll < 0.72 ? 'missile' : 'combined'));
+  let mode;
+  if (lastMode === 'laser') {
+    mode = roll < 0.52 ? 'missile' : (roll < 0.85 ? 'combined' : 'laser');
+  } else if (lastMode === 'missile') {
+    mode = roll < 0.52 ? 'laser' : (roll < 0.85 ? 'combined' : 'missile');
+  } else if (preferredType === 'missile') {
+    mode = roll < 0.60 ? 'missile' : 'combined';
+  } else if (preferredType === 'beam') {
+    mode = roll < 0.60 ? 'laser' : 'combined';
+  } else {
+    mode = roll < 0.34 ? 'laser' : (roll < 0.68 ? 'missile' : 'combined');
+  }
 
   const schedules = [];
   let maxEnd = 0;
@@ -574,7 +581,7 @@ function buildStage5RandomWeaponSchedules(preferredType = null) {
     }
   }
 
-  return { totalSec: Math.max(1.8, maxEnd), schedules };
+  return { totalSec: Math.max(1.8, maxEnd), schedules, mode };
 }
 
 function emitStage5WeaponCollisionPulse(enemyObj, sch, context, weaponOverride, now) {
@@ -685,6 +692,11 @@ function tickStage5WeaponTimers(e, dt, now, context) {
               sch.pulseSent = true;
               emitStage5WeaponCollisionPulse(e, sch, context, e._lastStage5WeaponOverride || null, now);
             }
+          } else {
+            const list = sch.kind === 'missile' ? (ud && ud.missileDecalMeshes) : (ud && ud.laserDecalMeshes);
+            if (list && list[sch.index] && !list[sch.index].visible) {
+              setOverlordWeaponDecalEnabled(e, sch.kind, sch.index, true);
+            }
           }
         } else if (sch.isOn) {
           sch.isOn = false;
@@ -720,10 +732,12 @@ export function fireEnemyWeapon(enemyObj, context, weaponOverride = null) {
   const scene = isContextObj ? context.scene : (typeof window !== 'undefined' ? window.scene : null);
   const camera = isContextObj ? context.camera : (typeof window !== 'undefined' ? window.camera : null);
   const audioMgr = isContextObj ? context.audioMgr : null;
-  const enemyBolts = isContextObj ? context.enemyBolts : (typeof weaponOverride === 'function' ? weaponOverride() : null);
+  const enemyBolts = (isContextObj && context.enemyBolts)
+    ? context.enemyBolts
+    : (typeof weaponOverride === 'function' ? weaponOverride() : (typeof window !== 'undefined' && Array.isArray(window.enemyBolts) ? window.enemyBolts : null));
   const now = (isContextObj && context.now) || performance.now();
 
-  if (!scene || !camera || !enemyBolts) return false;
+  if (!scene && !camera && !enemyObj.mesh) return false;
   if (enemyObj._stage5WeaponFiring && Array.isArray(enemyObj._stage5WeaponSchedules)) {
     return true;
   }
@@ -731,7 +745,8 @@ export function fireEnemyWeapon(enemyObj, context, weaponOverride = null) {
   const prefType = (weaponOverride && typeof weaponOverride === 'object' && weaponOverride.type)
     ? String(weaponOverride.type).toLowerCase()
     : null;
-  const { totalSec, schedules } = buildStage5RandomWeaponSchedules(prefType);
+  const { totalSec, schedules, mode } = buildStage5RandomWeaponSchedules(prefType, enemyObj._lastStage5WeaponMode || null);
+  enemyObj._lastStage5WeaponMode = mode;
   setOverlordWeaponDecalEnabled(enemyObj, 'all', 'all', false);
 
   enemyObj._stage5WeaponFiring = true;
@@ -1106,11 +1121,65 @@ export function updateEnemyMovement(e, delta, context) {
   return true;
 }
 
+function buildStage5ProceduralEnemiesList() {
+  return (Array.isArray(stageConfig.enemies) ? stageConfig.enemies : []).map((entry) => ({
+    ...entry,
+    id: 'final_boss_titan',
+    enemy_id: 'final_boss_titan',
+    model_3d_type: 'singularity_overlord_00',
+    model_3d_url: '',
+    procedural_model_url: 'mobile/final_boss_stage_images/singularity_overlord_00.js',
+    scale: SINGULARITY_OVERLORD_ENEMY_SCALE,
+    custom_from_db: true
+  }));
+}
+
+function isStage5FinalBossActive() {
+  if (typeof window === 'undefined') return false;
+  const cfg = window.activeStageConfig;
+  if (!cfg) return false;
+  const lvl = Number(cfg.stage_level ?? (cfg.meta && cfg.meta.level));
+  const slug = String(cfg.stage_slug ?? (cfg.meta && cfg.meta.slug) ?? '').toLowerCase();
+  return lvl === 5 || slug === 'final_boss_stage';
+}
+
+function installFinalBossActiveEnemiesGuard() {
+  if (typeof window === 'undefined') return;
+  window.__finalBossProceduralStageEnemies = buildStage5ProceduralEnemiesList();
+  if (window.__finalBossActiveEnemiesGuardInstalled) return;
+  const prevDesc = Object.getOwnPropertyDescriptor(window, 'activeStageEnemies');
+  if (prevDesc && prevDesc.configurable === false) return;
+  const hasPrevAccessor = !!(prevDesc && (typeof prevDesc.get === 'function' || typeof prevDesc.set === 'function'));
+  let _backing = Array.isArray(window.activeStageEnemies) ? window.activeStageEnemies : [];
+  Object.defineProperty(window, 'activeStageEnemies', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      return hasPrevAccessor && typeof prevDesc.get === 'function' ? prevDesc.get.call(window) : _backing;
+    },
+    set(val) {
+      let nextVal = val;
+      if (isStage5FinalBossActive() && Array.isArray(val) && val.length > 0 && Array.isArray(window.__finalBossProceduralStageEnemies)) {
+        const already = val.length === 1 && val[0] && val[0].model_3d_type === 'singularity_overlord_00' && !val[0].model_3d_url;
+        nextVal = already ? val : buildStage5ProceduralEnemiesList();
+      }
+      if (hasPrevAccessor && typeof prevDesc.set === 'function') prevDesc.set.call(window, nextVal);
+      else _backing = nextVal;
+    }
+  });
+  window.__finalBossActiveEnemiesGuardInstalled = true;
+}
+
 function ensureFinalBossStageEnemy() {
-  if (typeof window !== 'undefined' && Array.isArray(stageConfig.enemies) && stageConfig.enemies.length > 0) {
-    window.activeStageEnemies = stageConfig.enemies;
+  if (typeof window === 'undefined') return;
+  const activeLvl = window.activeStageConfig && Number(window.activeStageConfig.stage_level);
+  if (activeLvl && activeLvl !== 5) return;
+  installFinalBossActiveEnemiesGuard();
+  const list = buildStage5ProceduralEnemiesList();
+  if (list.length > 0) {
+    window.activeStageEnemies = list;
     window.activeStageEnemiesStageLevel = 5;
-    if (window.state) window.state.stageEnemies = stageConfig.enemies;
+    if (window.state) window.state.stageEnemies = window.activeStageEnemies;
   }
 }
 

@@ -24,7 +24,7 @@ import {
   COCKPIT_CRACKS_GLB_URL,
   STAGE_COCKPIT_CRACKS_ASSET_URL,
   STAGE_COCKPIT_CRACKS_ASSET_TYPE
-} from './nebula_outpost_pool.js';
+} from './nebula_outpost_pool.js?v=20261206_stage456_proc_v2';
 import {
   createSector6Interceptor,
   createSector6InterceptorMesh,
@@ -34,7 +34,7 @@ import {
   STAGE6_INTERCEPTOR_LASER_ORIGINS,
   STAGE6_INTERCEPTOR_MISSILE_ORIGINS,
   metadata as SECTOR6_INTERCEPTOR_METADATA
-} from './nebula_outpost_images/sector6_interceptor.js';
+} from './nebula_outpost_images/sector6_interceptor.js?v=20261206_stage456_proc_v2';
 import {
   createSector6ReconDrone,
   createSector6ReconDroneMesh,
@@ -44,7 +44,7 @@ import {
   STAGE6_RECON_LASER_ORIGINS,
   STAGE6_RECON_MISSILE_ORIGINS,
   metadata as SECTOR6_RECON_DRONE_METADATA
-} from './nebula_outpost_images/sector6_recon_drone.js';
+} from './nebula_outpost_images/sector6_recon_drone.js?v=20261206_stage456_proc_v2';
 
 export const STAGE6_INTERCEPTOR_LASER_NAMES = [...STAGE6_INT_LASER_DECAL_NAMES];
 export const STAGE6_INTERCEPTOR_MISSILE_NAMES = [...STAGE6_INT_MISSILE_DECAL_NAMES];
@@ -662,17 +662,24 @@ function shuffleIndices(n) {
   return arr;
 }
 
-function buildStage6RandomWeaponSchedules(enemyKind, preferredType = null) {
+function buildStage6RandomWeaponSchedules(enemyKind, preferredType = null, lastMode = null) {
   const isInt = enemyKind === 'sector6_interceptor';
   const laserNames = isInt ? STAGE6_INTERCEPTOR_LASER_NAMES : STAGE6_RECON_LASER_NAMES;
   const missileNames = isInt ? STAGE6_INTERCEPTOR_MISSILE_NAMES : STAGE6_RECON_MISSILE_NAMES;
 
   const roll = Math.random();
-  const mode = preferredType === 'missile'
-    ? (roll < 0.72 ? 'missile' : 'combined')
-    : preferredType === 'beam'
-      ? (roll < 0.72 ? 'laser' : 'combined')
-      : (roll < 0.42 ? 'laser' : (roll < 0.78 ? 'missile' : 'combined'));
+  let mode;
+  if (lastMode === 'laser') {
+    mode = roll < 0.52 ? 'missile' : (roll < 0.85 ? 'combined' : 'laser');
+  } else if (lastMode === 'missile') {
+    mode = roll < 0.52 ? 'laser' : (roll < 0.85 ? 'combined' : 'missile');
+  } else if (preferredType === 'missile') {
+    mode = roll < 0.60 ? 'missile' : 'combined';
+  } else if (preferredType === 'beam') {
+    mode = roll < 0.60 ? 'laser' : 'combined';
+  } else {
+    mode = roll < 0.35 ? 'laser' : (roll < 0.70 ? 'missile' : 'combined');
+  }
 
   const schedules = [];
   let maxEnd = 0;
@@ -722,7 +729,7 @@ function buildStage6RandomWeaponSchedules(enemyKind, preferredType = null) {
     }
   }
 
-  return { totalSec: Math.max(1.5, maxEnd), schedules };
+  return { totalSec: Math.max(1.5, maxEnd), schedules, mode };
 }
 
 function emitStage6WeaponCollisionPulse(enemyObj, sch, context, weaponOverride, now) {
@@ -838,6 +845,11 @@ function tickStage6WeaponTimers(e, dt, now, context) {
               sch.pulseSent = true;
               emitStage6WeaponCollisionPulse(e, sch, context, e._lastStage6WeaponOverride || null, now);
             }
+          } else {
+            const list = sch.kind === 'missile' ? (ud && ud.missileDecalMeshes) : (ud && ud.laserDecalMeshes);
+            if (list && list[sch.index] && !list[sch.index].visible) {
+              setStage6EnemyWeaponDecalEnabled(e, sch.kind, sch.index, true);
+            }
           }
         } else if (sch.isOn) {
           sch.isOn = false;
@@ -873,10 +885,12 @@ export function fireEnemyWeapon(enemyObj, context, weaponOverride = null) {
   const scene = isContextObj ? context.scene : (typeof window !== 'undefined' ? window.scene : null);
   const camera = isContextObj ? context.camera : (typeof window !== 'undefined' ? window.camera : null);
   const audioMgr = isContextObj ? context.audioMgr : null;
-  const enemyBolts = isContextObj ? context.enemyBolts : (typeof weaponOverride === 'function' ? weaponOverride() : null);
+  const enemyBolts = (isContextObj && context.enemyBolts)
+    ? context.enemyBolts
+    : (typeof weaponOverride === 'function' ? weaponOverride() : (typeof window !== 'undefined' && Array.isArray(window.enemyBolts) ? window.enemyBolts : null));
   const now = (isContextObj && context.now) || performance.now();
 
-  if (!scene || !camera || !enemyBolts) return false;
+  if (!scene && !camera && !enemyObj.mesh) return false;
   if (enemyObj._stage6WeaponFiring && Array.isArray(enemyObj._stage6WeaponSchedules)) {
     return true;
   }
@@ -885,7 +899,8 @@ export function fireEnemyWeapon(enemyObj, context, weaponOverride = null) {
   const prefType = (weaponOverride && typeof weaponOverride === 'object' && weaponOverride.type)
     ? String(weaponOverride.type).toLowerCase()
     : null;
-  const { totalSec, schedules } = buildStage6RandomWeaponSchedules(enemyKind, prefType);
+  const { totalSec, schedules, mode } = buildStage6RandomWeaponSchedules(enemyKind, prefType, enemyObj._lastStage6WeaponMode || null);
+  enemyObj._lastStage6WeaponMode = mode;
   setStage6EnemyWeaponDecalEnabled(enemyObj, 'all', 'all', false);
 
   enemyObj._stage6WeaponFiring = true;
@@ -1262,11 +1277,70 @@ export function updateEnemyMovement(e, delta, context) {
   return true;
 }
 
+function buildStage6ProceduralEnemiesList() {
+  return (Array.isArray(stageConfig.enemies) ? stageConfig.enemies : []).map((entry) => {
+    const isInt = resolveNebulaOutpostEnemyKind(entry) === 'sector6_interceptor';
+    return {
+      ...entry,
+      id: isInt ? 'stage_6_interceptor' : 'stage_6_recon_drone',
+      enemy_id: isInt ? 'stage_6_interceptor' : 'stage_6_recon_drone',
+      model_3d_type: isInt ? 'sector6_interceptor' : 'sector6_recon_drone',
+      model_3d_url: '',
+      procedural_model_url: isInt
+        ? 'mobile/nebula_outpost_images/sector6_interceptor.js'
+        : 'mobile/nebula_outpost_images/sector6_recon_drone.js',
+      scale: isInt ? SECTOR6_INTERCEPTOR_ENEMY_SCALE : SECTOR6_RECON_DRONE_ENEMY_SCALE,
+      custom_from_db: true
+    };
+  });
+}
+
+function isStage6NebulaOutpostActive() {
+  if (typeof window === 'undefined') return false;
+  const cfg = window.activeStageConfig;
+  if (!cfg) return false;
+  const lvl = Number(cfg.stage_level ?? (cfg.meta && cfg.meta.level));
+  const slug = String(cfg.stage_slug ?? (cfg.meta && cfg.meta.slug) ?? '').toLowerCase();
+  return lvl === 6 || slug === 'nebula_outpost';
+}
+
+function installNebulaOutpostActiveEnemiesGuard() {
+  if (typeof window === 'undefined') return;
+  window.__nebulaOutpostProceduralStageEnemies = buildStage6ProceduralEnemiesList();
+  if (window.__nebulaOutpostActiveEnemiesGuardInstalled) return;
+  const prevDesc = Object.getOwnPropertyDescriptor(window, 'activeStageEnemies');
+  if (prevDesc && prevDesc.configurable === false) return;
+  const hasPrevAccessor = !!(prevDesc && (typeof prevDesc.get === 'function' || typeof prevDesc.set === 'function'));
+  let _backing = Array.isArray(window.activeStageEnemies) ? window.activeStageEnemies : [];
+  Object.defineProperty(window, 'activeStageEnemies', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      return hasPrevAccessor && typeof prevDesc.get === 'function' ? prevDesc.get.call(window) : _backing;
+    },
+    set(val) {
+      let nextVal = val;
+      if (isStage6NebulaOutpostActive() && Array.isArray(val) && val.length > 0 && Array.isArray(window.__nebulaOutpostProceduralStageEnemies)) {
+        const already = val.length === 2 && val.every((item) => item && !item.model_3d_url && (item.model_3d_type === 'sector6_recon_drone' || item.model_3d_type === 'sector6_interceptor'));
+        nextVal = already ? val : buildStage6ProceduralEnemiesList();
+      }
+      if (hasPrevAccessor && typeof prevDesc.set === 'function') prevDesc.set.call(window, nextVal);
+      else _backing = nextVal;
+    }
+  });
+  window.__nebulaOutpostActiveEnemiesGuardInstalled = true;
+}
+
 function ensureNebulaOutpostStageEnemies() {
-  if (typeof window !== 'undefined' && Array.isArray(stageConfig.enemies) && stageConfig.enemies.length >= 2) {
-    window.activeStageEnemies = stageConfig.enemies;
+  if (typeof window === 'undefined') return;
+  const activeLvl = window.activeStageConfig && Number(window.activeStageConfig.stage_level);
+  if (activeLvl && activeLvl !== 6) return;
+  installNebulaOutpostActiveEnemiesGuard();
+  const list = buildStage6ProceduralEnemiesList();
+  if (list.length >= 2) {
+    window.activeStageEnemies = list;
     window.activeStageEnemiesStageLevel = 6;
-    if (window.state) window.state.stageEnemies = stageConfig.enemies;
+    if (window.state) window.state.stageEnemies = window.activeStageEnemies;
   }
 }
 

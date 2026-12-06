@@ -17,7 +17,7 @@ import {
   COCKPIT_CRACKS_GLB_URL,
   STAGE_COCKPIT_CRACKS_ASSET_URL,
   STAGE_COCKPIT_CRACKS_ASSET_TYPE
-} from './quantum_realm_pool.js';
+} from './quantum_realm_pool.js?v=20261206_stage456_proc_v2';
 import {
   createQuantumOmegaDreadnought,
   createQuantumOmegaDreadnoughtMesh,
@@ -29,7 +29,7 @@ import {
   rippleDecalName as STAGE4_RIPPLE_DECAL_NAME,
   STAGE4_CANNON_LOCAL_ORIGINS,
   metadata as QUANTUM_DREADNOUGHT_METADATA
-} from './quantum_realm_images/dreadnaught_ripple_hit_0.js';
+} from './quantum_realm_images/dreadnaught_ripple_hit_0.js?v=20261206_stage456_proc_v2';
 
 export const STAGE4_WEAPON_DECAL_NAMES = (
   Array.isArray(STAGE4_LOCAL_WEAPON_DECAL_NAMES) && STAGE4_LOCAL_WEAPON_DECAL_NAMES.length >= 6
@@ -719,6 +719,11 @@ function tickStage4WeaponAndShieldTimers(e, dt, now, context) {
               sch.pulseSent = true;
               emitStage4LaserCollisionPulse(e, sch.cannonIndex, context, e._lastStage4WeaponOverride || null, now);
             }
+          } else {
+            const list = getDreadnoughtWeaponDecals(e);
+            if (list[sch.cannonIndex] && !list[sch.cannonIndex].visible) {
+              setDreadnoughtWeaponDecalEnabled(e, sch.cannonIndex, true);
+            }
           }
         } else if (sch.isOn) {
           sch.isOn = false;
@@ -754,10 +759,12 @@ export function fireEnemyWeapon(enemyObj, context, weaponOverride = null) {
   const scene = isContextObj ? context.scene : (typeof window !== 'undefined' ? window.scene : null);
   const camera = isContextObj ? context.camera : (typeof window !== 'undefined' ? window.camera : null);
   const audioMgr = isContextObj ? context.audioMgr : null;
-  const enemyBolts = isContextObj ? context.enemyBolts : (typeof weaponOverride === 'function' ? weaponOverride() : null);
+  const enemyBolts = (isContextObj && context.enemyBolts)
+    ? context.enemyBolts
+    : (typeof weaponOverride === 'function' ? weaponOverride() : (typeof window !== 'undefined' && Array.isArray(window.enemyBolts) ? window.enemyBolts : null));
   const now = (isContextObj && context.now) || performance.now();
 
-  if (!scene || !camera || !enemyBolts) return false;
+  if (!scene && !camera && !enemyObj.mesh) return false;
   if (enemyObj._stage4WeaponFiring && Array.isArray(enemyObj._stage4WeaponSchedules)) {
     return true;
   }
@@ -1146,11 +1153,65 @@ export function updateEnemyMovement(e, delta, context) {
   return true;
 }
 
+function buildStage4ProceduralEnemiesList() {
+  return (Array.isArray(stageConfig.enemies) ? stageConfig.enemies : []).map((entry) => ({
+    ...entry,
+    id: 'quantum_dreadnought',
+    enemy_id: 'quantum_dreadnought',
+    model_3d_type: 'dreadnaught_ripple_hit_0',
+    model_3d_url: '',
+    procedural_model_url: 'mobile/quantum_realm_images/dreadnaught_ripple_hit_0.js',
+    scale: QUANTUM_DREADNOUGHT_ENEMY_SCALE,
+    custom_from_db: true
+  }));
+}
+
+function isStage4QuantumRealmActive() {
+  if (typeof window === 'undefined') return false;
+  const cfg = window.activeStageConfig;
+  if (!cfg) return false;
+  const lvl = Number(cfg.stage_level ?? (cfg.meta && cfg.meta.level));
+  const slug = String(cfg.stage_slug ?? (cfg.meta && cfg.meta.slug) ?? '').toLowerCase();
+  return lvl === 4 || slug === 'quantum_realm';
+}
+
+function installQuantumRealmActiveEnemiesGuard() {
+  if (typeof window === 'undefined') return;
+  window.__quantumRealmProceduralStageEnemies = buildStage4ProceduralEnemiesList();
+  if (window.__quantumRealmActiveEnemiesGuardInstalled) return;
+  const prevDesc = Object.getOwnPropertyDescriptor(window, 'activeStageEnemies');
+  if (prevDesc && prevDesc.configurable === false) return;
+  const hasPrevAccessor = !!(prevDesc && (typeof prevDesc.get === 'function' || typeof prevDesc.set === 'function'));
+  let _backing = Array.isArray(window.activeStageEnemies) ? window.activeStageEnemies : [];
+  Object.defineProperty(window, 'activeStageEnemies', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      return hasPrevAccessor && typeof prevDesc.get === 'function' ? prevDesc.get.call(window) : _backing;
+    },
+    set(val) {
+      let nextVal = val;
+      if (isStage4QuantumRealmActive() && Array.isArray(val) && val.length > 0 && Array.isArray(window.__quantumRealmProceduralStageEnemies)) {
+        const already = val.length === 1 && val[0] && val[0].model_3d_type === 'dreadnaught_ripple_hit_0' && !val[0].model_3d_url;
+        nextVal = already ? val : buildStage4ProceduralEnemiesList();
+      }
+      if (hasPrevAccessor && typeof prevDesc.set === 'function') prevDesc.set.call(window, nextVal);
+      else _backing = nextVal;
+    }
+  });
+  window.__quantumRealmActiveEnemiesGuardInstalled = true;
+}
+
 function ensureQuantumRealmStageEnemy() {
-  if (typeof window !== 'undefined' && Array.isArray(stageConfig.enemies) && stageConfig.enemies.length > 0) {
-    window.activeStageEnemies = stageConfig.enemies;
+  if (typeof window === 'undefined') return;
+  const activeLvl = window.activeStageConfig && Number(window.activeStageConfig.stage_level);
+  if (activeLvl && activeLvl !== 4) return;
+  installQuantumRealmActiveEnemiesGuard();
+  const list = buildStage4ProceduralEnemiesList();
+  if (list.length > 0) {
+    window.activeStageEnemies = list;
     window.activeStageEnemiesStageLevel = 4;
-    if (window.state) window.state.stageEnemies = stageConfig.enemies;
+    if (window.state) window.state.stageEnemies = window.activeStageEnemies;
   }
 }
 

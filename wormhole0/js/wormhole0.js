@@ -2887,6 +2887,22 @@ function applyGameManagerValues(data, stageLevel = 1, deviceType = null) {
     const chosenEnemies = Array.from(dedupEnemyMap.values());
 
     if (chosenEnemies.length > 0) {
+      const stageHasSeparateProceduralPool = Boolean(
+        (activeStageModule && activeStageModule.stageConfig && activeStageModule.stageConfig.proceduralEnemyPoolConfig && activeStageModule.stageConfig.proceduralEnemyPoolConfig.separatePool) ||
+        (currentStageObjectPool && currentStageObjectPool.hasSeparateProceduralEnemyPool)
+      );
+      if (stageHasSeparateProceduralPool && activeStageModule && activeStageModule.stageConfig && Array.isArray(activeStageModule.stageConfig.enemies) && activeStageModule.stageConfig.enemies.length > 0) {
+        const procEnemies = activeStageModule.stageConfig.enemies.map(pe => ({
+          ...pe,
+          model_3d_url: '',
+          custom_from_db: true
+        }));
+        window.activeStageEnemies = procEnemies;
+        window.activeStageEnemiesStageLevel = currentStage;
+        state.stageEnemies = window.activeStageEnemies;
+        console.log(`[GameManagerSync] Preserving ${procEnemies.length} dedicated procedural enemy profiles for Stage ${currentStage} on [${currentDev.toUpperCase()}] (skipping stale DB GLB overwrite).`);
+        updateTacticalEnemiesUI(window.activeStageEnemies);
+      } else {
       const parseNumOrDefault = (val, def) => (val !== undefined && val !== null && val !== '' && !isNaN(Number(val))) ? Number(val) : def;
       window.activeStageEnemies = chosenEnemies.map(e => {
       let wpns = [];
@@ -3003,6 +3019,7 @@ function applyGameManagerValues(data, stageLevel = 1, deviceType = null) {
       if (typeof active3DEnemies !== 'undefined' && Array.isArray(active3DEnemies) && active3DEnemies.length > 0) {
         for (const ae of active3DEnemies) {
           if (!ae || !ae.mesh) continue;
+          if (ae.mesh.userData && (ae.mesh.userData.fromProceduralEnemyPool || ae.mesh.userData.isProceduralEnemyGraphic)) continue;
           const matchingCfg = window.activeStageEnemies.find(e => (e.enemy_id === ae.enemyId || e.id === ae.enemyId));
           if (matchingCfg && matchingCfg.model_3d_url) {
             const normUrl = normalizeAssetUrl(matchingCfg.model_3d_url);
@@ -3072,6 +3089,7 @@ function applyGameManagerValues(data, stageLevel = 1, deviceType = null) {
 
       console.log(`[GameManagerSync] ✅ Verified ${window.activeStageEnemies.length} threat enemy profiles from database for Stage ${currentStage} on device [${currentDev.toUpperCase()}]`);
       updateTacticalEnemiesUI(window.activeStageEnemies);
+      }
     }
   }
 
@@ -5508,7 +5526,9 @@ async function loadStageDeviceModule(stageLevel = 1, deviceType = 'desktop', tra
             console.log(`[Wormhole XR Engine] Successfully loaded stage pool from: ${pPath}`);
             break;
           }
-        } catch (ignore) {}
+        } catch (poolImportErr) {
+          console.warn(`[Wormhole XR Engine] Stage pool candidate import failed (${pPath}):`, poolImportErr);
+        }
       }
 
       if (mySeq !== activeStageTransitionSeq) return null;
@@ -5521,17 +5541,17 @@ async function loadStageDeviceModule(stageLevel = 1, deviceType = 'desktop', tra
           : null;
 
       let newPool = null;
-      if (poolMod) {
-        const createPoolFn = poolMod.createStagePool || poolMod.default;
-        if (typeof createPoolFn === 'function') {
-          newPool = createPoolFn(scene, stagePoolCfg, {
-            device: deviceType,
-            createEnemyMeshFn: (cfg) => create3DEnemyMesh(cfg),
-            createPlayerLaserMeshFn: (wpn) => createPlayerLaserMesh(wpn),
-            createEnemyWeaponMeshFn: (wpn, cfg) => createEnemyWeaponMesh(wpn, cfg),
-            onCockpitOverlayLoaded: stageOverlaySetupHook
-          });
-        }
+      const createPoolFn = (poolMod && (poolMod.createStagePool || poolMod.default))
+        || (mod && typeof mod.createStagePool === 'function' ? mod.createStagePool : null)
+        || (mod && mod.default && typeof mod.default.createStagePool === 'function' ? mod.default.createStagePool : null);
+      if (typeof createPoolFn === 'function') {
+        newPool = createPoolFn(scene, stagePoolCfg, {
+          device: deviceType,
+          createEnemyMeshFn: (cfg) => create3DEnemyMesh(cfg),
+          createPlayerLaserMeshFn: (wpn) => createPlayerLaserMesh(wpn),
+          createEnemyWeaponMeshFn: (wpn, cfg) => createEnemyWeaponMesh(wpn, cfg),
+          onCockpitOverlayLoaded: stageOverlaySetupHook
+        });
       } else {
         newPool = new StageObjectPool(scene, stagePoolCfg, {
           device: deviceType,
@@ -10070,15 +10090,16 @@ async function loadDeviceProceduralEnemyBuilders(deviceType = 'desktop') {
     return activeProceduralEnemyBuilders;
   }
 
+  const procVer = '20261206_stage456_proc_v2';
   const moduleSpecs = [
     { keys: ['scout_drone', 'default'], rel: `../${dev}/warp_origin_images/scout_drone.js`, exportName: 'createScoutDroneMesh', proxyExport: 'createEnemyProxyPlaceholder' },
     { keys: ['interceptor', 'delta_interceptor'], rel: `../${dev}/warp_origin_images/delta_interceptor.js`, exportName: 'createDeltaInterceptorMesh' },
     { keys: ['cruiser', 'horizon_cruiser'], rel: `../${dev}/event_horizon_images/horizon_cruiser.js`, exportName: 'createHorizonCruiserMesh' },
     { keys: ['singularity_probe'], rel: `../${dev}/singularity_core_images/singularity_probe.js`, exportName: 'createSingularityProbeMesh' },
-    { keys: ['dreadnought', 'quantum_dreadnought', 'dreadnaught_ripple_hit_0'], rel: `../${dev}/quantum_realm_images/dreadnaught_ripple_hit_0.js`, exportName: 'createQuantumOmegaDreadnoughtMesh' },
-    { keys: ['final_boss_titan', 'singularity_overlord_00', 'boss_escort_fighter'], rel: `../${dev}/final_boss_stage_images/singularity_overlord_00.js`, exportName: 'createSingularityOverlordMesh' },
-    { keys: ['stage_6_recon_drone', 'nebula_recon_drone', 'sector6_recon_drone'], rel: `../${dev}/nebula_outpost_images/sector6_recon_drone.js`, exportName: 'createSector6ReconDroneMesh' },
-    { keys: ['stage_6_interceptor', 'nebula_interceptor', 'sector6_interceptor'], rel: `../${dev}/nebula_outpost_images/sector6_interceptor.js`, exportName: 'createSector6InterceptorMesh' }
+    { keys: ['dreadnought', 'quantum_dreadnought', 'dreadnaught_ripple_hit_0'], rel: `../${dev}/quantum_realm_images/dreadnaught_ripple_hit_0.js?v=${procVer}`, exportName: 'createQuantumOmegaDreadnoughtMesh' },
+    { keys: ['final_boss_titan', 'singularity_overlord_00', 'boss_escort_fighter'], rel: `../${dev}/final_boss_stage_images/singularity_overlord_00.js?v=${procVer}`, exportName: 'createSingularityOverlordMesh' },
+    { keys: ['stage_6_recon_drone', 'nebula_recon_drone', 'sector6_recon_drone'], rel: `../${dev}/nebula_outpost_images/sector6_recon_drone.js?v=${procVer}`, exportName: 'createSector6ReconDroneMesh' },
+    { keys: ['stage_6_interceptor', 'nebula_interceptor', 'sector6_interceptor'], rel: `../${dev}/nebula_outpost_images/sector6_interceptor.js?v=${procVer}`, exportName: 'createSector6InterceptorMesh' }
   ];
 
   const builders = {};
@@ -10127,12 +10148,21 @@ function create3DEnemyMesh(config = {}) {
   const userCircumference = Math.max(0.5, Math.min(200.0, parseFloat(config.circumference !== undefined && config.circumference !== null ? config.circumference : 6.0) || 6.0));
   const userRadius = Math.max(0.1, userCircumference / (2 * Math.PI));
 
-  const customModelUrl = (config.model_3d_url || '').trim();
-  const isCustomModel = customModelUrl !== '' ||
+  const stagePrefersProcedural = Boolean(
+    (activeStageModule && activeStageModule.stageConfig && activeStageModule.stageConfig.proceduralEnemyPoolConfig && activeStageModule.stageConfig.proceduralEnemyPoolConfig.separatePool) ||
+    (currentStageObjectPool && currentStageObjectPool.hasSeparateProceduralEnemyPool)
+  );
+  const idKey = String((config && (config.enemy_id || config.id)) || '').toLowerCase();
+  const hasProceduralIdBuilder = Boolean(activeProceduralEnemyBuilders && (activeProceduralEnemyBuilders[idKey] || activeProceduralEnemyBuilders[modelType]));
+
+  const customModelUrl = (stagePrefersProcedural || hasProceduralIdBuilder) ? '' : (config.model_3d_url || '').trim();
+  const isCustomModel = !stagePrefersProcedural && !hasProceduralIdBuilder && (
+    customModelUrl !== '' ||
     modelType.startsWith('custom') ||
     modelType === 'glb' ||
     modelType === 'gltf' ||
-    modelType === 'obj';
+    modelType === 'obj'
+  );
 
   if (isCustomModel && customModelUrl) {
     const group = new THREE.Group();
@@ -10253,7 +10283,12 @@ function spawnEnemyWaveFromPool(forcedCount = null, waveConfig = null, enemyPool
       ? forcedCount
       : (waveConfig ? waveConfig.enemy_count : (waveNum === 1 ? 5 : 10));
 
+    const stageUsesSeparateProceduralPool = Boolean(
+      (currentStageObjectPool && currentStageObjectPool.hasSeparateProceduralEnemyPool) ||
+      (activeStageModule && activeStageModule.stageConfig && activeStageModule.stageConfig.proceduralEnemyPoolConfig && activeStageModule.stageConfig.proceduralEnemyPoolConfig.separatePool)
+    );
     const hasLiveDbEnemies = (
+      !stageUsesSeparateProceduralPool &&
       window.activeStageEnemiesStageLevel === currentActiveStage &&
       Array.isArray(window.activeStageEnemies) &&
       window.activeStageEnemies.length > 0 &&
@@ -10263,11 +10298,13 @@ function spawnEnemyWaveFromPool(forcedCount = null, waveConfig = null, enemyPool
       ? window.activeStageEnemies
       : ((Array.isArray(enemyPoolOverride) && enemyPoolOverride.length > 0)
         ? enemyPoolOverride
-        : (Array.isArray(window.activeStageEnemies) && window.activeStageEnemies.length > 0)
-          ? window.activeStageEnemies
-          : (Array.isArray(state.stageEnemies) && state.stageEnemies.length > 0)
-            ? state.stageEnemies
-            : []);
+        : (stageUsesSeparateProceduralPool && activeStageModule && activeStageModule.stageConfig && Array.isArray(activeStageModule.stageConfig.enemies) && activeStageModule.stageConfig.enemies.length > 0)
+          ? activeStageModule.stageConfig.enemies
+          : (Array.isArray(window.activeStageEnemies) && window.activeStageEnemies.length > 0)
+            ? window.activeStageEnemies
+            : (Array.isArray(state.stageEnemies) && state.stageEnemies.length > 0)
+              ? state.stageEnemies
+              : []);
 
     if (enemyPool.length === 0) {
       if (activeStageModule && activeStageModule.stageConfig && Array.isArray(activeStageModule.stageConfig.enemies)) {

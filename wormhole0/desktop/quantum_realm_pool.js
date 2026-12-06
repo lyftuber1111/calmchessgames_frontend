@@ -1,5 +1,5 @@
 import * as BasePool from '../js/quantum_realm_pool.js';
-import { createQuantumDreadnoughtMesh } from './quantum_realm_images/quantum_dreadnought.js';
+import { createQuantumOmegaDreadnoughtMesh } from './quantum_realm_images/dreadnaught_ripple_hit_0.js';
 
 export * from '../js/quantum_realm_pool.js';
 
@@ -7,13 +7,13 @@ function withDeviceFactories(stageConfig = {}, options = {}) {
   return {
     mergedStageConfig: {
       device: 'desktop',
-      createProceduralEnemyMeshFn: createQuantumDreadnoughtMesh,
-      createEnemyMeshFn: createQuantumDreadnoughtMesh,
+      createProceduralEnemyMeshFn: createQuantumOmegaDreadnoughtMesh,
+      createEnemyMeshFn: createQuantumOmegaDreadnoughtMesh,
       ...(stageConfig || {})
     },
     mergedOptions: {
       device: 'desktop',
-      createProceduralEnemyMeshFn: createQuantumDreadnoughtMesh,
+      createProceduralEnemyMeshFn: createQuantumOmegaDreadnoughtMesh,
       ...(options || {})
     }
   };
@@ -26,12 +26,16 @@ export class QuantumRealmObjectPool extends BasePool.QuantumRealmObjectPool {
   }
 }
 
-export function createProceduralEnemyPool(scene, enemyConfig = {}, options = {}) {
-  return BasePool.createProceduralEnemyPool(scene, enemyConfig, {
+export function createQuantumDreadnoughtProceduralEnemyPool(scene, enemyConfig = {}, options = {}) {
+  return BasePool.createQuantumDreadnoughtProceduralEnemyPool(scene, enemyConfig, {
     device: 'desktop',
-    createProceduralEnemyMeshFn: createQuantumDreadnoughtMesh,
+    createProceduralEnemyMeshFn: createQuantumOmegaDreadnoughtMesh,
     ...(options || {})
   });
+}
+
+export function createProceduralEnemyPool(scene, enemyConfig = {}, options = {}) {
+  return createQuantumDreadnoughtProceduralEnemyPool(scene, enemyConfig, options);
 }
 
 export function createStagePool(scene, stageConfig = {}, options = {}) {

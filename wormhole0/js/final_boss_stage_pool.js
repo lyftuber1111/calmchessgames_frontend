@@ -13,6 +13,9 @@ export const STAGE_COCKPIT_CRACKS_GLB_URL = "scene_images/screen_decals_spider_w
 export const STAGE_COCKPIT_CRACKS_ASSET_URL = "scene_images/screen_decals_spider_web_overlay_4.glb";
 export const STAGE_COCKPIT_CRACKS_ASSET_TYPE = "3d_model";
 
+export const SINGULARITY_OVERLORD_ENEMY_SCALE = 1.0;
+export const PROCEDURAL_ENEMY_POOL_NAME = 'final_boss_stage_procedural_enemy_singularity_overlord_00';
+
 export {
   COCKPIT_CRACKS_GLB_URL,
   fitCockpitCracksToCamera,
@@ -21,17 +24,244 @@ export {
   loadCockpitCracksAsset
 };
 
+function resolveStage5DeviceDir(deviceLike = '') {
+  const raw = String(deviceLike || '').trim().toLowerCase();
+  return (raw === 'mobile' || raw === 'desktop' || raw === 'vr' || raw === 'arcore') ? raw : 'desktop';
+}
+
+export const SINGULARITY_OVERLORD_ENEMY_TEMPLATE = {
+  "id": "final_boss_titan",
+  "enemy_id": "final_boss_titan",
+  "name": "Singularity Overlord Titan",
+  "enemy_name": "Singularity Overlord Titan",
+  "device_type": "all",
+  "enemy_class": "Boss Dreadnought",
+  "icon": "💀",
+  "model_3d_type": "singularity_overlord_00",
+  "model_3d_url": "",
+  "procedural_model_url": "desktop/final_boss_stage_images/singularity_overlord_00.js",
+  "scale": SINGULARITY_OVERLORD_ENEMY_SCALE,
+  "length": 6.67,
+  "height": 2.59,
+  "depth": 9.03,
+  "circumference": 24.66,
+  "color": "#ef4444",
+  "hits": 45,
+  "armor": 100,
+  "has_force_field": 1,
+  "shield": 20,
+  "speed": 85,
+  "attack_damage": 10,
+  "weapon_name": "Overlord Annihilator & Gravitational Torpedoes",
+  "weapon_damage": 10,
+  "weapon_speed": 650,
+  "weapon_color": "#ef4444",
+  "weapon_scale": 1.2, "weapon_scale_x": 1, "weapon_scale_y": 1, "weapon_scale_z": 1,
+  "weapon_size_x": 1.2, "weapon_size_y": 1.2, "weapon_size_z": 1.8,
+  "weapon_dimensions": { "x": 1.2, "y": 1.2, "z": 1.8 },
+  "weapon_special_fx": "cockpit_overlay_decals",
+  "weapon_special_fx_file": "scene_images/screen_decals_spider_web_overlay_4.glb",
+  "weapon_special_fx_type": "overlay",
+  "fire_rate": 2.8, "fire_rate_seconds": 2.8, "fire_rate_ms": 2800, "fire_rate_times_per_sec": 0.357,
+  "score": 10000,
+  "threat": "Extreme",
+  "piercing": "quantum_disruptor",
+  "pool_size": 25
+};
+
+function normalizeStage5EnemyConfig(incomingConfig = {}, fallbackDevice = 'desktop') {
+  const resolvedDevice = resolveStage5DeviceDir(
+    (incomingConfig && incomingConfig.device_type && incomingConfig.device_type !== 'all')
+      ? incomingConfig.device_type
+      : fallbackDevice
+  );
+  const normalized = {
+    ...SINGULARITY_OVERLORD_ENEMY_TEMPLATE,
+    ...(incomingConfig || {})
+  };
+  normalized.id = 'final_boss_titan';
+  normalized.enemy_id = 'final_boss_titan';
+  normalized.model_3d_type = 'singularity_overlord_00';
+  normalized.model_3d_url = '';
+  normalized.procedural_model_url = (
+    incomingConfig &&
+    typeof incomingConfig.procedural_model_url === 'string' &&
+    incomingConfig.procedural_model_url.trim().endsWith('final_boss_stage_images/singularity_overlord_00.js')
+  )
+    ? incomingConfig.procedural_model_url.trim()
+    : `${resolvedDevice}/final_boss_stage_images/singularity_overlord_00.js`;
+  normalized.scale = SINGULARITY_OVERLORD_ENEMY_SCALE;
+  normalized.length = 6.67;
+  normalized.height = 2.59;
+  normalized.depth = 9.03;
+  normalized.circumference = 24.66;
+  normalized.pool_size = Math.max(16, Math.min(Number(normalized.pool_size) || 25, 30));
+  return normalized;
+}
+
+/**
+ * Dedicated Separate Procedural Enemy Graphics Pool for Stage 5: Final Boss Stage.
+ * Strictly isolated from UI/cockpit overlay, weapon, and environment pools.
+ */
+export class SingularityOverlordProceduralEnemyPool extends MeshPool {
+  constructor(scene, enemyConfig = {}, options = {}) {
+    const resolvedDevice = resolveStage5DeviceDir(options.device || (enemyConfig && enemyConfig.device_type) || 'desktop');
+    const normalizedEnemyConfig = normalizeStage5EnemyConfig(enemyConfig, resolvedDevice);
+    const defaultScale = SINGULARITY_OVERLORD_ENEMY_SCALE;
+
+    const initialSize = Math.max(16, Math.min(Number(options.initialSize || normalizedEnemyConfig.pool_size) || 25, 30));
+    const poolName = options.poolName || PROCEDURAL_ENEMY_POOL_NAME;
+    const ownsSharedTextures = !options.sharedTextures;
+    const sharedTextures = options.sharedTextures || new Map();
+
+    const meshBuilder = (typeof options.createProceduralEnemyMeshFn === 'function')
+      ? options.createProceduralEnemyMeshFn
+      : (typeof options.createEnemyMeshFn === 'function')
+        ? options.createEnemyMeshFn
+        : null;
+
+    const lifecycleHooks = {
+      onCreate: (typeof options.onCreate === 'function') ? options.onCreate : null,
+      onSpawn: (typeof options.onSpawn === 'function') ? options.onSpawn : null,
+      onDespawn: (typeof options.onDespawn === 'function') ? options.onDespawn : null
+    };
+
+    super(
+      scene,
+      null,
+      null,
+      initialSize,
+      () => {
+        const cfgCopy = { ...normalizedEnemyConfig };
+        const mesh = meshBuilder ? meshBuilder(cfgCopy, sharedTextures) : new THREE.Group();
+        if (mesh) {
+          mesh.userData = mesh.userData || {};
+          mesh.userData.pooledEnemyKey = 'singularity_overlord_00';
+          mesh.userData.poolKey = 'singularity_overlord_00';
+          mesh.userData.isEnemyGraphic = true;
+          mesh.userData.isProceduralEnemyGraphic = true;
+          mesh.userData.isProceduralFinalBossEnemy = true;
+          mesh.userData.isSingularityOverlordTitan = true;
+          mesh.userData.proceduralEnemyKind = 'singularity_overlord_00';
+          mesh.userData.poolCategory = 'procedural_enemy';
+          mesh.userData.proceduralPoolName = poolName;
+          mesh.userData.fromProceduralEnemyPool = true;
+        }
+        return mesh;
+      },
+      lifecycleHooks
+    );
+
+    this._disposed = false;
+    this.enemyKind = 'singularity_overlord_00';
+    this.enemyType = 'final_boss_titan';
+    this.defaultScale = defaultScale;
+    this.poolName = poolName;
+    this.poolCategory = 'procedural_enemy';
+    this.isProceduralEnemyPool = true;
+    this.isSeparateFromAssetPools = true;
+    this.isDedicatedEnemyTypePool = true;
+    this.enemyConfig = normalizedEnemyConfig;
+    this._sharedProceduralTextures = sharedTextures;
+    this._ownsSharedTextures = ownsSharedTextures;
+
+    console.log(
+      `[SingularityOverlordProceduralEnemyPool] Pre-allocated separate procedural enemy pool (${this.pool.length} instances, scale=${this.defaultScale}): ${this.poolName}`
+    );
+  }
+
+  spawn(position = null, quaternion = null, scale = null) {
+    const resolvedScale = (scale !== null && scale !== undefined) ? scale : this.defaultScale;
+    const mesh = super.spawn(position, quaternion, resolvedScale);
+    if (mesh) {
+      mesh.userData = mesh.userData || {};
+      mesh.userData.fromPool = true;
+      mesh.userData.fromProceduralEnemyPool = true;
+      mesh.userData.isProceduralEnemyGraphic = true;
+      mesh.userData.isProceduralFinalBossEnemy = true;
+      mesh.userData.isSingularityOverlordTitan = true;
+      mesh.userData.proceduralEnemyKind = 'singularity_overlord_00';
+      mesh.userData.poolCategory = 'procedural_enemy';
+      mesh.userData.proceduralPoolName = this.poolName;
+      mesh.userData.pooledEnemyKey = 'singularity_overlord_00';
+      mesh.userData.poolKey = 'singularity_overlord_00';
+      const ctrl = mesh.userData.proceduralController || mesh.userData.singularityOverlord;
+      if (ctrl && typeof ctrl.update === 'function') {
+        ctrl.update(0, mesh.userData.proceduralElapsed || 0);
+      }
+    }
+    return mesh;
+  }
+
+  despawn(mesh) {
+    if (!mesh) return;
+    const isOwned = Boolean(
+      (this.active && this.active.has(mesh)) ||
+      (mesh.userData && (
+        mesh.userData.isSingularityOverlordTitan ||
+        mesh.userData.proceduralEnemyKind === 'singularity_overlord_00' ||
+        mesh.userData.proceduralPoolName === this.poolName
+      ))
+    );
+    if (!isOwned) return;
+    super.despawn(mesh);
+  }
+
+  despawnAll() {
+    super.despawnAll();
+  }
+
+  dispose() {
+    this._disposed = true;
+    const allMeshes = [...(this.pool || []), ...(this.active ? Array.from(this.active) : [])];
+    for (const mesh of allMeshes) {
+      if (!mesh) continue;
+      if (typeof this.onDespawn === 'function') {
+        try { this.onDespawn(mesh); } catch (_) {}
+      }
+      const ctrl = mesh.userData && (mesh.userData.proceduralController || mesh.userData.singularityOverlord);
+      if (ctrl && typeof ctrl.dispose === 'function') {
+        try { ctrl.dispose(); } catch (_) {}
+      }
+    }
+    if (this._ownsSharedTextures && this._sharedProceduralTextures) {
+      for (const val of this._sharedProceduralTextures.values()) {
+        if (val && typeof val.dispose === 'function') {
+          try { val.dispose(); } catch (_) {}
+        } else if (val && Array.isArray(val.tracked)) {
+          val.tracked.forEach((t) => { try { if (t && typeof t.dispose === 'function') t.dispose(); } catch (_) {} });
+        }
+      }
+      this._sharedProceduralTextures.clear();
+    }
+    super.dispose();
+  }
+}
+
+export const FinalBossStageProceduralEnemyPool = SingularityOverlordProceduralEnemyPool;
+export const ProceduralEnemyPool = SingularityOverlordProceduralEnemyPool;
+
+export function createSingularityOverlordProceduralEnemyPool(scene, enemyConfig = {}, options = {}) {
+  return new SingularityOverlordProceduralEnemyPool(scene, enemyConfig, options);
+}
+
+export function createProceduralEnemyPool(scene, enemyConfig = {}, options = {}) {
+  return new SingularityOverlordProceduralEnemyPool(scene, enemyConfig, options);
+}
+
 /**
  * Wormhole XR - Stage 5: Final Boss Stage Object Pool
- * Calm Chess Games / Wormhole XR (c) 2026. All Rights Reserved.
- *
- * Pre-allocates enemies and weapons graphic objects.
- * Sets 3D graphic models, scales, physical dimensions, weapons, powerups,
- * and cosmic environment attributes pulled dynamically from the Game Manager admin database.
+ * Strictly separates procedural enemy pool from UI/cockpit overlay, weapons, and environment pools.
  */
-
 export class FinalBossStageObjectPool extends StageObjectPool {
   constructor(scene, stageConfig = {}, options = {}) {
+    const stageDevice = resolveStage5DeviceDir(
+      (stageConfig && (stageConfig.device || (stageConfig.meta && stageConfig.meta.device))) || options.device || 'desktop'
+    );
+    const incomingEnemies = (stageConfig && Array.isArray(stageConfig.enemies)) ? stageConfig.enemies : [];
+    const incomingTitan = incomingEnemies.find(e => e && (e.id === 'final_boss_titan' || e.enemy_id === 'final_boss_titan' || e.model_3d_type === 'singularity_overlord_00')) || incomingEnemies[0] || {};
+    const primaryStageEnemy = normalizeStage5EnemyConfig(incomingTitan, stageDevice);
+
     const configWithDefaults = {
       stage_level: 5,
       stage_name: "Final Boss Stage",
@@ -49,330 +279,198 @@ export class FinalBossStageObjectPool extends StageObjectPool {
         asset_type: "3d_model"
       },
       initial_weapon_pool_size: 300,
-      initial_enemy_pool_size: 100,
+      initial_enemy_pool_size: 25,
       waves: [
-    {
-        "wave_number": 1,
-        "enemy_count": 6,
-        "interval_seconds": 0,
-        "delay_ms": 0,
-        "description": "Wave 1: Sector Assault (6 Enemies)"
-    },
-    {
-        "wave_number": 2,
-        "enemy_count": 10,
-        "interval_seconds": 15,
-        "delay_ms": 15000,
-        "description": "Wave 2: Sector Assault (10 Enemies)"
-    },
-    {
-        "wave_number": 3,
-        "enemy_count": 9,
-        "interval_seconds": 15,
-        "delay_ms": 30000,
-        "description": "Wave 3: Sector Assault (9 Enemies)"
-    }
-],
+        { "wave_number": 1, "enemy_count": 6, "interval_seconds": 0, "delay_ms": 0, "description": "Wave 1: Sector Assault (6 Enemies)" },
+        { "wave_number": 2, "enemy_count": 10, "interval_seconds": 15, "delay_ms": 15000, "description": "Wave 2: Sector Assault (10 Enemies)" },
+        { "wave_number": 3, "enemy_count": 9, "interval_seconds": 15, "delay_ms": 30000, "description": "Wave 3: Sector Assault (9 Enemies)" }
+      ],
       total_waves: 3,
       wave_interval_seconds: 15,
       weapons: {
-    "initial": {
-        "id": "quantum_disruptor",
-        "name": "Quantum Disruptor",
-        "icon": "⚡",
-        "color": "#ff00aa",
-        "damage": 5,
-        "bullet_speed": 1050,
-        "energy_drain_pct": 18,
-        "can_overheat": 1,
-        "cooldown_seconds": 5.5,
-        "acquire_event": "default_start",
-        "description": "Heavy antimatter pulse array piercing dark matter shields.",
-        "scale": 1,
-        "scale_x": 1,
-        "scale_y": 1,
-        "scale_z": 1,
-        "size_x": 1,
-        "size_y": 1,
-        "size_z": 1,
-        "dimensions": {
-            "x": 1,
-            "y": 1,
-            "z": 1
+        "initial": {
+          "id": "quantum_disruptor", "name": "Quantum Disruptor", "icon": "⚡", "color": "#ff00aa",
+          "damage": 5, "bullet_speed": 1050, "energy_drain_pct": 18, "can_overheat": 1, "cooldown_seconds": 5.5,
+          "scale": 1, "scale_x": 1, "scale_y": 1, "scale_z": 1,
+          "size_x": 1, "size_y": 1, "size_z": 1, "dimensions": { "x": 1, "y": 1, "z": 1 },
+          "special_fx": "cockpit_overlay_decals",
+          "special_fx_file": "scene_images/screen_decals_spider_web_overlay_4.glb",
+          "special_fx_type": "overlay"
         },
-        "special_fx": "cockpit_overlay_decals",
-        "special_fx_file": "scene_images/screen_decals_spider_web_overlay_4.glb",
-        "special_fx_type": "overlay"
-    },
-    "acquirable": []
-},
-      enemies: [
-    {
-        "id": "boss_escort_fighter",
-        "enemy_id": "boss_escort_fighter",
-        "name": "Overlord Heavy Escort Fighter (Universal)",
-        "device_type": "all",
-        "enemy_class": "Fast Interceptor",
-        "icon": "🚀",
-        "model_3d_type": "custom_glb",
-        "model_3d_url": "desktop/warp_origin_images/recon_drone_2.8m.glb",
-        "scale": 1.25,
-        "length": 4.2,
-        "height": 1.5,
-        "depth": 3.5,
-        "circumference": 9,
-        "color": "#f87171",
-        "hits": 5,
-        "armor": 25,
-        "has_force_field": 1,
-        "shield": 5,
-        "speed": 220,
-        "attack_damage": 15,
-        "weapon_name": "Heavy Plasma Pulse",
-        "weapon_damage": 15,
-        "weapon_speed": 550,
-        "weapon_color": "#f87171",
-        "weapon_scale": 1,
-        "weapon_scale_x": 1,
-        "weapon_scale_y": 1,
-        "weapon_scale_z": 1,
-        "weapon_size_x": 1,
-        "weapon_size_y": 1,
-        "weapon_size_z": 1,
-        "weapon_dimensions": {
-            "x": 1,
-            "y": 1,
-            "z": 1
-        },
-        "weapon_special_fx": "cockpit_overlay_decals",
-        "weapon_special_fx_file": "scene_images/screen_decals_spider_web_overlay_4.glb",
-        "weapon_special_fx_type": "overlay",
-        "fire_rate": 2,
-        "fire_rate_seconds": 2,
-        "fire_rate_ms": 2000,
-        "fire_rate_times_per_sec": 0.5,
-        "weapons": [
-            {
-                "id": "ew_escort_pulse",
-                "name": "Heavy Plasma Pulse",
-                "type": "beam",
-                "mount": "center",
-                "model_url": "",
-                "model_type": "",
-                "fire_point_x": 0,
-                "fire_point_y": -0.15,
-                "fire_point_z": 1.5,
-                "scale": 1,
-                "scale_x": 1,
-                "scale_y": 1,
-                "scale_z": 1,
-                "size_x": 1,
-                "size_y": 1,
-                "size_z": 1,
-                "dimensions": {
-                    "x": 1,
-                    "y": 1,
-                    "z": 1
-                },
-                "fire_rate_times_per_sec": 0.5,
-                "fire_interval_ms": 2000,
-                "fire_rate_seconds": 2,
-                "damage": 15,
-                "speed": 550,
-                "color": "#f87171",
-                "special_fx": "cockpit_overlay_decals",
-                "special_fx_file": "scene_images/screen_decals_spider_web_overlay_4.glb",
-                "special_fx_type": "overlay",
-                "is_enabled": 1
-            }
-        ],
-        "score": 500,
-        "threat": "High",
-        "piercing": "any",
-        "pool_size": 30,
-        "quick_effect_primary": "engine_ion_thrust",
-        "quick_effect_secondary": "energy_shield_pulse",
-        "quick_effect_color": "#f87171",
-        "quick_effect_intensity": 1,
-        "quick_effect_speed": 1,
-        "destruction_particle_type": "procedural_plasma_shatter",
-        "destruction_particle_url": "",
-        "destruction_particle_count": 50,
-        "destruction_particle_color": "#f87171",
-        "destruction_particle_scale": 1.2
-    },
-    {
-        "id": "final_boss_titan",
-        "enemy_id": "final_boss_titan",
-        "name": "Singularity Overlord Titan (Stage 5 Boss) (Universal)",
-        "device_type": "all",
-        "enemy_class": "Boss Dreadnought",
-        "icon": "💀",
-        "model_3d_type": "custom_glb",
-        "model_3d_url": "desktop/warp_origin_images/drone_phase_interceptor_3.glb",
-        "scale": 2.2,
-        "length": 9,
-        "height": 4.8,
-        "depth": 9,
-        "circumference": 25,
-        "color": "#ef4444",
-        "hits": 45,
-        "armor": 100,
-        "has_force_field": 1,
-        "shield": 20,
-        "speed": 85,
-        "attack_damage": 75,
-        "weapon_name": "Overlord Annihilator",
-        "weapon_damage": 75,
-        "weapon_speed": 650,
-        "weapon_color": "#ef4444",
-        "weapon_scale": 1.5,
-        "weapon_scale_x": 1,
-        "weapon_scale_y": 1,
-        "weapon_scale_z": 1,
-        "weapon_size_x": 1.5,
-        "weapon_size_y": 1.5,
-        "weapon_size_z": 2,
-        "weapon_dimensions": {
-            "x": 1.5,
-            "y": 1.5,
-            "z": 2
-        },
-        "weapon_special_fx": "cockpit_overlay_decals",
-        "weapon_special_fx_file": "scene_images/screen_decals_spider_web_overlay_4.glb",
-        "weapon_special_fx_type": "overlay",
-        "fire_rate": 1.2,
-        "fire_rate_seconds": 1.2,
-        "fire_rate_ms": 1200,
-        "fire_rate_times_per_sec": 0.833,
-        "weapons": [
-            {
-                "id": "ew_boss_beam",
-                "name": "Overlord Annihilator",
-                "type": "beam",
-                "mount": "center",
-                "model_url": "",
-                "model_type": "",
-                "fire_point_x": 0,
-                "fire_point_y": -0.2,
-                "fire_point_z": 2,
-                "scale": 1.5,
-                "scale_x": 1,
-                "scale_y": 1,
-                "scale_z": 1,
-                "size_x": 1.5,
-                "size_y": 1.5,
-                "size_z": 2,
-                "dimensions": {
-                    "x": 1.5,
-                    "y": 1.5,
-                    "z": 2
-                },
-                "fire_rate_times_per_sec": 0.833,
-                "fire_interval_ms": 1200,
-                "fire_rate_seconds": 1.2,
-                "damage": 75,
-                "speed": 650,
-                "color": "#ef4444",
-                "special_fx": "cockpit_overlay_decals",
-                "special_fx_file": "scene_images/screen_decals_spider_web_overlay_4.glb",
-                "special_fx_type": "overlay",
-                "is_enabled": 1
-            },
-            {
-                "id": "ew_boss_torpedo",
-                "name": "Gravitational Torpedo",
-                "type": "missile",
-                "mount": "dual_wingtip",
-                "model_url": "",
-                "model_type": "",
-                "fire_point_x": 2.5,
-                "fire_point_y": 0,
-                "fire_point_z": 1,
-                "scale": 1.2,
-                "scale_x": 1,
-                "scale_y": 1,
-                "scale_z": 1,
-                "size_x": 1,
-                "size_y": 1,
-                "size_z": 1.8,
-                "dimensions": {
-                    "x": 1,
-                    "y": 1,
-                    "z": 1.8
-                },
-                "fire_rate_times_per_sec": 0.4,
-                "fire_interval_ms": 2500,
-                "fire_rate_seconds": 2.5,
-                "damage": 50,
-                "speed": 450,
-                "color": "#ff0055",
-                "special_fx": "cockpit_overlay_decals",
-                "special_fx_file": "scene_images/screen_decals_spider_web_overlay_4.glb",
-                "special_fx_type": "overlay",
-                "is_enabled": 1
-            }
-        ],
-        "score": 10000,
-        "threat": "Extreme",
-        "piercing": "quantum_disruptor",
-        "pool_size": 100,
-        "quick_effect_primary": "gravitational_vortex",
-        "quick_effect_secondary": "quantum_phase_glow",
-        "quick_effect_color": "#ef4444",
-        "quick_effect_intensity": 1.5,
-        "quick_effect_speed": 1.2,
-        "destruction_particle_type": "procedural_quantum_implosion",
-        "destruction_particle_url": "",
-        "destruction_particle_count": 150,
-        "destruction_particle_color": "#ef4444",
-        "destruction_particle_scale": 2
-    }
-],
-      powerups: [],
-      environment: {
-    "id": 9,
-    "env_id": "final_boss_singularity_s5",
-    "env_name": "Singularity Overlord Crimson Epicenter",
-    "env_category": "wormhole_singularity",
-    "stage_level": 5,
-    "device_type": "all",
-    "model_3d_type": "procedural_wormhole",
-    "model_3d_url": "",
-    "image_asset_url": "desktop/final_boss_stage_images/singularity_corona.png",
-    "image_asset_type": "corona_sprite",
-    "scale": "1.60",
-    "event_horizon_radius": "11.50",
-    "accretion_disk_radius": "55.00",
-    "length": "420.00",
-    "height": "110.00",
-    "depth": "420.00",
-    "circumference": "72.26",
-    "color_primary": "#ef4444",
-    "color_edge": "#660011",
-    "color_core": "#ff0033",
-    "color_hot": "#ffe0e6",
-    "color_halo": "#ef4444",
-    "ambient_light": "#2b0008",
-    "center_light": "#ef4444",
-    "rotation_speed": "1.500",
-    "distortion_intensity": "2.25",
-    "particle_count": 7500,
-    "quick_effect_primary": "gravitational_vortex",
-    "quick_effect_secondary": "quantum_phase_glow",
-    "quick_effect_color": "#ef4444",
-    "quick_effect_intensity": "1.80",
-    "quick_effect_speed": "1.50",
-    "description": "Crimson singularity epicenter commanded by the Overlord Titan dreadnought flagship.",
-    "is_enabled": 1,
-    "created_at": "2026-11-23 02:51:36",
-    "updated_at": "2026-11-23 02:59:00"
-},
-      ...stageConfig
+        "acquirable": []
+      },
+      ...stageConfig,
+      enemies: [primaryStageEnemy]
     };
 
-    super(scene, configWithDefaults, options);
-    console.log(`[FinalBossStageObjectPool] Pre-allocated graphics object pool for Stage 5:`, configWithDefaults.stage_name);
+    const otherAssetPoolOptions = { ...options };
+    delete otherAssetPoolOptions.createEnemyMeshFn;
+
+    super(scene, configWithDefaults, otherAssetPoolOptions);
+
+    this.hasSeparateProceduralEnemyPool = true;
+    this.proceduralEnemyPools = new Map();
+    this._sharedProceduralTextures = new Map();
+
+    const overlordBuilder = (options && typeof options.createProceduralEnemyMeshFn === 'function')
+      ? options.createProceduralEnemyMeshFn
+      : (stageConfig && typeof stageConfig.createProceduralEnemyMeshFn === 'function')
+        ? stageConfig.createProceduralEnemyMeshFn
+        : (stageConfig && typeof stageConfig.createEnemyMeshFn === 'function')
+          ? stageConfig.createEnemyMeshFn
+          : (options && typeof options.createEnemyMeshFn === 'function')
+            ? options.createEnemyMeshFn
+            : null;
+
+    const procPoolCfg = (stageConfig && stageConfig.proceduralEnemyPoolConfig && typeof stageConfig.proceduralEnemyPoolConfig === 'object')
+      ? stageConfig.proceduralEnemyPoolConfig
+      : {};
+
+    const enemyLifecycle = {
+      onCreate: (options && options.onEnemyCreate) || (stageConfig && stageConfig.onEnemyCreate) || null,
+      onSpawn: (options && options.onEnemySpawn) || (stageConfig && stageConfig.onEnemySpawn) || null,
+      onDespawn: (options && options.onEnemyDespawn) || (stageConfig && stageConfig.onEnemyDespawn) || null
+    };
+
+    this.proceduralEnemyPool = this.initProceduralEnemyPool(primaryStageEnemy, {
+      device: stageDevice,
+      poolName: procPoolCfg.poolName || PROCEDURAL_ENEMY_POOL_NAME,
+      initialSize: procPoolCfg.initialSize || primaryStageEnemy.pool_size || 25,
+      createProceduralEnemyMeshFn: overlordBuilder
+        ? (cfg, sharedTexMap) => overlordBuilder({ ...primaryStageEnemy, ...(cfg || {}) }, sharedTexMap)
+        : null,
+      sharedTextures: this._sharedProceduralTextures,
+      ...enemyLifecycle
+    });
+    this.singularityOverlordPool = this.proceduralEnemyPool;
+
+    this.assetPools = {
+      playerWeapons: this.playerWeaponPools,
+      enemyWeapons: this.enemyWeaponPools,
+      standardEnemies: this.enemyPools,
+      get cockpitOverlay() { return null; }
+    };
+    Object.defineProperty(this.assetPools, 'cockpitOverlay', {
+      enumerable: true,
+      configurable: true,
+      get: () => this.cockpitCracksOverlayPool
+    });
+
+    console.log(
+      `[FinalBossStageObjectPool] Initialized Stage 5 pools (separate procedural enemy pool: ${this.proceduralEnemyPool.poolName}, size=${this.proceduralEnemyPool.pool.length}) for:`,
+      configWithDefaults.stage_name
+    );
+  }
+
+  initEnemyPools() {
+    this.enemyPools = new Map();
+  }
+
+  initProceduralEnemyPool(enemyConfig = SINGULARITY_OVERLORD_ENEMY_TEMPLATE, poolOptions = {}) {
+    const procPool = new SingularityOverlordProceduralEnemyPool(this.scene, enemyConfig, poolOptions);
+    this.proceduralEnemyPools.set('singularity_overlord_00', procPool);
+    this.proceduralEnemyPools.set('final_boss_titan', procPool);
+    this.proceduralEnemyPools.set('boss_escort_fighter', procPool);
+    if (enemyConfig && enemyConfig.enemy_id) this.proceduralEnemyPools.set(String(enemyConfig.enemy_id), procPool);
+    if (enemyConfig && enemyConfig.id) this.proceduralEnemyPools.set(String(enemyConfig.id), procPool);
+    return procPool;
+  }
+
+  getSingularityOverlordProceduralEnemyPool() {
+    return this.singularityOverlordPool || this.proceduralEnemyPool || this.proceduralEnemyPools.get('singularity_overlord_00') || null;
+  }
+
+  getProceduralEnemyPool(enemyConfig = null) {
+    if (this.proceduralEnemyPools && enemyConfig) {
+      if (typeof enemyConfig === 'string' && this.proceduralEnemyPools.has(enemyConfig)) {
+        return this.proceduralEnemyPools.get(enemyConfig);
+      }
+      if (enemyConfig.model_3d_type && this.proceduralEnemyPools.has(enemyConfig.model_3d_type)) {
+        return this.proceduralEnemyPools.get(enemyConfig.model_3d_type);
+      }
+      if (enemyConfig.enemy_id && this.proceduralEnemyPools.has(enemyConfig.enemy_id)) {
+        return this.proceduralEnemyPools.get(enemyConfig.enemy_id);
+      }
+      if (enemyConfig.id && this.proceduralEnemyPools.has(enemyConfig.id)) {
+        return this.proceduralEnemyPools.get(enemyConfig.id);
+      }
+    }
+    return this.proceduralEnemyPool || this.singularityOverlordPool || null;
+  }
+
+  getEnemyPool(enemyConfig = null) {
+    return this.getProceduralEnemyPool(enemyConfig);
+  }
+
+  spawnProceduralEnemy(enemyConfig = null, position = null, quaternion = null, scale = null) {
+    const procPool = this.getProceduralEnemyPool(enemyConfig);
+    if (!procPool) return null;
+    const mesh = procPool.spawn(position, quaternion, scale);
+    if (mesh) {
+      mesh.userData = mesh.userData || {};
+      mesh.userData.fromPool = true;
+      mesh.userData.fromProceduralEnemyPool = true;
+      mesh.userData.isProceduralEnemyGraphic = true;
+      mesh.userData.isProceduralFinalBossEnemy = true;
+      mesh.userData.isSingularityOverlordTitan = true;
+      mesh.userData.poolKey = 'singularity_overlord_00';
+    }
+    return mesh;
+  }
+
+  spawnEnemy(enemyConfig, position, quaternion = null, scale = null) {
+    return this.spawnProceduralEnemy(enemyConfig, position, quaternion, scale);
+  }
+
+  despawnProceduralEnemy(mesh) {
+    if (!mesh || !this.proceduralEnemyPool) return false;
+    if (
+      (this.proceduralEnemyPool.active && this.proceduralEnemyPool.active.has(mesh)) ||
+      (mesh.userData && (mesh.userData.fromProceduralEnemyPool || mesh.userData.isSingularityOverlordTitan))
+    ) {
+      this.proceduralEnemyPool.despawn(mesh);
+      return true;
+    }
+    return false;
+  }
+
+  despawnEnemy(mesh, enemyConfig = null) {
+    if (!mesh) return;
+    if (this.despawnProceduralEnemy(mesh)) return;
+    super.despawnEnemy(mesh, enemyConfig);
+  }
+
+  despawnAllProceduralEnemies() {
+    if (this.proceduralEnemyPool) this.proceduralEnemyPool.despawnAll();
+  }
+
+  despawnAllEnemies() {
+    this.despawnAllProceduralEnemies();
+    super.despawnAllEnemies();
+  }
+
+  dispose() {
+    if (typeof window !== 'undefined') {
+      if (window.stageProceduralEnemyPool === this.proceduralEnemyPool) window.stageProceduralEnemyPool = null;
+      if (window.stageSingularityOverlordPool === this.singularityOverlordPool) window.stageSingularityOverlordPool = null;
+    }
+    if (this.proceduralEnemyPool) {
+      this.proceduralEnemyPool.dispose();
+      this.proceduralEnemyPool = null;
+      this.singularityOverlordPool = null;
+    }
+    if (this.proceduralEnemyPools) this.proceduralEnemyPools.clear();
+    if (this._sharedProceduralTextures) {
+      for (const val of this._sharedProceduralTextures.values()) {
+        if (val && typeof val.dispose === 'function') {
+          try { val.dispose(); } catch (_) {}
+        } else if (val && Array.isArray(val.tracked)) {
+          val.tracked.forEach((t) => { try { if (t && typeof t.dispose === 'function') t.dispose(); } catch (_) {} });
+        }
+      }
+      this._sharedProceduralTextures.clear();
+    }
+    super.dispose();
   }
 
   async initCockpitCracksPool() {

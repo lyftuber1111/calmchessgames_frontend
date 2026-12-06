@@ -1,24 +1,41 @@
 import * as BasePool from '../js/final_boss_stage_pool.js';
-import { createBossEscortFighterMesh } from './final_boss_stage_images/boss_escort_fighter.js';
-import { createFinalBossTitanMesh } from './final_boss_stage_images/final_boss_titan.js';
+import { createSingularityOverlordMesh } from './final_boss_stage_images/singularity_overlord_00.js';
 
 export * from '../js/final_boss_stage_pool.js';
 
-function createDeviceFallbackEnemyMesh(cfg = {}) {
-  const idStr = String((cfg && (cfg.enemy_id || cfg.id || cfg.name)) || '').toLowerCase();
-  if (idStr.includes('titan') || idStr.includes('boss')) {
-    return createFinalBossTitanMesh(cfg);
-  }
-  return createBossEscortFighterMesh(cfg);
+function withDeviceFactories(stageConfig = {}, options = {}) {
+  return {
+    mergedStageConfig: {
+      device: 'vr',
+      createProceduralEnemyMeshFn: createSingularityOverlordMesh,
+      createEnemyMeshFn: createSingularityOverlordMesh,
+      ...(stageConfig || {})
+    },
+    mergedOptions: {
+      device: 'vr',
+      createProceduralEnemyMeshFn: createSingularityOverlordMesh,
+      ...(options || {})
+    }
+  };
 }
 
 export class FinalBossStageObjectPool extends BasePool.FinalBossStageObjectPool {
   constructor(scene, stageConfig = {}, options = {}) {
-    super(scene, { device: 'vr', ...(stageConfig || {}) }, {
-      createEnemyMeshFn: createDeviceFallbackEnemyMesh,
-      ...(options || {})
-    });
+    const { mergedStageConfig, mergedOptions } = withDeviceFactories(stageConfig, options);
+    super(scene, mergedStageConfig, mergedOptions);
   }
+}
+
+export function createSingularityOverlordProceduralEnemyPool(scene, enemyConfig = {}, options = {}) {
+  return BasePool.createSingularityOverlordProceduralEnemyPool(scene, enemyConfig, {
+    device: 'vr',
+    createProceduralEnemyMeshFn: createSingularityOverlordMesh,
+    ...(options || {})
+  });
+}
+
+export function createProceduralEnemyPool(scene, enemyConfig = {}, options = {}) {
+  return createSingularityOverlordProceduralEnemyPool(scene, enemyConfig, options);
 }
 
 export function createStagePool(scene, stageConfig = {}, options = {}) {

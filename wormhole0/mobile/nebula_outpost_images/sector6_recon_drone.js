@@ -1,0 +1,2694 @@
+/**
+ * Procedural WebXR & SVG Sci-Fi Final-Stage Enemy Recon Drone:
+ *   Sector 6 Recon Drone (Universal) — Stage 6 Hunter-Seeker Scout Variant
+ * File: gemini_3/meshy_models_0/stage6/sector6_recon_drone.js
+ *
+ * Game-ready WebXR procedural + SVG Three.js recreation of:
+ *   - gemini_3/meshy_models_0/stage6/sector6_recon_drone/sector6_recon_drone.glb
+ *
+ * Enemy Spec:
+ *   - Enemy ID:       stage_6_recon_drone
+ *   - Classification: Scout Drone (Final-Stage Terrifying Autonomous Recon Probe)
+ *   - Device:         Universal Active (WebXR VR, ARCore, Mobile, Desktop)
+ *   - Description:    Autonomous final-stage scout probe scanning sector coordinates,
+ *                     featuring a terrifying cyclopean crimson optical scanner eye ringed
+ *                     by five recessed targeting lenses, jagged obsidian dorsal predator
+ *                     spines, twin razor scythe-blade lateral carapace wings, articulated
+ *                     ventral pincer mandibles + twin needle-blaster limbs, and exact
+ *                     28.0-meter decal-controlled beam, plasma needle, and seeker-missile
+ *                     weapon systems.
+ *
+ * Architectural & Visual Highlights:
+ *  - Proportional 1:1 WebXR footprint matching sector6_recon_drone.glb (+Z forward, +Y up, +X port / -X starboard):
+ *      3.32m (W) x 2.74m (H) x 3.24m (L), elevated cleanly above y = 0 (BASE_CENTER_Y = 1.48m)
+ *  - Terrifying Final-Stage Heavy Armor & High-Visibility Black-Space (#000000) Palette:
+ *      * Layered battle-forged obsidian-slate titanium armor (#3c4658) with crisp brushed
+ *        steel-silver chamfered bevel edges (#b8cae4) and lifted ambient/emissive floor so
+ *        every serrated dorsal spine, scythe wing blade, and mandible pops against #000000 space
+ *      * Massive glowing blood-crimson cyclopean optical eye with custom GLSL rotating radial
+ *        iris blades & sector-coordinate radar sweep, flanked by 5 recessed crimson micro-lenses
+ *      * Twin rear vectored electric-cyan (#00dcff) plasma thrusters with custom GLSL core
+ *        shaders, flickering additive exhaust cones, and zero-allocation ion-wake particles
+ *  - Exact 28.0-Meter Decal-Controlled Laser / Scanner / Needle-Blaster Systems (3 `Decal_LaserBurn_*`):
+ *      1. Decal_LaserBurn_Cyclops_TargetingBeam    (Central Cyclopean Sector-Lock Disintegrator Beam — 28.0m +Z)
+ *      2. Decal_LaserBurn_Port_NeedleBlaster       (Port Articulated Ventral Needle-Blaster Lance — 28.0m +Z)
+ *      3. Decal_LaserBurn_Starboard_NeedleBlaster  (Starboard Articulated Ventral Needle-Blaster Lance — 28.0m +Z)
+ *  - Exact 28.0-Meter Decal-Controlled Hunter-Seeker Missile Systems (2 `Decal_MissileStrike_*`):
+ *      4. Decal_MissileStrike_Port_SeekerPod       (Port Shoulder-Pod Hunter-Seeker Micro-Missiles — 28.0m +Z)
+ *      5. Decal_MissileStrike_Starboard_SeekerPod  (Starboard Shoulder-Pod Hunter-Seeker Micro-Missiles — 28.0m +Z)
+ *  - 100% compatible with meshy_test_0/index.html Decals Tab, window.toggleDecalMesh(name, bool),
+ *    window.DECAL_CONFIG (burnsEnabled, strikesEnabled, allEnabled, opacity),
+ *    window.applyDecalsVisibility(), and standalone decalController API — updates
+ *    instantaneously even while paused.
+ *  - WebXR Universal optimization: shared pooled geometries & materials, zero per-frame heap
+ *    allocations in update(), stereo-safe GLSL shaders, and clean initial Box3 hull framing.
+ */
+import * as THREE from 'three';
+
+export const duration = 6.0; // Seamless 6.0s recon scan & combat loop
+export const preserveScale = true; // Preserve true 1:1 physical meter footprint (3.32m W x 2.74m H x 3.24m L)
+
+export const laserDecalNames = [
+  'Decal_LaserBurn_Cyclops_TargetingBeam',
+  'Decal_LaserBurn_Port_NeedleBlaster',
+  'Decal_LaserBurn_Starboard_NeedleBlaster'
+];
+
+export const missileDecalNames = [
+  'Decal_MissileStrike_Port_SeekerPod',
+  'Decal_MissileStrike_Starboard_SeekerPod'
+];
+
+export const weaponDecalNames = [...laserDecalNames, ...missileDecalNames];
+export const allDecalNames = [...weaponDecalNames];
+export const weaponDecalName = laserDecalNames[0];
+
+const TARGET_WIDTH = 3.32;
+const TARGET_HEIGHT = 2.74;
+const TARGET_LENGTH = 3.24;
+const BASE_CENTER_Y = 1.48; // Ventral needle tips clear y = 0 cleanly during hover & scan sweeps
+
+const LASER_RANGE = 28.0;   // Exact 28.0m cyclopean beam & needle-blaster extension along +Z
+const MISSILE_RANGE = 28.0; // Exact 28.0m hunter-seeker missile pod flight distance along +Z
+
+const LASER_BOLTS_PER_WEAPON = 5;   // Staggered hyper-velocity plasma bolts / scan pulses per weapon
+const LASER_BURSTS_PER_LOOP = 6;    // Exact integer cycles per 6.0s loop
+const LASER_SPARKS_PER_WEAPON = 18;
+const SCAN_RINGS_ON_CYCLOPS = 6;    // Moving holographic coordinate-lock rings along 28m cyclops beam
+
+const MISSILES_PER_POD = 3;         // 3 staggered 3D hunter-seeker missiles per pod (6 active total)
+const MISSILE_FLIGHTS_PER_LOOP = 2; // Exact integer cycles per 6.0s loop
+const MISSILE_SPARKS_PER_POD = 20;
+
+const PI2 = Math.PI * 2.0;
+const OMEGA = PI2 / duration;
+
+// =============================================================================
+// SVG VECTOR PATH PROFILES (Sculpted Terrifying Sector 6 Recon Drone Silhouette)
+// =============================================================================
+const SVG_PATHS = {
+  // Tall serrated central dorsal predator crown spine ridge (local X = fore-aft Z, local Y = height Y)
+  dorsalCrownSpineCenter:
+    'M -0.82 0.00 L 0.52 0.00 L 0.34 0.32 L 0.16 0.18 L -0.02 0.62 L -0.22 0.28 L -0.44 0.78 L -0.64 0.34 L -0.94 0.56 L -0.88 0.14 Z',
+
+  // Flanking angled dorsal predator crest spikes (local X = fore-aft Z, local Y = height Y)
+  dorsalCrownSpineFlank:
+    'M -0.78 0.00 L 0.32 0.00 L 0.12 0.28 L -0.10 0.16 L -0.34 0.58 L -0.58 0.24 L -0.84 0.46 Z',
+
+  // Iconic towering forward-leaning vertical lateral scythe blade (local X = fore-aft Z, local Y = Y)
+  lateralScytheBlade:
+    'M -0.22 -1.04 L 0.16 -0.28 L 0.36 0.24 L 0.06 0.94 L -0.20 0.30 L -0.10 -0.26 Z',
+
+  // Swept-back outer hunter-killer reconnaissance wing fin (single side +X; local Y = fore-aft Z)
+  outerReconFin:
+    'M 0.74 0.24 L 1.66 -0.72 L 1.48 -0.94 L 0.94 -0.58 L 0.68 -0.36 Z',
+
+  // Secondary lower swept stabilizer fin (single side +X; local Y = fore-aft Z)
+  lowerStabilizerFin:
+    'M 0.62 0.06 L 1.24 -0.86 L 1.02 -1.02 L 0.56 -0.56 Z',
+
+  // Armored upper cowl hood plate arching over the cyclopean eye (local X = width, local Y = fore-aft Z)
+  upperBrowCarapace:
+    'M 0.00 0.92 L 0.44 0.78 L 0.74 0.36 L 0.78 -0.28 L 0.58 -0.86 L 0.00 -1.02 L -0.58 -0.86 L -0.78 -0.28 L -0.74 0.36 L -0.44 0.78 Z',
+
+  // Curved razor ventral predator pincer mandible blade (local X = fore-aft Z, local Y = Y)
+  ventralPincerMandible:
+    'M -0.14 0.00 L 0.14 0.00 L 0.24 -0.32 L 0.12 -0.68 L -0.08 -0.84 L -0.04 -0.46 L -0.18 -0.22 Z',
+
+  // Armored rear thruster nacelle housing profile (local X = fore-aft Z, local Y = Y)
+  thrusterNacelleSide:
+    'M -0.96 -0.20 L 0.24 -0.24 L 0.36 0.04 L 0.18 0.26 L -0.88 0.24 L -1.04 0.02 Z'
+};
+
+export const metadata = {
+  id: 'sector6_recon_drone',
+  enemyId: 'stage_6_recon_drone',
+  proceduralFile: 'sector6_recon_drone.js',
+  name: 'Sector 6 Recon Drone (Universal)',
+  stage: 6,
+  stageSlug: 'nebula_outpost',
+  classification: 'Scout Drone (Final-Stage Hunter-Seeker Recon Probe)',
+  device: 'Universal',
+  active: true,
+  description:
+    'Autonomous final-stage scout probe scanning sector coordinates, armed with a cyclopean crimson targeting/disintegrator beam, twin articulated ventral needle-blasters, and twin shoulder-mounted hunter-seeker missile pods all extending 28.0 meters as toggleable decals.',
+  sourceReferences: [
+    'gemini_3/meshy_models_0/stage6/sector6_recon_drone/sector6_recon_drone.glb'
+  ],
+  laserDecalNames: [...laserDecalNames],
+  missileDecalNames: [...missileDecalNames],
+  weaponDecalNames: [...weaponDecalNames],
+  allDecalNames: [...allDecalNames],
+  weaponType: 'cyclops_scanner_beam_twin_needle_blasters_and_seeker_pods_28m',
+  armorColor: '#3c4658',
+  contrastArmorColor: '#b8cae4',
+  eyeColor: '#ff1834',
+  laserColor: '#ff1e3c',
+  plasmaColor: '#00dcff',
+  missileColor: '#ff2850',
+  engineColor: '#00dcff',
+  dimensions: {
+    width: TARGET_WIDTH,
+    height: TARGET_HEIGHT,
+    depth: TARGET_LENGTH
+  },
+  circumference: Number((Math.PI * ((TARGET_WIDTH + TARGET_LENGTH) * 0.5)).toFixed(2)),
+  laserCount: laserDecalNames.length,
+  missileLaneCount: missileDecalNames.length,
+  missilesPerLane: MISSILES_PER_POD,
+  weaponDirection: { x: 0, y: 0, z: 1 },
+  laserRange: LASER_RANGE,
+  missileRange: MISSILE_RANGE,
+  webxrOptimized: true
+};
+
+/**
+ * Deterministic PRNG for 100% reproducible textures, armor panels, and particle wakes.
+ */
+function createSeededRandom(seed = 6062811) {
+  let s = seed >>> 0;
+  return function rand() {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    return s / 4294967296;
+  };
+}
+
+/**
+ * Parses an SVG `<path d="...">` string (M/L/H/V/Z) directly into a `THREE.Shape`.
+ */
+function svgPathToShape(T, d, mirrorX = false) {
+  const shape = new T.Shape();
+  const tokens = d.match(/[a-zA-Z]|[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?/g);
+  if (!tokens) return shape;
+
+  let i = 0;
+  let cmd = '';
+  let cx = 0;
+  let cy = 0;
+  let sx = 0;
+  let sy = 0;
+  const mx = mirrorX ? -1 : 1;
+  const nextNum = () => parseFloat(tokens[i++]);
+
+  while (i < tokens.length) {
+    if (/^[a-zA-Z]$/.test(tokens[i])) {
+      cmd = tokens[i++];
+    }
+    if (cmd === 'M' || cmd === 'm') {
+      const x = nextNum();
+      const y = nextNum();
+      cx = cmd === 'm' ? cx + x : x;
+      cy = cmd === 'm' ? cy + y : y;
+      sx = cx;
+      sy = cy;
+      shape.moveTo(cx * mx, cy);
+      cmd = cmd === 'm' ? 'l' : 'L';
+    } else if (cmd === 'L' || cmd === 'l') {
+      const x = nextNum();
+      const y = nextNum();
+      cx = cmd === 'l' ? cx + x : x;
+      cy = cmd === 'l' ? cy + y : y;
+      shape.lineTo(cx * mx, cy);
+    } else if (cmd === 'H' || cmd === 'h') {
+      const x = nextNum();
+      cx = cmd === 'h' ? cx + x : x;
+      shape.lineTo(cx * mx, cy);
+    } else if (cmd === 'V' || cmd === 'v') {
+      const y = nextNum();
+      cy = cmd === 'v' ? cy + y : y;
+      shape.lineTo(cx * mx, cy);
+    } else if (cmd === 'Z' || cmd === 'z') {
+      shape.closePath();
+      cx = sx;
+      cy = sy;
+      cmd = '';
+    } else {
+      i++;
+    }
+  }
+  return shape;
+}
+
+/**
+ * Extrudes an SVG path cleanly into ship XZ (planform) or ZY (side profile) coordinates.
+ */
+function buildSvgExtrude(T, pathStr, opts = {}) {
+  const {
+    depth = 0.14,
+    bevelThickness = 0.03,
+    bevelSize = 0.024,
+    bevelSegments = 2,
+    mirrorX = false,
+    plane = 'XZ',
+    centerDepth = true
+  } = opts;
+
+  const shape = svgPathToShape(T, pathStr, mirrorX);
+  const geo = new T.ExtrudeGeometry(shape, {
+    depth,
+    bevelEnabled: bevelThickness > 0 && bevelSize > 0,
+    bevelThickness,
+    bevelSize,
+    bevelSegments,
+    curveSegments: 6
+  });
+
+  if (centerDepth) {
+    geo.translate(0, 0, -depth * 0.5);
+  }
+  if (plane === 'XZ') {
+    geo.rotateX(Math.PI * 0.5);
+  } else if (plane === 'ZY') {
+    geo.rotateY(-Math.PI * 0.5);
+  }
+
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * Builds a faceted, menacing armored ovoid recon drone core hull (+Z eye face -> -Z aft drive).
+ */
+function createArmoredDroneCoreHull(T) {
+  const stations = [
+    { z:  0.88, rx: 0.44, ryTop: 0.40, ryBot: 0.40 },
+    { z:  0.66, rx: 0.68, ryTop: 0.64, ryBot: 0.60 },
+    { z:  0.24, rx: 0.86, ryTop: 0.80, ryBot: 0.72 },
+    { z: -0.22, rx: 0.88, ryTop: 0.78, ryBot: 0.68 },
+    { z: -0.68, rx: 0.76, ryTop: 0.64, ryBot: 0.54 },
+    { z: -1.04, rx: 0.54, ryTop: 0.44, ryBot: 0.36 },
+    { z: -1.24, rx: 0.30, ryTop: 0.24, ryBot: 0.20 }
+  ];
+
+  const segs = 12;
+  const positions = [];
+  const uvs = [];
+  const indices = [];
+
+  for (let i = 0; i < stations.length; i++) {
+    const s = stations[i];
+    const v = i / (stations.length - 1);
+    for (let j = 0; j < segs; j++) {
+      const ang = (j / segs) * PI2;
+      const cosA = Math.cos(ang);
+      const sinA = Math.sin(ang);
+      // Angular octagonal faceting bias for predatory hard-surface silhouette
+      const facet = 1.0 + 0.045 * Math.cos(ang * 4.0);
+      const x = cosA * s.rx * facet;
+      const y = sinA * (sinA >= 0 ? s.ryTop : s.ryBot) * facet;
+      positions.push(x, y, s.z);
+      uvs.push(j / segs, v * 2.0);
+    }
+  }
+
+  for (let i = 0; i < stations.length - 1; i++) {
+    const rowA = i * segs;
+    const rowB = (i + 1) * segs;
+    for (let j = 0; j < segs; j++) {
+      const nextJ = (j + 1) % segs;
+      const a = rowA + j;
+      const b = rowA + nextJ;
+      const c = rowB + nextJ;
+      const d = rowB + j;
+      indices.push(a, d, c, a, c, b);
+    }
+  }
+
+  // Cap front eye recess & aft stern
+  const frontCenter = positions.length / 3;
+  positions.push(0, 0, stations[0].z - 0.14);
+  uvs.push(0.5, 0.5);
+  for (let j = 0; j < segs; j++) {
+    const nextJ = (j + 1) % segs;
+    indices.push(frontCenter, j, nextJ);
+  }
+
+  const aftCenter = positions.length / 3;
+  const lastRow = (stations.length - 1) * segs;
+  positions.push(0, 0, stations[stations.length - 1].z - 0.06);
+  uvs.push(0.5, 0.5);
+  for (let j = 0; j < segs; j++) {
+    const nextJ = (j + 1) % segs;
+    indices.push(aftCenter, lastRow + nextJ, lastRow + j);
+  }
+
+  const geo = new T.BufferGeometry();
+  geo.setAttribute('position', new T.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new T.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * Generates high-visibility WebXR PBR CanvasTextures (512x512):
+ *  - Heavy Obsidian-Gunmetal Titanium Armor (Albedo, Bump, Roughness, Crimson-Cyan Emissive)
+ *  - Brushed Steel-Titanium Contrast Trim Albedo
+ *  - Additive Radial Star-Burst Flare Sprite Texture (256x256)
+ */
+function createProceduralTexturePack(T) {
+  const tracked = [];
+  if (typeof document === 'undefined') {
+    return {
+      armorAlbedo: null,
+      armorBump: null,
+      armorRough: null,
+      armorEmissive: null,
+      steelAlbedo: null,
+      flareTex: null,
+      tracked
+    };
+  }
+
+  const rand = createSeededRandom(6282026);
+  const size = 512;
+
+  const makeCanvas = (w = size, h = size) => {
+    const c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    return c;
+  };
+
+  const aCanvas = makeCanvas();
+  const bCanvas = makeCanvas();
+  const rCanvas = makeCanvas();
+  const eCanvas = makeCanvas();
+  const sCanvas = makeCanvas();
+
+  const aCtx = aCanvas.getContext('2d');
+  const bCtx = bCanvas.getContext('2d');
+  const rCtx = rCanvas.getContext('2d');
+  const eCtx = eCanvas.getContext('2d');
+  const sCtx = sCanvas.getContext('2d');
+
+  // 1. Heavy Obsidian-Gunmetal Titanium Base (lifted charcoal-slate so dark drone pops on #000000 space)
+  const armorGrad = aCtx.createLinearGradient(0, 0, size, size);
+  armorGrad.addColorStop(0.0, '#2e3748');
+  armorGrad.addColorStop(0.45, '#445066');
+  armorGrad.addColorStop(0.75, '#343f52');
+  armorGrad.addColorStop(1.0, '#505e76');
+  aCtx.fillStyle = armorGrad;
+  aCtx.fillRect(0, 0, size, size);
+
+  bCtx.fillStyle = '#808080';
+  bCtx.fillRect(0, 0, size, size);
+
+  rCtx.fillStyle = '#585858';
+  rCtx.fillRect(0, 0, size, size);
+
+  // Subtle dark slate-crimson emissive baseline for crisp black-space silhouette separation
+  eCtx.fillStyle = '#171b27';
+  eCtx.fillRect(0, 0, size, size);
+
+  // Brushed Titanium-Steel Contrast Trim
+  const steelGrad = sCtx.createLinearGradient(0, 0, size, size);
+  steelGrad.addColorStop(0.0, '#8a9bb5');
+  steelGrad.addColorStop(0.5, '#cbd9ee');
+  steelGrad.addColorStop(1.0, '#7889a4');
+  sCtx.fillStyle = steelGrad;
+  sCtx.fillRect(0, 0, size, size);
+
+  // 2. Battle-forged directional brushed metal micro-grain & carbon wear streaks
+  for (let i = 0; i < 620; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const len = 16 + rand() * 72;
+    const alpha = 0.06 + rand() * 0.10;
+    aCtx.strokeStyle = rand() > 0.35
+      ? `rgba(195, 215, 242, ${alpha})`
+      : `rgba(16, 20, 30, ${alpha * 1.2})`;
+    aCtx.lineWidth = 1.2;
+    aCtx.beginPath();
+    aCtx.moveTo(x, y);
+    aCtx.lineTo(x + len, y + (rand() - 0.5) * 2.0);
+    aCtx.stroke();
+
+    sCtx.strokeStyle = rand() > 0.45
+      ? `rgba(255, 255, 255, ${alpha * 1.35})`
+      : `rgba(52, 65, 88, ${alpha * 1.1})`;
+    sCtx.lineWidth = 1.1;
+    sCtx.beginPath();
+    sCtx.moveTo(x, y);
+    sCtx.lineTo(x + len, y + (rand() - 0.5) * 1.8);
+    sCtx.stroke();
+  }
+
+  // 3. Interlocking Hex-Beveled Recon Carapace Armor Plates, Rivets & Crimson/Cyan Telemetry Slits
+  const tile = 128;
+  for (let gx = 0; gx < size; gx += tile) {
+    for (let gy = 0; gy < size; gy += tile) {
+      const pad = 6;
+      const bev = 16;
+      const px = gx + pad;
+      const py = gy + pad;
+      const pw = tile - pad * 2;
+      const ph = tile - pad * 2;
+
+      const tracePlate = (ctx, inset = 0) => {
+        const ix = px + inset;
+        const iy = py + inset;
+        const iw = pw - inset * 2;
+        const ih = ph - inset * 2;
+        const b = Math.max(4, bev - inset * 0.5);
+        ctx.beginPath();
+        ctx.moveTo(ix + b, iy);
+        ctx.lineTo(ix + iw - b, iy);
+        ctx.lineTo(ix + iw, iy + b);
+        ctx.lineTo(ix + iw, iy + ih - b);
+        ctx.lineTo(ix + iw - b, iy + ih);
+        ctx.lineTo(ix + b, iy + ih);
+        ctx.lineTo(ix, iy + ih - b);
+        ctx.lineTo(ix, iy + b);
+        ctx.closePath();
+      };
+
+      tracePlate(aCtx, -2);
+      aCtx.fillStyle = '#19202e';
+      aCtx.fill();
+
+      tracePlate(aCtx, 3);
+      const shift = Math.floor((rand() - 0.5) * 22);
+      const rC = Math.max(42, Math.min(96, 62 + shift));
+      const gC = Math.max(50, Math.min(110, 72 + shift));
+      const bC = Math.max(66, Math.min(134, 92 + shift));
+      aCtx.fillStyle = `rgb(${rC}, ${gC}, ${bC})`;
+      aCtx.fill();
+
+      aCtx.strokeStyle = 'rgba(192, 214, 245, 0.68)';
+      aCtx.lineWidth = 2.0;
+      aCtx.stroke();
+
+      // Corner rivets
+      aCtx.fillStyle = 'rgba(218, 232, 250, 0.80)';
+      const rOff = 14;
+      [
+        [px + rOff, py + rOff],
+        [px + pw - rOff, py + rOff],
+        [px + rOff, py + ph - rOff],
+        [px + pw - rOff, py + ph - rOff]
+      ].forEach(([rx, ry]) => {
+        aCtx.beginPath();
+        aCtx.arc(rx, ry, 2.2, 0, PI2);
+        aCtx.fill();
+      });
+
+      tracePlate(sCtx, -1);
+      sCtx.strokeStyle = 'rgba(42, 54, 76, 0.72)';
+      sCtx.lineWidth = 3.0;
+      sCtx.stroke();
+      tracePlate(sCtx, 4);
+      sCtx.strokeStyle = 'rgba(255, 255, 255, 0.75)';
+      sCtx.lineWidth = 1.6;
+      sCtx.stroke();
+
+      tracePlate(bCtx, -2);
+      bCtx.fillStyle = '#222222';
+      bCtx.fill();
+      tracePlate(bCtx, 3);
+      bCtx.fillStyle = '#d6d6d6';
+      bCtx.fill();
+      bCtx.strokeStyle = '#ffffff';
+      bCtx.lineWidth = 2.4;
+      bCtx.stroke();
+
+      tracePlate(rCtx, 3);
+      rCtx.fillStyle = '#6a6a6a';
+      rCtx.fill();
+      rCtx.strokeStyle = '#242424';
+      rCtx.lineWidth = 3.0;
+      rCtx.stroke();
+
+      eCtx.strokeStyle = 'rgba(95, 118, 155, 0.35)';
+      eCtx.lineWidth = 1.4;
+      tracePlate(eCtx, 3);
+      eCtx.stroke();
+
+      if (((gx / tile) + (gy / tile)) % 2 === 0) {
+        eCtx.strokeStyle = 'rgba(255, 28, 56, 0.88)';
+        eCtx.lineWidth = 2.4;
+        eCtx.beginPath();
+        eCtx.moveTo(px + 20, py + ph * 0.5);
+        eCtx.lineTo(px + pw - 20, py + ph * 0.5);
+        eCtx.stroke();
+      } else {
+        eCtx.strokeStyle = 'rgba(0, 220, 255, 0.48)';
+        eCtx.lineWidth = 1.6;
+        eCtx.beginPath();
+        eCtx.moveTo(px + pw * 0.5, py + 24);
+        eCtx.lineTo(px + pw * 0.5, py + ph - 24);
+        eCtx.stroke();
+      }
+    }
+  }
+
+  // 4. Additive Radial Star-Burst Flare Texture (256x256)
+  const fCanvas = makeCanvas(256, 256);
+  const fCtx = fCanvas.getContext('2d');
+  const cx = 128;
+  const cy = 128;
+  const rg = fCtx.createRadialGradient(cx, cy, 2, cx, cy, 122);
+  rg.addColorStop(0.0, 'rgba(255, 255, 255, 1.0)');
+  rg.addColorStop(0.18, 'rgba(255, 220, 228, 0.94)');
+  rg.addColorStop(0.45, 'rgba(255, 70, 102, 0.46)');
+  rg.addColorStop(1.0, 'rgba(0, 0, 0, 0.0)');
+  fCtx.fillStyle = rg;
+  fCtx.fillRect(0, 0, 256, 256);
+
+  fCtx.save();
+  fCtx.translate(cx, cy);
+  for (let r = 0; r < 4; r++) {
+    fCtx.rotate(Math.PI * 0.25);
+    const rayLen = r % 2 === 0 ? 118 : 74;
+    const rayW = r % 2 === 0 ? 10 : 6;
+    const lg = fCtx.createLinearGradient(-rayLen, 0, rayLen, 0);
+    lg.addColorStop(0.0, 'rgba(255,255,255,0)');
+    lg.addColorStop(0.5, 'rgba(255,255,255,0.88)');
+    lg.addColorStop(1.0, 'rgba(255,255,255,0)');
+    fCtx.fillStyle = lg;
+    fCtx.fillRect(-rayLen, -rayW * 0.5, rayLen * 2, rayW);
+  }
+  fCtx.restore();
+
+  const wrapTex = (canvas, isSRGB = false, repeat = 2) => {
+    const tex = new T.CanvasTexture(canvas);
+    tex.wrapS = T.RepeatWrapping;
+    tex.wrapT = T.RepeatWrapping;
+    tex.repeat.set(repeat, repeat);
+    if (isSRGB && 'SRGBColorSpace' in T) {
+      tex.colorSpace = T.SRGBColorSpace;
+    }
+    tex.needsUpdate = true;
+    tracked.push(tex);
+    return tex;
+  };
+
+  const flareTex = new T.CanvasTexture(fCanvas);
+  if ('SRGBColorSpace' in T) flareTex.colorSpace = T.SRGBColorSpace;
+  flareTex.needsUpdate = true;
+  tracked.push(flareTex);
+
+  return {
+    armorAlbedo: wrapTex(aCanvas, true, 2),
+    armorBump: wrapTex(bCanvas, false, 2),
+    armorRough: wrapTex(rCanvas, false, 2),
+    armorEmissive: wrapTex(eCanvas, true, 2),
+    steelAlbedo: wrapTex(sCanvas, true, 2),
+    flareTex,
+    tracked
+  };
+}
+
+/**
+ * Creates the Sector 6 Recon Drone (Final-Stage Hunter-Seeker Variant) WebXR procedural model.
+ */
+export function createSector6ReconDrone(api = {}) {
+  const T = (api && api.THREE) ? api.THREE : THREE;
+  const sharedTexCache = (api && api.sharedTextures && typeof api.sharedTextures.get === 'function') ? api.sharedTextures : null;
+  let texPack = sharedTexCache ? sharedTexCache.get('stage6::sector6_recon_drone::texPack') : null;
+  if (!texPack) {
+    texPack = createProceduralTexturePack(T);
+    if (sharedTexCache && texPack && Array.isArray(texPack.tracked)) {
+      texPack.tracked.forEach((t, idx) => {
+        if (t) {
+          t.name = t.name || ('stage6_recon_tex_' + idx);
+          t.userData = t.userData || {};
+          t.userData._isSharedAsset = true;
+        }
+      });
+      sharedTexCache.set('stage6::sector6_recon_drone::texPack', texPack);
+    }
+  }
+  const trackedTextures = texPack.tracked;
+
+  const rootGroup = new T.Group();
+  rootGroup.name = 'Sector6ReconDrone_Root';
+  rootGroup.userData.isProceduralEnemyGraphic = true;
+  rootGroup.userData.proceduralEnemyKind = 'stage_6_recon_drone';
+
+  const bodyGroup = new T.Group();
+  bodyGroup.name = 'Sector6ReconDrone_Body';
+  bodyGroup.position.set(0, BASE_CENTER_Y, 0);
+  rootGroup.add(bodyGroup);
+
+  // ===========================================================================
+  // 1. SHARED HIGH-VISIBILITY FINAL-STAGE PBR MATERIALS
+  // ===========================================================================
+  const heavyArmorMat = new T.MeshStandardMaterial({
+    name: 'S6R_ObsidianTitaniumArmor',
+    color: 0x4b586e,
+    map: texPack.armorAlbedo,
+    bumpMap: texPack.armorBump,
+    bumpScale: 0.045,
+    roughnessMap: texPack.armorRough,
+    roughness: 0.36,
+    metalness: 0.64,
+    emissive: 0x262e40,
+    emissiveMap: texPack.armorEmissive,
+    emissiveIntensity: 0.72
+  });
+
+  const darkSubframeMat = new T.MeshStandardMaterial({
+    name: 'S6R_GunmetalSubframe',
+    color: 0x384254,
+    roughness: 0.44,
+    metalness: 0.68,
+    emissive: 0x161c28,
+    emissiveIntensity: 0.56
+  });
+
+  const steelTrimMat = new T.MeshStandardMaterial({
+    name: 'S6R_BrushedTitaniumEdge',
+    color: 0xb8cae4,
+    map: texPack.steelAlbedo,
+    bumpMap: texPack.armorBump,
+    bumpScale: 0.025,
+    roughness: 0.28,
+    metalness: 0.74,
+    emissive: 0x2b364a,
+    emissiveIntensity: 0.44
+  });
+
+  const weaponBarrelMat = new T.MeshStandardMaterial({
+    name: 'S6R_NeedleBlasterSteel',
+    color: 0x73849e,
+    roughness: 0.30,
+    metalness: 0.78,
+    emissive: 0x1e2533,
+    emissiveIntensity: 0.50
+  });
+
+  const crimsonGlowMat = new T.MeshStandardMaterial({
+    name: 'S6R_CyclopsCrimsonEmissive',
+    color: 0xff2240,
+    emissive: 0xff102e,
+    emissiveIntensity: 2.55,
+    roughness: 0.20,
+    metalness: 0.15
+  });
+
+  const cyanPlasmaMat = new T.MeshStandardMaterial({
+    name: 'S6R_Sector6CyanPlasma',
+    color: 0x38bdf8,
+    emissive: 0x00dcff,
+    emissiveIntensity: 2.30,
+    roughness: 0.20,
+    metalness: 0.15
+  });
+
+  const lensGlassMat = new T.MeshStandardMaterial({
+    name: 'S6R_ScannerOpticGlass',
+    color: 0x28060c,
+    emissive: 0xd0122c,
+    emissiveIntensity: 0.85,
+    roughness: 0.10,
+    metalness: 0.88,
+    transparent: true,
+    opacity: 0.58
+  });
+
+  const seekerBayGlowMats = [];
+
+  // ===========================================================================
+  // 2. ARMORED SPHERICAL/OVOID RECON CORE HULL & LAYERED CARAPACE COWL
+  // ===========================================================================
+  const coreHullMesh = new T.Mesh(createArmoredDroneCoreHull(T), heavyArmorMat);
+  coreHullMesh.name = 'Hull_ArmoredReconCore';
+  bodyGroup.add(coreHullMesh);
+
+  // Heavy layered upper brow carapace hood curving over the eye cavity
+  const upperBrow = new T.Mesh(
+    buildSvgExtrude(T, SVG_PATHS.upperBrowCarapace, {
+      depth: 0.22,
+      bevelThickness: 0.05,
+      bevelSize: 0.04,
+      plane: 'XZ'
+    }),
+    heavyArmorMat
+  );
+  upperBrow.name = 'Hull_UpperBrowCarapace';
+  upperBrow.position.set(0, 0.62, -0.06);
+  upperBrow.rotation.x = 0.16;
+  bodyGroup.add(upperBrow);
+
+  // Stepped steel-silver brow ridge ribs framing the top of the cyclopean eye
+  const browRibGeo = new T.TorusGeometry(0.62, 0.065, 8, 18, Math.PI * 1.05);
+  for (let r = 0; r < 2; r++) {
+    const rib = new T.Mesh(browRibGeo, r === 0 ? steelTrimMat : darkSubframeMat);
+    rib.position.set(0, 0.10, 0.72 - r * 0.22);
+    rib.rotation.z = -Math.PI * 0.025;
+    rib.scale.set(1.06 + r * 0.08, 1.02 + r * 0.06, 1.2);
+    bodyGroup.add(rib);
+  }
+
+  // Ventral armored quantum-scanner core cradle beneath the eye
+  const ventralCore = new T.Mesh(new T.CylinderGeometry(0.46, 0.28, 0.44, 8), darkSubframeMat);
+  ventralCore.name = 'Hull_VentralScannerCradle';
+  ventralCore.position.set(0, -0.66, 0.06);
+  bodyGroup.add(ventralCore);
+
+  const ventralEmitterRing = new T.Mesh(new T.TorusGeometry(0.24, 0.032, 8, 16), crimsonGlowMat);
+  ventralEmitterRing.rotation.x = Math.PI * 0.5;
+  ventralEmitterRing.position.set(0, -0.86, 0.06);
+  bodyGroup.add(ventralEmitterRing);
+
+  // ===========================================================================
+  // 3. TERRIFYING CYCLOPEAN BLOOD-CRIMSON OPTICAL SCANNER EYE & 5 MICRO-LENSES
+  // ===========================================================================
+  const eyeGroup = new T.Group();
+  eyeGroup.name = 'Optics_CyclopsScannerArray';
+  eyeGroup.position.set(0, 0.04, 0.80);
+  bodyGroup.add(eyeGroup);
+
+  // Heavy armored stepped circular bezel framing the huge cyclopean eye
+  const outerBezel = new T.Mesh(new T.TorusGeometry(0.46, 0.082, 10, 24), darkSubframeMat);
+  outerBezel.name = 'Optics_EyeOuterBezel';
+  eyeGroup.add(outerBezel);
+
+  const innerTrimBezel = new T.Mesh(new T.TorusGeometry(0.41, 0.030, 8, 24), steelTrimMat);
+  innerTrimBezel.position.z = 0.05;
+  eyeGroup.add(innerTrimBezel);
+
+  // Custom GLSL Terrifying Blood-Crimson Radiating Iris & Sector-Coordinate Radar Sweep
+  const eyeUniforms = {
+    uTime: { value: 0.0 },
+    uWeaponLoad: { value: 0.0 }
+  };
+  const cyclopsIrisMat = new T.ShaderMaterial({
+    name: 'S6R_CyclopsIrisShader',
+    uniforms: eyeUniforms,
+    vertexShader: `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      uniform float uWeaponLoad;
+      varying vec2 vUv;
+      void main() {
+        vec2 p = (vUv - 0.5) * 2.0;
+        float r = length(p);
+        float ang = atan(p.y, p.x);
+
+        // 24 razor-sharp radiating crimson aperture blades matching the Meshy render
+        float spokes = 0.5 + 0.5 * sin(ang * 24.0 + sin(uTime * 1.5) * 0.35);
+        spokes = smoothstep(0.28, 0.78, spokes);
+
+        // Rotating recon coordinate radar sweep
+        float sweepAng = mod(ang - uTime * 2.8, 6.2831853);
+        float sweep = exp(-sweepAng * 2.2) * 0.65;
+
+        // Concentric targeting reticle rings
+        float ring1 = smoothstep(0.035, 0.0, abs(r - 0.58));
+        float ring2 = smoothstep(0.028, 0.0, abs(r - 0.84));
+
+        // Glowing hot molten-crimson pupil core
+        float pupil = smoothstep(0.32 + 0.04 * uWeaponLoad, 0.08, r);
+        float hotDot = smoothstep(0.14, 0.0, r);
+
+        vec3 darkIris = vec3(0.16, 0.01, 0.03);
+        vec3 bloodRed = vec3(1.0, 0.07, 0.16);
+        vec3 hotCore  = vec3(1.0, 0.78, 0.72);
+
+        vec3 col = mix(darkIris, bloodRed, spokes * (0.75 + 0.25 * (1.0 - r)));
+        col += bloodRed * (sweep + ring1 * 0.75 + ring2 * 0.55);
+        col = mix(col, bloodRed * 1.45, pupil);
+        col = mix(col, hotCore, hotDot * (0.65 + 0.35 * uWeaponLoad));
+
+        // Dark outer socket vignette
+        col *= smoothstep(1.02, 0.86, r);
+        col *= (1.15 + 0.45 * uWeaponLoad);
+
+        gl_FragColor = vec4(col, 1.0);
+      }
+    `
+  });
+
+  const irisDisk = new T.Mesh(new T.CircleGeometry(0.40, 28), cyclopsIrisMat);
+  irisDisk.name = 'Optics_CyclopsIrisDisk';
+  irisDisk.position.z = 0.02;
+  eyeGroup.add(irisDisk);
+
+  // Curved reflective armored glass optic dome over the crimson iris
+  const opticDome = new T.Mesh(
+    new T.SphereGeometry(0.40, 20, 14, 0, PI2, 0, Math.PI * 0.48),
+    lensGlassMat
+  );
+  opticDome.rotation.x = Math.PI * 0.5;
+  opticDome.scale.set(1.0, 1.0, 0.45);
+  opticDome.position.z = 0.02;
+  eyeGroup.add(opticDome);
+
+  // 5 Secondary Recessed Crimson Micro-Optical Sensor Pods arching under the cyclopean eye
+  const subLensHousingGeo = new T.CylinderGeometry(0.088, 0.105, 0.12, 10);
+  subLensHousingGeo.rotateX(Math.PI * 0.5);
+  const subLensGlowGeo = new T.CircleGeometry(0.062, 12);
+  const subLensAngles = [-0.88, -0.44, 0.0, 0.44, 0.88]; // 5 lenses matching thumbnail
+  for (let i = 0; i < subLensAngles.length; i++) {
+    const a = subLensAngles[i];
+    const sx = Math.sin(a) * 0.52;
+    const sy = -Math.cos(a) * 0.49 - 0.02;
+    const pod = new T.Group();
+    pod.position.set(sx, sy, 0.04 - Math.abs(a) * 0.07);
+    pod.rotation.set(0.18, sx * 0.42, 0);
+
+    const housing = new T.Mesh(subLensHousingGeo, darkSubframeMat);
+    const lens = new T.Mesh(subLensGlowGeo, crimsonGlowMat);
+    lens.position.z = 0.062;
+    pod.add(housing, lens);
+    eyeGroup.add(pod);
+  }
+
+  // ===========================================================================
+  // 4. JAGGED DORSAL PREDATOR CROWN SPINES (TOP +Y)
+  // ===========================================================================
+  const centerCrownSpine = new T.Mesh(
+    buildSvgExtrude(T, SVG_PATHS.dorsalCrownSpineCenter, {
+      depth: 0.085,
+      bevelThickness: 0.022,
+      bevelSize: 0.018,
+      plane: 'ZY'
+    }),
+    steelTrimMat
+  );
+  centerCrownSpine.name = 'Spines_DorsalCrownCenter';
+  centerCrownSpine.position.set(0, 0.68, -0.06);
+  bodyGroup.add(centerCrownSpine);
+
+  const flankSpineGeo = buildSvgExtrude(T, SVG_PATHS.dorsalCrownSpineFlank, {
+    depth: 0.065,
+    bevelThickness: 0.018,
+    bevelSize: 0.015,
+    plane: 'ZY'
+  });
+  for (const side of [-1, 1]) {
+    const innerSpine = new T.Mesh(flankSpineGeo, heavyArmorMat);
+    innerSpine.position.set(side * 0.24, 0.64, -0.10);
+    innerSpine.rotation.z = side * -0.24;
+    innerSpine.rotation.y = side * 0.08;
+    bodyGroup.add(innerSpine);
+
+    const outerSpine = new T.Mesh(flankSpineGeo, steelTrimMat);
+    outerSpine.scale.set(0.84, 0.78, 0.86);
+    outerSpine.position.set(side * 0.46, 0.52, -0.16);
+    outerSpine.rotation.z = side * -0.48;
+    outerSpine.rotation.y = side * 0.14;
+    bodyGroup.add(outerSpine);
+  }
+
+  // ===========================================================================
+  // 5. TWIN LATERAL SCYTHE-BLADE CARAPACE WINGS & SHOULDER SEEKER PODS (+/-X)
+  // ===========================================================================
+  const scytheBladeGeo = buildSvgExtrude(T, SVG_PATHS.lateralScytheBlade, {
+    depth: 0.11,
+    bevelThickness: 0.028,
+    bevelSize: 0.024,
+    plane: 'ZY'
+  });
+  const shoulderJointGeo = new T.CylinderGeometry(0.22, 0.24, 0.34, 10);
+  shoulderJointGeo.rotateZ(Math.PI * 0.5);
+  const podHousingGeo = new T.BoxGeometry(0.32, 0.28, 0.64);
+  const podTubeGeo = new T.CylinderGeometry(0.052, 0.052, 0.08, 8);
+  podTubeGeo.rotateX(Math.PI * 0.5);
+
+  const scytheWingGroups = [];
+
+  for (const side of [-1, 1]) {
+    const mirror = side < 0;
+    const tag = side > 0 ? 'Port' : 'Starboard';
+
+    const wingMount = new T.Group();
+    wingMount.name = `WingAssembly_${tag}`;
+    wingMount.position.set(side * 0.82, 0.10, -0.06);
+    bodyGroup.add(wingMount);
+    scytheWingGroups.push({ group: wingMount, side });
+
+    // Articulated armored shoulder joint pylon
+    const shoulder = new T.Mesh(shoulderJointGeo, darkSubframeMat);
+    shoulder.position.set(side * 0.06, 0.0, 0.0);
+    wingMount.add(shoulder);
+
+    // Signature vertical forward-swept razor scythe carapace blade
+    const scytheBlade = new T.Mesh(scytheBladeGeo, heavyArmorMat);
+    scytheBlade.name = `Blade_LateralScythe_${tag}`;
+    scytheBlade.position.set(side * 0.28, -0.08, 0.18);
+    scytheBlade.rotation.set(0.18, side * -0.14, side * -0.22);
+    wingMount.add(scytheBlade);
+
+    // Razor steel leading-edge trim along the scythe blade
+    const scytheEdge = new T.Mesh(new T.BoxGeometry(0.04, 1.56, 0.08), steelTrimMat);
+    scytheEdge.position.set(side * 0.30, -0.04, 0.30);
+    scytheEdge.rotation.set(0.24, side * -0.14, side * -0.22);
+    wingMount.add(scytheEdge);
+
+    // Swept-back sharp outer hunter-killer reconnaissance wing fin
+    const outerFin = new T.Mesh(
+      buildSvgExtrude(T, SVG_PATHS.outerReconFin, {
+        depth: 0.08,
+        bevelThickness: 0.022,
+        bevelSize: 0.02,
+        mirrorX: mirror,
+        plane: 'XZ'
+      }),
+      heavyArmorMat
+    );
+    outerFin.name = `Fin_OuterRecon_${tag}`;
+    outerFin.position.set(side * -0.52, -0.10, 0.04);
+    outerFin.rotation.z = side * -0.32;
+    wingMount.add(outerFin);
+
+    // Secondary lower stabilizer blade
+    const lowerFin = new T.Mesh(
+      buildSvgExtrude(T, SVG_PATHS.lowerStabilizerFin, {
+        depth: 0.07,
+        bevelThickness: 0.018,
+        bevelSize: 0.016,
+        mirrorX: mirror,
+        plane: 'XZ'
+      }),
+      steelTrimMat
+    );
+    lowerFin.name = `Fin_LowerStabilizer_${tag}`;
+    lowerFin.position.set(side * -0.44, -0.38, -0.06);
+    lowerFin.rotation.z = side * -0.58;
+    wingMount.add(lowerFin);
+
+    // Upper shoulder Hunter-Seeker Micro-Missile Pod (muzzle at z = +0.52 in body coords)
+    const seekerPod = new T.Group();
+    seekerPod.name = `WeaponPod_SeekerMissiles_${tag}`;
+    seekerPod.position.set(side * 0.16, 0.30, 0.24);
+    wingMount.add(seekerPod);
+
+    const podBox = new T.Mesh(podHousingGeo, darkSubframeMat);
+    seekerPod.add(podBox);
+
+    const podCap = new T.Mesh(new T.BoxGeometry(0.34, 0.06, 0.56), steelTrimMat);
+    podCap.position.y = 0.15;
+    seekerPod.add(podCap);
+
+    const bayGlowMat = new T.MeshStandardMaterial({
+      name: `S6R_SeekerBayGlow_${tag}`,
+      color: 0xff2850,
+      emissive: 0xff1640,
+      emissiveIntensity: 2.1,
+      roughness: 0.22,
+      metalness: 0.15
+    });
+    seekerBayGlowMats.push(bayGlowMat);
+
+    // 3 micro-seeker launch tubes across the front face of the pod
+    const tubeOffsets = [[-0.08, 0.04], [0.08, 0.04], [0.0, -0.07]];
+    for (let t = 0; t < tubeOffsets.length; t++) {
+      const tube = new T.Mesh(podTubeGeo, bayGlowMat);
+      tube.position.set(tubeOffsets[t][0], tubeOffsets[t][1], 0.32);
+      seekerPod.add(tube);
+    }
+  }
+
+  // ===========================================================================
+  // 6. ARTICULATED VENTRAL PINCER MANDIBLES & TWIN NEEDLE-BLASTER LIMBS (-Y, +Z)
+  // ===========================================================================
+  const pincerGeo = buildSvgExtrude(T, SVG_PATHS.ventralPincerMandible, {
+    depth: 0.07,
+    bevelThickness: 0.02,
+    bevelSize: 0.016,
+    plane: 'ZY'
+  });
+  const limbUpperGeo = new T.BoxGeometry(0.14, 0.42, 0.18);
+  const limbJointGeo = new T.SphereGeometry(0.10, 10, 8);
+  const needleBarrelBaseGeo = new T.CylinderGeometry(0.068, 0.088, 0.56, 10);
+  needleBarrelBaseGeo.rotateX(Math.PI * 0.5);
+  const needleBarrelTipGeo = new T.CylinderGeometry(0.024, 0.058, 0.58, 10);
+  needleBarrelTipGeo.rotateX(Math.PI * 0.5);
+  const needleCoilGeo = new T.TorusGeometry(0.066, 0.014, 6, 14);
+
+  const needleBlasterArms = [];
+
+  for (const side of [-1, 1]) {
+    const tag = side > 0 ? 'Port' : 'Starboard';
+
+    // Inner curved predator pincer mandible
+    const pincer = new T.Mesh(pincerGeo, steelTrimMat);
+    pincer.name = `Mandible_Pincer_${tag}`;
+    pincer.position.set(side * 0.30, -0.58, 0.42);
+    pincer.rotation.set(0.24, side * -0.18, side * 0.12);
+    bodyGroup.add(pincer);
+
+    // Outer articulated mechanical needle-blaster weapon limb
+    const armGroup = new T.Group();
+    armGroup.name = `WeaponArm_NeedleBlaster_${tag}`;
+    armGroup.position.set(side * 0.56, -0.54, 0.36);
+    bodyGroup.add(armGroup);
+
+    const upperStrut = new T.Mesh(limbUpperGeo, darkSubframeMat);
+    upperStrut.position.set(0, -0.16, 0.04);
+    upperStrut.rotation.set(0.22, 0, side * -0.12);
+    armGroup.add(upperStrut);
+
+    const elbowJoint = new T.Mesh(limbJointGeo, steelTrimMat);
+    elbowJoint.position.set(side * 0.02, -0.36, 0.10);
+    armGroup.add(elbowJoint);
+
+    // Forward-aimed recoil needle-blaster assembly (+Z muzzle at local z = +1.04)
+    const barrelGroup = new T.Group();
+    barrelGroup.position.set(side * 0.02, -0.40, 0.44);
+    armGroup.add(barrelGroup);
+
+    const baseBarrel = new T.Mesh(needleBarrelBaseGeo, weaponBarrelMat);
+    barrelGroup.add(baseBarrel);
+
+    const tipNeedle = new T.Mesh(needleBarrelTipGeo, steelTrimMat);
+    tipNeedle.position.z = 0.52;
+    barrelGroup.add(tipNeedle);
+
+    // Glowing plasma accelerator coils around the needle barrel
+    for (let c = 0; c < 3; c++) {
+      const coil = new T.Mesh(needleCoilGeo, c === 2 ? cyanPlasmaMat : crimsonGlowMat);
+      coil.position.z = 0.12 + c * 0.16;
+      coil.scale.setScalar(1.0 - c * 0.14);
+      barrelGroup.add(coil);
+    }
+
+    needleBlasterArms.push({
+      armGroup,
+      barrelGroup,
+      baseZ: barrelGroup.position.z,
+      side
+    });
+  }
+
+  // ===========================================================================
+  // 7. TWIN REAR VECTORED CYAN-PLASMA THRUSTER PODS & ION WAKE (-Z)
+  // ===========================================================================
+  const thrusterConfigs = [
+    { x:  0.48, y:  0.24, z: -1.16, r: 0.22, phase: 0.00 },
+    { x: -0.48, y:  0.24, z: -1.16, r: 0.22, phase: 1.57 },
+    { x:  0.34, y: -0.22, z: -1.12, r: 0.16, phase: 3.14 },
+    { x: -0.34, y: -0.22, z: -1.12, r: 0.16, phase: 4.71 }
+  ];
+
+  const thrusterUniforms = {
+    uTime: { value: 0.0 },
+    uWeaponLoad: { value: 0.0 }
+  };
+  const thrusterCoreShaderMat = new T.ShaderMaterial({
+    name: 'S6R_CyanThrusterCoreShader',
+    uniforms: thrusterUniforms,
+    vertexShader: `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      uniform float uWeaponLoad;
+      varying vec2 vUv;
+      void main() {
+        vec2 c = vUv - 0.5;
+        float r = length(c) * 2.0;
+        float pulse = 0.84 + 0.16 * sin(uTime * 15.0 - r * 7.0);
+        vec3 cyanCol = vec3(0.04, 0.85, 1.0);
+        vec3 crimsonHot = vec3(1.0, 0.18, 0.34);
+        vec3 whiteHot = vec3(0.95, 0.99, 1.0);
+        vec3 col = mix(cyanCol, crimsonHot, 0.22 + 0.30 * uWeaponLoad * smoothstep(0.35, 0.95, r));
+        col = mix(col, whiteHot, smoothstep(0.55, 0.0, r));
+        float alpha = smoothstep(1.0, 0.14, r) * pulse;
+        gl_FragColor = vec4(col * (1.30 + 0.35 * uWeaponLoad), alpha);
+      }
+    `,
+    transparent: true,
+    blending: T.AdditiveBlending,
+    depthWrite: false,
+    side: T.DoubleSide
+  });
+
+  const enginePlumeMat = new T.MeshBasicMaterial({
+    name: 'S6R_CyanThrusterPlume',
+    color: 0x00dcff,
+    transparent: true,
+    opacity: 0.54,
+    blending: T.AdditiveBlending,
+    depthWrite: false,
+    side: T.DoubleSide
+  });
+
+  const nacelleGeo = buildSvgExtrude(T, SVG_PATHS.thrusterNacelleSide, {
+    depth: 0.34,
+    bevelThickness: 0.03,
+    bevelSize: 0.025,
+    plane: 'ZY'
+  });
+
+  const enginePlumes = [];
+  for (let i = 0; i < thrusterConfigs.length; i++) {
+    const tc = thrusterConfigs[i];
+
+    if (i < 2) {
+      const nacelle = new T.Mesh(nacelleGeo, darkSubframeMat);
+      nacelle.position.set(tc.x, tc.y, tc.z + 0.36);
+      bodyGroup.add(nacelle);
+    }
+
+    const nozzleGeo = new T.CylinderGeometry(tc.r * 0.96, tc.r * 1.18, 0.38, 12, 1, true);
+    nozzleGeo.rotateX(Math.PI * 0.5);
+    const nozzle = new T.Mesh(nozzleGeo, weaponBarrelMat);
+    nozzle.position.set(tc.x, tc.y, tc.z + 0.12);
+    bodyGroup.add(nozzle);
+
+    const rim = new T.Mesh(new T.TorusGeometry(tc.r * 1.04, 0.026, 8, 16), cyanPlasmaMat);
+    rim.position.set(tc.x, tc.y, tc.z - 0.05);
+    bodyGroup.add(rim);
+
+    const coreDisk = new T.Mesh(new T.CircleGeometry(tc.r * 0.92, 16), thrusterCoreShaderMat);
+    coreDisk.position.set(tc.x, tc.y, tc.z - 0.04);
+    coreDisk.rotation.y = Math.PI;
+    bodyGroup.add(coreDisk);
+
+    const plumeGroup = new T.Group();
+    plumeGroup.position.set(tc.x, tc.y, tc.z - 0.06);
+    const plumeGeo = new T.ConeGeometry(tc.r * 0.90, 1.35, 10, 1, true);
+    plumeGeo.rotateX(-Math.PI * 0.5);
+    plumeGeo.translate(0, 0, -0.675);
+    const plumeMesh = new T.Mesh(plumeGeo, enginePlumeMat);
+    plumeMesh.userData.noShadow = true;
+    plumeGroup.add(plumeMesh);
+    bodyGroup.add(plumeGroup);
+    enginePlumes.push({ group: plumeGroup, phase: tc.phase });
+  }
+
+  // Zero-allocation pooled aft cyan ion-wake particle stream
+  const wakeCount = 48;
+  const wakeGeo = new T.BufferGeometry();
+  const wakePos = new Float32Array(wakeCount * 3);
+  const wakeRand = createSeededRandom(628881);
+  const wakeSeeds = [];
+  for (let i = 0; i < wakeCount; i++) {
+    wakeSeeds.push({
+      engIdx: i % thrusterConfigs.length,
+      u: wakeRand(),
+      speed: 1.4 + wakeRand() * 1.2,
+      rad: 0.04 + wakeRand() * 0.12,
+      ang: wakeRand() * PI2
+    });
+  }
+  wakeGeo.setAttribute('position', new T.BufferAttribute(wakePos, 3));
+  const wakeMat = new T.PointsMaterial({
+    color: 0x38e8ff,
+    size: 0.11,
+    transparent: true,
+    opacity: 0.80,
+    blending: T.AdditiveBlending,
+    depthWrite: false
+  });
+  const wakePoints = new T.Points(wakeGeo, wakeMat);
+  wakePoints.name = 'FX_ThrusterIonWake';
+  wakePoints.userData.noShadow = true;
+  bodyGroup.add(wakePoints);
+
+  // Subtle integrated dynamic rim & weapon muzzle point lights (WebXR-friendly budget)
+  const eyeRimLight = new T.PointLight(0xff1e3c, 2.4, 7.5);
+  eyeRimLight.position.set(0, 0.18, 1.45);
+  bodyGroup.add(eyeRimLight);
+
+  const weaponMuzzleLight = new T.PointLight(0xff2244, 0.0, 11.0);
+  weaponMuzzleLight.position.set(0, -0.25, 2.10);
+  bodyGroup.add(weaponMuzzleLight);
+
+  // ===========================================================================
+  // 8. SHARED POOLED GEOMETRIES FOR 28.0-METER WEAPON SYSTEMS
+  // ===========================================================================
+  const sharedDecalControlGeo = new T.PlaneGeometry(0.18, 0.18);
+
+  const sharedBeamSheathGeo = new T.CylinderGeometry(0.10, 0.16, LASER_RANGE, 10, 1, true);
+  sharedBeamSheathGeo.rotateX(Math.PI * 0.5);
+  sharedBeamSheathGeo.translate(0, 0, LASER_RANGE * 0.5);
+
+  const sharedBeamCoreGeo = new T.CylinderGeometry(0.042, 0.062, LASER_RANGE, 8, 1, true);
+  sharedBeamCoreGeo.rotateX(Math.PI * 0.5);
+  sharedBeamCoreGeo.translate(0, 0, LASER_RANGE * 0.5);
+
+  const sharedBoltOuterGeo = new T.CylinderGeometry(0.072, 0.102, 1.0, 8, 1, false);
+  sharedBoltOuterGeo.rotateX(Math.PI * 0.5);
+  const sharedBoltCoreGeo = new T.CylinderGeometry(0.032, 0.048, 1.0, 6, 1, false);
+  sharedBoltCoreGeo.rotateX(Math.PI * 0.5);
+
+  const sharedFlarePlaneGeo = new T.PlaneGeometry(1.12, 1.12);
+  const sharedRingGeo = new T.TorusGeometry(0.32, 0.034, 8, 18);
+  const sharedScanRingGeo = new T.TorusGeometry(0.42, 0.022, 6, 20);
+  const sharedImpactOrbGeo = new T.SphereGeometry(0.34, 12, 10);
+
+  // Shared 3D Hunter-Seeker Micro-Missile geometry parts
+  const missileBodyGeo = new T.CylinderGeometry(0.052, 0.066, 0.76, 8);
+  missileBodyGeo.rotateX(Math.PI * 0.5);
+  const missileNoseGeo = new T.ConeGeometry(0.052, 0.28, 8);
+  missileNoseGeo.rotateX(Math.PI * 0.5);
+  const missileFinGeo = new T.BoxGeometry(0.22, 0.016, 0.20);
+  const missilePlumeGeo = new T.ConeGeometry(0.080, 1.18, 8, 1, true);
+  missilePlumeGeo.rotateX(-Math.PI * 0.5);
+  missilePlumeGeo.translate(0, 0, -0.59);
+
+  const missileHullMat = new T.MeshStandardMaterial({
+    name: 'S6R_SeekerMissileHull',
+    color: 0xd0ddef,
+    roughness: 0.28,
+    metalness: 0.74,
+    emissive: 0x3a2432,
+    emissiveIntensity: 0.55
+  });
+  const missileWarheadMat = new T.MeshStandardMaterial({
+    name: 'S6R_SeekerMissileWarhead',
+    color: 0xff2248,
+    emissive: 0xff1238,
+    emissiveIntensity: 2.35,
+    roughness: 0.22,
+    metalness: 0.20
+  });
+
+  // ===========================================================================
+  // 9. EXACT 28.0-METER DECAL-CONTROLLED LASER / SCANNER / NEEDLE SYSTEMS (x3)
+  // ===========================================================================
+  const laserConfigs = [
+    {
+      id: 'cyclops_targeting_beam',
+      decalName: laserDecalNames[0],
+      pos: [0.00, 0.04, 1.02],
+      primaryColor: new T.Color(0xff1434),
+      accentColor: new T.Color(0xff7838),
+      mode: 'cyclops_beam',
+      scale: 1.24,
+      stagger: 0.00,
+      hasScanRings: true
+    },
+    {
+      id: 'port_needle_blaster',
+      decalName: laserDecalNames[1],
+      pos: [0.58, -0.94, 1.62],
+      primaryColor: new T.Color(0x00dcff),
+      accentColor: new T.Color(0xff2048),
+      mode: 'needle_lance',
+      scale: 0.88,
+      stagger: 0.33,
+      hasScanRings: false
+    },
+    {
+      id: 'starboard_needle_blaster',
+      decalName: laserDecalNames[2],
+      pos: [-0.58, -0.94, 1.62],
+      primaryColor: new T.Color(0x00dcff),
+      accentColor: new T.Color(0xff2048),
+      mode: 'needle_lance',
+      scale: 0.88,
+      stagger: 0.67,
+      hasScanRings: false
+    }
+  ];
+
+  const laserSystems = [];
+  let _lastElapsed = 0.0;
+
+  function createLaserDecalSystem(cfg, idx) {
+    const decalControlMat = new T.MeshBasicMaterial({
+      name: `${cfg.decalName}_ControlMat`,
+      color: cfg.primaryColor,
+      transparent: true,
+      opacity: 1.0,
+      blending: T.AdditiveBlending,
+      depthWrite: false,
+      side: T.DoubleSide
+    });
+
+    const decalMesh = new T.Mesh(sharedDecalControlGeo, decalControlMat);
+    decalMesh.name = cfg.decalName;
+    decalMesh.position.set(cfg.pos[0], cfg.pos[1], cfg.pos[2] - 0.05);
+    decalMesh.userData.isDecal = true;
+    decalMesh.userData.decalType = 'burn';
+    decalMesh.userData.weaponCategory = 'laser';
+    decalMesh.userData.weaponId = cfg.id;
+    decalMesh.userData.laserRange = LASER_RANGE;
+    decalMesh.castShadow = false;
+    decalMesh.receiveShadow = false;
+    bodyGroup.add(decalMesh);
+
+    // 28.0m Laser/Scanner FX assembly — collapsed at creation for clean Box3 hull framing
+    const fxGroup = new T.Group();
+    fxGroup.name = `${cfg.decalName}_FX_28m`;
+    fxGroup.position.set(0, 0, 0.05);
+    fxGroup.scale.setScalar(0.0001);
+    fxGroup.visible = false;
+    decalMesh.add(fxGroup);
+
+    const beamUniforms = {
+      uTime: { value: 0.0 },
+      uIntensity: { value: 0.0 },
+      uColorA: { value: cfg.primaryColor.clone() },
+      uColorB: { value: cfg.accentColor.clone() },
+      uPhase: { value: cfg.stagger * PI2 }
+    };
+    const beamShaderMat = new T.ShaderMaterial({
+      name: `${cfg.decalName}_BeamShader`,
+      uniforms: beamUniforms,
+      transparent: true,
+      blending: T.AdditiveBlending,
+      depthWrite: false,
+      side: T.DoubleSide,
+      vertexShader: `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform float uTime;
+        uniform float uIntensity;
+        uniform vec3 uColorA;
+        uniform vec3 uColorB;
+        uniform float uPhase;
+        varying vec2 vUv;
+        void main() {
+          float dist = 1.0 - vUv.y;
+          float waveA = 0.5 + 0.5 * sin(dist * 38.0 - uTime * 30.0 + uPhase);
+          float waveB = 0.5 + 0.5 * sin(dist * 78.0 - uTime * 54.0 - vUv.x * 12.566);
+          float env = smoothstep(0.0, 0.02, dist) * smoothstep(1.0, 0.96, dist);
+          vec3 hotCore = vec3(1.0, 0.96, 0.98);
+          vec3 col = mix(uColorA, uColorB, 0.34 * waveB);
+          col = mix(col, hotCore, 0.44 * pow(waveA, 2.3));
+          float alpha = (0.30 + 0.56 * waveA * (0.65 + 0.35 * waveB)) * env * uIntensity;
+          gl_FragColor = vec4(col, alpha);
+        }
+      `
+    });
+
+    const beamMesh = new T.Mesh(sharedBeamSheathGeo, beamShaderMat);
+    beamMesh.scale.set(cfg.scale, cfg.scale, 1.0);
+    beamMesh.userData.noShadow = true;
+    beamMesh.frustumCulled = false;
+    fxGroup.add(beamMesh);
+
+    const coreBeamMat = new T.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.74,
+      blending: T.AdditiveBlending,
+      depthWrite: false
+    });
+    const coreBeam = new T.Mesh(sharedBeamCoreGeo, coreBeamMat);
+    coreBeam.scale.set(cfg.scale * 0.85, cfg.scale * 0.85, 1.0);
+    coreBeam.userData.noShadow = true;
+    coreBeam.frustumCulled = false;
+    fxGroup.add(coreBeam);
+
+    // Optional holographic recon sector-scan targeting rings pulsing 0 -> 28m along the cyclops beam
+    const scanRings = [];
+    let scanRingMat = null;
+    if (cfg.hasScanRings) {
+      scanRingMat = new T.MeshBasicMaterial({
+        color: 0xff2848,
+        transparent: true,
+        opacity: 0.76,
+        blending: T.AdditiveBlending,
+        depthWrite: false
+      });
+      for (let r = 0; r < SCAN_RINGS_ON_CYCLOPS; r++) {
+        const ring = new T.Mesh(sharedScanRingGeo, scanRingMat);
+        ring.userData.noShadow = true;
+        ring.frustumCulled = false;
+        fxGroup.add(ring);
+        scanRings.push({ mesh: ring, offset: r / SCAN_RINGS_ON_CYCLOPS });
+      }
+    }
+
+    // Staggered hyper-velocity energy bolts traveling exact 0.0m -> 28.0m along +Z
+    const boltOuterMat = new T.MeshBasicMaterial({
+      color: cfg.primaryColor,
+      transparent: true,
+      opacity: 0.94,
+      blending: T.AdditiveBlending,
+      depthWrite: false
+    });
+    const boltCoreMat = new T.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.98,
+      blending: T.AdditiveBlending,
+      depthWrite: false
+    });
+    const bolts = [];
+    for (let b = 0; b < LASER_BOLTS_PER_WEAPON; b++) {
+      const grp = new T.Group();
+      const outer = new T.Mesh(sharedBoltOuterGeo, boltOuterMat);
+      const core = new T.Mesh(sharedBoltCoreGeo, boltCoreMat);
+      outer.userData.noShadow = true;
+      core.userData.noShadow = true;
+      outer.frustumCulled = false;
+      core.frustumCulled = false;
+      grp.add(outer, core);
+      fxGroup.add(grp);
+      bolts.push({ group: grp, phaseOffset: b / LASER_BOLTS_PER_WEAPON });
+    }
+
+    // Muzzle flash & shockwave ring at z = 0
+    const muzzleFlareMat = new T.MeshBasicMaterial({
+      color: cfg.primaryColor,
+      map: texPack.flareTex,
+      transparent: true,
+      opacity: 0.96,
+      blending: T.AdditiveBlending,
+      depthWrite: false,
+      side: T.DoubleSide
+    });
+    const muzzleFlare = new T.Group();
+    const mfA = new T.Mesh(sharedFlarePlaneGeo, muzzleFlareMat);
+    const mfB = new T.Mesh(sharedFlarePlaneGeo, muzzleFlareMat);
+    mfB.rotation.y = Math.PI * 0.5;
+    mfA.userData.noShadow = true;
+    mfB.userData.noShadow = true;
+    mfA.frustumCulled = false;
+    mfB.frustumCulled = false;
+    muzzleFlare.add(mfA, mfB);
+    muzzleFlare.position.set(0, 0, 0.08);
+    fxGroup.add(muzzleFlare);
+
+    const launchRingMat = new T.MeshBasicMaterial({
+      color: cfg.accentColor,
+      transparent: true,
+      opacity: 0.88,
+      blending: T.AdditiveBlending,
+      depthWrite: false
+    });
+    const launchRing = new T.Mesh(sharedRingGeo, launchRingMat);
+    launchRing.position.set(0, 0, 0.10);
+    launchRing.userData.noShadow = true;
+    launchRing.frustumCulled = false;
+    fxGroup.add(launchRing);
+
+    // Exact 28.0m terminal burn impact flash & expanding ring
+    const impactGroup = new T.Group();
+    impactGroup.position.set(0, 0, LASER_RANGE);
+    fxGroup.add(impactGroup);
+
+    const impactOrbMat = new T.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.92,
+      blending: T.AdditiveBlending,
+      depthWrite: false
+    });
+    const impactOrb = new T.Mesh(sharedImpactOrbGeo, impactOrbMat);
+    impactOrb.userData.noShadow = true;
+    impactOrb.frustumCulled = false;
+
+    const impactFlareMat = new T.MeshBasicMaterial({
+      color: cfg.primaryColor,
+      map: texPack.flareTex,
+      transparent: true,
+      opacity: 0.95,
+      blending: T.AdditiveBlending,
+      depthWrite: false,
+      side: T.DoubleSide
+    });
+    const ifA = new T.Mesh(sharedFlarePlaneGeo, impactFlareMat);
+    const ifB = new T.Mesh(sharedFlarePlaneGeo, impactFlareMat);
+    ifB.rotation.x = Math.PI * 0.5;
+    ifA.scale.setScalar(1.9);
+    ifB.scale.setScalar(1.9);
+    ifA.userData.noShadow = true;
+    ifB.userData.noShadow = true;
+    ifA.frustumCulled = false;
+    ifB.frustumCulled = false;
+
+    const impactRingMat = new T.MeshBasicMaterial({
+      color: cfg.accentColor,
+      transparent: true,
+      opacity: 0.90,
+      blending: T.AdditiveBlending,
+      depthWrite: false
+    });
+    const impactRing = new T.Mesh(sharedRingGeo, impactRingMat);
+    impactRing.userData.noShadow = true;
+    impactRing.frustumCulled = false;
+    impactGroup.add(impactOrb, ifA, ifB, impactRing);
+
+    // Ionization sparks along the 0..28.0m beam lane
+    const spGeo = new T.BufferGeometry();
+    const spPos = new Float32Array(LASER_SPARKS_PER_WEAPON * 3);
+    const spRand = createSeededRandom(9200 + idx * 541);
+    const spSeeds = [];
+    for (let s = 0; s < LASER_SPARKS_PER_WEAPON; s++) {
+      spSeeds.push({
+        u: spRand(),
+        speed: 1.5 + spRand() * 1.4,
+        rad: 0.10 + spRand() * 0.24,
+        ang: spRand() * PI2
+      });
+    }
+    spGeo.setAttribute('position', new T.BufferAttribute(spPos, 3));
+    const spMat = new T.PointsMaterial({
+      color: cfg.accentColor,
+      size: 0.14,
+      transparent: true,
+      opacity: 0.88,
+      blending: T.AdditiveBlending,
+      depthWrite: false
+    });
+    const spPoints = new T.Points(spGeo, spMat);
+    spPoints.userData.noShadow = true;
+    spPoints.frustumCulled = false;
+    fxGroup.add(spPoints);
+
+    const sys = {
+      index: idx,
+      cfg,
+      decalName: cfg.decalName,
+      decalMesh,
+      decalControlMat,
+      fxGroup,
+      beamUniforms,
+      coreBeamMat,
+      scanRings,
+      scanRingMat,
+      boltOuterMat,
+      boltCoreMat,
+      bolts,
+      muzzleFlare,
+      muzzleFlareMat,
+      launchRing,
+      launchRingMat,
+      impactGroup,
+      impactOrb,
+      impactOrbMat,
+      impactFlareMat,
+      impactRing,
+      impactRingMat,
+      spPosAttr: spGeo.attributes.position,
+      spPosArr: spPos,
+      spSeeds,
+      spMat,
+      visible: true,
+      opacity: 1.0,
+      lastMuzzlePulse: 0.0
+    };
+
+    const origVisDesc = Object.getOwnPropertyDescriptor(T.Object3D.prototype, 'visible');
+    Object.defineProperty(decalMesh, 'visible', {
+      configurable: true,
+      enumerable: true,
+      get() { return sys.visible; },
+      set(val) {
+        sys.visible = Boolean(val);
+        if (origVisDesc && origVisDesc.set) origVisDesc.set.call(this, sys.visible);
+        syncLaserWeaponState(sys, _lastElapsed);
+      }
+    });
+
+    Object.defineProperty(decalControlMat, 'opacity', {
+      configurable: true,
+      enumerable: true,
+      get() { return sys.opacity; },
+      set(val) {
+        sys.opacity = Math.max(0, Math.min(1, Number.isFinite(val) ? val : 1.0));
+        syncLaserWeaponState(sys, _lastElapsed);
+      }
+    });
+
+    laserSystems.push(sys);
+  }
+
+  function layoutLaserSystem(sys, elapsed, fireLevel) {
+    const cycleT = ((elapsed % duration) + duration) % duration;
+    const normT = cycleT / duration;
+    const baseSubPhase = normT * LASER_BURSTS_PER_LOOP;
+    const s = sys.cfg.scale;
+
+    sys.fxGroup.scale.set(1, 1, 1);
+    sys.beamUniforms.uTime.value = elapsed;
+    sys.beamUniforms.uIntensity.value = fireLevel * (0.85 + 0.18 * Math.sin(elapsed * 16.0 + sys.index));
+    sys.coreBeamMat.opacity = 0.68 * fireLevel;
+    sys.boltOuterMat.opacity = 0.94 * fireLevel;
+    sys.boltCoreMat.opacity = 0.99 * fireLevel;
+
+    // Animated recon sector-scan targeting rings along the 28m cyclops beam
+    if (sys.scanRings.length > 0 && sys.scanRingMat) {
+      sys.scanRingMat.opacity = 0.72 * fireLevel;
+      for (let r = 0; r < sys.scanRings.length; r++) {
+        const sr = sys.scanRings[r];
+        const f = (normT * 3.0 + sr.offset) % 1.0;
+        sr.mesh.position.set(0, 0, f * LASER_RANGE);
+        const expand = 0.55 + 1.55 * f;
+        sr.mesh.scale.set(expand, expand, 1.0);
+        sr.mesh.rotation.z = elapsed * 4.5 + r;
+      }
+    }
+
+    let peakMuzzle = 0.0;
+    let bestMuzzleU = 1.0;
+    let peakImpact = 0.0;
+    let bestImpactP = 0.0;
+
+    const FLIGHT_FRAC = 0.88;
+    const BOLT_LEN = 2.65;
+
+    for (let b = 0; b < LASER_BOLTS_PER_WEAPON; b++) {
+      const bolt = sys.bolts[b];
+      const u = (baseSubPhase + bolt.phaseOffset + sys.cfg.stagger) % 1.0;
+      if (u < FLIGHT_FRAC) {
+        const f = u / FLIGHT_FRAC;
+        const tipZ = f * LASER_RANGE;
+        const tailZ = Math.max(0.0, tipZ - BOLT_LEN);
+        const segLen = Math.max(0.12, tipZ - tailZ);
+        const midZ = (tipZ + tailZ) * 0.5;
+        bolt.group.visible = true;
+        bolt.group.position.set(0, 0, midZ);
+        bolt.group.scale.set(s, s, segLen);
+
+        if (f < 0.14) {
+          const mU = f / 0.14;
+          const mPulse = Math.sin(mU * Math.PI);
+          if (mPulse > peakMuzzle) {
+            peakMuzzle = mPulse;
+            bestMuzzleU = mU;
+          }
+        }
+      } else {
+        bolt.group.visible = false;
+        const ip = (u - FLIGHT_FRAC) / (1.0 - FLIGHT_FRAC);
+        const iPulse = Math.sin(ip * Math.PI);
+        if (iPulse > peakImpact) {
+          peakImpact = iPulse;
+          bestImpactP = ip;
+        }
+      }
+    }
+
+    sys.lastMuzzlePulse = peakMuzzle * fireLevel;
+
+    const mAct = Math.max(0.28, peakMuzzle) * fireLevel;
+    sys.muzzleFlare.visible = mAct > 0.01;
+    sys.muzzleFlare.rotation.z = elapsed * 14.0 + sys.index;
+    sys.muzzleFlare.scale.setScalar((0.55 + 0.82 * peakMuzzle) * s);
+    sys.muzzleFlareMat.opacity = mAct * 0.96;
+
+    sys.launchRing.visible = peakMuzzle > 0.02;
+    sys.launchRing.position.z = 0.08 + bestMuzzleU * 1.45;
+    sys.launchRing.scale.setScalar((0.45 + bestMuzzleU * 1.65) * s);
+    sys.launchRingMat.opacity = (1.0 - bestMuzzleU) * 0.86 * fireLevel;
+
+    const iAct = Math.max(0.22, peakImpact) * fireLevel;
+    sys.impactGroup.visible = iAct > 0.01;
+    sys.impactOrb.scale.setScalar((0.65 + bestImpactP * 1.65) * s);
+    sys.impactOrbMat.opacity = (1.0 - bestImpactP * 0.72) * 0.92 * fireLevel;
+    sys.impactRing.scale.setScalar((0.75 + bestImpactP * 3.10) * s);
+    sys.impactRingMat.opacity = (1.0 - bestImpactP) * 0.90 * fireLevel;
+    sys.impactFlareMat.opacity = iAct * 0.94;
+    sys.impactGroup.rotation.z = -elapsed * 10.0 + sys.index;
+
+    for (let i = 0; i < LASER_SPARKS_PER_WEAPON; i++) {
+      const sd = sys.spSeeds[i];
+      const f = (sd.u + normT * sd.speed * LASER_BURSTS_PER_LOOP) % 1.0;
+      const z = f * LASER_RANGE;
+      const ang = sd.ang + elapsed * 8.0;
+      const rad = sd.rad * (0.45 + 0.75 * Math.sin(f * Math.PI));
+      const p3 = i * 3;
+      sys.spPosArr[p3] = Math.cos(ang) * rad;
+      sys.spPosArr[p3 + 1] = Math.sin(ang) * rad;
+      sys.spPosArr[p3 + 2] = z;
+    }
+    sys.spPosAttr.needsUpdate = true;
+    sys.spMat.opacity = 0.88 * fireLevel;
+  }
+
+  function syncLaserWeaponState(sys, elapsed) {
+    const active = Boolean(sys.visible) && sys.opacity > 0.005;
+    if (active) {
+      sys.fxGroup.visible = true;
+      layoutLaserSystem(sys, elapsed, sys.opacity);
+    } else {
+      sys.fxGroup.visible = false;
+      sys.fxGroup.scale.setScalar(0.0001);
+      sys.lastMuzzlePulse = 0.0;
+    }
+    refreshWeaponLights();
+    updateWeaponFlags();
+  }
+
+  for (let i = 0; i < laserConfigs.length; i++) {
+    createLaserDecalSystem(laserConfigs[i], i);
+  }
+
+  // ===========================================================================
+  // 10. EXACT 28.0-METER DECAL-CONTROLLED HUNTER-SEEKER MISSILE PODS (x2)
+  // ===========================================================================
+  const missilePodConfigs = [
+    {
+      id: 'port_seeker_pod',
+      decalName: missileDecalNames[0],
+      pos: [0.98, 0.40, 0.56],
+      arcX: 0.62,
+      arcY: 0.46,
+      primaryColor: new T.Color(0xff2248),
+      accentColor: new T.Color(0x00dcff),
+      stagger: 0.00
+    },
+    {
+      id: 'starboard_seeker_pod',
+      decalName: missileDecalNames[1],
+      pos: [-0.98, 0.40, 0.56],
+      arcX: -0.62,
+      arcY: 0.46,
+      primaryColor: new T.Color(0xff2248),
+      accentColor: new T.Color(0x00dcff),
+      stagger: 0.50
+    }
+  ];
+
+  const missileSystems = [];
+
+  function buildSeekerMissileMesh(plumeMat) {
+    const grp = new T.Group();
+    const body = new T.Mesh(missileBodyGeo, missileHullMat);
+    const nose = new T.Mesh(missileNoseGeo, missileWarheadMat);
+    nose.position.z = 0.52;
+    const finH = new T.Mesh(missileFinGeo, steelTrimMat);
+    finH.position.z = -0.26;
+    const finV = new T.Mesh(missileFinGeo, steelTrimMat);
+    finV.rotation.z = Math.PI * 0.5;
+    finV.position.z = -0.26;
+    const plume = new T.Mesh(missilePlumeGeo, plumeMat);
+    plume.position.z = -0.40;
+
+    [body, nose, finH, finV, plume].forEach((m) => {
+      m.userData.noShadow = true;
+      m.frustumCulled = false;
+    });
+    grp.add(body, nose, finH, finV, plume);
+    return { group: grp, plume };
+  }
+
+  function createMissileDecalSystem(cfg, idx) {
+    const decalControlMat = new T.MeshBasicMaterial({
+      name: `${cfg.decalName}_ControlMat`,
+      color: cfg.primaryColor,
+      transparent: true,
+      opacity: 1.0,
+      blending: T.AdditiveBlending,
+      depthWrite: false,
+      side: T.DoubleSide
+    });
+
+    const decalMesh = new T.Mesh(sharedDecalControlGeo, decalControlMat);
+    decalMesh.name = cfg.decalName;
+    decalMesh.position.set(cfg.pos[0], cfg.pos[1], cfg.pos[2] - 0.05);
+    decalMesh.userData.isDecal = true;
+    decalMesh.userData.decalType = 'strike';
+    decalMesh.userData.weaponCategory = 'missile';
+    decalMesh.userData.weaponId = cfg.id;
+    decalMesh.userData.missileRange = MISSILE_RANGE;
+    decalMesh.castShadow = false;
+    decalMesh.receiveShadow = false;
+    bodyGroup.add(decalMesh);
+
+    const missileAssembly = new T.Group();
+    missileAssembly.name = `${cfg.decalName}_FX_28m`;
+    missileAssembly.position.set(0, 0, 0.05);
+    missileAssembly.scale.setScalar(0.0001);
+    missileAssembly.visible = false;
+    decalMesh.add(missileAssembly);
+
+    const plumeMat = new T.MeshBasicMaterial({
+      color: cfg.accentColor,
+      transparent: true,
+      opacity: 0.84,
+      blending: T.AdditiveBlending,
+      depthWrite: false,
+      side: T.DoubleSide
+    });
+
+    const missiles = [];
+    for (let m = 0; m < MISSILES_PER_POD; m++) {
+      const built = buildSeekerMissileMesh(plumeMat);
+      missileAssembly.add(built.group);
+      missiles.push({
+        group: built.group,
+        plume: built.plume,
+        phaseOffset: m / MISSILES_PER_POD
+      });
+    }
+
+    // Launch muzzle flare & shockwave ring at pod face (z = 0)
+    const muzzleFlareMat = new T.MeshBasicMaterial({
+      color: cfg.primaryColor,
+      map: texPack.flareTex,
+      transparent: true,
+      opacity: 0.96,
+      blending: T.AdditiveBlending,
+      depthWrite: false,
+      side: T.DoubleSide
+    });
+    const muzzleFlare = new T.Mesh(sharedFlarePlaneGeo, muzzleFlareMat);
+    muzzleFlare.position.set(0, 0, 0.08);
+    muzzleFlare.userData.noShadow = true;
+    muzzleFlare.frustumCulled = false;
+    missileAssembly.add(muzzleFlare);
+
+    const launchRingMat = new T.MeshBasicMaterial({
+      color: cfg.accentColor,
+      transparent: true,
+      opacity: 0.88,
+      blending: T.AdditiveBlending,
+      depthWrite: false
+    });
+    const launchRing = new T.Mesh(sharedRingGeo, launchRingMat);
+    launchRing.position.set(0, 0, 0.10);
+    launchRing.userData.noShadow = true;
+    launchRing.frustumCulled = false;
+    missileAssembly.add(launchRing);
+
+    // Exact 28.0m terminal seeker warhead detonation
+    const detGroup = new T.Group();
+    detGroup.position.set(0, 0, MISSILE_RANGE);
+    missileAssembly.add(detGroup);
+
+    const detCoreMat = new T.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.95,
+      blending: T.AdditiveBlending,
+      depthWrite: false
+    });
+    const detCore = new T.Mesh(sharedImpactOrbGeo, detCoreMat);
+    detCore.userData.noShadow = true;
+    detCore.frustumCulled = false;
+
+    const detRingMat = new T.MeshBasicMaterial({
+      color: cfg.primaryColor,
+      transparent: true,
+      opacity: 0.92,
+      blending: T.AdditiveBlending,
+      depthWrite: false
+    });
+    const detRing = new T.Mesh(sharedRingGeo, detRingMat);
+    detRing.userData.noShadow = true;
+    detRing.frustumCulled = false;
+
+    const detFlareMat = new T.MeshBasicMaterial({
+      color: cfg.primaryColor,
+      map: texPack.flareTex,
+      transparent: true,
+      opacity: 0.96,
+      blending: T.AdditiveBlending,
+      depthWrite: false,
+      side: T.DoubleSide
+    });
+    const dfA = new T.Mesh(sharedFlarePlaneGeo, detFlareMat);
+    const dfB = new T.Mesh(sharedFlarePlaneGeo, detFlareMat);
+    dfB.rotation.x = Math.PI * 0.5;
+    dfA.scale.setScalar(2.3);
+    dfB.scale.setScalar(2.3);
+    dfA.userData.noShadow = true;
+    dfB.userData.noShadow = true;
+    dfA.frustumCulled = false;
+    dfB.frustumCulled = false;
+    detGroup.add(detCore, detRing, dfA, dfB);
+
+    // Exhaust ionization spark trail behind active hunter-seeker missiles (0..28.0m)
+    const spGeo = new T.BufferGeometry();
+    const spPos = new Float32Array(MISSILE_SPARKS_PER_POD * 3);
+    const spRand = createSeededRandom(9860 + idx * 631);
+    const spSeeds = [];
+    for (let s = 0; s < MISSILE_SPARKS_PER_POD; s++) {
+      spSeeds.push({
+        missileIdx: s % MISSILES_PER_POD,
+        trailFrac: spRand(),
+        rad: 0.05 + spRand() * 0.16,
+        ang: spRand() * PI2
+      });
+    }
+    spGeo.setAttribute('position', new T.BufferAttribute(spPos, 3));
+    const spMat = new T.PointsMaterial({
+      color: cfg.accentColor,
+      size: 0.14,
+      transparent: true,
+      opacity: 0.86,
+      blending: T.AdditiveBlending,
+      depthWrite: false
+    });
+    const spPoints = new T.Points(spGeo, spMat);
+    spPoints.userData.noShadow = true;
+    spPoints.frustumCulled = false;
+    missileAssembly.add(spPoints);
+
+    // Pre-allocated missile tracking scratch array (zero per-frame heap allocations)
+    const mScratch = [];
+    for (let m = 0; m < MISSILES_PER_POD; m++) {
+      mScratch.push({ active: false, x: 0, y: 0, z: 0 });
+    }
+
+    const sys = {
+      index: idx,
+      cfg,
+      decalName: cfg.decalName,
+      decalMesh,
+      decalControlMat,
+      missileAssembly,
+      plumeMat,
+      missiles,
+      muzzleFlare,
+      muzzleFlareMat,
+      launchRing,
+      launchRingMat,
+      detGroup,
+      detCore,
+      detCoreMat,
+      detRing,
+      detRingMat,
+      detFlareMat,
+      spPosAttr: spGeo.attributes.position,
+      spPosArr: spPos,
+      spSeeds,
+      spMat,
+      mScratch,
+      visible: true,
+      opacity: 1.0,
+      lastLaunchPulse: 0.0
+    };
+
+    const origVisDesc = Object.getOwnPropertyDescriptor(T.Object3D.prototype, 'visible');
+    Object.defineProperty(decalMesh, 'visible', {
+      configurable: true,
+      enumerable: true,
+      get() { return sys.visible; },
+      set(val) {
+        sys.visible = Boolean(val);
+        if (origVisDesc && origVisDesc.set) origVisDesc.set.call(this, sys.visible);
+        syncMissileWeaponState(sys, _lastElapsed);
+      }
+    });
+
+    Object.defineProperty(decalControlMat, 'opacity', {
+      configurable: true,
+      enumerable: true,
+      get() { return sys.opacity; },
+      set(val) {
+        sys.opacity = Math.max(0, Math.min(1, Number.isFinite(val) ? val : 1.0));
+        syncMissileWeaponState(sys, _lastElapsed);
+      }
+    });
+
+    missileSystems.push(sys);
+  }
+
+  function layoutMissileSystem(sys, elapsed, fireLevel) {
+    const cycleT = ((elapsed % duration) + duration) % duration;
+    const baseSubPhase = (cycleT / duration) * MISSILE_FLIGHTS_PER_LOOP;
+
+    sys.missileAssembly.scale.set(1, 1, 1);
+    sys.plumeMat.opacity = 0.84 * fireLevel;
+    sys.spMat.opacity = 0.86 * fireLevel;
+
+    const FLIGHT_FRAC = 0.86;
+    let peakLaunch = 0.0;
+    let bestLaunchU = 1.0;
+    let peakDet = 0.0;
+    let bestDetP = 0.0;
+
+    for (let m = 0; m < MISSILES_PER_POD; m++) {
+      const mObj = sys.missiles[m];
+      const sc = sys.mScratch[m];
+      const u = (baseSubPhase + mObj.phaseOffset + sys.cfg.stagger) % 1.0;
+
+      if (u < FLIGHT_FRAC) {
+        const f = u / FLIGHT_FRAC;
+        // Accelerating hunter-seeker trajectory converging cleanly at exact z = 28.0m
+        const easedZ = MISSILE_RANGE * (0.28 * f + 0.72 * f * f);
+        const arcEnv = Math.sin(f * Math.PI);
+        const corkscrew = Math.sin(f * Math.PI * 4.0 + m * 2.1 + sys.index) * 0.14 * arcEnv;
+        const x = sys.cfg.arcX * arcEnv + corkscrew;
+        const y = sys.cfg.arcY * arcEnv + Math.cos(f * Math.PI * 4.0 + m * 1.7) * 0.10 * arcEnv;
+
+        mObj.group.visible = true;
+        mObj.group.position.set(x, y, easedZ);
+        mObj.group.rotation.z = elapsed * 8.0 + m * 2.0;
+        mObj.plume.scale.set(1.0, 1.0, 0.82 + 0.42 * f);
+
+        sc.active = true;
+        sc.x = x;
+        sc.y = y;
+        sc.z = easedZ;
+
+        if (f < 0.14) {
+          const lu = f / 0.14;
+          const lp = Math.sin(lu * Math.PI);
+          if (lp > peakLaunch) {
+            peakLaunch = lp;
+            bestLaunchU = lu;
+          }
+        }
+      } else {
+        mObj.group.visible = false;
+        sc.active = false;
+        const dp = (u - FLIGHT_FRAC) / (1.0 - FLIGHT_FRAC);
+        const dPulse = Math.sin(dp * Math.PI);
+        if (dPulse > peakDet) {
+          peakDet = dPulse;
+          bestDetP = dp;
+        }
+      }
+    }
+
+    sys.lastLaunchPulse = peakLaunch * fireLevel;
+
+    const lAct = peakLaunch * fireLevel;
+    sys.muzzleFlare.visible = lAct > 0.01;
+    sys.muzzleFlare.rotation.z = elapsed * 12.0 + sys.index;
+    sys.muzzleFlare.scale.setScalar(0.55 + 0.88 * peakLaunch);
+    sys.muzzleFlareMat.opacity = lAct * 0.96;
+
+    sys.launchRing.visible = lAct > 0.01;
+    sys.launchRing.position.z = 0.08 + bestLaunchU * 1.55;
+    sys.launchRing.scale.setScalar(0.50 + bestLaunchU * 1.75);
+    sys.launchRingMat.opacity = (1.0 - bestLaunchU) * 0.88 * fireLevel;
+
+    const dAct = peakDet * fireLevel;
+    sys.detGroup.visible = dAct > 0.01;
+    if (sys.detGroup.visible) {
+      sys.detCore.scale.setScalar(0.70 + bestDetP * 2.05);
+      sys.detCoreMat.opacity = (1.0 - bestDetP * 0.78) * 0.94 * fireLevel;
+      sys.detRing.scale.setScalar(0.80 + bestDetP * 3.95);
+      sys.detRingMat.opacity = (1.0 - bestDetP) * 0.94 * fireLevel;
+      sys.detFlareMat.opacity = dAct * 0.98;
+      sys.detGroup.rotation.z = -elapsed * 10.0 + sys.index;
+    }
+
+    for (let i = 0; i < MISSILE_SPARKS_PER_POD; i++) {
+      const sd = sys.spSeeds[i];
+      const mp = sys.mScratch[sd.missileIdx];
+      const p3 = i * 3;
+      if (mp && mp.active && mp.z > 0.35) {
+        const trailZ = Math.max(0.05, mp.z - 0.55 - sd.trailFrac * Math.min(3.5, mp.z * 0.75));
+        const ang = sd.ang + elapsed * 6.5;
+        const rad = sd.rad * (0.45 + 0.85 * sd.trailFrac);
+        sys.spPosArr[p3] = mp.x + Math.cos(ang) * rad;
+        sys.spPosArr[p3 + 1] = mp.y + Math.sin(ang) * rad;
+        sys.spPosArr[p3 + 2] = trailZ;
+      } else {
+        sys.spPosArr[p3] = 0;
+        sys.spPosArr[p3 + 1] = 0;
+        sys.spPosArr[p3 + 2] = 0;
+      }
+    }
+    sys.spPosAttr.needsUpdate = true;
+  }
+
+  function syncMissileWeaponState(sys, elapsed) {
+    const active = Boolean(sys.visible) && sys.opacity > 0.005;
+    if (active) {
+      sys.missileAssembly.visible = true;
+      layoutMissileSystem(sys, elapsed, sys.opacity);
+    } else {
+      sys.missileAssembly.visible = false;
+      sys.missileAssembly.scale.setScalar(0.0001);
+      sys.lastLaunchPulse = 0.0;
+    }
+    refreshWeaponLights();
+    updateWeaponFlags();
+  }
+
+  for (let i = 0; i < missilePodConfigs.length; i++) {
+    createMissileDecalSystem(missilePodConfigs[i], i);
+  }
+
+  function refreshWeaponLights() {
+    let peak = 0.0;
+    let activeCount = 0;
+    for (let i = 0; i < laserSystems.length; i++) {
+      if (laserSystems[i].visible && laserSystems[i].opacity > 0.005) {
+        activeCount++;
+        if (laserSystems[i].lastMuzzlePulse > peak) peak = laserSystems[i].lastMuzzlePulse;
+      }
+    }
+    for (let i = 0; i < missileSystems.length; i++) {
+      if (missileSystems[i].visible && missileSystems[i].opacity > 0.005) {
+        activeCount++;
+        if (missileSystems[i].lastLaunchPulse > peak) peak = missileSystems[i].lastLaunchPulse;
+      }
+    }
+    weaponMuzzleLight.intensity = activeCount > 0 ? (0.85 + activeCount * 0.25 + peak * 3.6) : 0.0;
+  }
+
+  function updateWeaponFlags() {
+    rootGroup.userData.lasersFiring = laserSystems.some((w) => w.visible && w.opacity > 0.005);
+    rootGroup.userData.missilesFiring = missileSystems.some((m) => m.visible && m.opacity > 0.005);
+  }
+
+  // ===========================================================================
+  // 11. SEAMLESS 6.0s AUTONOMOUS RECON SCAN & COMBAT LOOP
+  // ===========================================================================
+  const wakePosAttr = wakeGeo.attributes.position;
+  const wakePosArr = wakePosAttr.array;
+
+  function update(dt, elapsed = 0) {
+    _lastElapsed = elapsed;
+    const cycleT = ((elapsed % duration) + duration) % duration;
+    const normT = cycleT / duration;
+    const phase = cycleT * OMEGA;
+    const phase2 = phase * 2.0;
+
+    let activeLoad = 0.0;
+    const totalWeapons = laserSystems.length + missileSystems.length;
+    for (let i = 0; i < laserSystems.length; i++) {
+      if (laserSystems[i].visible && laserSystems[i].opacity > 0.005) {
+        activeLoad += laserSystems[i].opacity / totalWeapons;
+      }
+    }
+    for (let i = 0; i < missileSystems.length; i++) {
+      if (missileSystems[i].visible && missileSystems[i].opacity > 0.005) {
+        activeLoad += missileSystems[i].opacity / totalWeapons;
+      }
+    }
+
+    // 1. Eerie Autonomous Scout Zero-G Hover, Sector-Scanning Yaw & Firing Recoil
+    const hoverY = Math.sin(phase) * 0.085;
+    const recoilZ = -activeLoad * 0.032 + Math.sin(phase * 18.0) * activeLoad * 0.005;
+    bodyGroup.position.set(0, BASE_CENTER_Y + hoverY, recoilZ);
+    bodyGroup.rotation.y = Math.sin(phase) * 0.032;
+    bodyGroup.rotation.z = Math.sin(phase2) * 0.030;
+    bodyGroup.rotation.x = Math.sin(phase) * 0.018 - activeLoad * 0.005;
+
+    // 2. Subtle Predatory Breathing Flex on Lateral Scythe Wings
+    for (let i = 0; i < scytheWingGroups.length; i++) {
+      const sw = scytheWingGroups[i];
+      sw.group.rotation.z = sw.side * (Math.sin(phase2) * 0.035 + activeLoad * 0.045);
+    }
+
+    // 3. Articulated Ventral Needle-Blaster Barrel Recoil
+    const portNeedleActive = laserSystems[1].visible && laserSystems[1].opacity > 0.005;
+    const stbdNeedleActive = laserSystems[2].visible && laserSystems[2].opacity > 0.005;
+    for (let i = 0; i < needleBlasterArms.length; i++) {
+      const arm = needleBlasterArms[i];
+      const isFiring = arm.side > 0 ? portNeedleActive : stbdNeedleActive;
+      if (isFiring) {
+        arm.barrelGroup.position.z = arm.baseZ - 0.055 * (0.5 + 0.5 * Math.sin(phase * 18.0 + i * Math.PI));
+      } else {
+        arm.barrelGroup.position.z = arm.baseZ;
+      }
+    }
+
+    // 4. Update Cyclopean Eye Shader, Thruster Core Shader & Emissives
+    eyeUniforms.uTime.value = elapsed;
+    eyeUniforms.uWeaponLoad.value = activeLoad;
+    thrusterUniforms.uTime.value = elapsed;
+    thrusterUniforms.uWeaponLoad.value = activeLoad;
+
+    crimsonGlowMat.emissiveIntensity = 2.35 + 0.55 * Math.sin(phase * 4.0) + activeLoad * 0.60;
+    cyanPlasmaMat.emissiveIntensity = 2.10 + 0.45 * Math.sin(phase * 5.0) + activeLoad * 0.45;
+    eyeRimLight.intensity = 2.2 + 0.75 * Math.sin(phase * 4.0) + activeLoad * 1.10;
+
+    const anyMissiles = missileSystems.some((m) => m.visible && m.opacity > 0.005);
+    for (let i = 0; i < seekerBayGlowMats.length; i++) {
+      seekerBayGlowMats[i].emissiveIntensity = anyMissiles
+        ? (2.9 + 0.75 * Math.sin(phase * 6.0 + i))
+        : 1.8;
+    }
+
+    // 5. Rear Vectored Cyan-Plasma Plumes & Ion-Wake Particles
+    for (let i = 0; i < enginePlumes.length; i++) {
+      const ep = enginePlumes[i];
+      const lenPulse = 0.86 + 0.28 * Math.sin(phase * 6.0 + ep.phase) + activeLoad * 0.24;
+      ep.group.scale.set(1.0, 1.0, lenPulse);
+    }
+    enginePlumeMat.opacity = 0.50 + 0.14 * Math.sin(phase * 5.0) + activeLoad * 0.14;
+
+    for (let i = 0; i < wakeCount; i++) {
+      const s = wakeSeeds[i];
+      const tc = thrusterConfigs[s.engIdx];
+      const f = (s.u + normT * s.speed) % 1.0;
+      const a = s.ang + phase * 2.0;
+      const r = s.rad * (0.45 + 0.88 * f);
+      const p3 = i * 3;
+      wakePosArr[p3] = tc.x + Math.cos(a) * r;
+      wakePosArr[p3 + 1] = tc.y + Math.sin(a) * r;
+      wakePosArr[p3 + 2] = tc.z - 0.10 - f * 1.65;
+    }
+    wakePosAttr.needsUpdate = true;
+
+    // 6. Update all 3 x 28.0m Cyclops Beam & Needle-Blaster Decal Systems
+    for (let i = 0; i < laserSystems.length; i++) {
+      syncLaserWeaponState(laserSystems[i], elapsed);
+    }
+
+    // 7. Update both 28.0m Hunter-Seeker Missile Pod Decal Systems
+    for (let i = 0; i < missileSystems.length; i++) {
+      syncMissileWeaponState(missileSystems[i], elapsed);
+    }
+
+    rootGroup.userData.cycleProgress = normT;
+  }
+
+  function reset() {
+    bodyGroup.position.set(0, BASE_CENTER_Y, 0);
+    bodyGroup.rotation.set(0, 0, 0);
+    update(0, 0);
+  }
+
+  // ===========================================================================
+  // 12. PROGRAMMATIC DECAL & WEAPONS CONTROLLER API (decal skill compliant)
+  // ===========================================================================
+  function setLasersEnabled(enabled) {
+    const val = Boolean(enabled);
+    for (let i = 0; i < laserSystems.length; i++) {
+      laserSystems[i].decalMesh.visible = val;
+    }
+  }
+
+  function setMissilesEnabled(enabled) {
+    const val = Boolean(enabled);
+    for (let i = 0; i < missileSystems.length; i++) {
+      missileSystems[i].decalMesh.visible = val;
+    }
+  }
+
+  function setWeaponsEnabled(enabled) {
+    const val = Boolean(enabled);
+    setLasersEnabled(val);
+    setMissilesEnabled(val);
+  }
+
+  function setLaserEnabled(indexOrName, enabled) {
+    const val = Boolean(enabled);
+    if (typeof indexOrName === 'number' && laserSystems[indexOrName]) {
+      laserSystems[indexOrName].decalMesh.visible = val;
+      return true;
+    }
+    const key = String(indexOrName || '').toLowerCase();
+    const match = laserSystems.find(
+      (w) => w.decalName.toLowerCase() === key || w.cfg.id.toLowerCase() === key
+    );
+    if (match) {
+      match.decalMesh.visible = val;
+      return true;
+    }
+    return false;
+  }
+
+  function setMissileEnabled(indexOrName, enabled) {
+    const val = Boolean(enabled);
+    if (typeof indexOrName === 'number' && missileSystems[indexOrName]) {
+      missileSystems[indexOrName].decalMesh.visible = val;
+      return true;
+    }
+    const key = String(indexOrName || '').toLowerCase();
+    const match = missileSystems.find(
+      (m) => m.decalName.toLowerCase() === key || m.cfg.id.toLowerCase() === key
+    );
+    if (match) {
+      match.decalMesh.visible = val;
+      return true;
+    }
+    return false;
+  }
+
+  function setDecalOpacity(opacity) {
+    const clamped = Math.max(0, Math.min(1, Number.isFinite(opacity) ? opacity : 1.0));
+    for (let i = 0; i < laserSystems.length; i++) {
+      laserSystems[i].decalControlMat.opacity = clamped;
+    }
+    for (let i = 0; i < missileSystems.length; i++) {
+      missileSystems[i].decalControlMat.opacity = clamped;
+    }
+  }
+
+  function getDecalState() {
+    const lasers = laserSystems.map((w) => ({
+      index: w.index,
+      id: w.cfg.id,
+      decalName: w.decalName,
+      category: 'burn',
+      weaponType: 'laser',
+      visible: w.visible,
+      opacity: w.opacity,
+      rangeMeters: LASER_RANGE
+    }));
+    const missiles = missileSystems.map((m) => ({
+      index: laserSystems.length + m.index,
+      id: m.cfg.id,
+      decalName: m.decalName,
+      category: 'strike',
+      weaponType: 'missile',
+      visible: m.visible,
+      opacity: m.opacity,
+      rangeMeters: MISSILE_RANGE
+    }));
+    return [...lasers, ...missiles];
+  }
+
+  const decalController = {
+    setVisible(name, visible) {
+      const mesh = rootGroup.getObjectByName(name);
+      if (mesh) {
+        mesh.visible = Boolean(visible);
+        return true;
+      }
+      return false;
+    },
+    toggle(name) {
+      const mesh = rootGroup.getObjectByName(name);
+      if (mesh) {
+        mesh.visible = !mesh.visible;
+        return mesh.visible;
+      }
+      return false;
+    },
+    setGroupVisible(prefixOrType, visible) {
+      const val = Boolean(visible);
+      const key = String(prefixOrType || '').toLowerCase();
+      if (key === 'laser' || key === 'lasers' || key === 'burn' || key === 'burns') {
+        setLasersEnabled(val);
+        return;
+      }
+      if (key === 'missile' || key === 'missiles' || key === 'strike' || key === 'strikes') {
+        setMissilesEnabled(val);
+        return;
+      }
+      rootGroup.traverse((obj) => {
+        if (obj.isMesh && (obj.name.startsWith(prefixOrType) || obj.userData.decalType === prefixOrType)) {
+          obj.visible = val;
+        }
+      });
+    },
+    setAllVisible(visible) {
+      setWeaponsEnabled(visible);
+    },
+    setOpacity(opacity) {
+      setDecalOpacity(opacity);
+    },
+    list() {
+      return [...allDecalNames];
+    }
+  };
+
+  function dispose() {
+    trackedTextures.forEach((tex) => {
+      if (tex && tex.userData && tex.userData._isSharedAsset) return;
+      try { tex.dispose(); } catch (_) {}
+    });
+    const disposedGeos = new Set();
+    const disposedMats = new Set();
+    rootGroup.traverse((child) => {
+      if (child.geometry && !disposedGeos.has(child.geometry)) {
+        disposedGeos.add(child.geometry);
+        try { child.geometry.dispose(); } catch (_) {}
+      }
+      if (child.material) {
+        const mats = Array.isArray(child.material) ? child.material : [child.material];
+        mats.forEach((m) => {
+          if (m && !disposedMats.has(m)) {
+            disposedMats.add(m);
+            try { m.dispose(); } catch (_) {}
+          }
+        });
+      }
+    });
+  }
+
+  // Expose decal metadata & controller cleanly on rootGroup.userData
+  rootGroup.userData.decals = {
+    laserBurns: laserSystems.map((w) => w.decalMesh),
+    missileStrikes: missileSystems.map((m) => m.decalMesh),
+    all: [...laserSystems.map((w) => w.decalMesh), ...missileSystems.map((m) => m.decalMesh)]
+  };
+  rootGroup.userData.decalController = decalController;
+  rootGroup.userData.sector6ReconDrone = {
+    metadata,
+    laserDecalNames: [...laserDecalNames],
+    missileDecalNames: [...missileDecalNames],
+    weaponDecalNames: [...weaponDecalNames],
+    allDecalNames: [...allDecalNames],
+    decalController,
+    update,
+    reset,
+    dispose,
+    setLasersEnabled,
+    setMissilesEnabled,
+    setWeaponsEnabled,
+    setLaserEnabled,
+    setMissileEnabled,
+    setDecalOpacity,
+    getDecalState,
+    laserRange: LASER_RANGE,
+    missileRange: MISSILE_RANGE,
+    dimensions: { width: TARGET_WIDTH, height: TARGET_HEIGHT, depth: TARGET_LENGTH }
+  };
+
+  return {
+    object: rootGroup,
+    duration,
+    preserveScale,
+    metadata,
+    decalController,
+    update,
+    reset,
+    dispose,
+    setLasersEnabled,
+    setMissilesEnabled,
+    setWeaponsEnabled,
+    setLaserEnabled,
+    setMissileEnabled,
+    setDecalOpacity,
+    getDecalState
+  };
+}
+
+export default function createProcedural(api = {}) {
+  return createSector6ReconDrone(api);
+}
+
+
+// =============================================================================
+// POOLED ENEMY MESH FACTORY (Stage 6: Nebula Outpost — sector6_recon_drone)
+// =============================================================================
+
+function deduplicateStaticProceduralTextures(rootObj, enemyKind, sharedTexMap) {
+  if (!rootObj || !sharedTexMap || typeof rootObj.traverse !== 'function') return;
+  const slots = ['map', 'bumpMap', 'roughnessMap', 'emissiveMap'];
+  const redundant = new Set();
+
+  rootObj.traverse((child) => {
+    if (!child || !child.material) return;
+    const mats = Array.isArray(child.material) ? child.material : [child.material];
+    for (let i = 0; i < mats.length; i++) {
+      const m = mats[i];
+      if (!m) continue;
+      const matTag = m.name || ('mat_' + i);
+      for (let s = 0; s < slots.length; s++) {
+        const slot = slots[s];
+        const tex = m[slot];
+        if (!tex || !tex.isTexture) continue;
+        const texTag = tex.name || (matTag + '_' + slot);
+        const key = enemyKind + '::' + texTag;
+        if (sharedTexMap.has(key)) {
+          const canonical = sharedTexMap.get(key);
+          if (canonical && canonical !== tex) {
+            m[slot] = canonical;
+            redundant.add(tex);
+          }
+        } else {
+          tex.name = texTag;
+          tex.userData = tex.userData || {};
+          tex.userData._isSharedAsset = true;
+          sharedTexMap.set(key, tex);
+        }
+      }
+    }
+  });
+
+  for (const dupTex of redundant) {
+    try { dupTex.dispose(); } catch (_) {}
+  }
+}
+
+/**
+ * Calibrates PBR materials on procedural enemy meshes so they reflect sun_0.js
+ * behind-player directional sunlight + solar PMREM cleanly without blooming or
+ * washing out into flat white, while preserving vivid glowing engines & accents.
+ */
+function calibrateSunlightMaterials(rootObj) {
+  if (!rootObj || typeof rootObj.traverse !== 'function') return;
+  const visited = new Set();
+
+  rootObj.traverse((child) => {
+    if (!child || !child.isMesh || !child.material) return;
+    const mats = Array.isArray(child.material) ? child.material : [child.material];
+    for (let i = 0; i < mats.length; i++) {
+      const m = mats[i];
+      if (!m || visited.has(m)) continue;
+      visited.add(m);
+      if (m.isShaderMaterial || m.isMeshBasicMaterial || m.blending === THREE.AdditiveBlending) continue;
+      if (!m.isMeshStandardMaterial && !m.isMeshPhysicalMaterial) continue;
+
+      const cLum = m.color ? (0.2126 * m.color.r + 0.7152 * m.color.g + 0.0722 * m.color.b) : 0.4;
+      const emBaseLum = m.emissive ? (0.2126 * m.emissive.r + 0.7152 * m.emissive.g + 0.0722 * m.emissive.b) : 0;
+      const emInt = typeof m.emissiveIntensity === 'number' ? m.emissiveIntensity : 0;
+      const isIntentionalEmitter = emInt >= 1.65 && emBaseLum >= 0.08 && !m.map;
+
+      if (isIntentionalEmitter) {
+        // Keep glowing plasma cores, thrusters, nav lights, and optical eyes crisp without halo washout
+        m.emissiveIntensity = Math.min(emInt, 1.48);
+        if (typeof m.envMapIntensity === 'number') m.envMapIntensity = 0.45;
+      } else {
+        // Structural hull / armor / trim: let sun_0.js directional sunlight & PMREM carve true 3D shading
+        if (m.emissiveMap) {
+          // Preserve glowing technical panel seams via emissiveMap at balanced bloom-safe level
+          m.emissiveIntensity = Math.min(emInt, 0.40);
+        } else if (m.emissive && emInt > 0.16) {
+          // Flat ambient emissive on opaque hull surfaces kills directional shading and causes sunlight washout
+          const targetEm = cLum < 0.16 ? 0.14 : (cLum > 0.45 ? 0.06 : 0.09);
+          m.emissiveIntensity = Math.min(emInt, targetEm);
+        }
+
+        if (cLum >= 0.50) {
+          // Bright silver / platinum / ceramic / ochre trim: keep crisp headroom under sunlight + bloom
+          if (m.color) {
+            const scale = Math.max(0.68, Math.min(0.82, Math.sqrt(0.38 / Math.max(cLum, 0.001))));
+            m.color.multiplyScalar(scale);
+          }
+          m.roughness = Math.max(m.roughness ?? 0.36, 0.42);
+          m.envMapIntensity = 0.56;
+        } else if (cLum < 0.16) {
+          // Dark obsidian / gunmetal hulls: catch golden solar rim & PMREM reflections against black space
+          m.roughness = Math.max(0.34, Math.min(m.roughness ?? 0.42, 0.44));
+          m.metalness = Math.min(m.metalness ?? 0.58, 0.64);
+          m.envMapIntensity = 1.28;
+        } else {
+          // Mid-tone crimson / slate / copper / ochre armor: rich sunlit contrast without glare washout
+          if (m.color && cLum > 0.28) {
+            m.color.multiplyScalar(0.86);
+          }
+          m.roughness = Math.max(m.roughness ?? 0.38, 0.40);
+          m.metalness = Math.min(m.metalness ?? 0.45, 0.62);
+          m.envMapIntensity = 0.78;
+        }
+      }
+
+      m.userData = m.userData || {};
+      m.userData._sunMaterialTuned = true;
+      m.needsUpdate = true;
+    }
+  });
+}
+
+
+export const STAGE6_RECON_LASER_ORIGINS = [
+  { id: 'cyclops_targeting_beam', x: 0.00, y: 0.04, z: 1.02 },
+  { id: 'port_needle_blaster', x: 0.58, y: -0.94, z: 1.62 },
+  { id: 'starboard_needle_blaster', x: -0.58, y: -0.94, z: 1.62 }
+];
+
+export const STAGE6_RECON_MISSILE_ORIGINS = [
+  { id: 'port_seeker_pod', x: 0.86, y: 0.24, z: 0.34 },
+  { id: 'starboard_seeker_pod', x: -0.86, y: 0.24, z: 0.34 }
+];
+
+export function createSector6ReconDroneMesh(config = {}, factoryOrSharedTex = null, sharedTexArg = null) {
+  const buildFn = (typeof factoryOrSharedTex === 'function') ? factoryOrSharedTex : createSector6ReconDrone;
+  const sharedTexMap = (typeof factoryOrSharedTex === 'function')
+    ? sharedTexArg
+    : (factoryOrSharedTex && typeof factoryOrSharedTex.get === 'function' ? factoryOrSharedTex : null);
+
+  const ship = buildFn({ THREE, sharedTextures: sharedTexMap });
+  const rootObj = ship && ship.object ? ship.object : new THREE.Group();
+
+  const dimsMeta = (ship && ship.metadata && ship.metadata.dimensions)
+    || (metadata && metadata.dimensions)
+    || { width: 3.32, height: 2.74, depth: 3.24 };
+  const width = Number(dimsMeta.width) || 3.32;
+  const height = Number(dimsMeta.height) || 2.74;
+  const depth = Number(dimsMeta.depth) || 3.24;
+  const centerOffsetY = -BASE_CENTER_Y;
+
+  rootObj.position.set(0, centerOffsetY, 0);
+
+  rootObj.traverse((child) => {
+    if (child.isLight) {
+      child.visible = false;
+    } else if (child.isMesh) {
+      child.castShadow = false;
+      child.receiveShadow = false;
+    }
+  });
+
+  if (sharedTexMap) {
+    deduplicateStaticProceduralTextures(rootObj, 'sector6_recon_drone', sharedTexMap);
+  }
+  calibrateSunlightMaterials(rootObj);
+
+  if (ship && typeof ship.setWeaponsEnabled === 'function') {
+    ship.setWeaponsEnabled(false);
+  }
+
+  const initialElapsed = Math.random() * ((ship && ship.duration) || 6.0);
+  if (ship && typeof ship.update === 'function') {
+    ship.update(0, initialElapsed);
+  }
+
+  const group = new THREE.Group();
+  group.name = 'Sector6ReconDrone_Enemy';
+  group.add(rootObj);
+
+  const defaultScale = 1.0;
+  const userScale = Math.max(
+    0.05,
+    Math.min(
+      20.0,
+      parseFloat(config && config.scale !== undefined && config.scale !== null ? config.scale : defaultScale) || defaultScale
+    )
+  );
+  group.scale.set(userScale, userScale, userScale);
+
+  const circumference = (ship && ship.metadata && ship.metadata.circumference)
+    || Number((Math.PI * ((width + depth) * 0.5)).toFixed(2));
+  const radius = Math.max(width, height, depth) * 0.5;
+
+  const laserDecalMeshes = laserDecalNames.map((n) => (
+    typeof rootObj.getObjectByName === 'function' ? rootObj.getObjectByName(n) : null
+  ));
+  const missileDecalMeshes = missileDecalNames.map((n) => (
+    typeof rootObj.getObjectByName === 'function' ? rootObj.getObjectByName(n) : null
+  ));
+
+  group.userData = group.userData || {};
+  group.userData.isSector6ReconDrone = true;
+  group.userData.isProceduralEnemyGraphic = true;
+  group.userData.isProceduralNebulaOutpostEnemy = true;
+  group.userData.proceduralEnemyKind = 'sector6_recon_drone';
+  group.userData.sector6ReconDrone = ship;
+  group.userData.proceduralController = ship;
+  group.userData.proceduralCenterOffsetY = centerOffsetY;
+  group.userData.laserDecalNames = [...laserDecalNames];
+  group.userData.missileDecalNames = [...missileDecalNames];
+  group.userData.weaponDecalNames = [...weaponDecalNames];
+  group.userData.laserDecalMeshes = laserDecalMeshes;
+  group.userData.missileDecalMeshes = missileDecalMeshes;
+  group.userData.weaponDecalMeshes = [...laserDecalMeshes, ...missileDecalMeshes];
+  group.userData.laserLocalOrigins = STAGE6_RECON_LASER_ORIGINS;
+  group.userData.missileLocalOrigins = STAGE6_RECON_MISSILE_ORIGINS;
+  group.userData.proceduralElapsed = initialElapsed;
+  group.userData._sunReflectanceEnhanced = true;
+  group.userData.config = { ...(config || {}), scale: userScale };
+  group.userData.dimensions = {
+    scale: userScale,
+    length: width,
+    height,
+    depth,
+    circumference,
+    radius
+  };
+
+  return group;
+}
+
+export const createNebulaReconDroneMesh = createSector6ReconDroneMesh;

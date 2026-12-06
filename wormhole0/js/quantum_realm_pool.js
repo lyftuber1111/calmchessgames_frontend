@@ -12,7 +12,9 @@ import {
 export const STAGE_COCKPIT_CRACKS_GLB_URL = "scene_images/screen_decals_spider_web_overlay_4.glb";
 export const STAGE_COCKPIT_CRACKS_ASSET_URL = "scene_images/screen_decals_spider_web_overlay_4.glb";
 export const STAGE_COCKPIT_CRACKS_ASSET_TYPE = "3d_model";
-export const PROCEDURAL_ENEMY_POOL_NAME = 'quantum_realm_procedural_enemy_quantum_dreadnought';
+
+export const QUANTUM_DREADNOUGHT_ENEMY_SCALE = 1.0;
+export const PROCEDURAL_ENEMY_POOL_NAME = 'quantum_realm_procedural_enemy_dreadnaught_ripple_hit_0';
 
 export {
   COCKPIT_CRACKS_GLB_URL,
@@ -30,61 +32,88 @@ function resolveStage4DeviceDir(deviceLike = '') {
 export const QUANTUM_DREADNOUGHT_ENEMY_TEMPLATE = {
   "id": "quantum_dreadnought",
   "enemy_id": "quantum_dreadnought",
-  "name": "Quantum Omega Dreadnought (Universal)",
+  "name": "Quantum Omega Dreadnought",
+  "enemy_name": "Quantum Omega Dreadnought",
   "device_type": "all",
   "enemy_class": "Boss Dreadnought",
   "icon": "💀",
-  "model_3d_type": "dreadnought",
+  "model_3d_type": "dreadnaught_ripple_hit_0",
   "model_3d_url": "",
-  "procedural_model_url": "desktop/quantum_realm_images/quantum_dreadnought.js",
-  "scale": 1.6,
-  "length": 7,
-  "height": 3.2,
-  "depth": 6,
-  "circumference": 15,
+  "procedural_model_url": "desktop/quantum_realm_images/dreadnaught_ripple_hit_0.js",
+  "scale": QUANTUM_DREADNOUGHT_ENEMY_SCALE,
+  "length": 5.03,
+  "height": 1.61,
+  "depth": 7.0,
+  "circumference": 18.89,
   "color": "#ef476f",
   "hits": 35,
   "armor": 90,
   "has_force_field": 1,
   "shield": 15,
   "speed": 90,
-  "attack_damage": 60,
-  "weapon_name": "Quantum Annihilator",
-  "weapon_damage": 60,
+  "attack_damage": 8,
+  "weapon_name": "Quantum Rapid-Fire Laser Array",
+  "weapon_damage": 8,
   "weapon_speed": 650,
-  "weapon_color": "#ef476f",
+  "weapon_color": "#ff2b68",
   "weapon_scale": 1, "weapon_scale_x": 1, "weapon_scale_y": 1, "weapon_scale_z": 1,
   "weapon_size_x": 1, "weapon_size_y": 1, "weapon_size_z": 1,
   "weapon_dimensions": { "x": 1, "y": 1, "z": 1 },
   "weapon_special_fx": "cockpit_overlay_decals",
   "weapon_special_fx_file": "scene_images/screen_decals_spider_web_overlay_4.glb",
   "weapon_special_fx_type": "overlay",
-  "fire_rate": 1.2, "fire_rate_seconds": 1.2, "fire_rate_ms": 1200, "fire_rate_times_per_sec": 0.833,
+  "fire_rate": 2.4, "fire_rate_seconds": 2.4, "fire_rate_ms": 2400, "fire_rate_times_per_sec": 0.417,
   "score": 5000,
   "threat": "Extreme",
   "piercing": "quantum_phaser",
-  "pool_size": 16
+  "pool_size": 25
 };
 
+function normalizeStage4EnemyConfig(incomingConfig = {}, fallbackDevice = 'desktop') {
+  const resolvedDevice = resolveStage4DeviceDir(
+    (incomingConfig && incomingConfig.device_type && incomingConfig.device_type !== 'all')
+      ? incomingConfig.device_type
+      : fallbackDevice
+  );
+  const normalized = {
+    ...QUANTUM_DREADNOUGHT_ENEMY_TEMPLATE,
+    ...(incomingConfig || {})
+  };
+  normalized.id = 'quantum_dreadnought';
+  normalized.enemy_id = 'quantum_dreadnought';
+  normalized.model_3d_type = 'dreadnaught_ripple_hit_0';
+  normalized.model_3d_url = '';
+  normalized.procedural_model_url = (
+    incomingConfig &&
+    typeof incomingConfig.procedural_model_url === 'string' &&
+    incomingConfig.procedural_model_url.trim().endsWith('quantum_realm_images/dreadnaught_ripple_hit_0.js')
+  )
+    ? incomingConfig.procedural_model_url.trim()
+    : `${resolvedDevice}/quantum_realm_images/dreadnaught_ripple_hit_0.js`;
+  normalized.scale = QUANTUM_DREADNOUGHT_ENEMY_SCALE;
+  normalized.length = 5.03;
+  normalized.height = 1.61;
+  normalized.depth = 7.0;
+  normalized.circumference = 18.89;
+  normalized.pool_size = Math.max(16, Math.min(Number(normalized.pool_size) || 25, 30));
+  return normalized;
+}
+
 /**
- * Dedicated Procedural Enemy Pool for Stage 4: Quantum Realm.
- * Strictly handles pooling graphical instances created by quantum_dreadnought.js loaded into it.
+ * Dedicated Separate Procedural Enemy Graphics Pool for Stage 4: Quantum Realm.
+ * Strictly isolated from UI/cockpit overlay, weapon, and environment pools.
  */
 export class QuantumRealmProceduralEnemyPool extends MeshPool {
   constructor(scene, enemyConfig = {}, options = {}) {
     const resolvedDevice = resolveStage4DeviceDir(options.device || (enemyConfig && enemyConfig.device_type) || 'desktop');
-    const normalizedEnemyConfig = {
-      ...QUANTUM_DREADNOUGHT_ENEMY_TEMPLATE,
-      ...(enemyConfig || {})
-    };
-    normalizedEnemyConfig.model_3d_type = 'dreadnought';
-    normalizedEnemyConfig.model_3d_url = '';
-    if (!normalizedEnemyConfig.procedural_model_url) {
-      normalizedEnemyConfig.procedural_model_url = `${resolvedDevice}/quantum_realm_images/quantum_dreadnought.js`;
-    }
+    const normalizedEnemyConfig = normalizeStage4EnemyConfig(enemyConfig, resolvedDevice);
+    const defaultScale = QUANTUM_DREADNOUGHT_ENEMY_SCALE;
 
-    const initialSize = Math.max(12, Math.min(Number(options.initialSize || normalizedEnemyConfig.pool_size) || 16, 20));
+    const initialSize = Math.max(16, Math.min(Number(options.initialSize || normalizedEnemyConfig.pool_size) || 25, 30));
     const poolName = options.poolName || PROCEDURAL_ENEMY_POOL_NAME;
+    const ownsSharedTextures = !options.sharedTextures;
+    const sharedTextures = options.sharedTextures || new Map();
+
     const meshBuilder = (typeof options.createProceduralEnemyMeshFn === 'function')
       ? options.createProceduralEnemyMeshFn
       : (typeof options.createEnemyMeshFn === 'function')
@@ -103,13 +132,17 @@ export class QuantumRealmProceduralEnemyPool extends MeshPool {
       null,
       initialSize,
       () => {
-        const mesh = meshBuilder ? meshBuilder({ ...normalizedEnemyConfig }) : new THREE.Group();
+        const cfgCopy = { ...normalizedEnemyConfig };
+        const mesh = meshBuilder ? meshBuilder(cfgCopy, sharedTextures) : new THREE.Group();
         if (mesh) {
           mesh.userData = mesh.userData || {};
-          mesh.userData.pooledEnemyKey = 'quantum_dreadnought';
-          mesh.userData.poolKey = 'quantum_dreadnought';
+          mesh.userData.pooledEnemyKey = 'dreadnaught_ripple_hit_0';
+          mesh.userData.poolKey = 'dreadnaught_ripple_hit_0';
           mesh.userData.isEnemyGraphic = true;
           mesh.userData.isProceduralEnemyGraphic = true;
+          mesh.userData.isProceduralQuantumRealmEnemy = true;
+          mesh.userData.isQuantumOmegaDreadnought = true;
+          mesh.userData.proceduralEnemyKind = 'dreadnaught_ripple_hit_0';
           mesh.userData.poolCategory = 'procedural_enemy';
           mesh.userData.proceduralPoolName = poolName;
           mesh.userData.fromProceduralEnemyPool = true;
@@ -120,12 +153,96 @@ export class QuantumRealmProceduralEnemyPool extends MeshPool {
     );
 
     this._disposed = false;
+    this.enemyKind = 'dreadnaught_ripple_hit_0';
+    this.enemyType = 'quantum_dreadnought';
+    this.defaultScale = defaultScale;
     this.poolName = poolName;
     this.poolCategory = 'procedural_enemy';
     this.isProceduralEnemyPool = true;
     this.isSeparateFromAssetPools = true;
+    this.isDedicatedEnemyTypePool = true;
     this.enemyConfig = normalizedEnemyConfig;
+    this._sharedProceduralTextures = sharedTextures;
+    this._ownsSharedTextures = ownsSharedTextures;
+
+    console.log(
+      `[QuantumRealmProceduralEnemyPool] Pre-allocated separate procedural enemy pool (${this.pool.length} instances, scale=${this.defaultScale}): ${this.poolName}`
+    );
   }
+
+  spawn(position = null, quaternion = null, scale = null) {
+    const resolvedScale = (scale !== null && scale !== undefined) ? scale : this.defaultScale;
+    const mesh = super.spawn(position, quaternion, resolvedScale);
+    if (mesh) {
+      mesh.userData = mesh.userData || {};
+      mesh.userData.fromPool = true;
+      mesh.userData.fromProceduralEnemyPool = true;
+      mesh.userData.isProceduralEnemyGraphic = true;
+      mesh.userData.isProceduralQuantumRealmEnemy = true;
+      mesh.userData.isQuantumOmegaDreadnought = true;
+      mesh.userData.proceduralEnemyKind = 'dreadnaught_ripple_hit_0';
+      mesh.userData.poolCategory = 'procedural_enemy';
+      mesh.userData.proceduralPoolName = this.poolName;
+      mesh.userData.pooledEnemyKey = 'dreadnaught_ripple_hit_0';
+      mesh.userData.poolKey = 'dreadnaught_ripple_hit_0';
+      const ctrl = mesh.userData.proceduralController || mesh.userData.quantumDreadnought;
+      if (ctrl && typeof ctrl.update === 'function') {
+        ctrl.update(0, mesh.userData.proceduralElapsed || 0);
+      }
+    }
+    return mesh;
+  }
+
+  despawn(mesh) {
+    if (!mesh) return;
+    const isOwned = Boolean(
+      (this.active && this.active.has(mesh)) ||
+      (mesh.userData && (
+        mesh.userData.isQuantumOmegaDreadnought ||
+        mesh.userData.proceduralEnemyKind === 'dreadnaught_ripple_hit_0' ||
+        mesh.userData.proceduralPoolName === this.poolName
+      ))
+    );
+    if (!isOwned) return;
+    super.despawn(mesh);
+  }
+
+  despawnAll() {
+    super.despawnAll();
+  }
+
+  dispose() {
+    this._disposed = true;
+    const allMeshes = [...(this.pool || []), ...(this.active ? Array.from(this.active) : [])];
+    for (const mesh of allMeshes) {
+      if (!mesh) continue;
+      if (typeof this.onDespawn === 'function') {
+        try { this.onDespawn(mesh); } catch (_) {}
+      }
+      const ctrl = mesh.userData && (mesh.userData.proceduralController || mesh.userData.quantumDreadnought);
+      if (ctrl && typeof ctrl.dispose === 'function') {
+        try { ctrl.dispose(); } catch (_) {}
+      }
+    }
+    if (this._ownsSharedTextures && this._sharedProceduralTextures) {
+      for (const val of this._sharedProceduralTextures.values()) {
+        if (val && typeof val.dispose === 'function') {
+          try { val.dispose(); } catch (_) {}
+        } else if (val && Array.isArray(val.tracked)) {
+          val.tracked.forEach((t) => { try { if (t && typeof t.dispose === 'function') t.dispose(); } catch (_) {} });
+        }
+      }
+      this._sharedProceduralTextures.clear();
+    }
+    super.dispose();
+  }
+}
+
+export const DreadnoughtRippleHitProceduralEnemyPool = QuantumRealmProceduralEnemyPool;
+export const ProceduralEnemyPool = QuantumRealmProceduralEnemyPool;
+
+export function createQuantumDreadnoughtProceduralEnemyPool(scene, enemyConfig = {}, options = {}) {
+  return new QuantumRealmProceduralEnemyPool(scene, enemyConfig, options);
 }
 
 export function createProceduralEnemyPool(scene, enemyConfig = {}, options = {}) {
@@ -133,19 +250,20 @@ export function createProceduralEnemyPool(scene, enemyConfig = {}, options = {})
 }
 
 /**
- * Wormhole XR - Stage 4: Quantum Realm Object Pool (Pure Graphical Asset Pooling)
+ * Wormhole XR - Stage 4: Quantum Realm Object Pool
+ * Strictly separates procedural enemy pool from UI/cockpit overlay, weapons, and environment pools.
  */
 export class QuantumRealmObjectPool extends StageObjectPool {
   constructor(scene, stageConfig = {}, options = {}) {
     const stageDevice = resolveStage4DeviceDir(
       (stageConfig && (stageConfig.device || (stageConfig.meta && stageConfig.meta.device))) || options.device || 'desktop'
     );
-    const primaryStageEnemy = (
+    const incomingPrimary = (
       stageConfig && Array.isArray(stageConfig.enemies) && stageConfig.enemies.length > 0
     )
-      ? { ...QUANTUM_DREADNOUGHT_ENEMY_TEMPLATE, ...stageConfig.enemies[0] }
-      : { ...QUANTUM_DREADNOUGHT_ENEMY_TEMPLATE };
-    primaryStageEnemy.procedural_model_url = primaryStageEnemy.procedural_model_url || `${stageDevice}/quantum_realm_images/quantum_dreadnought.js`;
+      ? stageConfig.enemies[0]
+      : {};
+    const primaryStageEnemy = normalizeStage4EnemyConfig(incomingPrimary, stageDevice);
 
     const configWithDefaults = {
       stage_level: 4,
@@ -164,7 +282,7 @@ export class QuantumRealmObjectPool extends StageObjectPool {
         asset_type: "3d_model"
       },
       initial_weapon_pool_size: 300,
-      initial_enemy_pool_size: 16,
+      initial_enemy_pool_size: 25,
       waves: [
         { "wave_number": 1, "enemy_count": 6, "interval_seconds": 0, "delay_ms": 0, "description": "Wave 1: Sector Assault (6 Enemies)" },
         { "wave_number": 2, "enemy_count": 10, "interval_seconds": 15, "delay_ms": 15000, "description": "Wave 2: Sector Assault (10 Enemies)" },
@@ -195,6 +313,7 @@ export class QuantumRealmObjectPool extends StageObjectPool {
 
     this.hasSeparateProceduralEnemyPool = true;
     this.proceduralEnemyPools = new Map();
+    this._sharedProceduralTextures = new Map();
 
     const dreadnoughtBuilder = (options && typeof options.createProceduralEnemyMeshFn === 'function')
       ? options.createProceduralEnemyMeshFn
@@ -206,47 +325,98 @@ export class QuantumRealmObjectPool extends StageObjectPool {
             ? options.createEnemyMeshFn
             : null;
 
+    const procPoolCfg = (stageConfig && stageConfig.proceduralEnemyPoolConfig && typeof stageConfig.proceduralEnemyPoolConfig === 'object')
+      ? stageConfig.proceduralEnemyPoolConfig
+      : {};
+
     const enemyLifecycle = {
       onCreate: (options && options.onEnemyCreate) || (stageConfig && stageConfig.onEnemyCreate) || null,
       onSpawn: (options && options.onEnemySpawn) || (stageConfig && stageConfig.onEnemySpawn) || null,
       onDespawn: (options && options.onEnemyDespawn) || (stageConfig && stageConfig.onEnemyDespawn) || null
     };
 
-    this.proceduralEnemyPool = new QuantumRealmProceduralEnemyPool(this.scene, primaryStageEnemy, {
+    this.proceduralEnemyPool = this.initProceduralEnemyPool(primaryStageEnemy, {
       device: stageDevice,
-      poolName: PROCEDURAL_ENEMY_POOL_NAME,
-      initialSize: Math.min(Number(primaryStageEnemy.pool_size) || 16, 20),
+      poolName: procPoolCfg.poolName || PROCEDURAL_ENEMY_POOL_NAME,
+      initialSize: procPoolCfg.initialSize || primaryStageEnemy.pool_size || 25,
       createProceduralEnemyMeshFn: dreadnoughtBuilder
-        ? (cfg) => dreadnoughtBuilder({ ...primaryStageEnemy, ...(cfg || {}) })
+        ? (cfg, sharedTexMap) => dreadnoughtBuilder({ ...primaryStageEnemy, ...(cfg || {}) }, sharedTexMap)
         : null,
+      sharedTextures: this._sharedProceduralTextures,
       ...enemyLifecycle
     });
-    this.proceduralEnemyPools.set('quantum_dreadnought', this.proceduralEnemyPool);
-    this.proceduralEnemyPools.set('dreadnought', this.proceduralEnemyPool);
+    this.quantumDreadnoughtPool = this.proceduralEnemyPool;
 
-    console.log(`[QuantumRealmObjectPool] Pre-allocated graphics object pool for Stage 4 (procedural pool: ${this.proceduralEnemyPool.poolName}, size=${this.proceduralEnemyPool.pool.length}):`, configWithDefaults.stage_name);
+    this.assetPools = {
+      playerWeapons: this.playerWeaponPools,
+      enemyWeapons: this.enemyWeaponPools,
+      standardEnemies: this.enemyPools,
+      get cockpitOverlay() { return null; }
+    };
+    Object.defineProperty(this.assetPools, 'cockpitOverlay', {
+      enumerable: true,
+      configurable: true,
+      get: () => this.cockpitCracksOverlayPool
+    });
+
+    console.log(
+      `[QuantumRealmObjectPool] Initialized Stage 4 pools (separate procedural enemy pool: ${this.proceduralEnemyPool.poolName}, size=${this.proceduralEnemyPool.pool.length}) for:`,
+      configWithDefaults.stage_name
+    );
   }
 
   initEnemyPools() {
     this.enemyPools = new Map();
   }
 
-  getProceduralEnemyPool() {
-    return this.proceduralEnemyPool || null;
+  initProceduralEnemyPool(enemyConfig = QUANTUM_DREADNOUGHT_ENEMY_TEMPLATE, poolOptions = {}) {
+    const procPool = new QuantumRealmProceduralEnemyPool(this.scene, enemyConfig, poolOptions);
+    this.proceduralEnemyPools.set('dreadnaught_ripple_hit_0', procPool);
+    this.proceduralEnemyPools.set('quantum_dreadnought', procPool);
+    this.proceduralEnemyPools.set('dreadnought', procPool);
+    if (enemyConfig && enemyConfig.enemy_id) this.proceduralEnemyPools.set(String(enemyConfig.enemy_id), procPool);
+    if (enemyConfig && enemyConfig.id) this.proceduralEnemyPools.set(String(enemyConfig.id), procPool);
+    return procPool;
   }
 
-  getEnemyPool() {
-    return this.getProceduralEnemyPool();
+  getQuantumDreadnoughtProceduralEnemyPool() {
+    return this.quantumDreadnoughtPool || this.proceduralEnemyPool || this.proceduralEnemyPools.get('dreadnaught_ripple_hit_0') || null;
+  }
+
+  getProceduralEnemyPool(enemyConfig = null) {
+    if (this.proceduralEnemyPools && enemyConfig) {
+      if (typeof enemyConfig === 'string' && this.proceduralEnemyPools.has(enemyConfig)) {
+        return this.proceduralEnemyPools.get(enemyConfig);
+      }
+      if (enemyConfig.model_3d_type && this.proceduralEnemyPools.has(enemyConfig.model_3d_type)) {
+        return this.proceduralEnemyPools.get(enemyConfig.model_3d_type);
+      }
+      if (enemyConfig.enemy_id && this.proceduralEnemyPools.has(enemyConfig.enemy_id)) {
+        return this.proceduralEnemyPools.get(enemyConfig.enemy_id);
+      }
+      if (enemyConfig.id && this.proceduralEnemyPools.has(enemyConfig.id)) {
+        return this.proceduralEnemyPools.get(enemyConfig.id);
+      }
+    }
+    return this.proceduralEnemyPool || this.quantumDreadnoughtPool || null;
+  }
+
+  getEnemyPool(enemyConfig = null) {
+    return this.getProceduralEnemyPool(enemyConfig);
   }
 
   spawnProceduralEnemy(enemyConfig = null, position = null, quaternion = null, scale = null) {
-    if (!this.proceduralEnemyPool) return null;
-    const mesh = this.proceduralEnemyPool.spawn(position, quaternion, scale);
+    const procPool = this.getProceduralEnemyPool(enemyConfig);
+    if (!procPool) return null;
+    const mesh = procPool.spawn(position, quaternion, scale);
     if (mesh) {
       mesh.userData = mesh.userData || {};
       mesh.userData.fromPool = true;
       mesh.userData.fromProceduralEnemyPool = true;
-      mesh.userData.poolKey = 'quantum_dreadnought';
+      mesh.userData.isProceduralEnemyGraphic = true;
+      mesh.userData.isProceduralQuantumRealmEnemy = true;
+      mesh.userData.isQuantumOmegaDreadnought = true;
+      mesh.userData.poolKey = 'dreadnaught_ripple_hit_0';
     }
     return mesh;
   }
@@ -257,7 +427,10 @@ export class QuantumRealmObjectPool extends StageObjectPool {
 
   despawnProceduralEnemy(mesh) {
     if (!mesh || !this.proceduralEnemyPool) return false;
-    if (this.proceduralEnemyPool.active.has(mesh) || (mesh.userData && mesh.userData.fromProceduralEnemyPool)) {
+    if (
+      (this.proceduralEnemyPool.active && this.proceduralEnemyPool.active.has(mesh)) ||
+      (mesh.userData && (mesh.userData.fromProceduralEnemyPool || mesh.userData.isQuantumOmegaDreadnought))
+    ) {
       this.proceduralEnemyPool.despawn(mesh);
       return true;
     }
@@ -270,17 +443,36 @@ export class QuantumRealmObjectPool extends StageObjectPool {
     super.despawnEnemy(mesh, enemyConfig);
   }
 
-  despawnAllEnemies() {
+  despawnAllProceduralEnemies() {
     if (this.proceduralEnemyPool) this.proceduralEnemyPool.despawnAll();
+  }
+
+  despawnAllEnemies() {
+    this.despawnAllProceduralEnemies();
     super.despawnAllEnemies();
   }
 
   dispose() {
+    if (typeof window !== 'undefined') {
+      if (window.stageProceduralEnemyPool === this.proceduralEnemyPool) window.stageProceduralEnemyPool = null;
+      if (window.stageQuantumDreadnoughtPool === this.quantumDreadnoughtPool) window.stageQuantumDreadnoughtPool = null;
+    }
     if (this.proceduralEnemyPool) {
       this.proceduralEnemyPool.dispose();
       this.proceduralEnemyPool = null;
+      this.quantumDreadnoughtPool = null;
     }
     if (this.proceduralEnemyPools) this.proceduralEnemyPools.clear();
+    if (this._sharedProceduralTextures) {
+      for (const val of this._sharedProceduralTextures.values()) {
+        if (val && typeof val.dispose === 'function') {
+          try { val.dispose(); } catch (_) {}
+        } else if (val && Array.isArray(val.tracked)) {
+          val.tracked.forEach((t) => { try { if (t && typeof t.dispose === 'function') t.dispose(); } catch (_) {} });
+        }
+      }
+      this._sharedProceduralTextures.clear();
+    }
     super.dispose();
   }
 

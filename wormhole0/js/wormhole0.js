@@ -5488,6 +5488,10 @@ async function loadStageDeviceModule(stageLevel = 1, deviceType = 'desktop', tra
         window.stagePhaseInterceptorEnemyPool = null;
         window.stageReconDroneEnemyPool = null;
         window.stageRelativisticEnemyShipPool = null;
+        window.stageQuantumDreadnoughtPool = null;
+        window.stageSingularityOverlordPool = null;
+        window.stageSector6InterceptorPool = null;
+        window.stageSector6ReconDronePool = null;
       }
       // Prioritize the device-local pool module so each device populates from its own <stage>_images/*.js
       const candidatePoolPaths = [
@@ -5552,6 +5556,18 @@ async function loadStageDeviceModule(stageLevel = 1, deviceType = 'desktop', tra
       window.stageRelativisticEnemyShipPool = (newPool && typeof newPool.getRelativisticEnemyShipProceduralEnemyPool === 'function')
         ? newPool.getRelativisticEnemyShipProceduralEnemyPool()
         : (newPool && newPool.relativisticEnemyShipPool) || null;
+      window.stageQuantumDreadnoughtPool = (newPool && typeof newPool.getQuantumDreadnoughtProceduralEnemyPool === 'function')
+        ? newPool.getQuantumDreadnoughtProceduralEnemyPool()
+        : (newPool && newPool.quantumDreadnoughtPool) || null;
+      window.stageSingularityOverlordPool = (newPool && typeof newPool.getSingularityOverlordProceduralEnemyPool === 'function')
+        ? newPool.getSingularityOverlordProceduralEnemyPool()
+        : (newPool && newPool.singularityOverlordPool) || null;
+      window.stageSector6InterceptorPool = (newPool && typeof newPool.getSector6InterceptorProceduralEnemyPool === 'function')
+        ? newPool.getSector6InterceptorProceduralEnemyPool()
+        : (newPool && newPool.sector6InterceptorProceduralEnemyPool) || null;
+      window.stageSector6ReconDronePool = (newPool && typeof newPool.getSector6ReconDroneProceduralEnemyPool === 'function')
+        ? newPool.getSector6ReconDroneProceduralEnemyPool()
+        : (newPool && newPool.sector6ReconDroneProceduralEnemyPool) || null;
       window.stageProceduralEnemyPool = (newPool && newPool.hasSeparateProceduralEnemyPools && window.stageProceduralEnemyPools)
         ? window.stageProceduralEnemyPools
         : ((newPool && typeof newPool.getProceduralEnemyPool === 'function')
@@ -5576,6 +5592,10 @@ async function loadStageDeviceModule(stageLevel = 1, deviceType = 'desktop', tra
           window.stagePhaseInterceptorEnemyPool = null;
           window.stageReconDroneEnemyPool = null;
           window.stageRelativisticEnemyShipPool = null;
+          window.stageQuantumDreadnoughtPool = null;
+          window.stageSingularityOverlordPool = null;
+          window.stageSector6InterceptorPool = null;
+          window.stageSector6ReconDronePool = null;
         }
         return null;
       }
@@ -10055,11 +10075,10 @@ async function loadDeviceProceduralEnemyBuilders(deviceType = 'desktop') {
     { keys: ['interceptor', 'delta_interceptor'], rel: `../${dev}/warp_origin_images/delta_interceptor.js`, exportName: 'createDeltaInterceptorMesh' },
     { keys: ['cruiser', 'horizon_cruiser'], rel: `../${dev}/event_horizon_images/horizon_cruiser.js`, exportName: 'createHorizonCruiserMesh' },
     { keys: ['singularity_probe'], rel: `../${dev}/singularity_core_images/singularity_probe.js`, exportName: 'createSingularityProbeMesh' },
-    { keys: ['dreadnought', 'quantum_dreadnought'], rel: `../${dev}/quantum_realm_images/quantum_dreadnought.js`, exportName: 'createQuantumDreadnoughtMesh' },
-    { keys: ['boss_escort_fighter'], rel: `../${dev}/final_boss_stage_images/boss_escort_fighter.js`, exportName: 'createBossEscortFighterMesh' },
-    { keys: ['final_boss_titan'], rel: `../${dev}/final_boss_stage_images/final_boss_titan.js`, exportName: 'createFinalBossTitanMesh' },
-    { keys: ['stage_6_recon_drone', 'nebula_recon_drone'], rel: `../${dev}/nebula_outpost_images/nebula_recon_drone.js`, exportName: 'createNebulaReconDroneMesh' },
-    { keys: ['stage_6_interceptor', 'nebula_interceptor'], rel: `../${dev}/nebula_outpost_images/nebula_interceptor.js`, exportName: 'createNebulaInterceptorMesh' }
+    { keys: ['dreadnought', 'quantum_dreadnought', 'dreadnaught_ripple_hit_0'], rel: `../${dev}/quantum_realm_images/dreadnaught_ripple_hit_0.js`, exportName: 'createQuantumOmegaDreadnoughtMesh' },
+    { keys: ['final_boss_titan', 'singularity_overlord_00', 'boss_escort_fighter'], rel: `../${dev}/final_boss_stage_images/singularity_overlord_00.js`, exportName: 'createSingularityOverlordMesh' },
+    { keys: ['stage_6_recon_drone', 'nebula_recon_drone', 'sector6_recon_drone'], rel: `../${dev}/nebula_outpost_images/sector6_recon_drone.js`, exportName: 'createSector6ReconDroneMesh' },
+    { keys: ['stage_6_interceptor', 'nebula_interceptor', 'sector6_interceptor'], rel: `../${dev}/nebula_outpost_images/sector6_interceptor.js`, exportName: 'createSector6InterceptorMesh' }
   ];
 
   const builders = {};

@@ -3,6 +3,20 @@ import { createSunGraphic, installStageSun, enhanceEnemySunlightReflectance } fr
 import { createWormholeGraphic, installStageWormhole } from '../js/wormhole_graphic_0.js';
 import {
   createStagePool,
+  NebulaOutpostObjectPool,
+  NebulaOutpostProceduralEnemyPool,
+  Sector6InterceptorProceduralEnemyPool,
+  Sector6ReconDroneProceduralEnemyPool,
+  createProceduralEnemyPool,
+  createSector6InterceptorProceduralEnemyPool,
+  createSector6ReconDroneProceduralEnemyPool,
+  createProceduralEnemyPools,
+  SECTOR6_INTERCEPTOR_PROCEDURAL_ENEMY_POOL_NAME,
+  SECTOR6_RECON_DRONE_PROCEDURAL_ENEMY_POOL_NAME,
+  PROCEDURAL_ENEMY_POOL_NAMES,
+  SECTOR6_INTERCEPTOR_ENEMY_SCALE,
+  SECTOR6_RECON_DRONE_ENEMY_SCALE,
+  resolveNebulaOutpostEnemyKind,
   MeshPool,
   StageObjectPool,
   loadCockpitCracksGlbAsset,
@@ -11,6 +25,112 @@ import {
   STAGE_COCKPIT_CRACKS_ASSET_URL,
   STAGE_COCKPIT_CRACKS_ASSET_TYPE
 } from './nebula_outpost_pool.js';
+import {
+  createSector6Interceptor,
+  createSector6InterceptorMesh,
+  laserDecalNames as STAGE6_INT_LASER_DECAL_NAMES,
+  missileDecalNames as STAGE6_INT_MISSILE_DECAL_NAMES,
+  weaponDecalNames as STAGE6_INT_WEAPON_DECAL_NAMES,
+  STAGE6_INTERCEPTOR_LASER_ORIGINS,
+  STAGE6_INTERCEPTOR_MISSILE_ORIGINS,
+  metadata as SECTOR6_INTERCEPTOR_METADATA
+} from './nebula_outpost_images/sector6_interceptor.js';
+import {
+  createSector6ReconDrone,
+  createSector6ReconDroneMesh,
+  laserDecalNames as STAGE6_RECON_LASER_DECAL_NAMES,
+  missileDecalNames as STAGE6_RECON_MISSILE_DECAL_NAMES,
+  weaponDecalNames as STAGE6_RECON_WEAPON_DECAL_NAMES,
+  STAGE6_RECON_LASER_ORIGINS,
+  STAGE6_RECON_MISSILE_ORIGINS,
+  metadata as SECTOR6_RECON_DRONE_METADATA
+} from './nebula_outpost_images/sector6_recon_drone.js';
+
+export const STAGE6_INTERCEPTOR_LASER_NAMES = [...STAGE6_INT_LASER_DECAL_NAMES];
+export const STAGE6_INTERCEPTOR_MISSILE_NAMES = [...STAGE6_INT_MISSILE_DECAL_NAMES];
+export const STAGE6_RECON_LASER_NAMES = [...STAGE6_RECON_LASER_DECAL_NAMES];
+export const STAGE6_RECON_MISSILE_NAMES = [...STAGE6_RECON_MISSILE_DECAL_NAMES];
+
+export const STAGE6_INTERCEPTOR_LASER_DAMAGE = 5;
+export const STAGE6_INTERCEPTOR_MISSILE_DAMAGE = 4;
+export const STAGE6_RECON_LASER_DAMAGE = 4;
+export const STAGE6_RECON_MISSILE_DAMAGE = 3;
+
+export function setStage6EnemyWeaponDecalEnabled(enemyOrMesh, kind, idxOrAll, enabled) {
+  const mesh = (enemyOrMesh && enemyOrMesh.mesh) ? enemyOrMesh.mesh : enemyOrMesh;
+  if (!mesh) return false;
+  const ctrl = mesh.userData && (mesh.userData.proceduralController || mesh.userData.sector6Interceptor || mesh.userData.sector6ReconDrone);
+  const flag = Boolean(enabled);
+  if (kind === 'all') {
+    if (ctrl && typeof ctrl.setWeaponsEnabled === 'function') {
+      ctrl.setWeaponsEnabled(flag);
+      return true;
+    }
+    const list = (mesh.userData && mesh.userData.weaponDecalMeshes) || [];
+    list.forEach((dm) => { if (dm) dm.visible = flag; });
+    return true;
+  }
+  if (kind === 'laser') {
+    if (ctrl && typeof ctrl.setLaserEnabled === 'function') return ctrl.setLaserEnabled(idxOrAll, flag);
+    const list = (mesh.userData && mesh.userData.laserDecalMeshes) || [];
+    if (list[idxOrAll]) { list[idxOrAll].visible = flag; return true; }
+  }
+  if (kind === 'missile') {
+    if (ctrl && typeof ctrl.setMissileEnabled === 'function') return ctrl.setMissileEnabled(idxOrAll, flag);
+    const list = (mesh.userData && mesh.userData.missileDecalMeshes) || [];
+    if (list[idxOrAll]) { list[idxOrAll].visible = flag; return true; }
+  }
+  return false;
+}
+
+export function resetNebulaOutpostEnemyWeaponDecals(enemyOrMesh) {
+  const mesh = (enemyOrMesh && enemyOrMesh.mesh) ? enemyOrMesh.mesh : enemyOrMesh;
+  if (!mesh) return;
+  setStage6EnemyWeaponDecalEnabled(mesh, 'all', 'all', false);
+  const ud = mesh.userData;
+  if (ud) {
+    ud._stage6WeaponFiring = false;
+    ud._stage6WeaponElapsed = 0;
+    ud._stage6WeaponDuration = 0;
+    ud._stage6WeaponSchedules = null;
+  }
+}
+
+export function createSector6InterceptorEnemyMesh(config = {}, sharedTexMap = null) {
+  return createSector6InterceptorMesh(config, createSector6Interceptor, sharedTexMap);
+}
+
+export function createSector6ReconDroneEnemyMesh(config = {}, sharedTexMap = null) {
+  return createSector6ReconDroneMesh(config, createSector6ReconDrone, sharedTexMap);
+}
+
+export function createEnemyMesh(config = {}, sharedTexMap = null) {
+  const kind = resolveNebulaOutpostEnemyKind(config);
+  if (kind === 'sector6_interceptor') {
+    return createSector6InterceptorEnemyMesh(config, sharedTexMap);
+  }
+  return createSector6ReconDroneEnemyMesh(config, sharedTexMap);
+}
+
+export {
+  createStagePool,
+  NebulaOutpostObjectPool,
+  NebulaOutpostProceduralEnemyPool,
+  Sector6InterceptorProceduralEnemyPool,
+  Sector6ReconDroneProceduralEnemyPool,
+  createProceduralEnemyPool,
+  createSector6InterceptorProceduralEnemyPool,
+  createSector6ReconDroneProceduralEnemyPool,
+  createProceduralEnemyPools,
+  SECTOR6_INTERCEPTOR_PROCEDURAL_ENEMY_POOL_NAME,
+  SECTOR6_RECON_DRONE_PROCEDURAL_ENEMY_POOL_NAME,
+  PROCEDURAL_ENEMY_POOL_NAMES,
+  SECTOR6_INTERCEPTOR_ENEMY_SCALE,
+  SECTOR6_RECON_DRONE_ENEMY_SCALE,
+  resolveNebulaOutpostEnemyKind,
+  createSector6InterceptorMesh,
+  createSector6ReconDroneMesh
+};
 
 /**
  * Wormhole XR - Stage 6: Nebula Outpost [VR Headset Profile]
@@ -128,7 +248,7 @@ export const stageConfig = {
     "circumference": 53.41,
     "rotationSpeed": 0.9,
     "distortionIntensity": 1.4,
-    "imageAssetUrl": "desktop/nebula_outpost_images/singularity_corona.png",
+    "imageAssetUrl": "vr/nebula_outpost_images/singularity_corona.png",
     "model3dUrl": "",
     "quickEffectPrimary": "plasma_aura",
     "quickEffectSecondary": "arc_lightning",
@@ -168,81 +288,115 @@ export const stageConfig = {
     },
     "acquirable": []
 },
+  createEnemyMeshFn: createEnemyMesh,
+  createProceduralEnemyMeshFn: createEnemyMesh,
+  createInterceptorEnemyMeshFn: createSector6InterceptorEnemyMesh,
+  createReconDroneEnemyMeshFn: createSector6ReconDroneEnemyMesh,
+  onEnemyCreate: resetNebulaOutpostEnemyWeaponDecals,
+  onEnemySpawn: resetNebulaOutpostEnemyWeaponDecals,
+  onEnemyDespawn: resetNebulaOutpostEnemyWeaponDecals,
   onCockpitOverlayLoaded: (root) => setupCockpitCracksHierarchy(root, false),
+  proceduralEnemyPoolConfig: {
+    separatePool: true,
+    separatePerEnemyType: true,
+    pools: {
+      sector6_recon_drone: {
+        poolName: SECTOR6_RECON_DRONE_PROCEDURAL_ENEMY_POOL_NAME,
+        enemyKey: 'sector6_recon_drone',
+        enemyId: 'stage_6_recon_drone',
+        initialSize: 14,
+        maxSize: 18
+      },
+      sector6_interceptor: {
+        poolName: SECTOR6_INTERCEPTOR_PROCEDURAL_ENEMY_POOL_NAME,
+        enemyKey: 'sector6_interceptor',
+        enemyId: 'stage_6_interceptor',
+        initialSize: 14,
+        maxSize: 18
+      }
+    }
+  },
   enemies: [
     {
         "id": "stage_6_recon_drone",
         "enemy_id": "stage_6_recon_drone",
-        "name": "Sector 6 Recon Drone (Universal)",
-        "device_type": "all",
+        "name": "Sector 6 Recon Drone",
+        "enemy_name": "Sector 6 Recon Drone",
+        "device_type": "vr",
         "enemy_class": "Scout Drone",
         "icon": "🛸",
-        "model_3d_type": "custom_glb",
-        "model_3d_url": "desktop/warp_origin_images/recon_drone_2.8m.glb",
-        "scale": 1,
-        "length": 2.8,
-        "height": 2.8,
-        "depth": 2.8,
-        "circumference": 8.8,
-        "color": "#00f0ff",
+        "model_3d_type": "sector6_recon_drone",
+        "model_3d_url": "",
+        "procedural_model_url": "vr/nebula_outpost_images/sector6_recon_drone.js",
+        "scale": SECTOR6_RECON_DRONE_ENEMY_SCALE,
+        "length": (SECTOR6_RECON_DRONE_METADATA && SECTOR6_RECON_DRONE_METADATA.dimensions && SECTOR6_RECON_DRONE_METADATA.dimensions.width) || 3.32,
+        "height": (SECTOR6_RECON_DRONE_METADATA && SECTOR6_RECON_DRONE_METADATA.dimensions && SECTOR6_RECON_DRONE_METADATA.dimensions.height) || 2.74,
+        "depth": (SECTOR6_RECON_DRONE_METADATA && SECTOR6_RECON_DRONE_METADATA.dimensions && SECTOR6_RECON_DRONE_METADATA.dimensions.depth) || 3.24,
+        "circumference": (SECTOR6_RECON_DRONE_METADATA && SECTOR6_RECON_DRONE_METADATA.circumference) || 10.30,
+        "color": "#00dcff",
         "hits": 2,
         "armor": 10,
         "has_force_field": 0,
         "shield": 0,
         "speed": 220,
-        "attack_damage": 5,
-        "weapon_name": "Plasma Pulse",
-        "weapon_damage": 5,
-        "weapon_speed": 450,
-        "weapon_color": "#00f0ff",
-        "weapon_scale": 1,
-        "weapon_scale_x": 1,
-        "weapon_scale_y": 1,
-        "weapon_scale_z": 1,
-        "weapon_size_x": 0.5,
-        "weapon_size_y": 0.5,
-        "weapon_size_z": 1,
-        "weapon_dimensions": {
-            "x": 0.5,
-            "y": 0.5,
-            "z": 1
-        },
+        "attack_damage": STAGE6_RECON_LASER_DAMAGE,
+        "weapon_name": "Cyclops Targeting Beam & Seeker Pods",
+        "weapon_damage": STAGE6_RECON_LASER_DAMAGE,
+        "weapon_speed": 480,
+        "weapon_color": "#ff1434",
+        "weapon_decal_names": [...STAGE6_RECON_WEAPON_DECAL_NAMES],
+        "weapon_scale": 1, "weapon_scale_x": 1, "weapon_scale_y": 1, "weapon_scale_z": 1,
+        "weapon_size_x": 0.6, "weapon_size_y": 0.6, "weapon_size_z": 1,
+        "weapon_dimensions": { "x": 0.6, "y": 0.6, "z": 1 },
         "weapon_special_fx": "cockpit_overlay_decals",
         "weapon_special_fx_file": "scene_images/screen_decals_spider_web_overlay_4.glb",
         "weapon_special_fx_type": "overlay",
-        "fire_rate": 2,
-        "fire_rate_seconds": 2,
-        "fire_rate_ms": 2000,
-        "fire_rate_times_per_sec": 0.5,
+        "fire_rate": 2.4,
+        "fire_rate_seconds": 2.4,
+        "fire_rate_ms": 2400,
+        "fire_rate_times_per_sec": 0.417,
         "weapons": [
             {
-                "id": "ew_pulse",
-                "name": "Plasma Pulse",
+                "id": "ew_s6_recon_lasers",
+                "name": "Cyclops Beam & Needle Blasters",
                 "type": "beam",
-                "mount": "center",
+                "mount": "cyclops_and_ventral",
                 "model_url": "",
-                "model_type": "",
-                "fire_point_x": 0,
-                "fire_point_y": -0.15,
-                "fire_point_z": 1.5,
-                "scale": 1,
-                "scale_x": 1,
-                "scale_y": 1,
-                "scale_z": 1,
-                "size_x": 0.5,
-                "size_y": 0.5,
-                "size_z": 1,
-                "dimensions": {
-                    "x": 0.5,
-                    "y": 0.5,
-                    "z": 1
-                },
-                "fire_rate_times_per_sec": 0.5,
-                "fire_interval_ms": 2000,
-                "fire_rate_seconds": 2,
-                "damage": 5,
-                "speed": 450,
-                "color": "#00f0ff",
+                "model_type": "decal_recon_laser_array",
+                "weapon_decal_names": [...STAGE6_RECON_LASER_NAMES],
+                "fire_point_x": 0, "fire_point_y": 0.04, "fire_point_z": 1.02,
+                "scale": 1, "scale_x": 1, "scale_y": 1, "scale_z": 1,
+                "size_x": 0.6, "size_y": 0.6, "size_z": 1,
+                "dimensions": { "x": 0.6, "y": 0.6, "z": 1 },
+                "fire_rate_times_per_sec": 0.417,
+                "fire_interval_ms": 2400,
+                "fire_rate_seconds": 2.4,
+                "damage": STAGE6_RECON_LASER_DAMAGE,
+                "speed": 480,
+                "color": "#ff1434",
+                "special_fx": "cockpit_overlay_decals",
+                "special_fx_file": "scene_images/screen_decals_spider_web_overlay_4.glb",
+                "special_fx_type": "overlay",
+                "is_enabled": 1
+            },
+            {
+                "id": "ew_s6_recon_seekers",
+                "name": "Hunter-Seeker Micro-Missiles",
+                "type": "missile",
+                "mount": "dual_shoulder_pods",
+                "model_url": "",
+                "model_type": "decal_recon_seeker_pods",
+                "weapon_decal_names": [...STAGE6_RECON_MISSILE_NAMES],
+                "fire_point_x": 0.86, "fire_point_y": 0.24, "fire_point_z": 0.34,
+                "scale": 1, "scale_x": 1, "scale_y": 1, "scale_z": 1,
+                "size_x": 0.6, "size_y": 0.6, "size_z": 1,
+                "dimensions": { "x": 0.6, "y": 0.6, "z": 1 },
+                "fire_rate_times_per_sec": 0.333,
+                "fire_interval_ms": 3000,
+                "fire_rate_seconds": 3.0,
+                "damage": STAGE6_RECON_MISSILE_DAMAGE,
+                "speed": 420,
+                "color": "#00dcff",
                 "special_fx": "cockpit_overlay_decals",
                 "special_fx_file": "scene_images/screen_decals_spider_web_overlay_4.glb",
                 "special_fx_type": "overlay",
@@ -250,93 +404,100 @@ export const stageConfig = {
             }
         ],
         "score": 150,
-        "threat": "Low",
+        "threat": "Medium",
         "piercing": "any",
-        "pool_size": 30,
-        "quick_effect_primary": "plasma_aura",
-        "quick_effect_secondary": "sparks_burst",
-        "quick_effect_color": "#00f0ff",
+        "pool_size": 14,
+        "quick_effect_primary": "none",
+        "quick_effect_secondary": "none",
+        "quick_effect_color": "#00dcff",
         "quick_effect_intensity": 1,
         "quick_effect_speed": 1,
         "destruction_particle_type": "procedural_sparks_explosion",
         "destruction_particle_url": "",
         "destruction_particle_count": 30,
-        "destruction_particle_color": "#00f0ff",
+        "destruction_particle_color": "#00dcff",
         "destruction_particle_scale": 1
     },
     {
         "id": "stage_6_interceptor",
         "enemy_id": "stage_6_interceptor",
-        "name": "Sector 6 Interceptor (Universal)",
-        "device_type": "all",
+        "name": "Sector 6 Strike Interceptor",
+        "enemy_name": "Sector 6 Strike Interceptor",
+        "device_type": "vr",
         "enemy_class": "Fast Interceptor",
         "icon": "🚀",
-        "model_3d_type": "custom_glb",
-        "model_3d_url": "desktop/warp_origin_images/drone_phase_interceptor_3.glb",
-        "scale": 1.1,
-        "length": 4.2,
-        "height": 1.3,
-        "depth": 3.4,
-        "circumference": 5,
+        "model_3d_type": "sector6_interceptor",
+        "model_3d_url": "",
+        "procedural_model_url": "vr/nebula_outpost_images/sector6_interceptor.js",
+        "scale": SECTOR6_INTERCEPTOR_ENEMY_SCALE,
+        "length": (SECTOR6_INTERCEPTOR_METADATA && SECTOR6_INTERCEPTOR_METADATA.dimensions && SECTOR6_INTERCEPTOR_METADATA.dimensions.width) || 5.40,
+        "height": (SECTOR6_INTERCEPTOR_METADATA && SECTOR6_INTERCEPTOR_METADATA.dimensions && SECTOR6_INTERCEPTOR_METADATA.dimensions.height) || 1.48,
+        "depth": (SECTOR6_INTERCEPTOR_METADATA && SECTOR6_INTERCEPTOR_METADATA.dimensions && SECTOR6_INTERCEPTOR_METADATA.dimensions.depth) || 5.40,
+        "circumference": (SECTOR6_INTERCEPTOR_METADATA && SECTOR6_INTERCEPTOR_METADATA.circumference) || 16.96,
         "color": "#38bdf8",
         "hits": 4,
         "armor": 20,
         "has_force_field": 0,
         "shield": 0,
         "speed": 250,
-        "attack_damage": 10,
-        "weapon_name": "Dual Ion Cannon",
-        "weapon_damage": 10,
-        "weapon_speed": 550,
-        "weapon_color": "#38bdf8",
-        "weapon_scale": 1,
-        "weapon_scale_x": 1,
-        "weapon_scale_y": 1,
-        "weapon_scale_z": 1,
-        "weapon_size_x": 1,
-        "weapon_size_y": 1,
-        "weapon_size_z": 1,
-        "weapon_dimensions": {
-            "x": 1,
-            "y": 1,
-            "z": 1
-        },
+        "attack_damage": STAGE6_INTERCEPTOR_LASER_DAMAGE,
+        "weapon_name": "Nose Autocannons, Rail-Cannons & Ordnance Pods",
+        "weapon_damage": STAGE6_INTERCEPTOR_LASER_DAMAGE,
+        "weapon_speed": 560,
+        "weapon_color": "#1ceeff",
+        "weapon_decal_names": [...STAGE6_INT_WEAPON_DECAL_NAMES],
+        "weapon_scale": 1, "weapon_scale_x": 1, "weapon_scale_y": 1, "weapon_scale_z": 1,
+        "weapon_size_x": 1, "weapon_size_y": 1, "weapon_size_z": 1,
+        "weapon_dimensions": { "x": 1, "y": 1, "z": 1 },
         "weapon_special_fx": "cockpit_overlay_decals",
         "weapon_special_fx_file": "scene_images/screen_decals_spider_web_overlay_4.glb",
         "weapon_special_fx_type": "overlay",
-        "fire_rate": 2.5,
-        "fire_rate_seconds": 2.5,
-        "fire_rate_ms": 2500,
-        "fire_rate_times_per_sec": 0.4,
+        "fire_rate": 2.6,
+        "fire_rate_seconds": 2.6,
+        "fire_rate_ms": 2600,
+        "fire_rate_times_per_sec": 0.385,
         "weapons": [
             {
-                "id": "ew_ion",
-                "name": "Dual Ion Cannon",
+                "id": "ew_s6_int_cannons",
+                "name": "Autocannons & Rail-Cannons",
                 "type": "beam",
-                "mount": "center",
+                "mount": "six_cannon_battery",
                 "model_url": "",
-                "model_type": "",
-                "fire_point_x": 0,
-                "fire_point_y": -0.15,
-                "fire_point_z": 1.5,
-                "scale": 1,
-                "scale_x": 1,
-                "scale_y": 1,
-                "scale_z": 1,
-                "size_x": 1,
-                "size_y": 1,
-                "size_z": 1,
-                "dimensions": {
-                    "x": 1,
-                    "y": 1,
-                    "z": 1
-                },
-                "fire_rate_times_per_sec": 0.4,
-                "fire_interval_ms": 2500,
-                "fire_rate_seconds": 2.5,
-                "damage": 10,
-                "speed": 550,
-                "color": "#38bdf8",
+                "model_type": "decal_interceptor_cannon_array",
+                "weapon_decal_names": [...STAGE6_INTERCEPTOR_LASER_NAMES],
+                "fire_point_x": 0.24, "fire_point_y": -0.06, "fire_point_z": 2.98,
+                "scale": 1, "scale_x": 1, "scale_y": 1, "scale_z": 1,
+                "size_x": 1, "size_y": 1, "size_z": 1,
+                "dimensions": { "x": 1, "y": 1, "z": 1 },
+                "fire_rate_times_per_sec": 0.385,
+                "fire_interval_ms": 2600,
+                "fire_rate_seconds": 2.6,
+                "damage": STAGE6_INTERCEPTOR_LASER_DAMAGE,
+                "speed": 560,
+                "color": "#1ceeff",
+                "special_fx": "cockpit_overlay_decals",
+                "special_fx_file": "scene_images/screen_decals_spider_web_overlay_4.glb",
+                "special_fx_type": "overlay",
+                "is_enabled": 1
+            },
+            {
+                "id": "ew_s6_int_ordnance",
+                "name": "Under-Wing Ordnance Pods",
+                "type": "missile",
+                "mount": "dual_underwing_pods",
+                "model_url": "",
+                "model_type": "decal_interceptor_ordnance_pods",
+                "weapon_decal_names": [...STAGE6_INTERCEPTOR_MISSILE_NAMES],
+                "fire_point_x": 1.72, "fire_point_y": -0.34, "fire_point_z": 0.04,
+                "scale": 1, "scale_x": 1, "scale_y": 1, "scale_z": 1,
+                "size_x": 1, "size_y": 1, "size_z": 1,
+                "dimensions": { "x": 1, "y": 1, "z": 1 },
+                "fire_rate_times_per_sec": 0.30,
+                "fire_interval_ms": 3300,
+                "fire_rate_seconds": 3.3,
+                "damage": STAGE6_INTERCEPTOR_MISSILE_DAMAGE,
+                "speed": 460,
+                "color": "#ffad32",
                 "special_fx": "cockpit_overlay_decals",
                 "special_fx_file": "scene_images/screen_decals_spider_web_overlay_4.glb",
                 "special_fx_type": "overlay",
@@ -344,11 +505,11 @@ export const stageConfig = {
             }
         ],
         "score": 300,
-        "threat": "Medium",
+        "threat": "High",
         "piercing": "any",
-        "pool_size": 30,
-        "quick_effect_primary": "engine_ion_thrust",
-        "quick_effect_secondary": "plasma_aura",
+        "pool_size": 14,
+        "quick_effect_primary": "none",
+        "quick_effect_secondary": "none",
         "quick_effect_color": "#38bdf8",
         "quick_effect_intensity": 1,
         "quick_effect_speed": 1,
@@ -369,7 +530,7 @@ export const stageConfig = {
     "device_type": "all",
     "model_3d_type": "procedural_wormhole",
     "model_3d_url": "",
-    "image_asset_url": "desktop/nebula_outpost_images/singularity_corona.png",
+    "image_asset_url": "vr/nebula_outpost_images/singularity_corona.png",
     "image_asset_type": "corona_sprite",
     "scale": "1.25",
     "event_horizon_radius": "8.50",
@@ -465,104 +626,159 @@ export function canPlayerDestroyEnemy(enemyObj, playerPos) {
   return isEnemyWithinWeaponRange(enemyObj, playerPos);
 }
 
-export function fireEnemyWeapon(enemyObj, context, weaponOverride = null) {
-  if (!enemyObj || !enemyObj.mesh) return false;
-  if (enemyObj.mesh.userData && (enemyObj.mesh.userData.inPool || enemyObj.mesh.userData.isActive === false || enemyObj.mesh.userData.weaponsActive === false)) return false;
+function computeWorldWeaponOrigin(enemyObj, localOffset) {
+  if (!enemyObj || !enemyObj.mesh) return new THREE.Vector3();
+  const origin = enemyObj.mesh.position.clone();
+  if (!localOffset) return origin;
+  try {
+    enemyObj.mesh.updateMatrixWorld(false);
+    const worldPt = localOffset.clone().applyMatrix4(enemyObj.mesh.matrixWorld);
+    if (Number.isFinite(worldPt.x) && Number.isFinite(worldPt.y) && Number.isFinite(worldPt.z)) {
+      return worldPt;
+    }
+  } catch (_) {}
+  return origin;
+}
 
+function resetStage6ProceduralWeaponState(e) {
+  if (!e || !e.mesh) return;
+  e._stage6WeaponFiring = false;
+  e._stage6WeaponElapsed = 0;
+  e._stage6WeaponDuration = 0;
+  e._stage6WeaponSchedules = null;
+  e._lastStage6WeaponOverride = null;
+  resetNebulaOutpostEnemyWeaponDecals(e);
+}
+
+function shuffleIndices(n) {
+  const arr = [];
+  for (let i = 0; i < n; i++) arr.push(i);
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    const tmp = arr[i];
+    arr[i] = arr[j];
+    arr[j] = tmp;
+  }
+  return arr;
+}
+
+function buildStage6RandomWeaponSchedules(enemyKind, preferredType = null) {
+  const isInt = enemyKind === 'sector6_interceptor';
+  const laserNames = isInt ? STAGE6_INTERCEPTOR_LASER_NAMES : STAGE6_RECON_LASER_NAMES;
+  const missileNames = isInt ? STAGE6_INTERCEPTOR_MISSILE_NAMES : STAGE6_RECON_MISSILE_NAMES;
+
+  const roll = Math.random();
+  const mode = preferredType === 'missile'
+    ? (roll < 0.72 ? 'missile' : 'combined')
+    : preferredType === 'beam'
+      ? (roll < 0.72 ? 'laser' : 'combined')
+      : (roll < 0.42 ? 'laser' : (roll < 0.78 ? 'missile' : 'combined'));
+
+  const schedules = [];
+  let maxEnd = 0;
+
+  if (mode === 'laser' || mode === 'combined') {
+    const maxPick = isInt ? 3 : 2;
+    const count = mode === 'combined' ? (1 + Math.floor(Math.random() * 2)) : (1 + Math.floor(Math.random() * maxPick));
+    const picked = shuffleIndices(laserNames.length).slice(0, count);
+    for (let r = 0; r < picked.length; r++) {
+      const idx = picked[r];
+      const onSec = r === 0 ? 0.0 : Math.min(0.40, r * 0.14 + Math.random() * 0.08);
+      const dur = 1.4 + Math.random() * 0.9;
+      const offSec = onSec + dur;
+      if (offSec > maxEnd) maxEnd = offSec;
+      schedules.push({
+        enemyKind,
+        kind: 'laser',
+        index: idx,
+        decalName: laserNames[idx],
+        onSec,
+        offSec,
+        isOn: false,
+        pulseSent: false
+      });
+    }
+  }
+
+  if (mode === 'missile' || mode === 'combined') {
+    const count = (mode === 'combined') ? 1 : (1 + Math.floor(Math.random() * missileNames.length));
+    const picked = shuffleIndices(missileNames.length).slice(0, count);
+    for (let r = 0; r < picked.length; r++) {
+      const idx = picked[r];
+      const onSec = (schedules.length === 0 && r === 0) ? 0.0 : Math.min(0.50, r * 0.18 + Math.random() * 0.10);
+      const dur = 2.0 + Math.random() * 0.9;
+      const offSec = onSec + dur;
+      if (offSec > maxEnd) maxEnd = offSec;
+      schedules.push({
+        enemyKind,
+        kind: 'missile',
+        index: idx,
+        decalName: missileNames[idx],
+        onSec,
+        offSec,
+        isOn: false,
+        pulseSent: false
+      });
+    }
+  }
+
+  return { totalSec: Math.max(1.5, maxEnd), schedules };
+}
+
+function emitStage6WeaponCollisionPulse(enemyObj, sch, context, weaponOverride, now) {
+  if (!enemyObj || !enemyObj.mesh || !sch) return false;
   const isContextObj = context && typeof context === 'object' && !context.isVector3;
-  const scene = isContextObj ? context.scene : (typeof window !== 'undefined' ? window.scene : null);
   const camera = isContextObj ? context.camera : (typeof window !== 'undefined' ? window.camera : null);
   const state = isContextObj ? context.state : (typeof window !== 'undefined' ? window.state : null);
   const cameraRig = isContextObj ? context.cameraRig : null;
-  const audioMgr = isContextObj ? context.audioMgr : null;
   const enemyBolts = isContextObj ? context.enemyBolts : (typeof weaponOverride === 'function' ? weaponOverride() : null);
-
-  if (!scene || !camera || !enemyBolts) return false;
-  if (enemyBolts.length > 80) return false;
+  if (!enemyBolts || enemyBolts.length > 80) return false;
 
   const playerPos = (isContextObj && context.playerPos)
     ? context.playerPos
     : (context && context.isVector3)
       ? context
-      : ((state && state.isXR && cameraRig) ? cameraRig.position : (state ? state.position : camera.position));
+      : ((state && state.isXR && cameraRig) ? cameraRig.position : (state ? state.position : (camera ? camera.position : null)));
+  if (!playerPos) return false;
 
-  // Enemy can fire its weapon at any distance, but weapon range is 10,000 KM:
-  // bolts fired while enemy is > 10,000 KM from player cannot hit/damage the player.
-  const enemyDistAtFire = (playerPos && typeof enemyObj.mesh.position.distanceTo === 'function')
+  const isInt = sch.enemyKind === 'sector6_interceptor';
+  const isMissile = sch.kind === 'missile';
+  const origins = isInt
+    ? (isMissile ? STAGE6_INTERCEPTOR_MISSILE_ORIGINS : STAGE6_INTERCEPTOR_LASER_ORIGINS)
+    : (isMissile ? STAGE6_RECON_MISSILE_ORIGINS : STAGE6_RECON_LASER_ORIGINS);
+  const safeIdx = Math.max(0, Math.min(origins.length - 1, sch.index | 0));
+  const rawOrigin = origins[safeIdx];
+  const spawnOrigin = computeWorldWeaponOrigin(enemyObj, new THREE.Vector3(rawOrigin.x, rawOrigin.y, rawOrigin.z));
+
+  const enemyDistAtFire = (typeof enemyObj.mesh.position.distanceTo === 'function')
     ? enemyObj.mesh.position.distanceTo(playerPos)
     : Infinity;
   const firedWithinRange = enemyDistAtFire <= WEAPON_MAX_RANGE_UNITS;
 
-  const w = (weaponOverride && typeof weaponOverride === 'object')
-    ? weaponOverride
-    : (enemyObj.weapons && enemyObj.weapons[0]) || (enemyObj.config && enemyObj.config.weapons && enemyObj.config.weapons[0]) || null;
   const cfg = enemyObj.config || enemyObj || {};
-  const wName = (w && w.name) || cfg.weapon_name || 'Plasma Pulse';
-  const rawWType = (w && w.type) ? w.type.toLowerCase() : '';
-  const isMissile = rawWType === 'missile' || rawWType === 'torpedo' || /missile|strike|torpedo|rocket|warhead|ordnance|bomb/i.test([rawWType, wName, (w && w.id) || '', (w && w.model_url) || ''].join(' '));
-  const wType = isMissile ? 'missile' : (rawWType || 'beam');
-  const rawColor = (w && w.color) || enemyObj.weaponColor || cfg.weapon_color || '#10b981';
-  const boltColorHex = parseInt(String(rawColor).replace('#', '0x'), 16) || 0xff0055;
-  const wDamage = (w && w.damage !== undefined) ? parseInt(w.damage) : (enemyObj.weaponDmg || cfg.weapon_damage || 6);
-  const wSpeedRaw = (w && w.speed !== undefined) ? parseInt(w.speed) : (enemyObj.weaponSpeed || cfg.weapon_speed || 480);
-  const boltSpeed = Math.max(45, Math.min(180, wSpeedRaw * (isMissile ? 0.16 : 0.24)));
-  const wMount = (w && w.mount) || 'nose_cannon';
-
-  const wScale = Number((w && w.scale) ?? cfg.weapon_scale ?? 1.0);
-  const wScaleX = Number((w && w.scale_x) ?? cfg.weapon_scale_x ?? 1.0);
-  const wScaleY = Number((w && w.scale_y) ?? cfg.weapon_scale_y ?? 1.0);
-  const wScaleZ = Number((w && w.scale_z) ?? cfg.weapon_scale_z ?? 1.0);
-  const wSizeX = Number((w && (w.size_x ?? (w.dimensions && w.dimensions.x))) ?? cfg.weapon_size_x ?? 1.0);
-  const wSizeY = Number((w && (w.size_y ?? (w.dimensions && w.dimensions.y))) ?? cfg.weapon_size_y ?? 1.0);
-  const wSizeZ = Number((w && (w.size_z ?? (w.dimensions && w.dimensions.z))) ?? cfg.weapon_size_z ?? 1.0);
-  const wSpecialFx = (w && w.special_fx) || cfg.weapon_special_fx || 'cockpit_overlay_decals';
-  const wSpecialFxFile = (w && w.special_fx_file) || cfg.weapon_special_fx_file || 'scene_images/screen_decals_spider_web_overlay_4.glb';
-  const wSpecialFxType = (w && w.special_fx_type) || cfg.weapon_special_fx_type || 'overlay';
-  const wId = (w && w.id) || (wName ? 'ew_' + wName.toLowerCase().replace(/[^a-z0-9]/g, '_') : 'ew_primary');
-
-  const spawnOrigin = enemyObj.mesh.position.clone();
-  if (wMount === 'dual_wingtip') {
-    enemyObj._wingSide = (enemyObj._wingSide === 1) ? -1 : 1;
-    spawnOrigin.x += enemyObj._wingSide * 1.3 * (enemyObj.baseScale || 1.0);
-  } else if (wMount === 'turret_top') {
-    spawnOrigin.y += 0.9 * (enemyObj.baseScale || 1.0);
-  } else if (wMount === 'under_belly') {
-    spawnOrigin.y -= 0.9 * (enemyObj.baseScale || 1.0);
-  }
-
+  const boltSpeed = isMissile ? (isInt ? 88 : 80) : (isInt ? 138 : 124);
+  const wDamage = isInt
+    ? (isMissile ? STAGE6_INTERCEPTOR_MISSILE_DAMAGE : STAGE6_INTERCEPTOR_LASER_DAMAGE)
+    : (isMissile ? STAGE6_RECON_MISSILE_DAMAGE : STAGE6_RECON_LASER_DAMAGE);
   const targetPoint = new THREE.Vector3(
-    playerPos.x + (Math.random() - 0.5) * (isMissile ? 2.2 : 3.5),
-    playerPos.y + (Math.random() - 0.5) * (isMissile ? 2.2 : 3.5),
+    playerPos.x + (Math.random() - 0.5) * (isMissile ? 2.4 : 3.4),
+    playerPos.y + (Math.random() - 0.5) * (isMissile ? 2.4 : 3.4),
     playerPos.z
   );
   const direction = new THREE.Vector3().subVectors(targetPoint, spawnOrigin).normalize();
   const boltQuat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, -1), direction);
 
-  let mesh = null;
-  let fromPool = false;
-
-  if (typeof window !== 'undefined' && window.stageObjectPool && typeof window.stageObjectPool.spawnEnemyWeapon === 'function') {
-    mesh = window.stageObjectPool.spawnEnemyWeapon(w || { id: wId, name: wName, type: wType, color: rawColor }, cfg, spawnOrigin, boltQuat, isMissile ? 'missile' : 'beam');
-    if (mesh) fromPool = true;
-  }
-
-  if (!mesh) {
-    const geom = new THREE.CylinderGeometry(0.14 * wSizeX, 0.22 * wSizeY, 5.5 * wSizeZ, 6);
-    geom.rotateX(Math.PI / 2);
-    const mat = new THREE.MeshBasicMaterial({ color: boltColorHex, transparent: true, opacity: 0.95 });
-    mesh = new THREE.Mesh(geom, mat);
-    mesh.scale.set(wScale * wScaleX, wScale * wScaleY, wScale * wScaleZ);
-    mesh.position.copy(spawnOrigin);
-    mesh.quaternion.copy(boltQuat);
-    scene.add(mesh);
-  } else {
-    mesh.position.copy(spawnOrigin);
-    mesh.quaternion.copy(boltQuat);
-  }
+  const tracker = new THREE.Object3D();
+  tracker.name = 'stage6_' + sch.enemyKind + '_' + sch.kind + '_pulse_' + safeIdx;
+  tracker.visible = false;
+  tracker.position.copy(spawnOrigin);
+  tracker.quaternion.copy(boltQuat);
 
   enemyBolts.push({
-    mesh,
-    fromPool,
+    mesh: tracker,
+    fromPool: false,
+    isProceduralWeaponDecalPulse: true,
+    weaponDecalName: sch.decalName,
     spawnOrigin: spawnOrigin.clone(),
     prevPosition: spawnOrigin.clone(),
     distanceTraveled: 0,
@@ -576,25 +792,124 @@ export function fireEnemyWeapon(enemyObj, context, weaponOverride = null) {
     direction,
     speed: boltSpeed,
     damage: wDamage,
-    weaponId: wId,
-    weaponName: wName,
-    weaponColor: rawColor,
-    specialFx: wSpecialFx,
-    specialFxFile: wSpecialFxFile,
-    specialFxType: wSpecialFxType,
-    scale: wScale,
-    scale_x: wScaleX,
-    scale_y: wScaleY,
-    scale_z: wScaleZ,
-    size_x: wSizeX,
-    size_y: wSizeY,
-    size_z: wSizeZ,
-    dimensions: { x: wSizeX, y: wSizeY, z: wSizeZ },
+    weaponId: 'ew_' + sch.enemyKind + '_' + sch.kind + '_' + safeIdx,
+    weaponName: isInt ? (isMissile ? 'Ordnance Pod Salvo' : 'Strike Rail-Cannon') : (isMissile ? 'Hunter-Seeker Missile' : 'Cyclops Needle Beam'),
+    weaponColor: isInt ? (isMissile ? '#ffad32' : '#1ceeff') : (isMissile ? '#00dcff' : '#ff1434'),
+    specialFx: cfg.weapon_special_fx || 'cockpit_overlay_decals',
+    specialFxFile: cfg.weapon_special_fx_file || 'scene_images/screen_decals_spider_web_overlay_4.glb',
+    specialFxType: cfg.weapon_special_fx_type || 'overlay',
+    scale: 1, scale_x: 1, scale_y: 1, scale_z: 1,
+    size_x: 1, size_y: 1, size_z: 1,
+    dimensions: { x: 1, y: 1, z: 1 },
     type: isMissile ? 'missile' : 'beam',
     spiralTime: Math.random() * Math.PI * 2,
-    spawnTime: performance.now(),
-    lifetime: isMissile ? 7.5 : 4.8
+    spawnTime: now,
+    lifetime: isMissile ? 3.0 : 2.1
   });
+  return true;
+}
+
+function tickStage6WeaponTimers(e, dt, now, context) {
+  if (!e || !e.mesh) return;
+  const ud = e.mesh.userData;
+  if ((ud && (ud.inPool || ud.isActive === false || ud.weaponsActive === false)) || e.isActive === false) {
+    resetStage6ProceduralWeaponState(e);
+    return;
+  }
+
+  if (e._stage6WeaponFiring && Array.isArray(e._stage6WeaponSchedules)) {
+    e._stage6WeaponElapsed = (e._stage6WeaponElapsed || 0) + dt;
+    const totalSec = e._stage6WeaponDuration || 2.2;
+    if (e._stage6WeaponElapsed >= totalSec) {
+      setStage6EnemyWeaponDecalEnabled(e, 'all', 'all', false);
+      e._stage6WeaponFiring = false;
+      e._stage6WeaponElapsed = 0;
+      e._stage6WeaponSchedules = null;
+    } else {
+      const elapsedSec = e._stage6WeaponElapsed;
+      for (let i = 0; i < e._stage6WeaponSchedules.length; i++) {
+        const sch = e._stage6WeaponSchedules[i];
+        const shouldBeOn = elapsedSec >= sch.onSec && elapsedSec < sch.offSec;
+        if (shouldBeOn) {
+          if (!sch.isOn) {
+            sch.isOn = true;
+            setStage6EnemyWeaponDecalEnabled(e, sch.kind, sch.index, true);
+            if (!sch.pulseSent) {
+              sch.pulseSent = true;
+              emitStage6WeaponCollisionPulse(e, sch, context, e._lastStage6WeaponOverride || null, now);
+            }
+          }
+        } else if (sch.isOn) {
+          sch.isOn = false;
+          setStage6EnemyWeaponDecalEnabled(e, sch.kind, sch.index, false);
+        }
+      }
+    }
+  } else {
+    const list = (ud && ud.weaponDecalMeshes) || [];
+    for (let i = 0; i < list.length; i++) {
+      if (list[i] && list[i].visible) list[i].visible = false;
+    }
+  }
+}
+
+function advanceStage6ProceduralAnimation(e, dt) {
+  if (!e || !e.mesh || !e.mesh.userData) return;
+  const ud = e.mesh.userData;
+  const ctrl = ud.proceduralController || ud.sector6Interceptor || ud.sector6ReconDrone;
+  if (ctrl && typeof ctrl.update === 'function') {
+    const nextElapsed = (ud.proceduralElapsed || 0) + dt;
+    ud.proceduralElapsed = nextElapsed;
+    ctrl.update(dt, nextElapsed);
+  }
+}
+
+export function fireEnemyWeapon(enemyObj, context, weaponOverride = null) {
+  if (!enemyObj || !enemyObj.mesh) return false;
+  const ud = enemyObj.mesh.userData;
+  if (ud && (ud.inPool || ud.isActive === false || ud.weaponsActive === false)) return false;
+
+  const isContextObj = context && typeof context === 'object' && !context.isVector3;
+  const scene = isContextObj ? context.scene : (typeof window !== 'undefined' ? window.scene : null);
+  const camera = isContextObj ? context.camera : (typeof window !== 'undefined' ? window.camera : null);
+  const audioMgr = isContextObj ? context.audioMgr : null;
+  const enemyBolts = isContextObj ? context.enemyBolts : (typeof weaponOverride === 'function' ? weaponOverride() : null);
+  const now = (isContextObj && context.now) || performance.now();
+
+  if (!scene || !camera || !enemyBolts) return false;
+  if (enemyObj._stage6WeaponFiring && Array.isArray(enemyObj._stage6WeaponSchedules)) {
+    return true;
+  }
+
+  const enemyKind = resolveNebulaOutpostEnemyKind(enemyObj);
+  const prefType = (weaponOverride && typeof weaponOverride === 'object' && weaponOverride.type)
+    ? String(weaponOverride.type).toLowerCase()
+    : null;
+  const { totalSec, schedules } = buildStage6RandomWeaponSchedules(enemyKind, prefType);
+  setStage6EnemyWeaponDecalEnabled(enemyObj, 'all', 'all', false);
+
+  enemyObj._stage6WeaponFiring = true;
+  enemyObj._stage6WeaponElapsed = 0;
+  enemyObj._stage6WeaponDuration = totalSec;
+  enemyObj._stage6WeaponSchedules = schedules;
+  enemyObj._lastStage6WeaponOverride = (weaponOverride && typeof weaponOverride === 'object') ? weaponOverride : null;
+
+  for (let i = 0; i < schedules.length; i++) {
+    const sch = schedules[i];
+    if (sch.onSec <= 1e-4) {
+      sch.isOn = true;
+      sch.pulseSent = true;
+      setStage6EnemyWeaponDecalEnabled(enemyObj, sch.kind, sch.index, true);
+      emitStage6WeaponCollisionPulse(enemyObj, sch, context, enemyObj._lastStage6WeaponOverride, now);
+    }
+  }
+
+  if (ud) {
+    const ctrl = ud.proceduralController || ud.sector6Interceptor || ud.sector6ReconDrone;
+    if (ctrl && typeof ctrl.update === 'function') {
+      ctrl.update(0, ud.proceduralElapsed || 0);
+    }
+  }
 
   if (audioMgr && audioMgr.isInitialized && typeof audioMgr.playLaserBolt === 'function') {
     try { audioMgr.playLaserBolt(); } catch (e) {}
@@ -603,9 +918,15 @@ export function fireEnemyWeapon(enemyObj, context, weaponOverride = null) {
 }
 
 export function updateEnemyMovement(e, delta, context) {
-  if (!e || !e.mesh || e.mesh.userData.inPool || e.mesh.userData.isActive === false || e.isActive === false || e.mesh.userData.movementActive === false) return false;
+  if (!e || !e.mesh || e.mesh.userData.inPool || e.mesh.userData.isActive === false || e.isActive === false || e.mesh.userData.movementActive === false) {
+    if (e && e.mesh) resetStage6ProceduralWeaponState(e);
+    return false;
+  }
+  const safeDt = (Number.isFinite(delta) && delta > 0) ? Math.min(delta, 0.1) : 0;
   const isContextObj = context && typeof context === 'object' && !context.isVector3;
   const now = (isContextObj && context.now) || performance.now();
+  tickStage6WeaponTimers(e, safeDt, now, context);
+
   const playerPos = (isContextObj && context.playerPos)
     ? context.playerPos
     : (context && context.isVector3)
@@ -614,14 +935,16 @@ export function updateEnemyMovement(e, delta, context) {
   const laserBolts = (isContextObj && context.laserBolts) || [];
   const activeEnemies = (isContextObj && context.activeEnemies) || [];
   const enemyIndex = (isContextObj && context.enemyIndex !== undefined) ? context.enemyIndex : -1;
-  const distToPlayer = e.mesh.position.distanceTo(playerPos);
 
   // Exact distance definitions: at 420 KM per Three.js unit
   const dist10k = WEAPON_MAX_RANGE_UNITS; // 10,000 KM (~23.8095 units)
   const dist5k = 5000 / KM_PER_WORLD_UNIT; // 5,000 KM (~11.9048 units)
   const targetZ10k = playerPos.z - dist10k;
   const spawnZ = (e.spawnPos && typeof e.spawnPos.z === 'number') ? e.spawnPos.z : -6.5;
-  const baseScale = e.baseScale || 1.3;
+  const baseScale = (resolveNebulaOutpostEnemyKind(e) === 'sector6_interceptor')
+    ? SECTOR6_INTERCEPTOR_ENEMY_SCALE
+    : SECTOR6_RECON_DRONE_ENEMY_SCALE;
+  e.baseScale = baseScale;
   const basePitchDown = 0.22;
 
   if (!e.maneuverState) {
@@ -643,6 +966,23 @@ export function updateEnemyMovement(e, delta, context) {
     const curScale = THREE.MathUtils.lerp(0.12, baseScale, rushProgress);
     e.mesh.scale.set(curScale, curScale, curScale);
 
+    // Inter-enemy proximity separation during wormhole rush-out
+    for (let j = 0; j < activeEnemies.length; j++) {
+      if (j === enemyIndex) continue;
+      const other = activeEnemies[j];
+      if (!other || !other.mesh || other.isActive === false) continue;
+      const sepVec = new THREE.Vector3().subVectors(e.mesh.position, other.mesh.position);
+      const sepDist = sepVec.length();
+      const minRushSep = Math.max(5.0, (curScale + ((other.mesh.scale && other.mesh.scale.x) || 1.0)) * 3.2);
+      if (sepDist < minRushSep && sepDist > 0.001) {
+        const overlapFactor = (minRushSep - sepDist) / minRushSep;
+        sepVec.z *= 0.25;
+        if (sepVec.lengthSq() > 1e-5) {
+          e.mesh.position.add(sepVec.normalize().multiplyScalar(overlapFactor * 16.0 * delta));
+        }
+      }
+    }
+
     const rushDx = playerPos.x - e.mesh.position.x;
     const rushDy = playerPos.y - e.mesh.position.y;
     const rushDz = Math.max(5.0, playerPos.z - e.mesh.position.z);
@@ -663,6 +1003,7 @@ export function updateEnemyMovement(e, delta, context) {
       e.stoppedTime = now;
       e.nextLevelTime = now + 1500 + Math.random() * 3500;
     }
+    advanceStage6ProceduralAnimation(e, safeDt);
     return true;
   }
 
@@ -683,8 +1024,6 @@ export function updateEnemyMovement(e, delta, context) {
     e.targetScatterY = rowSlot * cellH;
   }
 
-  // Project lateral scatter onto spherical shell <= 10,000 KM so enemies maintain
-  // full on-screen spread while staying genuinely within 10,000 KM 3D weapon range
   const rawScatterX = e.targetScatterX || 0;
   const rawScatterY = e.targetScatterY || 0;
   const scatterDirLen = Math.hypot(rawScatterX, rawScatterY, dist10k) || dist10k;
@@ -766,7 +1105,7 @@ export function updateEnemyMovement(e, delta, context) {
         e.levelPitchProgress = 1.0;
         e.isLevel = true;
         e.maneuverState = 'LEVEL_FIRING';
-        e.levelFireEndTime = now + 600;
+        e.levelFireEndTime = now + 1800;
         if (!e.hasFiredThisLevel) {
           e.hasFiredThisLevel = true;
           fireEnemyWeapon(e, context);
@@ -779,7 +1118,7 @@ export function updateEnemyMovement(e, delta, context) {
       e.levelPitchProgress = 1.0;
       e.isLevel = true;
       e.mesh.scale.set(baseScale, baseScale, baseScale);
-      if (now >= (e.levelFireEndTime || 0)) {
+      if (!e._stage6WeaponFiring && now >= (e.levelFireEndTime || 0)) {
         e.isLevel = false;
         e.maneuverState = 'TILTING_FORWARD';
       }
@@ -835,7 +1174,7 @@ export function updateEnemyMovement(e, delta, context) {
       e.mesh.position.z += (shellTargetZ5k - e.mesh.position.z) * delta * 3.5;
       const curScale = baseScale * 1.02;
       e.mesh.scale.set(curScale, curScale, curScale);
-      if (now >= (e.hold5kEndTime || 0)) {
+      if (!e._stage6WeaponFiring && now >= (e.hold5kEndTime || 0)) {
         e.isLevel = false;
         e.maneuverState = 'TILTING_FORWARD_5K';
       }
@@ -897,10 +1236,7 @@ export function updateEnemyMovement(e, delta, context) {
   const pitch = effectiveBasePitch + lookPitch + THREE.MathUtils.clamp(netVy * 0.035, -0.18, 0.18);
   e.mesh.rotation.set(pitch, yaw, roll, 'YXZ');
 
-  if (e.mesh.userData && e.mesh.userData.spinRing) {
-    e.mesh.userData.spinRing.rotation.z += 6.0 * delta;
-  }
-
+  // Inter-enemy proximity detection & separation so Interceptors and Recon Drones never run into each other
   for (let j = 0; j < activeEnemies.length; j++) {
     if (j === enemyIndex) continue;
     const other = activeEnemies[j];
@@ -909,10 +1245,10 @@ export function updateEnemyMovement(e, delta, context) {
     const sepDist = sepVec.length();
     const otherScale = (other.mesh.scale && typeof other.mesh.scale.x === 'number') ? other.mesh.scale.x : 1.0;
     const curScaleX = (e.mesh.scale && typeof e.mesh.scale.x === 'number') ? e.mesh.scale.x : 1.0;
-    const minSafeSep = Math.max(5.5, (curScaleX + otherScale) * 2.8);
+    const minSafeSep = Math.max(6.4, (curScaleX + otherScale) * 3.6);
     if (sepDist < minSafeSep && sepDist > 0.001) {
       const overlapFactor = (minSafeSep - sepDist) / minSafeSep;
-      const repulse = sepVec.normalize().multiplyScalar(overlapFactor * 20.0 * delta);
+      const repulse = sepVec.normalize().multiplyScalar(overlapFactor * 22.0 * delta);
       e.mesh.position.add(repulse);
     }
   }
@@ -922,32 +1258,102 @@ export function updateEnemyMovement(e, delta, context) {
   e.distanceToPlayerKm = finalDistToPlayer * KM_PER_WORLD_UNIT;
   e.inWeaponRange = finalDistToPlayer <= dist10k;
 
+  advanceStage6ProceduralAnimation(e, safeDt);
   return true;
+}
+
+function ensureNebulaOutpostStageEnemies() {
+  if (typeof window !== 'undefined' && Array.isArray(stageConfig.enemies) && stageConfig.enemies.length >= 2) {
+    window.activeStageEnemies = stageConfig.enemies;
+    window.activeStageEnemiesStageLevel = 6;
+    if (window.state) window.state.stageEnemies = stageConfig.enemies;
+  }
+}
+
+export function ensureStageProceduralEnemyPools(engineApi = null, scene = null) {
+  const stagePool = (engineApi && typeof engineApi.getObjectPool === 'function' ? engineApi.getObjectPool() : null)
+    || (typeof window !== 'undefined' && window.stageObjectPool)
+    || null;
+  if (
+    stagePool && !stagePool._disposed &&
+    stagePool.sector6InterceptorProceduralEnemyPool && !stagePool.sector6InterceptorProceduralEnemyPool._disposed &&
+    stagePool.sector6ReconDroneProceduralEnemyPool && !stagePool.sector6ReconDroneProceduralEnemyPool._disposed
+  ) {
+    const summary = stagePool.getProceduralEnemyPools();
+    if (typeof window !== 'undefined') {
+      window.stageProceduralEnemyPools = summary;
+      window.stageProceduralEnemyPool = summary;
+      window.stageSector6InterceptorPool = stagePool.sector6InterceptorProceduralEnemyPool;
+      window.stageSector6ReconDronePool = stagePool.sector6ReconDroneProceduralEnemyPool;
+    }
+    return summary;
+  }
+  const targetScene = scene || (engineApi && engineApi.scene) || (typeof window !== 'undefined' && window.scene) || null;
+  if (targetScene && stagePool && !stagePool._disposed) {
+    const pools = createProceduralEnemyPools(targetScene, stageConfig, {
+      interceptorOptions: {
+        device: stageConfig.device,
+        onCreate: resetNebulaOutpostEnemyWeaponDecals,
+        onSpawn: resetNebulaOutpostEnemyWeaponDecals,
+        onDespawn: resetNebulaOutpostEnemyWeaponDecals
+      },
+      reconOptions: {
+        device: stageConfig.device,
+        onCreate: resetNebulaOutpostEnemyWeaponDecals,
+        onSpawn: resetNebulaOutpostEnemyWeaponDecals,
+        onDespawn: resetNebulaOutpostEnemyWeaponDecals
+      }
+    });
+    stagePool.hasSeparateProceduralEnemyPool = true;
+    stagePool.hasSeparateProceduralEnemyPools = true;
+    stagePool.sector6InterceptorProceduralEnemyPool = pools.interceptorPool;
+    stagePool.sector6ReconDroneProceduralEnemyPool = pools.reconDronePool;
+    stagePool.spawnProceduralEnemy = (cfg, pos, quat, sc) => {
+      const kind = resolveNebulaOutpostEnemyKind(cfg);
+      return (kind === 'sector6_interceptor' ? pools.interceptorPool : pools.reconDronePool).spawn(pos, quat, sc);
+    };
+    stagePool.despawnProceduralEnemy = (mesh, cfg) => {
+      const kind = resolveNebulaOutpostEnemyKind(mesh || cfg);
+      (kind === 'sector6_interceptor' ? pools.interceptorPool : pools.reconDronePool).despawn(mesh);
+      return true;
+    };
+    if (typeof window !== 'undefined') {
+      window.stageProceduralEnemyPools = pools;
+      window.stageProceduralEnemyPool = pools;
+      window.stageSector6InterceptorPool = pools.interceptorPool;
+      window.stageSector6ReconDronePool = pools.reconDronePool;
+    }
+    return pools;
+  }
+  return null;
 }
 
 export function pullEnemyWave(waveNumber = 1, engineApi = null, context = {}) {
   const api = engineApi || (context && context.engineApi);
   if (!api || typeof api.spawnEnemyWaveFromPool !== 'function') return [];
 
+  ensureNebulaOutpostStageEnemies();
+  const targetScene = (context && context.scene) || (api && api.scene) || (typeof window !== 'undefined' && window.scene) || null;
+  ensureStageProceduralEnemyPools(api, targetScene);
+
   const waves = stageConfig.waves || [
-    { wave_number: 1, enemy_count: 5, interval_seconds: 0 },
-    { wave_number: 2, enemy_count: 10, interval_seconds: 15 }
+    { wave_number: 1, enemy_count: 6, interval_seconds: 0 },
+    { wave_number: 2, enemy_count: 10, interval_seconds: 15 },
+    { wave_number: 3, enemy_count: 9, interval_seconds: 15 }
   ];
   const waveCfg = waves.find(w => w.wave_number === waveNumber) || waves[waveNumber - 1] || {
     wave_number: waveNumber,
-    enemy_count: waveNumber === 1 ? 5 : 10,
+    enemy_count: waveNumber === 1 ? 6 : (waveNumber === 2 ? 10 : 9),
     interval_seconds: waveNumber === 1 ? 0 : 15
   };
 
-  const livePool = (typeof window !== 'undefined' && Array.isArray(window.activeStageEnemies) && window.activeStageEnemiesStageLevel === stageConfig.stage_level && window.activeStageEnemies.length > 0)
-    ? window.activeStageEnemies
-    : stageConfig.enemies;
-  return api.spawnEnemyWaveFromPool(waveCfg.enemy_count, waveCfg, livePool);
+  return api.spawnEnemyWaveFromPool(waveCfg.enemy_count, waveCfg, stageConfig.enemies);
 }
 
 export function updateStageWaves(engineApi, context = {}) {
   const api = engineApi || (context && context.engineApi);
   if (!api || !api.state) return;
+  ensureNebulaOutpostStageEnemies();
   const st = api.state;
   if (!st.isGameOver) {
     const maxS = (st.maxShield > 0) ? st.maxShield : 100;
@@ -960,7 +1366,7 @@ export function updateStageWaves(engineApi, context = {}) {
 
   const now = context.now || performance.now();
   const activeEnemies = context.activeEnemies || (typeof api.getActiveEnemies === 'function' ? api.getActiveEnemies() : []);
-  const totalWaves = stageConfig.total_waves || (Array.isArray(stageConfig.waves) ? stageConfig.waves.length : 2);
+  const totalWaves = stageConfig.total_waves || (Array.isArray(stageConfig.waves) ? stageConfig.waves.length : 3);
   const waveIntervalMs = (stageConfig.wave_interval_seconds || 15) * 1000;
 
   if (st.currentWave === 0) {
@@ -2247,6 +2653,8 @@ export function applyStage(engineApi) {
     || (typeof window !== 'undefined' && window.stageObjectPool)
     || null;
 
+  ensureNebulaOutpostStageEnemies();
+  ensureStageProceduralEnemyPools(engineApi, scene);
   setupCockpitCracksOverlay(camera, pool, scene);
 
   // Install procedural Sun behind player (sun_0.js) reflecting sunlight onto enemies

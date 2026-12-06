@@ -671,14 +671,19 @@ export function enhanceEnemySunlightReflectance(enemyOrMesh) {
           if (typeof m.roughness === 'number' && m.roughness < 0.54) {
             m.roughness = 0.56;
           }
-          // Keep non-glow white ceramic hulls from self-washing out via flat ambient emissive
+          // Keep non-glow bright/ceramic hulls from self-washing out via flat ambient emissive
           if (m.emissive && m.emissiveMap && m.emissiveMap === m.map && m.emissiveIntensity > 0.10) {
+            m.emissiveIntensity = 0.08;
+          } else if (m.emissive && !m.emissiveMap && m.emissiveIntensity > 0.14) {
             m.emissiveIntensity = 0.08;
           }
         } else {
-          // MID-TONE ENEMIES: Balanced solar reflections without glare
+          // MID-TONE ENEMIES: Balanced solar reflections without glare or flat-emissive washout
           if (typeof m.envMapIntensity === 'number') {
-            m.envMapIntensity = Math.max(0.65, Math.min(m.envMapIntensity, 0.95));
+            m.envMapIntensity = Math.max(0.65, Math.min(m.envMapIntensity, 0.90));
+          }
+          if (m.emissive && !m.emissiveMap && m.emissiveIntensity > 0.25) {
+            m.emissiveIntensity = 0.14;
           }
         }
 

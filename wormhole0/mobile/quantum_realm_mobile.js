@@ -5,8 +5,11 @@ import {
   createStagePool,
   QuantumRealmObjectPool,
   QuantumRealmProceduralEnemyPool,
+  DreadnoughtRippleHitProceduralEnemyPool,
+  createQuantumDreadnoughtProceduralEnemyPool,
   createProceduralEnemyPool,
   PROCEDURAL_ENEMY_POOL_NAME,
+  QUANTUM_DREADNOUGHT_ENEMY_SCALE,
   MeshPool,
   StageObjectPool,
   loadCockpitCracksGlbAsset,
@@ -16,22 +19,111 @@ import {
   STAGE_COCKPIT_CRACKS_ASSET_TYPE
 } from './quantum_realm_pool.js';
 import {
+  createQuantumOmegaDreadnought,
+  createQuantumOmegaDreadnoughtMesh,
   createQuantumDreadnought,
   createQuantumDreadnoughtMesh,
+  weaponDecalNames as STAGE4_LOCAL_WEAPON_DECAL_NAMES,
+  shieldDecalNames as STAGE4_LOCAL_SHIELD_DECAL_NAMES,
+  hitDecalName as STAGE4_HIT_DECAL_NAME,
+  rippleDecalName as STAGE4_RIPPLE_DECAL_NAME,
+  STAGE4_CANNON_LOCAL_ORIGINS,
   metadata as QUANTUM_DREADNOUGHT_METADATA
-} from './quantum_realm_images/quantum_dreadnought.js';
+} from './quantum_realm_images/dreadnaught_ripple_hit_0.js';
+
+export const STAGE4_WEAPON_DECAL_NAMES = (
+  Array.isArray(STAGE4_LOCAL_WEAPON_DECAL_NAMES) && STAGE4_LOCAL_WEAPON_DECAL_NAMES.length >= 6
+)
+  ? [...STAGE4_LOCAL_WEAPON_DECAL_NAMES]
+  : [
+      'Decal_LaserBurn_Bow_Port_Cannon',
+      'Decal_LaserBurn_Bow_Starboard_Cannon',
+      'Decal_LaserBurn_Dorsal_Port_Turret',
+      'Decal_LaserBurn_Dorsal_Starboard_Turret',
+      'Decal_LaserBurn_Wing_Port_Emitter',
+      'Decal_LaserBurn_Wing_Starboard_Emitter'
+    ];
+
+export const STAGE4_SHIELD_DECAL_NAMES = Array.isArray(STAGE4_LOCAL_SHIELD_DECAL_NAMES)
+  ? [...STAGE4_LOCAL_SHIELD_DECAL_NAMES]
+  : ['Decal_QuantumShield_Barrier', 'Decal_QuantumShield_EmitterRing', 'hit_decal', 'ripple_decal'];
+
+export const STAGE4_WEAPON_DAMAGE = 6;
+
+export function getDreadnoughtWeaponDecals(enemyOrMesh) {
+  const mesh = (enemyOrMesh && enemyOrMesh.mesh) ? enemyOrMesh.mesh : enemyOrMesh;
+  if (!mesh) return [];
+  const ud = mesh.userData || null;
+  if (ud && Array.isArray(ud.weaponDecalMeshes) && ud.weaponDecalMeshes.some(Boolean)) {
+    return ud.weaponDecalMeshes;
+  }
+  const list = STAGE4_WEAPON_DECAL_NAMES.map((n) => (
+    typeof mesh.getObjectByName === 'function' ? mesh.getObjectByName(n) : null
+  ));
+  if (ud && list.some(Boolean)) ud.weaponDecalMeshes = list;
+  return list;
+}
+
+export function setDreadnoughtWeaponDecalEnabled(enemyOrMesh, cannonIdxOrAll, enabled) {
+  const mesh = (enemyOrMesh && enemyOrMesh.mesh) ? enemyOrMesh.mesh : enemyOrMesh;
+  if (!mesh) return false;
+  const ctrl = mesh.userData && (mesh.userData.proceduralController || mesh.userData.quantumDreadnought);
+  const flag = Boolean(enabled);
+  if (cannonIdxOrAll === 'all' || cannonIdxOrAll === null || cannonIdxOrAll === undefined) {
+    if (ctrl && typeof ctrl.setWeaponsEnabled === 'function') {
+      ctrl.setWeaponsEnabled(flag);
+      return true;
+    }
+    const list = getDreadnoughtWeaponDecals(mesh);
+    list.forEach((dm) => { if (dm) dm.visible = flag; });
+    return list.length > 0;
+  }
+  if (ctrl && typeof ctrl.setCannonEnabled === 'function') {
+    return ctrl.setCannonEnabled(cannonIdxOrAll, flag);
+  }
+  const list = getDreadnoughtWeaponDecals(mesh);
+  if (typeof cannonIdxOrAll === 'number' && list[cannonIdxOrAll]) {
+    list[cannonIdxOrAll].visible = flag;
+    return true;
+  }
+  return false;
+}
+
+export function resetDreadnoughtWeaponDecals(enemyOrMesh) {
+  const mesh = (enemyOrMesh && enemyOrMesh.mesh) ? enemyOrMesh.mesh : enemyOrMesh;
+  if (!mesh) return;
+  setDreadnoughtWeaponDecalEnabled(mesh, 'all', false);
+  const ctrl = mesh.userData && (mesh.userData.proceduralController || mesh.userData.quantumDreadnought);
+  if (ctrl) {
+    if (typeof ctrl.setShieldEnabled === 'function') ctrl.setShieldEnabled(true);
+    if (typeof ctrl.setHitDecalEnabled === 'function') ctrl.setHitDecalEnabled(false);
+    if (typeof ctrl.setRippleDecalEnabled === 'function') ctrl.setRippleDecalEnabled(false);
+  }
+  const ud = mesh.userData;
+  if (ud) {
+    ud._stage4WeaponFiring = false;
+    ud._stage4WeaponElapsed = 0;
+    ud._stage4WeaponDuration = 0;
+    ud._stage4WeaponSchedules = null;
+    ud._shieldHitClearAt = 0;
+  }
+}
 
 export {
   createStagePool,
   QuantumRealmObjectPool,
   QuantumRealmProceduralEnemyPool,
+  DreadnoughtRippleHitProceduralEnemyPool,
+  createQuantumDreadnoughtProceduralEnemyPool,
   createProceduralEnemyPool,
   PROCEDURAL_ENEMY_POOL_NAME,
+  QUANTUM_DREADNOUGHT_ENEMY_SCALE,
+  createQuantumOmegaDreadnoughtMesh,
   createQuantumDreadnoughtMesh
 };
 
-export function createEnemyMesh(config = {}) {
-  return createQuantumDreadnoughtMesh(config, { THREE });
+export function createEnemyMesh(config = {}, sharedTexMap = null) {
+  return createQuantumOmegaDreadnoughtMesh(config, createQuantumOmegaDreadnought, sharedTexMap);
 }
 
 /**
@@ -150,7 +242,7 @@ export const stageConfig = {
     "circumference": 62.83,
     "rotationSpeed": 1.35,
     "distortionIntensity": 2,
-    "imageAssetUrl": "desktop/quantum_realm_images/singularity_corona.png",
+    "imageAssetUrl": "mobile/quantum_realm_images/singularity_corona.png",
     "model3dUrl": "",
     "quickEffectPrimary": "quantum_phase_glow",
     "quickEffectSecondary": "energy_shield_pulse",
@@ -192,34 +284,46 @@ export const stageConfig = {
 },
   createEnemyMeshFn: createEnemyMesh,
   createProceduralEnemyMeshFn: createEnemyMesh,
+  onEnemyCreate: resetDreadnoughtWeaponDecals,
+  onEnemySpawn: resetDreadnoughtWeaponDecals,
+  onEnemyDespawn: resetDreadnoughtWeaponDecals,
   onCockpitOverlayLoaded: (root) => setupCockpitCracksHierarchy(root, false),
+  proceduralEnemyPoolConfig: {
+    separatePool: true,
+    poolName: PROCEDURAL_ENEMY_POOL_NAME,
+    enemyKey: 'dreadnaught_ripple_hit_0',
+    initialSize: 25,
+    maxSize: 30
+  },
   enemies: [
     {
         "id": "quantum_dreadnought",
         "enemy_id": "quantum_dreadnought",
-        "name": "Quantum Omega Dreadnought (Universal)",
-        "device_type": "all",
+        "name": "Quantum Omega Dreadnought",
+        "enemy_name": "Quantum Omega Dreadnought",
+        "device_type": "mobile",
         "enemy_class": "Boss Dreadnought",
         "icon": "💀",
-        "model_3d_type": "dreadnought",
+        "model_3d_type": "dreadnaught_ripple_hit_0",
         "model_3d_url": "",
-        "procedural_model_url": "mobile/quantum_realm_images/quantum_dreadnought.js",
-        "scale": 1.6,
-        "length": 7,
-        "height": 3.2,
-        "depth": 6,
-        "circumference": 15,
+        "procedural_model_url": "mobile/quantum_realm_images/dreadnaught_ripple_hit_0.js",
+        "scale": QUANTUM_DREADNOUGHT_ENEMY_SCALE,
+        "length": (QUANTUM_DREADNOUGHT_METADATA && QUANTUM_DREADNOUGHT_METADATA.dimensions && QUANTUM_DREADNOUGHT_METADATA.dimensions.width) || 5.03,
+        "height": (QUANTUM_DREADNOUGHT_METADATA && QUANTUM_DREADNOUGHT_METADATA.dimensions && QUANTUM_DREADNOUGHT_METADATA.dimensions.height) || 1.61,
+        "depth": (QUANTUM_DREADNOUGHT_METADATA && QUANTUM_DREADNOUGHT_METADATA.dimensions && QUANTUM_DREADNOUGHT_METADATA.dimensions.depth) || 7.0,
+        "circumference": (QUANTUM_DREADNOUGHT_METADATA && QUANTUM_DREADNOUGHT_METADATA.circumference) || 18.89,
         "color": "#ef476f",
         "hits": 35,
         "armor": 90,
         "has_force_field": 1,
         "shield": 15,
         "speed": 90,
-        "attack_damage": 60,
-        "weapon_name": "Quantum Annihilator",
-        "weapon_damage": 60,
+        "attack_damage": STAGE4_WEAPON_DAMAGE,
+        "weapon_name": "Quantum Rapid-Fire Laser Array",
+        "weapon_damage": STAGE4_WEAPON_DAMAGE,
         "weapon_speed": 650,
-        "weapon_color": "#ef476f",
+        "weapon_color": "#ff2b68",
+        "weapon_decal_names": [...STAGE4_WEAPON_DECAL_NAMES],
         "weapon_scale": 1,
         "weapon_scale_x": 1,
         "weapon_scale_y": 1,
@@ -227,47 +331,35 @@ export const stageConfig = {
         "weapon_size_x": 1,
         "weapon_size_y": 1,
         "weapon_size_z": 1,
-        "weapon_dimensions": {
-            "x": 1,
-            "y": 1,
-            "z": 1
-        },
+        "weapon_dimensions": { "x": 1, "y": 1, "z": 1 },
         "weapon_special_fx": "cockpit_overlay_decals",
         "weapon_special_fx_file": "scene_images/screen_decals_spider_web_overlay_4.glb",
         "weapon_special_fx_type": "overlay",
-        "fire_rate": 1.2,
-        "fire_rate_seconds": 1.2,
-        "fire_rate_ms": 1200,
-        "fire_rate_times_per_sec": 0.833,
+        "fire_rate": 2.4,
+        "fire_rate_seconds": 2.4,
+        "fire_rate_ms": 2400,
+        "fire_rate_times_per_sec": 0.417,
         "weapons": [
             {
                 "id": "ew_quantum_dreadnought_0",
-                "name": "Plasma Pulse",
+                "name": "Quantum Rapid-Fire Laser Array",
                 "type": "beam",
-                "mount": "center",
+                "mount": "six_cannon_array",
                 "model_url": "",
-                "model_type": "",
+                "model_type": "decal_rapid_fire_laser_array",
+                "weapon_decal_names": [...STAGE4_WEAPON_DECAL_NAMES],
                 "fire_point_x": 0,
-                "fire_point_y": -0.15,
-                "fire_point_z": 1.5,
-                "scale": 1,
-                "scale_x": 1,
-                "scale_y": 1,
-                "scale_z": 1,
-                "size_x": 1,
-                "size_y": 1,
-                "size_z": 1,
-                "dimensions": {
-                    "x": 1,
-                    "y": 1,
-                    "z": 1
-                },
-                "fire_rate_times_per_sec": 0.833,
-                "fire_interval_ms": 1200,
-                "fire_rate_seconds": 1.2,
-                "damage": 5,
-                "speed": 450,
-                "color": "#ff2255",
+                "fire_point_y": 0.04,
+                "fire_point_z": 3.42,
+                "scale": 1, "scale_x": 1, "scale_y": 1, "scale_z": 1,
+                "size_x": 1, "size_y": 1, "size_z": 1,
+                "dimensions": { "x": 1, "y": 1, "z": 1 },
+                "fire_rate_times_per_sec": 0.417,
+                "fire_interval_ms": 2400,
+                "fire_rate_seconds": 2.4,
+                "damage": STAGE4_WEAPON_DAMAGE,
+                "speed": 650,
+                "color": "#ff2b68",
                 "special_fx": "cockpit_overlay_decals",
                 "special_fx_file": "scene_images/screen_decals_spider_web_overlay_4.glb",
                 "special_fx_type": "overlay",
@@ -277,9 +369,9 @@ export const stageConfig = {
         "score": 5000,
         "threat": "Extreme",
         "piercing": "quantum_phaser",
-        "pool_size": 100,
-        "quick_effect_primary": "quantum_phase_glow",
-        "quick_effect_secondary": "energy_shield_pulse",
+        "pool_size": 25,
+        "quick_effect_primary": "none",
+        "quick_effect_secondary": "none",
         "quick_effect_color": "#ef476f",
         "quick_effect_intensity": 1,
         "quick_effect_speed": 1,
@@ -351,7 +443,7 @@ export const stageConfig = {
     "device_type": "all",
     "model_3d_type": "procedural_wormhole",
     "model_3d_url": "",
-    "image_asset_url": "desktop/quantum_realm_images/singularity_corona.png",
+    "image_asset_url": "mobile/quantum_realm_images/singularity_corona.png",
     "image_asset_type": "corona_sprite",
     "scale": "1.45",
     "event_horizon_radius": "10.00",
@@ -447,30 +539,82 @@ export function canPlayerDestroyEnemy(enemyObj, playerPos) {
   return isEnemyWithinWeaponRange(enemyObj, playerPos);
 }
 
-export function fireEnemyWeapon(enemyObj, context, weaponOverride = null) {
-  if (!enemyObj || !enemyObj.mesh) return false;
-  if (enemyObj.mesh.userData && (enemyObj.mesh.userData.inPool || enemyObj.mesh.userData.isActive === false || enemyObj.mesh.userData.weaponsActive === false)) return false;
+function computeWorldWeaponOrigin(enemyObj, localOffset) {
+  if (!enemyObj || !enemyObj.mesh) return new THREE.Vector3();
+  const origin = enemyObj.mesh.position.clone();
+  if (!localOffset) return origin;
+  try {
+    enemyObj.mesh.updateMatrixWorld(false);
+    const worldPt = localOffset.clone().applyMatrix4(enemyObj.mesh.matrixWorld);
+    if (Number.isFinite(worldPt.x) && Number.isFinite(worldPt.y) && Number.isFinite(worldPt.z)) {
+      return worldPt;
+    }
+  } catch (_) {}
+  return origin;
+}
 
+function resetStage4ProceduralWeaponState(e) {
+  if (!e || !e.mesh) return;
+  e._stage4WeaponFiring = false;
+  e._stage4WeaponElapsed = 0;
+  e._stage4WeaponDuration = 0;
+  e._stage4WeaponSchedules = null;
+  e._lastStage4WeaponOverride = null;
+  e._shieldHitClearAt = 0;
+  resetDreadnoughtWeaponDecals(e);
+}
+
+function buildStage4RandomCannonSchedules() {
+  const indices = [0, 1, 2, 3, 4, 5];
+  for (let i = indices.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    const tmp = indices[i];
+    indices[i] = indices[j];
+    indices[j] = tmp;
+  }
+  const activeCount = 1 + Math.floor(Math.random() * 4); // Randomly fire 1..4 of the 6 cannons
+  const totalSec = 1.6 + Math.random() * 1.1; // 1.6s .. 2.7s burst window
+  const picked = indices.slice(0, activeCount);
+  const schedules = [];
+  for (let r = 0; r < picked.length; r++) {
+    const cIdx = picked[r];
+    const onSec = r === 0 ? 0.0 : Math.min(0.55, r * 0.14 + Math.random() * 0.08);
+    const dur = Math.max(0.85, totalSec - onSec - Math.random() * 0.18);
+    const offSec = Math.min(totalSec, onSec + dur);
+    schedules.push({
+      cannonIndex: cIdx,
+      decalName: STAGE4_WEAPON_DECAL_NAMES[cIdx],
+      onSec,
+      offSec,
+      isOn: false,
+      pulseSent: false
+    });
+  }
+  return { totalSec, schedules };
+}
+
+function emitStage4LaserCollisionPulse(enemyObj, cannonIndex, context, weaponOverride, now) {
+  if (!enemyObj || !enemyObj.mesh) return false;
   const isContextObj = context && typeof context === 'object' && !context.isVector3;
-  const scene = isContextObj ? context.scene : (typeof window !== 'undefined' ? window.scene : null);
   const camera = isContextObj ? context.camera : (typeof window !== 'undefined' ? window.camera : null);
   const state = isContextObj ? context.state : (typeof window !== 'undefined' ? window.state : null);
   const cameraRig = isContextObj ? context.cameraRig : null;
-  const audioMgr = isContextObj ? context.audioMgr : null;
   const enemyBolts = isContextObj ? context.enemyBolts : (typeof weaponOverride === 'function' ? weaponOverride() : null);
-
-  if (!scene || !camera || !enemyBolts) return false;
-  if (enemyBolts.length > 80) return false;
+  if (!enemyBolts || enemyBolts.length > 80) return false;
 
   const playerPos = (isContextObj && context.playerPos)
     ? context.playerPos
     : (context && context.isVector3)
       ? context
-      : ((state && state.isXR && cameraRig) ? cameraRig.position : (state ? state.position : camera.position));
+      : ((state && state.isXR && cameraRig) ? cameraRig.position : (state ? state.position : (camera ? camera.position : null)));
+  if (!playerPos) return false;
 
-  // Enemy can fire its weapon at any distance, but weapon range is 10,000 KM:
-  // bolts fired while enemy is > 10,000 KM from player cannot hit/damage the player.
-  const enemyDistAtFire = (playerPos && typeof enemyObj.mesh.position.distanceTo === 'function')
+  const safeIdx = Math.max(0, Math.min(STAGE4_CANNON_LOCAL_ORIGINS.length - 1, cannonIndex | 0));
+  const cOrigin = STAGE4_CANNON_LOCAL_ORIGINS[safeIdx];
+  const localTip = new THREE.Vector3(cOrigin.x, cOrigin.y, cOrigin.z);
+  const spawnOrigin = computeWorldWeaponOrigin(enemyObj, localTip);
+
+  const enemyDistAtFire = (typeof enemyObj.mesh.position.distanceTo === 'function')
     ? enemyObj.mesh.position.distanceTo(playerPos)
     : Infinity;
   const firedWithinRange = enemyDistAtFire <= WEAPON_MAX_RANGE_UNITS;
@@ -479,72 +623,33 @@ export function fireEnemyWeapon(enemyObj, context, weaponOverride = null) {
     ? weaponOverride
     : (enemyObj.weapons && enemyObj.weapons[0]) || (enemyObj.config && enemyObj.config.weapons && enemyObj.config.weapons[0]) || null;
   const cfg = enemyObj.config || enemyObj || {};
-  const wName = (w && w.name) || cfg.weapon_name || 'Plasma Pulse';
-  const rawWType = (w && w.type) ? w.type.toLowerCase() : '';
-  const isMissile = rawWType === 'missile' || rawWType === 'torpedo' || /missile|strike|torpedo|rocket|warhead|ordnance|bomb/i.test([rawWType, wName, (w && w.id) || '', (w && w.model_url) || ''].join(' '));
-  const wType = isMissile ? 'missile' : (rawWType || 'beam');
-  const rawColor = (w && w.color) || enemyObj.weaponColor || cfg.weapon_color || '#f43f5e';
-  const boltColorHex = parseInt(String(rawColor).replace('#', '0x'), 16) || 0xff0055;
-  const wDamage = (w && w.damage !== undefined) ? parseInt(w.damage) : (enemyObj.weaponDmg || cfg.weapon_damage || 6);
-  const wSpeedRaw = (w && w.speed !== undefined) ? parseInt(w.speed) : (enemyObj.weaponSpeed || cfg.weapon_speed || 480);
-  const boltSpeed = Math.max(45, Math.min(180, wSpeedRaw * (isMissile ? 0.16 : 0.24)));
-  const wMount = (w && w.mount) || 'nose_cannon';
-
-  const wScale = Number((w && w.scale) ?? cfg.weapon_scale ?? 1.0);
-  const wScaleX = Number((w && w.scale_x) ?? cfg.weapon_scale_x ?? 1.0);
-  const wScaleY = Number((w && w.scale_y) ?? cfg.weapon_scale_y ?? 1.0);
-  const wScaleZ = Number((w && w.scale_z) ?? cfg.weapon_scale_z ?? 1.0);
-  const wSizeX = Number((w && (w.size_x ?? (w.dimensions && w.dimensions.x))) ?? cfg.weapon_size_x ?? 1.0);
-  const wSizeY = Number((w && (w.size_y ?? (w.dimensions && w.dimensions.y))) ?? cfg.weapon_size_y ?? 1.0);
-  const wSizeZ = Number((w && (w.size_z ?? (w.dimensions && w.dimensions.z))) ?? cfg.weapon_size_z ?? 1.0);
-  const wSpecialFx = (w && w.special_fx) || cfg.weapon_special_fx || 'cockpit_overlay_decals';
-  const wSpecialFxFile = (w && w.special_fx_file) || cfg.weapon_special_fx_file || 'scene_images/screen_decals_spider_web_overlay_4.glb';
-  const wSpecialFxType = (w && w.special_fx_type) || cfg.weapon_special_fx_type || 'overlay';
-  const wId = (w && w.id) || (wName ? 'ew_' + wName.toLowerCase().replace(/[^a-z0-9]/g, '_') : 'ew_primary');
-
-  const spawnOrigin = enemyObj.mesh.position.clone();
-  if (wMount === 'dual_wingtip') {
-    enemyObj._wingSide = (enemyObj._wingSide === 1) ? -1 : 1;
-    spawnOrigin.x += enemyObj._wingSide * 1.3 * (enemyObj.baseScale || 1.0);
-  } else if (wMount === 'turret_top') {
-    spawnOrigin.y += 0.9 * (enemyObj.baseScale || 1.0);
-  } else if (wMount === 'under_belly') {
-    spawnOrigin.y -= 0.9 * (enemyObj.baseScale || 1.0);
-  }
+  const wName = (w && w.name) || cfg.weapon_name || 'Quantum Rapid-Fire Laser Array';
+  const rawColor = (w && w.color) || enemyObj.weaponColor || cfg.weapon_color || '#ff2b68';
+  const wDamage = (w && w.damage !== undefined) ? Number(w.damage) : (cfg.weapon_damage || STAGE4_WEAPON_DAMAGE);
+  const wSpeedRaw = (w && w.speed !== undefined) ? parseFloat(w.speed) : (enemyObj.weaponSpeed || cfg.weapon_speed || 650);
+  const boltSpeed = Math.max(55, Math.min(180, (Number.isFinite(wSpeedRaw) ? wSpeedRaw : 650) * 0.24));
 
   const targetPoint = new THREE.Vector3(
-    playerPos.x + (Math.random() - 0.5) * (isMissile ? 2.2 : 3.5),
-    playerPos.y + (Math.random() - 0.5) * (isMissile ? 2.2 : 3.5),
+    playerPos.x + (Math.random() - 0.5) * 3.4,
+    playerPos.y + (Math.random() - 0.5) * 3.4,
     playerPos.z
   );
   const direction = new THREE.Vector3().subVectors(targetPoint, spawnOrigin).normalize();
   const boltQuat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, -1), direction);
 
-  let mesh = null;
-  let fromPool = false;
-
-  if (typeof window !== 'undefined' && window.stageObjectPool && typeof window.stageObjectPool.spawnEnemyWeapon === 'function') {
-    mesh = window.stageObjectPool.spawnEnemyWeapon(w || { id: wId, name: wName, type: wType, color: rawColor }, cfg, spawnOrigin, boltQuat, isMissile ? 'missile' : 'beam');
-    if (mesh) fromPool = true;
-  }
-
-  if (!mesh) {
-    const geom = new THREE.CylinderGeometry(0.14 * wSizeX, 0.22 * wSizeY, 5.5 * wSizeZ, 6);
-    geom.rotateX(Math.PI / 2);
-    const mat = new THREE.MeshBasicMaterial({ color: boltColorHex, transparent: true, opacity: 0.95 });
-    mesh = new THREE.Mesh(geom, mat);
-    mesh.scale.set(wScale * wScaleX, wScale * wScaleY, wScale * wScaleZ);
-    mesh.position.copy(spawnOrigin);
-    mesh.quaternion.copy(boltQuat);
-    scene.add(mesh);
-  } else {
-    mesh.position.copy(spawnOrigin);
-    mesh.quaternion.copy(boltQuat);
-  }
+  // Invisible collision-delivery pulse: visible 28m rapid-fire lasers are rendered
+  // exclusively by dreadnaught_ripple_hit_0.js Decal_LaserBurn_* weapon decals.
+  const beamTracker = new THREE.Object3D();
+  beamTracker.name = 'stage4_dreadnought_laser_pulse_' + safeIdx;
+  beamTracker.visible = false;
+  beamTracker.position.copy(spawnOrigin);
+  beamTracker.quaternion.copy(boltQuat);
 
   enemyBolts.push({
-    mesh,
-    fromPool,
+    mesh: beamTracker,
+    fromPool: false,
+    isProceduralWeaponDecalPulse: true,
+    weaponDecalName: STAGE4_WEAPON_DECAL_NAMES[safeIdx],
     spawnOrigin: spawnOrigin.clone(),
     prevPosition: spawnOrigin.clone(),
     distanceTraveled: 0,
@@ -557,26 +662,132 @@ export function fireEnemyWeapon(enemyObj, context, weaponOverride = null) {
     canHitPlayer: firedWithinRange,
     direction,
     speed: boltSpeed,
-    damage: wDamage,
-    weaponId: wId,
+    damage: Number.isFinite(wDamage) && wDamage > 0 ? wDamage : STAGE4_WEAPON_DAMAGE,
+    weaponId: (w && w.id) || ('ew_dreadnought_cannon_' + safeIdx),
     weaponName: wName,
     weaponColor: rawColor,
-    specialFx: wSpecialFx,
-    specialFxFile: wSpecialFxFile,
-    specialFxType: wSpecialFxType,
-    scale: wScale,
-    scale_x: wScaleX,
-    scale_y: wScaleY,
-    scale_z: wScaleZ,
-    size_x: wSizeX,
-    size_y: wSizeY,
-    size_z: wSizeZ,
-    dimensions: { x: wSizeX, y: wSizeY, z: wSizeZ },
-    type: isMissile ? 'missile' : 'beam',
-    spiralTime: Math.random() * Math.PI * 2,
-    spawnTime: performance.now(),
-    lifetime: isMissile ? 7.5 : 4.8
+    specialFx: (w && w.special_fx) || cfg.weapon_special_fx || 'cockpit_overlay_decals',
+    specialFxFile: (w && w.special_fx_file) || cfg.weapon_special_fx_file || 'scene_images/screen_decals_spider_web_overlay_4.glb',
+    specialFxType: (w && w.special_fx_type) || cfg.weapon_special_fx_type || 'overlay',
+    scale: 1, scale_x: 1, scale_y: 1, scale_z: 1,
+    size_x: 1, size_y: 1, size_z: 1,
+    dimensions: { x: 1, y: 1, z: 1 },
+    type: 'beam',
+    spiralTime: 0,
+    spawnTime: now,
+    lifetime: 2.2
   });
+  return true;
+}
+
+function tickStage4WeaponAndShieldTimers(e, dt, now, context) {
+  if (!e || !e.mesh) return;
+  const ud = e.mesh.userData;
+  if ((ud && (ud.inPool || ud.isActive === false || ud.weaponsActive === false)) || e.isActive === false) {
+    resetStage4ProceduralWeaponState(e);
+    return;
+  }
+
+  // Auto-clear temporary shield hit_decal & ripple_decal after shockwave finishes
+  if (e._shieldHitClearAt && now >= e._shieldHitClearAt) {
+    e._shieldHitClearAt = 0;
+    const ctrl = ud && (ud.proceduralController || ud.quantumDreadnought);
+    if (ctrl) {
+      if (typeof ctrl.setHitDecalEnabled === 'function') ctrl.setHitDecalEnabled(false);
+      if (typeof ctrl.setRippleDecalEnabled === 'function') ctrl.setRippleDecalEnabled(false);
+    }
+  }
+
+  if (e._stage4WeaponFiring && Array.isArray(e._stage4WeaponSchedules)) {
+    e._stage4WeaponElapsed = (e._stage4WeaponElapsed || 0) + dt;
+    const totalSec = e._stage4WeaponDuration || 2.0;
+    if (e._stage4WeaponElapsed >= totalSec) {
+      setDreadnoughtWeaponDecalEnabled(e, 'all', false);
+      e._stage4WeaponFiring = false;
+      e._stage4WeaponElapsed = 0;
+      e._stage4WeaponSchedules = null;
+    } else {
+      const elapsedSec = e._stage4WeaponElapsed;
+      for (let i = 0; i < e._stage4WeaponSchedules.length; i++) {
+        const sch = e._stage4WeaponSchedules[i];
+        const shouldBeOn = elapsedSec >= sch.onSec && elapsedSec < sch.offSec;
+        if (shouldBeOn) {
+          if (!sch.isOn) {
+            sch.isOn = true;
+            setDreadnoughtWeaponDecalEnabled(e, sch.cannonIndex, true);
+            if (!sch.pulseSent) {
+              sch.pulseSent = true;
+              emitStage4LaserCollisionPulse(e, sch.cannonIndex, context, e._lastStage4WeaponOverride || null, now);
+            }
+          }
+        } else if (sch.isOn) {
+          sch.isOn = false;
+          setDreadnoughtWeaponDecalEnabled(e, sch.cannonIndex, false);
+        }
+      }
+    }
+  } else {
+    const list = getDreadnoughtWeaponDecals(e);
+    for (let i = 0; i < list.length; i++) {
+      if (list[i] && list[i].visible) list[i].visible = false;
+    }
+  }
+}
+
+function advanceStage4ProceduralAnimation(e, dt) {
+  if (!e || !e.mesh || !e.mesh.userData) return;
+  const ud = e.mesh.userData;
+  const ctrl = ud.proceduralController || ud.quantumDreadnought;
+  if (ctrl && typeof ctrl.update === 'function') {
+    const nextElapsed = (ud.proceduralElapsed || 0) + dt;
+    ud.proceduralElapsed = nextElapsed;
+    ctrl.update(dt, nextElapsed);
+  }
+}
+
+export function fireEnemyWeapon(enemyObj, context, weaponOverride = null) {
+  if (!enemyObj || !enemyObj.mesh) return false;
+  const ud = enemyObj.mesh.userData;
+  if (ud && (ud.inPool || ud.isActive === false || ud.weaponsActive === false)) return false;
+
+  const isContextObj = context && typeof context === 'object' && !context.isVector3;
+  const scene = isContextObj ? context.scene : (typeof window !== 'undefined' ? window.scene : null);
+  const camera = isContextObj ? context.camera : (typeof window !== 'undefined' ? window.camera : null);
+  const audioMgr = isContextObj ? context.audioMgr : null;
+  const enemyBolts = isContextObj ? context.enemyBolts : (typeof weaponOverride === 'function' ? weaponOverride() : null);
+  const now = (isContextObj && context.now) || performance.now();
+
+  if (!scene || !camera || !enemyBolts) return false;
+  if (enemyObj._stage4WeaponFiring && Array.isArray(enemyObj._stage4WeaponSchedules)) {
+    return true;
+  }
+
+  const { totalSec, schedules } = buildStage4RandomCannonSchedules();
+  setDreadnoughtWeaponDecalEnabled(enemyObj, 'all', false);
+
+  enemyObj._stage4WeaponFiring = true;
+  enemyObj._stage4WeaponElapsed = 0;
+  enemyObj._stage4WeaponDuration = totalSec;
+  enemyObj._stage4WeaponSchedules = schedules;
+  enemyObj._lastStage4WeaponOverride = (weaponOverride && typeof weaponOverride === 'object') ? weaponOverride : null;
+
+  // Trigger lead cannon(s) scheduled at t = 0 immediately
+  for (let i = 0; i < schedules.length; i++) {
+    const sch = schedules[i];
+    if (sch.onSec <= 1e-4) {
+      sch.isOn = true;
+      sch.pulseSent = true;
+      setDreadnoughtWeaponDecalEnabled(enemyObj, sch.cannonIndex, true);
+      emitStage4LaserCollisionPulse(enemyObj, sch.cannonIndex, context, enemyObj._lastStage4WeaponOverride, now);
+    }
+  }
+
+  if (ud) {
+    const ctrl = ud.proceduralController || ud.quantumDreadnought;
+    if (ctrl && typeof ctrl.update === 'function') {
+      ctrl.update(0, ud.proceduralElapsed || 0);
+    }
+  }
 
   if (audioMgr && audioMgr.isInitialized && typeof audioMgr.playLaserBolt === 'function') {
     try { audioMgr.playLaserBolt(); } catch (e) {}
@@ -585,9 +796,15 @@ export function fireEnemyWeapon(enemyObj, context, weaponOverride = null) {
 }
 
 export function updateEnemyMovement(e, delta, context) {
-  if (!e || !e.mesh || e.mesh.userData.inPool || e.mesh.userData.isActive === false || e.isActive === false || e.mesh.userData.movementActive === false) return false;
+  if (!e || !e.mesh || e.mesh.userData.inPool || e.mesh.userData.isActive === false || e.isActive === false || e.mesh.userData.movementActive === false) {
+    if (e && e.mesh) resetStage4ProceduralWeaponState(e);
+    return false;
+  }
+  const safeDt = (Number.isFinite(delta) && delta > 0) ? Math.min(delta, 0.1) : 0;
   const isContextObj = context && typeof context === 'object' && !context.isVector3;
   const now = (isContextObj && context.now) || performance.now();
+  tickStage4WeaponAndShieldTimers(e, safeDt, now, context);
+
   const playerPos = (isContextObj && context.playerPos)
     ? context.playerPos
     : (context && context.isVector3)
@@ -596,14 +813,14 @@ export function updateEnemyMovement(e, delta, context) {
   const laserBolts = (isContextObj && context.laserBolts) || [];
   const activeEnemies = (isContextObj && context.activeEnemies) || [];
   const enemyIndex = (isContextObj && context.enemyIndex !== undefined) ? context.enemyIndex : -1;
-  const distToPlayer = e.mesh.position.distanceTo(playerPos);
 
   // Exact distance definitions: at 420 KM per Three.js unit
   const dist10k = WEAPON_MAX_RANGE_UNITS; // 10,000 KM (~23.8095 units)
   const dist5k = 5000 / KM_PER_WORLD_UNIT; // 5,000 KM (~11.9048 units)
   const targetZ10k = playerPos.z - dist10k;
   const spawnZ = (e.spawnPos && typeof e.spawnPos.z === 'number') ? e.spawnPos.z : -6.5;
-  const baseScale = e.baseScale || 1.3;
+  const baseScale = QUANTUM_DREADNOUGHT_ENEMY_SCALE;
+  e.baseScale = baseScale;
   const basePitchDown = 0.22;
 
   if (!e.maneuverState) {
@@ -625,6 +842,23 @@ export function updateEnemyMovement(e, delta, context) {
     const curScale = THREE.MathUtils.lerp(0.12, baseScale, rushProgress);
     e.mesh.scale.set(curScale, curScale, curScale);
 
+    // Inter-enemy proximity separation during wormhole rush-out
+    for (let j = 0; j < activeEnemies.length; j++) {
+      if (j === enemyIndex) continue;
+      const other = activeEnemies[j];
+      if (!other || !other.mesh || other.isActive === false) continue;
+      const sepVec = new THREE.Vector3().subVectors(e.mesh.position, other.mesh.position);
+      const sepDist = sepVec.length();
+      const minRushSep = Math.max(5.5, (curScale + ((other.mesh.scale && other.mesh.scale.x) || 1.0)) * 3.4);
+      if (sepDist < minRushSep && sepDist > 0.001) {
+        const overlapFactor = (minRushSep - sepDist) / minRushSep;
+        sepVec.z *= 0.25;
+        if (sepVec.lengthSq() > 1e-5) {
+          e.mesh.position.add(sepVec.normalize().multiplyScalar(overlapFactor * 16.0 * delta));
+        }
+      }
+    }
+
     const rushDx = playerPos.x - e.mesh.position.x;
     const rushDy = playerPos.y - e.mesh.position.y;
     const rushDz = Math.max(5.0, playerPos.z - e.mesh.position.z);
@@ -645,6 +879,7 @@ export function updateEnemyMovement(e, delta, context) {
       e.stoppedTime = now;
       e.nextLevelTime = now + 1500 + Math.random() * 3500;
     }
+    advanceStage4ProceduralAnimation(e, safeDt);
     return true;
   }
 
@@ -719,6 +954,12 @@ export function updateEnemyMovement(e, delta, context) {
     const ldist = lbolt.mesh.position.distanceTo(e.mesh.position);
     if (ldist < 7.2) {
       const dodgeDir = new THREE.Vector3().subVectors(e.mesh.position, lbolt.mesh.position);
+      // Trigger hex hit_decal & ripple_decal shockwave when player fire grazes the quantum shield
+      const ctrl = e.mesh.userData && (e.mesh.userData.proceduralController || e.mesh.userData.quantumDreadnought);
+      if (ctrl && typeof ctrl.triggerShieldHit === 'function' && (!e._shieldHitClearAt || now > e._shieldHitClearAt - 800)) {
+        ctrl.triggerShieldHit(new THREE.Vector3(-dodgeDir.x, -dodgeDir.y, Math.max(0.4, -dodgeDir.z)).normalize());
+        e._shieldHitClearAt = now + 1400;
+      }
       dodgeDir.z = 0;
       if (dodgeDir.lengthSq() > 0.001) {
         dodgeDir.normalize();
@@ -748,7 +989,7 @@ export function updateEnemyMovement(e, delta, context) {
         e.levelPitchProgress = 1.0;
         e.isLevel = true;
         e.maneuverState = 'LEVEL_FIRING';
-        e.levelFireEndTime = now + 600;
+        e.levelFireEndTime = now + 1800;
         if (!e.hasFiredThisLevel) {
           e.hasFiredThisLevel = true;
           fireEnemyWeapon(e, context);
@@ -761,7 +1002,7 @@ export function updateEnemyMovement(e, delta, context) {
       e.levelPitchProgress = 1.0;
       e.isLevel = true;
       e.mesh.scale.set(baseScale, baseScale, baseScale);
-      if (now >= (e.levelFireEndTime || 0)) {
+      if (!e._stage4WeaponFiring && now >= (e.levelFireEndTime || 0)) {
         e.isLevel = false;
         e.maneuverState = 'TILTING_FORWARD';
       }
@@ -817,7 +1058,7 @@ export function updateEnemyMovement(e, delta, context) {
       e.mesh.position.z += (shellTargetZ5k - e.mesh.position.z) * delta * 3.5;
       const curScale = baseScale * 1.02;
       e.mesh.scale.set(curScale, curScale, curScale);
-      if (now >= (e.hold5kEndTime || 0)) {
+      if (!e._stage4WeaponFiring && now >= (e.hold5kEndTime || 0)) {
         e.isLevel = false;
         e.maneuverState = 'TILTING_FORWARD_5K';
       }
@@ -879,10 +1120,7 @@ export function updateEnemyMovement(e, delta, context) {
   const pitch = effectiveBasePitch + lookPitch + THREE.MathUtils.clamp(netVy * 0.035, -0.18, 0.18);
   e.mesh.rotation.set(pitch, yaw, roll, 'YXZ');
 
-  if (e.mesh.userData && e.mesh.userData.spinRing) {
-    e.mesh.userData.spinRing.rotation.z += 6.0 * delta;
-  }
-
+  // Inter-enemy proximity detection & separation so Dreadnoughts never run into each other
   for (let j = 0; j < activeEnemies.length; j++) {
     if (j === enemyIndex) continue;
     const other = activeEnemies[j];
@@ -891,10 +1129,10 @@ export function updateEnemyMovement(e, delta, context) {
     const sepDist = sepVec.length();
     const otherScale = (other.mesh.scale && typeof other.mesh.scale.x === 'number') ? other.mesh.scale.x : 1.0;
     const curScaleX = (e.mesh.scale && typeof e.mesh.scale.x === 'number') ? e.mesh.scale.x : 1.0;
-    const minSafeSep = Math.max(5.5, (curScaleX + otherScale) * 2.8);
+    const minSafeSep = Math.max(7.8, (curScaleX + otherScale) * 4.2);
     if (sepDist < minSafeSep && sepDist > 0.001) {
       const overlapFactor = (minSafeSep - sepDist) / minSafeSep;
-      const repulse = sepVec.normalize().multiplyScalar(overlapFactor * 20.0 * delta);
+      const repulse = sepVec.normalize().multiplyScalar(overlapFactor * 24.0 * delta);
       e.mesh.position.add(repulse);
     }
   }
@@ -904,32 +1142,79 @@ export function updateEnemyMovement(e, delta, context) {
   e.distanceToPlayerKm = finalDistToPlayer * KM_PER_WORLD_UNIT;
   e.inWeaponRange = finalDistToPlayer <= dist10k;
 
+  advanceStage4ProceduralAnimation(e, safeDt);
   return true;
+}
+
+function ensureQuantumRealmStageEnemy() {
+  if (typeof window !== 'undefined' && Array.isArray(stageConfig.enemies) && stageConfig.enemies.length > 0) {
+    window.activeStageEnemies = stageConfig.enemies;
+    window.activeStageEnemiesStageLevel = 4;
+    if (window.state) window.state.stageEnemies = stageConfig.enemies;
+  }
+}
+
+export function ensureStageProceduralEnemyPool(engineApi = null, scene = null) {
+  const stagePool = (engineApi && typeof engineApi.getObjectPool === 'function' ? engineApi.getObjectPool() : null)
+    || (typeof window !== 'undefined' && window.stageObjectPool)
+    || null;
+  if (stagePool && !stagePool._disposed && stagePool.proceduralEnemyPool && !stagePool.proceduralEnemyPool._disposed) {
+    if (typeof window !== 'undefined') {
+      window.stageProceduralEnemyPool = stagePool.proceduralEnemyPool;
+      window.stageQuantumDreadnoughtPool = stagePool.proceduralEnemyPool;
+    }
+    return stagePool.proceduralEnemyPool;
+  }
+  const targetScene = scene || (engineApi && engineApi.scene) || (typeof window !== 'undefined' && window.scene) || null;
+  if (targetScene && stagePool && !stagePool._disposed) {
+    const procPool = createQuantumDreadnoughtProceduralEnemyPool(targetScene, stageConfig.enemies[0], {
+      device: stageConfig.device,
+      poolName: PROCEDURAL_ENEMY_POOL_NAME,
+      initialSize: 25,
+      onCreate: resetDreadnoughtWeaponDecals,
+      onSpawn: resetDreadnoughtWeaponDecals,
+      onDespawn: resetDreadnoughtWeaponDecals
+    });
+    stagePool.hasSeparateProceduralEnemyPool = true;
+    stagePool.proceduralEnemyPool = procPool;
+    stagePool.quantumDreadnoughtPool = procPool;
+    stagePool.spawnProceduralEnemy = (cfg, pos, quat, sc) => procPool.spawn(pos, quat, sc);
+    stagePool.despawnProceduralEnemy = (mesh) => { procPool.despawn(mesh); return true; };
+    if (typeof window !== 'undefined') {
+      window.stageProceduralEnemyPool = procPool;
+      window.stageQuantumDreadnoughtPool = procPool;
+    }
+    return procPool;
+  }
+  return null;
 }
 
 export function pullEnemyWave(waveNumber = 1, engineApi = null, context = {}) {
   const api = engineApi || (context && context.engineApi);
   if (!api || typeof api.spawnEnemyWaveFromPool !== 'function') return [];
 
+  ensureQuantumRealmStageEnemy();
+  const targetScene = (context && context.scene) || (api && api.scene) || (typeof window !== 'undefined' && window.scene) || null;
+  ensureStageProceduralEnemyPool(api, targetScene);
+
   const waves = stageConfig.waves || [
-    { wave_number: 1, enemy_count: 5, interval_seconds: 0 },
-    { wave_number: 2, enemy_count: 10, interval_seconds: 15 }
+    { wave_number: 1, enemy_count: 6, interval_seconds: 0 },
+    { wave_number: 2, enemy_count: 10, interval_seconds: 15 },
+    { wave_number: 3, enemy_count: 9, interval_seconds: 15 }
   ];
   const waveCfg = waves.find(w => w.wave_number === waveNumber) || waves[waveNumber - 1] || {
     wave_number: waveNumber,
-    enemy_count: waveNumber === 1 ? 5 : 10,
+    enemy_count: waveNumber === 1 ? 6 : (waveNumber === 2 ? 10 : 9),
     interval_seconds: waveNumber === 1 ? 0 : 15
   };
 
-  const livePool = (typeof window !== 'undefined' && Array.isArray(window.activeStageEnemies) && window.activeStageEnemiesStageLevel === stageConfig.stage_level && window.activeStageEnemies.length > 0)
-    ? window.activeStageEnemies
-    : stageConfig.enemies;
-  return api.spawnEnemyWaveFromPool(waveCfg.enemy_count, waveCfg, livePool);
+  return api.spawnEnemyWaveFromPool(waveCfg.enemy_count, waveCfg, stageConfig.enemies);
 }
 
 export function updateStageWaves(engineApi, context = {}) {
   const api = engineApi || (context && context.engineApi);
   if (!api || !api.state) return;
+  ensureQuantumRealmStageEnemy();
   const st = api.state;
   if (!st.isGameOver) {
     const maxS = (st.maxShield > 0) ? st.maxShield : 100;
@@ -942,7 +1227,7 @@ export function updateStageWaves(engineApi, context = {}) {
 
   const now = context.now || performance.now();
   const activeEnemies = context.activeEnemies || (typeof api.getActiveEnemies === 'function' ? api.getActiveEnemies() : []);
-  const totalWaves = stageConfig.total_waves || (Array.isArray(stageConfig.waves) ? stageConfig.waves.length : 2);
+  const totalWaves = stageConfig.total_waves || (Array.isArray(stageConfig.waves) ? stageConfig.waves.length : 3);
   const waveIntervalMs = (stageConfig.wave_interval_seconds || 15) * 1000;
 
   if (st.currentWave === 0) {
@@ -2229,6 +2514,8 @@ export function applyStage(engineApi) {
     || (typeof window !== 'undefined' && window.stageObjectPool)
     || null;
 
+  ensureQuantumRealmStageEnemy();
+  ensureStageProceduralEnemyPool(engineApi, scene);
   setupCockpitCracksOverlay(camera, pool, scene);
 
   // Install procedural Sun behind player (sun_0.js) reflecting sunlight onto enemies

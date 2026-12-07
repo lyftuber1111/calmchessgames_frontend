@@ -98,9 +98,12 @@ export const stageConfig = {
     xrMode: 'desktop-xr',
     description: "Extreme gravitational distortion sector surrounding the black hole collapse boundary. Heavy kinetic resistance.",
     parScore: 25000,
-    requiredKills: 20,
-    warpTargetDistance: 20000,
-    missionObjectives: "Destroy 20 Gravitational Void Probes and penetrate collapse perimeter < 20,000 KM.",
+    requiredKills: 16,
+    warpTargetDistance: 35000,
+    requiredWaves: 0,
+    totalWaves: 5,
+    waveIntervalSeconds: 14,
+    missionObjectives: "Destroy 16 Singularity Guardians across 5 paced waves and penetrate the collapse perimeter < 35,000 KM to unlock warp.",
     eventsWithin: "Gravitational Tidal Waves, Singularity Probe Deployment, Heavy Antimatter Eruptions, Core Guardian Awakening",
     endLevelEvent: "Core Collapse Breakthrough",
     cockpitOverlayAsset: "scene_images/screen_decals_spider_web_overlay_4.glb",
@@ -125,36 +128,61 @@ export const stageConfig = {
   },
   events_within_level: "Gravitational Tidal Waves, Singularity Probe Deployment, Heavy Antimatter Eruptions, Core Guardian Awakening",
   end_level_event: "Core Collapse Breakthrough",
-  mission_objectives: "Destroy 20 Gravitational Void Probes and penetrate collapse perimeter < 20,000 KM.",
-  required_enemy_kills: 20,
-  warp_target_distance: 20000,
-  description: "Extreme gravitational distortion sector surrounding the black hole collapse boundary. Heavy kinetic resistance.",
+  mission_objectives: "Destroy 16 Singularity Guardians across 5 paced waves and penetrate the collapse perimeter < 35,000 KM to unlock warp.",
+  required_enemy_kills: 16,
+  warp_target_distance: 35000,
+  required_waves: 0,
+  description: "Gravitational distortion sector surrounding the black hole collapse boundary. Balanced 5-wave guardian defense.",
   par_score: 25000,
   waves: [
     {
         "wave_number": 1,
-        "enemy_count": 6,
+        "enemy_count": 3,
         "interval_seconds": 0,
         "delay_ms": 0,
-        "description": "Wave 1: Sector Assault (6 Enemies)"
+        "enemy_shield_hits": 1,
+        "enemy_hits_to_destroy": 2,
+        "description": "Wave 1: Perimeter Guardians (3 Enemies | Shield 1 | 2 Hits)"
     },
     {
         "wave_number": 2,
-        "enemy_count": 10,
-        "interval_seconds": 15,
-        "delay_ms": 15000,
-        "description": "Wave 2: Sector Assault (10 Enemies)"
+        "enemy_count": 4,
+        "interval_seconds": 14,
+        "delay_ms": 14000,
+        "enemy_shield_hits": 1,
+        "enemy_hits_to_destroy": 2,
+        "description": "Wave 2: Tidal Probe Wing (4 Enemies | Shield 1 | 2 Hits)"
     },
     {
         "wave_number": 3,
         "enemy_count": 4,
+        "interval_seconds": 14,
+        "delay_ms": 28000,
+        "enemy_shield_hits": 1,
+        "enemy_hits_to_destroy": 2,
+        "description": "Wave 3: Singularity Escort (4 Enemies | Shield 1 | 2 Hits)"
+    },
+    {
+        "wave_number": 4,
+        "enemy_count": 4,
         "interval_seconds": 15,
-        "delay_ms": 30000,
-        "description": "Wave 3: Sector Assault (4 Enemies)"
+        "delay_ms": 43000,
+        "enemy_shield_hits": 2,
+        "enemy_hits_to_destroy": 2,
+        "description": "Wave 4: Collapse Vanguard (4 Enemies | Shield 2 | 2 Hits)"
+    },
+    {
+        "wave_number": 5,
+        "enemy_count": 5,
+        "interval_seconds": 15,
+        "delay_ms": 58000,
+        "enemy_shield_hits": 2,
+        "enemy_hits_to_destroy": 2,
+        "description": "Wave 5: Core Guardian Finale (5 Enemies | Shield 2 | 2 Hits)"
     }
 ],
-  total_waves: 3,
-  wave_interval_seconds: 15,
+  total_waves: 5,
+  wave_interval_seconds: 14,
   visual: {
     themeName: "Singularity Void Violet",
     colors: {
@@ -214,8 +242,8 @@ export const stageConfig = {
         "icon": "💣",
         "color": "#f59e0b",
         "damage": 5,
-        "bullet_speed": 450,
-        "energy_drain_pct": 40,
+        "bullet_speed": 680,
+        "energy_drain_pct": 6,
         "can_overheat": 0,
         "cooldown_seconds": 0,
         "acquire_event": "singularity_core_probe",
@@ -243,8 +271,8 @@ export const stageConfig = {
             "icon": "💣",
             "color": "#f59e0b",
             "damage": 5,
-            "bullet_speed": 450,
-            "energy_drain_pct": 40,
+            "bullet_speed": 680,
+            "energy_drain_pct": 6,
             "can_overheat": 0,
             "cooldown_seconds": 0,
             "acquire_event": "singularity_core_probe",
@@ -298,16 +326,17 @@ export const stageConfig = {
         "depth": 3.8,
         "circumference": 11.94,
         "color": "#a855f7",
-        "hits": 15,
-        "hits_to_destroy": 15,
-        "armor": 70,
-        "armor_strength": 70,
+        "hits": 2,
+        "hits_to_destroy": 2,
+        "armor": 25,
+        "armor_strength": 25,
         "has_force_field": 1,
-        "shield": 6,
+        "shield": 1,
+        "shield_capacity_hits": 1,
         "speed": 150,
-        "attack_damage": 35,
+        "attack_damage": 2,
         "weapon_name": "Void Disruptor",
-        "weapon_damage": 35,
+        "weapon_damage": 2,
         "weapon_speed": 400,
         "weapon_color": "#a855f7",
         "weapon_decal_name": SINGULARITY_WEAPON_DECAL_NAME || SINGULARITY_GUARDIAN_WEAPON_DECAL_NAME,
@@ -328,10 +357,10 @@ export const stageConfig = {
         "weapon_special_fx": "cockpit_overlay_decals",
         "weapon_special_fx_file": "scene_images/screen_decals_spider_web_overlay_4.glb",
         "weapon_special_fx_type": "overlay",
-        "fire_rate": 2.2,
-        "fire_rate_seconds": 2.2,
-        "fire_rate_ms": 2200,
-        "fire_rate_times_per_sec": 0.455,
+        "fire_rate": 3.4,
+        "fire_rate_seconds": 3.4,
+        "fire_rate_ms": 3400,
+        "fire_rate_times_per_sec": 0.294,
         "weapons": [
             {
                 "id": "ew_void_guardian_0",
@@ -358,10 +387,10 @@ export const stageConfig = {
                     "y": 1,
                     "z": 1
                 },
-                "fire_rate_times_per_sec": 0.455,
-                "fire_interval_ms": 2200,
-                "fire_rate_seconds": 2.2,
-                "damage": 5,
+                "fire_rate_times_per_sec": 0.294,
+                "fire_interval_ms": 3400,
+                "fire_rate_seconds": 3.4,
+                "damage": 2,
                 "speed": 450,
                 "color": "#ff2255",
                 "special_fx": "cockpit_overlay_decals",
@@ -409,8 +438,8 @@ export const stageConfig = {
         "device_type": "all",
         "trigger_events": "Gravitational Tidal Waves, Core Guardian Awakening",
         "drop_on_enemy_kill": 1,
-        "drop_chance_pct": 50,
-        "enemy_id": "tachyon_cruiser",
+        "drop_chance_pct": 70,
+        "enemy_id": "all",
         "boost_percentage": 45,
         "description": "High-density graviton canister neutralizing gravitational shear. Restores 45% hull armor.",
         "is_enabled": 1
@@ -434,8 +463,8 @@ export const stageConfig = {
         "device_type": "all",
         "trigger_events": "Singularity Probe Deployment, Heavy Antimatter Eruptions",
         "drop_on_enemy_kill": 1,
-        "drop_chance_pct": 65,
-        "enemy_id": "void_guardian",
+        "drop_chance_pct": 75,
+        "enemy_id": "all",
         "boost_percentage": 50,
         "description": "Generates temporary singularity deflection field. Recharges shields by +50%.",
         "is_enabled": 1
@@ -482,21 +511,23 @@ export const stageConfig = {
   objectives: [
     {
         "id": "kills",
+        "key": "kills",
         "type": "kills",
-        "target": 20,
+        "target": 16,
         "current": 0,
-        "title": "Destroy 20 Gravitational Void Probes",
-        "description": "Destroy 20 Gravitational Void Probes and penetrate collapse perimeter < 20,000 KM.",
+        "title": "Destroy 16 Singularity Guardians",
+        "description": "Destroy 16 Singularity Guardians across 5 paced waves and penetrate the collapse perimeter < 35,000 KM to unlock warp.",
         "requiredForWarp": true,
         "actionText": "🎯 Target Threat",
         "actionId": "target_enemy"
     },
     {
         "id": "distance",
+        "key": "distance",
         "type": "distance",
-        "target": 20000,
-        "title": "Collapse Perimeter Proximity < 20,000 KM",
-        "description": "Penetrate gravitational collapse boundary to within < 20,000 KM",
+        "target": 35000,
+        "title": "Collapse Perimeter Proximity < 35,000 KM",
+        "description": "Penetrate gravitational collapse boundary to within < 35,000 KM",
         "requiredForWarp": true,
         "actionText": "🛰️ Lock Vector",
         "actionId": "lock_vector"
@@ -526,8 +557,8 @@ export const FIRE_PITCH_TARGET_RAD = FIRE_PITCH_TARGET_DEG * (Math.PI / 180);
 export const FIRE_YAW_TARGET_DEG = -1.2;
 export const FIRE_YAW_TARGET_RAD = FIRE_YAW_TARGET_DEG * (Math.PI / 180);
 export const SINGULARITY_ENEMY_SCALE = 0.75;
-export const CENTER_ATTACK_MIN_COOLDOWN_MS = 2000;
-export const CENTER_ATTACK_MAX_COOLDOWN_MS = 4500;
+export const CENTER_ATTACK_MIN_COOLDOWN_MS = 3500;
+export const CENTER_ATTACK_MAX_COOLDOWN_MS = 6000;
 export const CENTER_ATTACK_INITIAL_DELAY_MIN_MS = 600;
 export const CENTER_ATTACK_INITIAL_DELAY_MAX_MS = 1400;
 export const CENTER_ATTACK_ARRIVAL_ANGLE_RAD = 0.03;
@@ -543,7 +574,7 @@ const LEVEL_PITCH_RATE = 3.2;     // Smooth level-off from cruise posture to exa
 const FIRE_TILT_RATE = 4.2;       // Smooth tilt from leveled stance to -2.4° X pitch & -1.2° Y yaw offset (~0.24s)
 const RETURN_PITCH_RATE = 2.8;    // Smooth recovery from firing stance back to cruise posture (~0.36s)
 const HOLD_5K_DURATION_MS = 2400;
-const LASER_DODGE_RADIUS_SQ = 7.2 * 7.2;
+const LASER_DODGE_RADIUS_SQ = 3.8 * 3.8;
 const _BOLT_FWD_NEG_Z = new THREE.Vector3(0, 0, -1);
 const _TMP_FIRE_QUAT = new THREE.Quaternion();
 const _TMP_CAM_POS = new THREE.Vector3();
@@ -1588,7 +1619,7 @@ export function updateEnemyMovement(e, delta, context) {
       if (bdx * bdx + bdy * bdy + bdz * bdz < LASER_DODGE_RADIUS_SQ) {
         const xySq = bdx * bdx + bdy * bdy;
         if (xySq > 0.001) {
-          const dodgeStep = (20.0 * dt) / Math.sqrt(xySq);
+          const dodgeStep = (7.5 * dt) / Math.sqrt(xySq);
           pos.x += bdx * dodgeStep;
           pos.y += bdy * dodgeStep;
         }
@@ -2116,14 +2147,15 @@ export function pullEnemyWave(waveNumber = 1, engineApi = null, context = {}) {
   const targetScene = (context && context.scene) || (api && api.scene) || (typeof window !== 'undefined' && window.scene) || null;
   ensureStageProceduralEnemyPool(api, targetScene);
 
-  const waves = stageConfig.waves || [
-    { wave_number: 1, enemy_count: 5, interval_seconds: 0 },
-    { wave_number: 2, enemy_count: 10, interval_seconds: 15 }
-  ];
-  const waveCfg = waves.find(w => w.wave_number === waveNumber) || waves[waveNumber - 1] || {
+  const waves = (api.state && Array.isArray(api.state.stageWaves) && api.state.stageWaves.length > 0)
+    ? api.state.stageWaves
+    : (stageConfig.waves || []);
+  const waveCfg = waves.find(w => Number(w.wave_number) === Number(waveNumber)) || waves[waveNumber - 1] || {
     wave_number: waveNumber,
-    enemy_count: waveNumber === 1 ? 5 : 10,
-    interval_seconds: waveNumber === 1 ? 0 : 15
+    enemy_count: 4,
+    interval_seconds: waveNumber === 1 ? 0 : 14,
+    enemy_shield_hits: waveNumber >= 4 ? 2 : 1,
+    enemy_hits_to_destroy: 2
   };
 
   return api.spawnEnemyWaveFromPool(waveCfg.enemy_count, waveCfg, stageConfig.enemies);
@@ -2150,27 +2182,36 @@ export function updateStageWaves(engineApi, context = {}) {
     !(e.mesh.userData && e.mesh.userData.inPool) &&
     !(e.mesh.userData && e.mesh.userData.isActive === false)
   );
-  const totalWaves = stageConfig.total_waves || (Array.isArray(stageConfig.waves) ? stageConfig.waves.length : 2);
-  const waveIntervalMs = (stageConfig.wave_interval_seconds || 15) * 1000;
+  const activeWavesList = (Array.isArray(st.stageWaves) && st.stageWaves.length > 0)
+    ? st.stageWaves
+    : (Array.isArray(stageConfig.waves) ? stageConfig.waves : []);
+  const totalWaves = Number(st.totalWaves) || activeWavesList.length || stageConfig.total_waves || 5;
+  const defaultIntervalSec = Number(st.waveIntervalSeconds) || stageConfig.wave_interval_seconds || 14;
   const requiredKills = Number(
     st.stageRequiredKills !== undefined && st.stageRequiredKills !== null
       ? st.stageRequiredKills
-      : (stageConfig.required_enemy_kills ?? 20)
-  ) || 20;
+      : (stageConfig.required_enemy_kills ?? 16)
+  ) || 16;
   const killsDone = Number(st.stageKills) || 0;
 
   if (st.currentWave === 0) {
     pullEnemyWave(1, api, context);
   } else if (st.currentWave < totalWaves) {
     const waveElapsed = now - (st.waveStartTime || 0);
+    const nextWaveNum = st.currentWave + 1;
+    const nextWaveCfg = activeWavesList.find(w => Number(w.wave_number) === nextWaveNum) || activeWavesList[nextWaveNum - 1];
+    const nextIntervalSec = (nextWaveCfg && nextWaveCfg.interval_seconds !== undefined && Number(nextWaveCfg.interval_seconds) > 0)
+      ? Number(nextWaveCfg.interval_seconds)
+      : defaultIntervalSec;
+    const waveIntervalMs = Math.max(2500, nextIntervalSec * 1000);
     const curWaveRemaining = liveActiveEnemies.filter(e => e.waveNumber === st.currentWave).length;
-    if (waveElapsed >= waveIntervalMs || (curWaveRemaining === 0 && waveElapsed >= 4500)) {
-      pullEnemyWave(st.currentWave + 1, api, context);
+    if (waveElapsed >= waveIntervalMs || (curWaveRemaining === 0 && waveElapsed >= 2500)) {
+      pullEnemyWave(nextWaveNum, api, context);
     }
   } else if (requiredKills > 0 && killsDone + liveActiveEnemies.length < requiredKills) {
     const waveElapsed = now - (st.waveStartTime || 0);
     const deficit = requiredKills - (killsDone + liveActiveEnemies.length);
-    const minDelay = liveActiveEnemies.length === 0 ? 1500 : 4500;
+    const minDelay = liveActiveEnemies.length === 0 ? 1500 : 4000;
     if (deficit > 0 && waveElapsed >= minDelay) {
       ensureSingularityGuardianOnlyStageEnemy();
       const targetScene = (context && context.scene) || (api && api.scene) || (typeof window !== 'undefined' && window.scene) || null;
@@ -2179,6 +2220,8 @@ export function updateStageWaves(engineApi, context = {}) {
         wave_number: totalWaves,
         enemy_count: deficit,
         interval_seconds: 0,
+        enemy_shield_hits: 1,
+        enemy_hits_to_destroy: 2,
         isReinforcement: true,
         description: `Reinforcement Wave (${deficit} Hostile${deficit === 1 ? '' : 's'})`
       }, stageConfig.enemies);

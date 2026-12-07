@@ -1958,11 +1958,11 @@ class WeaponsSystem {
       colorHex: 0xf59e0b,
       cssColor: '#f59e0b',
       glowColor: 'rgba(245, 158, 11, 0.65)',
-      energyCost: 40,
+      energyCost: 6,
       canOverheat: false, // NON-OVERHEATING
       cooldownDurationSec: 0,
       damagePerHit: 5,
-      bulletSpeed: 450,
+      bulletSpeed: 680,
       boltLength: 14.0,
       boltRadius: 0.28,
       bulletLifetime: 3.0,
@@ -2538,8 +2538,8 @@ const DEFAULT_STAGE_POWERUPS = [
   { id: 2, powerup_id: 'shield_cell_s1', powerup_name: 'Deflector Shield Overcharger', powerup_type: 'shield', icon: '🛡️', model_3d_type: 'octahedron', model_3d_url: '', color_hex: '#00f0ff', scale: 1.0, length: 2.5, height: 2.5, depth: 2.5, circumference: 6.0, stage_level: 1, device_type: 'all', trigger_events: 'Nav-Beacon Calibration, Plasma Surge Alert', drop_on_enemy_kill: 1, drop_chance_pct: 80, enemy_id: 'all', boost_percentage: 30, is_enabled: 1 },
   { id: 3, powerup_id: 'health_pack_s2', powerup_name: 'Tachyon Infused Hull Matrix', powerup_type: 'health', icon: '💚', model_3d_type: 'dodecahedron', model_3d_url: '', color_hex: '#10b981', scale: 1.0, length: 2.5, height: 2.5, depth: 2.5, circumference: 6.0, stage_level: 2, device_type: 'all', trigger_events: 'Tachyon Flux Distortions, Interceptor Ambush Wave', drop_on_enemy_kill: 1, drop_chance_pct: 65, enemy_id: 'phase_interceptor', boost_percentage: 35, is_enabled: 1 },
   { id: 4, powerup_id: 'shield_cell_s2', powerup_name: 'Ion Shield Harmonizer', powerup_type: 'shield', icon: '🔰', model_3d_type: 'torus', model_3d_url: '', color_hex: '#38bdf8', scale: 1.0, length: 2.8, height: 2.8, depth: 2.8, circumference: 7.0, stage_level: 2, device_type: 'all', trigger_events: 'Ion Cloud Interference, Wormhole Coil Resonance Alert', drop_on_enemy_kill: 1, drop_chance_pct: 75, enemy_id: 'all', boost_percentage: 40, is_enabled: 1 },
-  { id: 5, powerup_id: 'health_pack_s3', powerup_name: 'Graviton Integrity Restorer', powerup_type: 'health', icon: '🧪', model_3d_type: 'icosahedron', model_3d_url: '', color_hex: '#a855f7', scale: 1.0, length: 2.5, height: 2.5, depth: 2.5, circumference: 6.0, stage_level: 3, device_type: 'all', trigger_events: 'Gravitational Tidal Waves, Core Guardian Awakening', drop_on_enemy_kill: 1, drop_chance_pct: 60, enemy_id: 'tachyon_cruiser', boost_percentage: 45, is_enabled: 1 },
-  { id: 6, powerup_id: 'shield_cell_s3', powerup_name: 'Singularity Void Barrier', powerup_type: 'shield', icon: '🔷', model_3d_type: 'sphere', model_3d_url: '', color_hex: '#6366f1', scale: 1.0, length: 3.0, height: 3.0, depth: 3.0, circumference: 7.5, stage_level: 3, device_type: 'all', trigger_events: 'Singularity Probe Deployment, Heavy Antimatter Eruptions', drop_on_enemy_kill: 1, drop_chance_pct: 70, enemy_id: 'void_guardian', boost_percentage: 50, is_enabled: 1 },
+  { id: 5, powerup_id: 'health_pack_s3', powerup_name: 'Graviton Integrity Restorer', powerup_type: 'health', icon: '🧪', model_3d_type: 'icosahedron', model_3d_url: '', color_hex: '#a855f7', scale: 1.0, length: 2.5, height: 2.5, depth: 2.5, circumference: 6.0, stage_level: 3, device_type: 'all', trigger_events: 'Gravitational Tidal Waves, Core Guardian Awakening', drop_on_enemy_kill: 1, drop_chance_pct: 70, enemy_id: 'all', boost_percentage: 45, is_enabled: 1 },
+  { id: 6, powerup_id: 'shield_cell_s3', powerup_name: 'Singularity Void Barrier', powerup_type: 'shield', icon: '🔷', model_3d_type: 'sphere', model_3d_url: '', color_hex: '#6366f1', scale: 1.0, length: 3.0, height: 3.0, depth: 3.0, circumference: 7.5, stage_level: 3, device_type: 'all', trigger_events: 'Singularity Probe Deployment, Heavy Antimatter Eruptions', drop_on_enemy_kill: 1, drop_chance_pct: 75, enemy_id: 'all', boost_percentage: 50, is_enabled: 1 },
   { id: 7, powerup_id: 'health_pack_s4', powerup_name: 'Quantum Regenerative Core', powerup_type: 'health', icon: '💖', model_3d_type: 'icosahedron', model_3d_url: '', color_hex: '#ec4899', scale: 1.1, length: 2.8, height: 2.8, depth: 2.8, circumference: 7.0, stage_level: 4, device_type: 'all', trigger_events: 'Phase-Shift Anomalies, Quantum Dreadnought Confrontation', drop_on_enemy_kill: 1, drop_chance_pct: 65, enemy_id: 'quantum_dreadnought', boost_percentage: 50, is_enabled: 1 },
   { id: 8, powerup_id: 'shield_cell_s4', powerup_name: 'Omni-Phase Deflector Matrix', powerup_type: 'shield', icon: '🛡️', model_3d_type: 'octahedron', model_3d_url: '', color_hex: '#00f0ff', scale: 1.2, length: 3.2, height: 3.2, depth: 3.2, circumference: 8.0, stage_level: 4, device_type: 'all', trigger_events: 'Multi-Dimensional Phasing, Antimatter Vortex', drop_on_enemy_kill: 1, drop_chance_pct: 85, enemy_id: 'all', boost_percentage: 60, is_enabled: 1 }
 ];
@@ -14081,8 +14081,8 @@ function getDeviceControlsHint() {
 }
 
 function getFallbackObjectivesForStage(stageLevel) {
-  const reqKills = state.stageRequiredKills || (stageLevel === 1 ? 20 : stageLevel === 2 ? 15 : stageLevel === 3 ? 20 : 25);
-  const targetDist = state.stageTargetDistance || (stageLevel === 1 ? 65000 : stageLevel === 2 ? 35000 : stageLevel === 3 ? 20000 : (stageLevel === 4 || stageLevel === 5) ? 10000 : 5000);
+  const reqKills = state.stageRequiredKills || (stageLevel === 1 ? 20 : stageLevel === 2 ? 15 : stageLevel === 3 ? 16 : 25);
+  const targetDist = state.stageTargetDistance || (stageLevel === 1 ? 65000 : stageLevel === 2 ? 35000 : stageLevel === 3 ? 35000 : (stageLevel === 4 || stageLevel === 5) ? 10000 : 5000);
   const reqWaves = (state.stageRequiredWaves !== undefined && state.stageRequiredWaves !== null)
     ? Math.max(0, parseInt(state.stageRequiredWaves, 10) || 0)
     : (stageLevel === 1 ? 10 : 0);
@@ -14105,8 +14105,8 @@ function getFallbackObjectivesForStage(stageLevel) {
       ];
     case 3:
       return [
-        { id: 'obj-kills', key: 'kills', type: 'kills', target: reqKills, requiredForWarp: true, title: `Destroy ${reqKills} Gravitational Void Probes`, desc: 'Destroy automated kinetic probes guarding singularity perimeter.', action: 'target_hostile', actionLabel: '🎯 Target Threat' },
-        { id: 'obj-distance', key: 'distance', type: 'distance', target: targetDist, requiredForWarp: true, title: `Collapse Perimeter Proximity < ${targetDist.toLocaleString()} KM`, desc: 'Penetrate gravitational collapse boundary to within < 20,000 KM.', action: 'vector_lock', actionLabel: '🛰️ Lock Vector' }
+        { id: 'obj-kills', key: 'kills', type: 'kills', target: reqKills, requiredForWarp: true, title: `Destroy ${reqKills} Singularity Guardians`, desc: 'Destroy shielded Singularity Guardians across 5 paced waves.', action: 'target_hostile', actionLabel: '🎯 Target Threat' },
+        { id: 'obj-distance', key: 'distance', type: 'distance', target: targetDist, requiredForWarp: true, title: `Collapse Perimeter Proximity < ${targetDist.toLocaleString()} KM`, desc: `Penetrate gravitational collapse boundary to within < ${targetDist.toLocaleString()} KM.`, action: 'vector_lock', actionLabel: '🛰️ Lock Vector' }
       ];
     case 4:
       return [

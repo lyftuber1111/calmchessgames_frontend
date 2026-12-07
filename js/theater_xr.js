@@ -74,6 +74,11 @@ import * as THREE from 'three';
   const closeHelpDialogBtn = document.getElementById('closeHelpDialogBtn');
   const helpDialog = document.getElementById('theaterHelpDialog');
 
+  const theaterDockWrap = document.getElementById('theaterDockWrap');
+  const theaterDockTray = document.getElementById('theaterDockTray');
+  const theaterDock = document.getElementById('theaterDock');
+  const controlsTabBtn = document.getElementById('controlsTabBtn');
+
   if (!canvas || !video) return;
 
   // ---------------------------------------------------------------------------
@@ -119,6 +124,7 @@ import * as THREE from 'three';
   let curtainsCurrent = 0.24;
   let houseLightsCurrent = 0.78;
   let is2DMode = false;
+  let isControlsOpen = false;
   let isSeeking = false;
   let hasStartedOnce = false;
   let hudIdleTimer = null;
@@ -273,6 +279,42 @@ import * as THREE from 'three';
     }
   }
 
+  // Sliding Bottom Controls Drawer State
+  function setControlsOpen(open, announce = false) {
+    isControlsOpen = Boolean(open);
+    if (theaterDockWrap) {
+      theaterDockWrap.classList.toggle('is-open', isControlsOpen);
+    }
+    if (theaterDock) {
+      theaterDock.inert = !isControlsOpen;
+    }
+    if (controlsTabBtn) {
+      controlsTabBtn.setAttribute('aria-expanded', String(isControlsOpen));
+    }
+    if (isControlsOpen) {
+      wakeHud();
+    }
+    if (announce) {
+      showToast(isControlsOpen ? 'Controls Opened' : 'Controls Hidden');
+    }
+  }
+
+  function toggleControlsDrawer(announce = false) {
+    setControlsOpen(!isControlsOpen, announce);
+  }
+
+  // Ensure initial collapsed drawer state matches DOM
+  setControlsOpen(false, false);
+
+  function fetchWithTimeout(url, options = {}, timeoutMs = 5000) {
+    if (typeof AbortController === 'undefined') {
+      return fetch(url, options);
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    return fetch(url, { ...options, signal: controller.signal }).finally(() => clearTimeout(timer));
+  }
+
   // ---------------------------------------------------------------------------
   // Movie Directory Discovery (Backend PHP API + Frontend movies/ + Built-in)
   // ---------------------------------------------------------------------------
@@ -289,37 +331,40 @@ import * as THREE from 'three';
     }
 
     const collected = [];
-    for (const endpoint of endpoints) {
-      try {
-        const res = await fetch(endpoint, {
+    const results = await Promise.allSettled(
+      endpoints.map(async (endpoint) => {
+        const res = await fetchWithTimeout(endpoint, {
           method: 'GET',
           headers: { Accept: 'application/json' },
           cache: 'no-store'
         });
-        if (!res.ok) continue;
+        if (!res.ok) return [];
         const ct = (res.headers.get('content-type') || '').toLowerCase();
-        if (!ct.includes('json')) continue;
+        if (!ct.includes('json')) return [];
         const payload = await res.json();
-        if (!payload || !Array.isArray(payload.movies)) continue;
-        for (const item of payload.movies) {
-          if (!item || !item.url) continue;
-          collected.push({
-            id: item.id || `backend-${slugifyMovieName(item.filename || item.title)}`,
-            slug: item.slug || slugifyMovieName(item.filename || item.title),
-            title: item.title || formatMovieTitleFromFilename(item.filename || item.url),
-            filename: item.filename || String(item.url).split('/').pop(),
-            url: item.url,
-            poster: item.poster || null,
-            captions: item.captions || null,
-            mime: item.mime || VIDEO_EXT_MIME[getFileExtension(item.filename || item.url)] || 'video/mp4',
-            format: item.format || getFileExtension(item.filename || item.url).toUpperCase() || 'MP4',
-            sizeBytes: Number(item.size_bytes || item.sizeBytes || 0),
-            source: 'backend',
-            sourceLabel: 'Movies Server'
-          });
-        }
-      } catch (_) {
-        // Backend unreachable or offline; continue with other sources
+        if (!payload || !Array.isArray(payload.movies)) return [];
+        return payload.movies;
+      })
+    );
+
+    for (const r of results) {
+      if (r.status !== 'fulfilled' || !Array.isArray(r.value)) continue;
+      for (const item of r.value) {
+        if (!item || !item.url) continue;
+        collected.push({
+          id: item.id || `backend-${slugifyMovieName(item.filename || item.title)}`,
+          slug: item.slug || slugifyMovieName(item.filename || item.title),
+          title: item.title || formatMovieTitleFromFilename(item.filename || item.url),
+          filename: item.filename || String(item.url).split('/').pop(),
+          url: item.url,
+          poster: item.poster || null,
+          captions: item.captions || null,
+          mime: item.mime || VIDEO_EXT_MIME[getFileExtension(item.filename || item.url)] || 'video/mp4',
+          format: item.format || getFileExtension(item.filename || item.url).toUpperCase() || 'MP4',
+          sizeBytes: Number(item.size_bytes || item.sizeBytes || 0),
+          source: 'backend',
+          sourceLabel: 'Movies Server'
+        });
       }
     }
     return collected;
@@ -327,7 +372,7 @@ import * as THREE from 'three';
 
   async function fetchFrontendManifestMovies() {
     try {
-      const res = await fetch(FRONTEND_MANIFEST_URL, {
+      const res = await fetchWithTimeout(FRONTEND_MANIFEST_URL, {
         method: 'GET',
         headers: { Accept: 'application/json' },
         cache: 'no-store'
@@ -432,7 +477,7 @@ import * as THREE from 'three';
 
   async function fetchGitHubFrontendMovies() {
     try {
-      const res = await fetch(GITHUB_MOVIES_API_URL, {
+      const res = await fetchWithTimeout(GITHUB_MOVIES_API_URL, {
         method: 'GET',
         headers: { Accept: 'application/vnd.github+json' },
         cache: 'no-store'
@@ -890,6 +935,8 @@ import * as THREE from 'three';
       },
       togglePlayPause,
       set2DMode: apply2DMode,
+      setControlsOpen,
+      toggleControlsDrawer,
       getMovies: () => movieCatalog.map((m) => ({ ...m })),
       refreshMovies: () => refreshMovieCatalog({ silent: false, applyUrlParam: false }),
       selectMovie: (idOrQuery, opts) => selectMovie(idOrQuery, opts),
@@ -898,6 +945,7 @@ import * as THREE from 'three';
       getState: () => ({
         currentMovie: { ...currentMovie },
         movieCount: movieCatalog.length,
+        controlsOpen: isControlsOpen,
         is2DMode,
         isInXR: false,
         paused: video.paused,
@@ -2599,6 +2647,79 @@ import * as THREE from 'three';
       closeHelpDialogBtn.addEventListener('click', () => helpDialog.close());
     }
 
+    // Bottom Controls Pull-Tab: Click Toggle + Vertical Swipe/Drag-to-Slide
+    if (controlsTabBtn && theaterDockWrap && theaterDockTray && theaterDock) {
+      let tabDragActive = false;
+      let tabDragMoved = false;
+      let suppressNextTabClick = false;
+      let tabDragStartY = 0;
+      let tabDragStartOffset = 0;
+      let tabDragDockHeight = 140;
+      let tabDragCurrentOffset = 0;
+
+      controlsTabBtn.addEventListener('click', () => {
+        if (suppressNextTabClick) {
+          suppressNextTabClick = false;
+          return;
+        }
+        toggleControlsDrawer(false);
+      });
+
+      controlsTabBtn.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0 && e.pointerType === 'mouse') return;
+        tabDragActive = true;
+        tabDragMoved = false;
+        tabDragStartY = e.clientY;
+        tabDragDockHeight = Math.max(theaterDock.getBoundingClientRect().height || 140, 48);
+        tabDragStartOffset = isControlsOpen ? 0 : tabDragDockHeight;
+        tabDragCurrentOffset = tabDragStartOffset;
+        try {
+          controlsTabBtn.setPointerCapture(e.pointerId);
+        } catch (_) {}
+      });
+
+      controlsTabBtn.addEventListener('pointermove', (e) => {
+        if (!tabDragActive) return;
+        const dy = e.clientY - tabDragStartY;
+        if (!tabDragMoved && Math.abs(dy) > 6) {
+          tabDragMoved = true;
+          theaterDockWrap.classList.add('is-dragging');
+          theaterDock.inert = false;
+        }
+        if (tabDragMoved) {
+          tabDragCurrentOffset = THREE.MathUtils.clamp(tabDragStartOffset + dy, 0, tabDragDockHeight);
+          theaterDockTray.style.transform = `translateY(${tabDragCurrentOffset}px)`;
+        }
+      });
+
+      const finishTabDrag = (e) => {
+        if (!tabDragActive) return;
+        tabDragActive = false;
+        try {
+          controlsTabBtn.releasePointerCapture(e.pointerId);
+        } catch (_) {}
+        theaterDockWrap.classList.remove('is-dragging');
+        theaterDockTray.style.transform = '';
+
+        if (tabDragMoved) {
+          suppressNextTabClick = true;
+          setTimeout(() => {
+            suppressNextTabClick = false;
+          }, 0);
+          const dy = e.clientY - tabDragStartY;
+          const threshold = Math.min(tabDragDockHeight * 0.28, 42);
+          if (isControlsOpen) {
+            setControlsOpen(dy <= threshold, false);
+          } else {
+            setControlsOpen(dy < -threshold, false);
+          }
+        }
+      };
+
+      controlsTabBtn.addEventListener('pointerup', finishTabDrag);
+      controlsTabBtn.addEventListener('pointercancel', finishTabDrag);
+    }
+
     // Keyboard shortcuts
     document.addEventListener('keydown', (e) => {
       if (isAnyModalOpen()) return;
@@ -2607,6 +2728,17 @@ import * as THREE from 'three';
 
       wakeHud();
       switch (e.key.toLowerCase()) {
+        case 't':
+          e.preventDefault();
+          toggleControlsDrawer(true);
+          break;
+        case 'escape':
+          if (isControlsOpen) {
+            e.preventDefault();
+            setControlsOpen(false, false);
+            if (controlsTabBtn) controlsTabBtn.focus();
+          }
+          break;
         case 'o':
           if (movieLibraryDialog) {
             e.preventDefault();
@@ -2832,6 +2964,8 @@ import * as THREE from 'three';
     cycleHouseLights,
     toggleCurtains,
     recenterView,
+    setControlsOpen,
+    toggleControlsDrawer,
     getMovies: () => movieCatalog.map((m) => ({ ...m })),
     refreshMovies: () => refreshMovieCatalog({ silent: false, applyUrlParam: false }),
     selectMovie: (idOrQuery, opts) => selectMovie(idOrQuery, opts),
@@ -2840,6 +2974,7 @@ import * as THREE from 'three';
     getState: () => ({
       currentMovie: { ...currentMovie },
       movieCount: movieCatalog.length,
+      controlsOpen: isControlsOpen,
       currentSeatKey,
       lightMode: LIGHT_MODES[currentLightModeIdx],
       curtainsOpenTarget,

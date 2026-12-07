@@ -1,0 +1,1135 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy" content="upgrade-insecure-requests">
+  <title>Luma Short — WebXR Grand Theater | Calm Chess Computers &amp; Games</title>
+  <meta name="description" content="Watch Luma Short inside an interactive 3D WebXR Grand Cinema Theater with real-time screen bounce lighting, motorized velvet curtains, stadium seating, and VR/AR headset support.">
+
+  <!-- Favicon & Web Icons -->
+  <link rel="icon" type="image/x-icon" href="favicon.ico">
+  <link rel="shortcut icon" href="favicon.ico">
+  <link rel="icon" type="image/png" sizes="48x48" href="favicon-48x48.png">
+  <link rel="icon" type="image/png" sizes="32x32" href="favicon-32x32.png">
+  <link rel="icon" type="image/png" sizes="16x16" href="favicon-16x16.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png">
+  <link rel="manifest" href="site.webmanifest">
+  <meta name="theme-color" content="#08070d">
+
+  <!-- Preload Cinema Poster for Instant First Paint -->
+  <link rel="preload" as="image" href="videos/luma_short_poster.jpg" fetchpriority="high">
+
+  <!-- ES Module Import Map for Three.js & WebXR Addons -->
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+
+  <style>
+    :root {
+      --bg-void: #07060b;
+      --bg-panel: rgba(16, 11, 19, 0.84);
+      --bg-panel-solid: #130e17;
+      --velvet-deep: #4e0a15;
+      --velvet-crimson: #8f1427;
+      --velvet-bright: #b81d34;
+      --gold-primary: #ffd700;
+      --gold-warm: #e8b94a;
+      --gold-soft: rgba(255, 215, 0, 0.28);
+      --text-main: #f5f2eb;
+      --text-muted: #b8b0a4;
+      --surface-border: rgba(255, 215, 0, 0.24);
+      --radius-pill: 999px;
+      --radius-card: 16px;
+      --hud-transition: 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    [hidden] {
+      display: none !important;
+    }
+
+    html, body {
+      inline-size: 100%;
+      block-size: 100%;
+      min-block-size: 100dvh;
+      background-color: var(--bg-void);
+      color: var(--text-main);
+      font-family: 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif;
+      overflow: hidden;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    /* Visually hidden utility (WCAG accessible) */
+    .visually-hidden:where(:not(:focus-within, :active)) {
+      position: absolute !important;
+      clip-path: inset(50%) !important;
+      overflow: hidden !important;
+      inline-size: 1px !important;
+      block-size: 1px !important;
+      margin: -1px !important;
+      padding: 0 !important;
+      border: 0 !important;
+      white-space: nowrap !important;
+    }
+
+    .skip-link {
+      position: fixed;
+      inset-block-start: 12px;
+      inset-inline-start: 12px;
+      z-index: 100;
+      background: var(--gold-primary);
+      color: #0b090e;
+      font-weight: 700;
+      padding: 10px 16px;
+      border-radius: 8px;
+      text-decoration: none;
+    }
+
+    :where(a:any-link, button, input, select):focus-visible {
+      outline: 3px solid var(--gold-primary);
+      outline-offset: 2px;
+    }
+
+    /* =====================================================================
+       Full-Viewport 3D WebXR Theater Stage
+       ===================================================================== */
+    #theaterStage {
+      position: relative;
+      inline-size: 100%;
+      block-size: 100dvh;
+      overflow: hidden;
+      background:
+        radial-gradient(ellipse at 50% 35%, rgba(143, 20, 39, 0.22) 0%, rgba(12, 8, 16, 0.92) 60%, #050408 100%);
+    }
+
+    #xrTheaterCanvas {
+      position: absolute;
+      inset: 0;
+      inline-size: 100%;
+      block-size: 100%;
+      display: block;
+      cursor: grab;
+      touch-action: none;
+    }
+
+    #xrTheaterCanvas:active {
+      cursor: grabbing;
+    }
+
+    /* Embedded HTML5 Video Container
+       - In 3D mode: stays mounted as a tiny decoded surface so WebGL VideoTexture
+         updates smoothly across iOS/Safari/Chrome/Quest without throttling.
+       - In 2D mode (or WebGL fallback): expands into a framed cinema theater player. */
+    .video-host {
+      position: fixed;
+      inset-block-start: 0;
+      inset-inline-start: 0;
+      inline-size: 2px;
+      block-size: 2px;
+      opacity: 0.001;
+      pointer-events: none;
+      z-index: 1;
+      overflow: hidden;
+    }
+
+    .video-host video {
+      inline-size: 100%;
+      block-size: 100%;
+      display: block;
+      object-fit: contain;
+      background: #000;
+    }
+
+    body.mode-2d #xrTheaterCanvas {
+      opacity: 0.16;
+      filter: blur(4px);
+      pointer-events: none;
+    }
+
+    body.mode-2d .video-host {
+      position: absolute;
+      inset: 0;
+      inline-size: 100%;
+      block-size: 100%;
+      opacity: 1;
+      pointer-events: auto;
+      z-index: 12;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: clamp(72px, 11vh, 108px) clamp(14px, 4vw, 48px) clamp(118px, 16vh, 152px);
+      background:
+        radial-gradient(ellipse at 50% 45%, rgba(120, 18, 34, 0.26) 0%, rgba(7, 6, 11, 0.94) 72%);
+    }
+
+    .video-frame-2d {
+      inline-size: 100%;
+      block-size: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    body.mode-2d .video-frame-2d {
+      max-inline-size: min(1320px, 94vw);
+      max-block-size: 100%;
+      aspect-ratio: 1920 / 800;
+      block-size: auto;
+      padding: 8px;
+      border-radius: 14px;
+      background: linear-gradient(145deg, rgba(255, 215, 0, 0.4), rgba(143, 20, 39, 0.65), rgba(255, 215, 0, 0.25));
+      box-shadow:
+        0 24px 70px rgba(0, 0, 0, 0.85),
+        0 0 60px rgba(143, 20, 39, 0.32),
+        inset 0 0 0 1px rgba(255, 215, 0, 0.35);
+    }
+
+    body.mode-2d .video-host video {
+      border-radius: 8px;
+      inline-size: 100%;
+      block-size: 100%;
+    }
+
+    /* =====================================================================
+       Top Theater Marquee Header Bar
+       ===================================================================== */
+    .theater-header {
+      position: fixed;
+      inset-block-start: 0;
+      inset-inline: 0;
+      z-index: 25;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding:
+        calc(12px + env(safe-area-inset-top, 0px))
+        calc(16px + env(safe-area-inset-right, 0px))
+        12px
+        calc(16px + env(safe-area-inset-left, 0px));
+      background: linear-gradient(180deg, rgba(8, 6, 12, 0.9) 0%, rgba(8, 6, 12, 0.48) 70%, rgba(8, 6, 12, 0) 100%);
+      transition: opacity var(--hud-transition), transform var(--hud-transition);
+      pointer-events: none;
+    }
+
+    .theater-header > * {
+      pointer-events: auto;
+    }
+
+    body.hud-idle .theater-header {
+      opacity: 0;
+      transform: translateY(-10px);
+    }
+
+    body.hud-idle .theater-header:hover,
+    body.hud-idle .theater-header:focus-within {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    .brand-cluster {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      min-inline-size: 0;
+    }
+
+    .back-home-link {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      min-block-size: 40px;
+      padding: 8px 14px;
+      border-radius: var(--radius-pill);
+      background: var(--bg-panel);
+      border: 1px solid var(--surface-border);
+      color: var(--gold-primary);
+      text-decoration: none;
+      font-size: 0.88rem;
+      font-weight: 600;
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      transition: background-color 0.2s, border-color 0.2s, transform 0.15s;
+      white-space: nowrap;
+    }
+
+    .back-home-link:hover {
+      background: rgba(143, 20, 39, 0.65);
+      border-color: var(--gold-primary);
+      color: #fff;
+    }
+
+    .back-home-link svg {
+      inline-size: 18px;
+      block-size: 18px;
+      flex-shrink: 0;
+    }
+
+    .marquee-title-wrap {
+      display: flex;
+      flex-direction: column;
+      min-inline-size: 0;
+    }
+
+    .marquee-kicker {
+      font-size: 0.68rem;
+      font-weight: 700;
+      letter-spacing: 0.16em;
+      text-transform: uppercase;
+      color: var(--gold-warm);
+      line-height: 1.2;
+    }
+
+    .marquee-title {
+      font-size: clamp(0.95rem, 2.2vw, 1.2rem);
+      font-weight: 700;
+      color: var(--text-main);
+      letter-spacing: 0.02em;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      text-shadow: 0 2px 10px rgba(0, 0, 0, 0.8);
+    }
+
+    .header-actions {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+      gap: 8px;
+    }
+
+    .xr-status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      min-block-size: 36px;
+      padding: 6px 12px;
+      border-radius: var(--radius-pill);
+      background: rgba(16, 11, 19, 0.72);
+      border: 1px solid rgba(255, 215, 0, 0.22);
+      color: var(--text-muted);
+      font-size: 0.76rem;
+      font-weight: 600;
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      white-space: nowrap;
+    }
+
+    .xr-status-dot {
+      inline-size: 8px;
+      block-size: 8px;
+      border-radius: 50%;
+      background: var(--gold-primary);
+      box-shadow: 0 0 10px var(--gold-primary);
+    }
+
+    .xr-status-pill.is-ready .xr-status-dot {
+      background: #34d399;
+      box-shadow: 0 0 10px #34d399;
+    }
+
+    /* Shared Theater Buttons */
+    .cinema-btn {
+      appearance: none;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      min-block-size: 40px;
+      min-inline-size: 40px;
+      padding: 8px 13px;
+      border-radius: var(--radius-pill);
+      border: 1px solid var(--surface-border);
+      background: var(--bg-panel);
+      color: var(--text-main);
+      font-size: 0.84rem;
+      font-weight: 600;
+      cursor: pointer;
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      transition: background-color 0.2s, border-color 0.2s, color 0.2s, transform 0.12s;
+      white-space: nowrap;
+    }
+
+    .cinema-btn:hover {
+      background: rgba(143, 20, 39, 0.58);
+      border-color: var(--gold-primary);
+      color: #ffffff;
+    }
+
+    .cinema-btn:active {
+      transform: scale(0.96);
+    }
+
+    .cinema-btn.is-active,
+    .cinema-btn.is-primary {
+      background: linear-gradient(135deg, #ffd700, #d49b1e);
+      color: #140d05;
+      border-color: #ffe875;
+      box-shadow: 0 4px 18px rgba(255, 215, 0, 0.28);
+    }
+
+    .cinema-btn.is-primary:hover,
+    .cinema-btn.is-active:hover {
+      background: linear-gradient(135deg, #ffe24a, #e5ad2d);
+      color: #140d05;
+    }
+
+    .cinema-btn.is-xr-accent {
+      background: linear-gradient(135deg, rgba(143, 20, 39, 0.92), rgba(92, 11, 25, 0.94));
+      border-color: rgba(255, 215, 0, 0.55);
+      color: #fff8dc;
+    }
+
+    .cinema-btn.is-xr-accent:hover {
+      background: linear-gradient(135deg, #b81d34, #7a1120);
+      border-color: var(--gold-primary);
+    }
+
+    .cinema-btn[hidden] {
+      display: none;
+    }
+
+    .cinema-btn svg {
+      inline-size: 17px;
+      block-size: 17px;
+      flex-shrink: 0;
+    }
+
+    /* =====================================================================
+       Center Cinema Ticket / Play Feature Overlay (Shown Before Playback)
+       ===================================================================== */
+    .feature-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 20;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 14px;
+      pointer-events: none;
+      padding: 20px;
+      transition: opacity 0.45s ease, visibility 0.45s ease;
+    }
+
+    .feature-overlay.is-hidden {
+      opacity: 0;
+      visibility: hidden;
+    }
+
+    .feature-card {
+      pointer-events: auto;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      gap: 12px;
+      padding: clamp(18px, 3.2vw, 28px) clamp(22px, 4.5vw, 38px);
+      border-radius: 20px;
+      background: radial-gradient(circle at top, rgba(64, 14, 26, 0.88), rgba(11, 8, 15, 0.92));
+      border: 1px solid rgba(255, 215, 0, 0.42);
+      box-shadow:
+        0 20px 60px rgba(0, 0, 0, 0.78),
+        0 0 40px rgba(255, 215, 0, 0.14),
+        inset 0 1px 0 rgba(255, 232, 130, 0.25);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      max-inline-size: min(440px, 92vw);
+    }
+
+    .feature-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 4px 12px;
+      border-radius: var(--radius-pill);
+      background: rgba(255, 215, 0, 0.12);
+      border: 1px solid rgba(255, 215, 0, 0.35);
+      color: var(--gold-primary);
+      font-size: 0.72rem;
+      font-weight: 700;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+    }
+
+    .feature-heading {
+      font-size: clamp(1.35rem, 3.2vw, 1.85rem);
+      font-weight: 800;
+      letter-spacing: 0.02em;
+      color: #fff;
+      text-shadow: 0 2px 14px rgba(0, 0, 0, 0.7);
+    }
+
+    .feature-meta {
+      font-size: 0.88rem;
+      color: var(--text-muted);
+      line-height: 1.45;
+    }
+
+    .play-feature-btn {
+      margin-block-start: 4px;
+      min-block-size: 52px;
+      padding: 12px 28px;
+      font-size: 1rem;
+      font-weight: 800;
+      letter-spacing: 0.03em;
+    }
+
+    .feature-subactions {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 8px;
+      margin-block-start: 2px;
+    }
+
+    /* =====================================================================
+       Bottom Cinema Control Dock
+       ===================================================================== */
+    .theater-dock-wrap {
+      position: fixed;
+      inset-block-end: 0;
+      inset-inline: 0;
+      z-index: 25;
+      padding:
+        12px
+        calc(14px + env(safe-area-inset-right, 0px))
+        calc(14px + env(safe-area-inset-bottom, 0px))
+        calc(14px + env(safe-area-inset-left, 0px));
+      background: linear-gradient(0deg, rgba(6, 5, 10, 0.94) 0%, rgba(6, 5, 10, 0.6) 72%, rgba(6, 5, 10, 0) 100%);
+      display: flex;
+      justify-content: center;
+      transition: opacity var(--hud-transition), transform var(--hud-transition);
+      pointer-events: none;
+    }
+
+    body.hud-idle .theater-dock-wrap {
+      opacity: 0;
+      transform: translateY(14px);
+    }
+
+    body.hud-idle .theater-dock-wrap:hover,
+    body.hud-idle .theater-dock-wrap:focus-within {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    .theater-dock {
+      pointer-events: auto;
+      inline-size: 100%;
+      max-inline-size: 1040px;
+      background: rgba(16, 11, 20, 0.88);
+      border: 1px solid rgba(255, 215, 0, 0.28);
+      border-radius: 18px;
+      padding: 10px 14px 12px;
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      box-shadow: 0 12px 42px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(255, 215, 0, 0.14);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    /* Timeline Scrubber Row */
+    .timeline-row {
+      display: grid;
+      grid-template-columns: auto 1fr auto;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .time-readout {
+      font-variant-numeric: tabular-nums;
+      font-size: 0.8rem;
+      font-weight: 600;
+      color: var(--gold-warm);
+      min-inline-size: 42px;
+    }
+
+    .time-readout.is-duration {
+      text-align: end;
+      color: var(--text-muted);
+    }
+
+    .seek-slider-wrap {
+      position: relative;
+      display: flex;
+      align-items: center;
+      block-size: 28px;
+    }
+
+    .cinema-range {
+      appearance: none;
+      -webkit-appearance: none;
+      inline-size: 100%;
+      block-size: 6px;
+      border-radius: var(--radius-pill);
+      background:
+        linear-gradient(
+          90deg,
+          var(--gold-primary) 0%,
+          var(--gold-primary) var(--progress, 0%),
+          rgba(255, 255, 255, 0.2) var(--progress, 0%),
+          rgba(255, 255, 255, 0.2) var(--buffered, 0%),
+          rgba(255, 255, 255, 0.12) var(--buffered, 0%),
+          rgba(255, 255, 255, 0.12) 100%
+        );
+      cursor: pointer;
+      outline: none;
+    }
+
+    .cinema-range::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      inline-size: 16px;
+      block-size: 16px;
+      border-radius: 50%;
+      background: var(--gold-primary);
+      border: 2px solid #1b0d12;
+      box-shadow: 0 0 10px rgba(255, 215, 0, 0.75);
+      transition: transform 0.15s ease;
+    }
+
+    .cinema-range::-webkit-slider-thumb:hover {
+      transform: scale(1.22);
+    }
+
+    .cinema-range::-moz-range-thumb {
+      inline-size: 16px;
+      block-size: 16px;
+      border-radius: 50%;
+      background: var(--gold-primary);
+      border: 2px solid #1b0d12;
+      box-shadow: 0 0 10px rgba(255, 215, 0, 0.75);
+    }
+
+    /* Controls Toolbar Row */
+    .controls-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .controls-group {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .dock-btn {
+      min-block-size: 38px;
+      min-inline-size: 38px;
+      padding: 6px 11px;
+      font-size: 0.8rem;
+    }
+
+    .dock-btn.icon-only {
+      padding: 6px;
+    }
+
+    .volume-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding-inline-end: 4px;
+    }
+
+    .volume-slider {
+      inline-size: 76px;
+      block-size: 5px;
+    }
+
+    .cinema-select {
+      appearance: none;
+      min-block-size: 38px;
+      padding: 6px 28px 6px 11px;
+      border-radius: var(--radius-pill);
+      border: 1px solid var(--surface-border);
+      background:
+        var(--bg-panel-solid)
+        url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23ffd700' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E")
+        no-repeat right 10px center;
+      color: var(--text-main);
+      font-size: 0.8rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .cinema-select:hover {
+      border-color: var(--gold-primary);
+    }
+
+    /* =====================================================================
+       Toast Feedback Banner (Seat change, Lights, XR status)
+       ===================================================================== */
+    .cinema-toast {
+      position: fixed;
+      inset-block-start: calc(74px + env(safe-area-inset-top, 0px));
+      inset-inline-start: 50%;
+      transform: translateX(-50%) translateY(-8px);
+      z-index: 30;
+      padding: 8px 16px;
+      border-radius: var(--radius-pill);
+      background: rgba(16, 11, 20, 0.92);
+      border: 1px solid rgba(255, 215, 0, 0.45);
+      color: #fff8dc;
+      font-size: 0.84rem;
+      font-weight: 600;
+      box-shadow: 0 8px 26px rgba(0, 0, 0, 0.65);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.28s ease, transform 0.28s ease;
+      max-inline-size: calc(100vw - 32px);
+      text-align: center;
+    }
+
+    .cinema-toast.is-visible {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+
+    /* =====================================================================
+       Native Modal Dialog for Theater Guide & Keyboard Shortcuts
+       ===================================================================== */
+    dialog.theater-dialog {
+      margin: auto;
+      inline-size: min(520px, calc(100vw - 28px));
+      max-block-size: calc(100dvh - 36px);
+      overflow-y: auto;
+      padding: 0;
+      border: 1px solid rgba(255, 215, 0, 0.42);
+      border-radius: 18px;
+      background: linear-gradient(160deg, #1b0f18, #0d0a12);
+      color: var(--text-main);
+      box-shadow: 0 24px 72px rgba(0, 0, 0, 0.85);
+    }
+
+    dialog.theater-dialog::backdrop {
+      background: rgba(4, 3, 7, 0.78);
+      backdrop-filter: blur(6px);
+      -webkit-backdrop-filter: blur(6px);
+    }
+
+    .dialog-inner {
+      padding: 22px 24px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .dialog-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      border-bottom: 1px solid rgba(255, 215, 0, 0.18);
+      padding-bottom: 12px;
+    }
+
+    .dialog-header h2 {
+      font-size: 1.15rem;
+      color: var(--gold-primary);
+    }
+
+    .shortcut-list {
+      list-style: none;
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+      gap: 10px;
+    }
+
+    .shortcut-list li {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 8px 12px;
+      border-radius: 10px;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid rgba(255, 215, 0, 0.12);
+      font-size: 0.84rem;
+    }
+
+    kbd {
+      display: inline-block;
+      padding: 2px 7px;
+      border-radius: 6px;
+      background: rgba(255, 215, 0, 0.16);
+      border: 1px solid rgba(255, 215, 0, 0.35);
+      color: var(--gold-primary);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.78rem;
+      font-weight: 700;
+    }
+
+    .dialog-note {
+      font-size: 0.86rem;
+      line-height: 1.55;
+      color: var(--text-muted);
+    }
+
+    .dialog-footer {
+      display: flex;
+      justify-content: flex-end;
+      padding-top: 6px;
+    }
+
+    /* Responsive Mobile Polish */
+    @media (max-width: 780px) {
+      .marquee-kicker,
+      .xr-status-pill,
+      .volume-slider {
+        display: none;
+      }
+
+      .theater-header {
+        padding:
+          calc(8px + env(safe-area-inset-top, 0px))
+          calc(10px + env(safe-area-inset-right, 0px))
+          8px
+          calc(10px + env(safe-area-inset-left, 0px));
+      }
+
+      .back-home-link span {
+        display: none;
+      }
+
+      .theater-dock {
+        padding: 8px 10px 10px;
+        gap: 8px;
+      }
+
+      .btn-label-desktop {
+        display: none;
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        transition-duration: 0.01ms !important;
+        animation-duration: 0.01ms !important;
+      }
+    }
+  </style>
+</head>
+<body>
+  <a href="#theaterStage" class="skip-link visually-hidden">Skip to WebXR theater player</a>
+
+  <!-- Top Marquee Bar -->
+  <header class="theater-header" id="theaterHeader">
+    <div class="brand-cluster">
+      <nav aria-label="Primary">
+        <a href="index.html" class="back-home-link" aria-label="Back to Calm Chess Games Home">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="m15 18-6-6 6-6"/>
+          </svg>
+          <span>Calm Chess</span>
+        </a>
+      </nav>
+      <div class="marquee-title-wrap">
+        <span class="marquee-kicker">Calm Chess Grand Cinema &bull; WebXR</span>
+        <h1 class="marquee-title">Luma Short</h1>
+      </div>
+    </div>
+
+    <div class="header-actions">
+      <span id="xrStatusPill" class="xr-status-pill">
+        <span class="xr-status-dot" aria-hidden="true"></span>
+        <span id="xrStatusText">3D Cinema Ready</span>
+      </span>
+
+      <button type="button" id="enterVrBtn" class="cinema-btn is-xr-accent" hidden>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M2 8a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-4.5a2 2 0 0 1-1.7-.95L12 13.5l-1.8 2.55a2 2 0 0 1-1.7.95H4a2 2 0 0 1-2-2V8Z"/>
+          <circle cx="8" cy="11.5" r="1.5"/>
+          <circle cx="16" cy="11.5" r="1.5"/>
+        </svg>
+        <span>Enter VR</span>
+      </button>
+
+      <button type="button" id="enterArBtn" class="cinema-btn is-xr-accent" hidden>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M4 8V5a1 1 0 0 1 1-1h3"/>
+          <path d="M20 8V5a1 1 0 0 0-1-1h-3"/>
+          <path d="M4 16v3a1 1 0 0 0 1 1h3"/>
+          <path d="M20 16v3a1 1 0 0 1-1 1h-3"/>
+          <rect x="8" y="8" width="8" height="8" rx="1"/>
+        </svg>
+        <span>AR Screen</span>
+      </button>
+
+      <button type="button" id="toggle2dBtn" class="cinema-btn" aria-pressed="false" aria-label="Switch between 3D WebXR Theater and 2D Video Player">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="2" y="4" width="20" height="16" rx="2"/>
+          <path d="m10 9 5 3-5 3V9Z"/>
+        </svg>
+        <span id="toggle2dLabel">2D Player</span>
+      </button>
+
+      <button type="button" id="helpDialogBtn" class="cinema-btn icon-only" aria-label="Theater controls and keyboard shortcuts">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="10"/>
+          <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/>
+          <line x1="12" y1="17" x2="12.01" y2="17"/>
+        </svg>
+      </button>
+    </div>
+  </header>
+
+  <!-- Main WebXR Grand Theater Stage -->
+  <main id="theaterStage" tabindex="-1">
+    <canvas id="xrTheaterCanvas" role="img" aria-label="Interactive 3D WebXR cinema theater displaying Luma Short on a curved screen"></canvas>
+
+    <!-- Embedded Native HTML5 Video Player (drives WebGL VideoTexture in 3D/VR/AR & renders directly in 2D mode) -->
+    <div class="video-host" id="videoHost">
+      <div class="video-frame-2d">
+        <video
+          id="theaterVideo"
+          width="1920"
+          height="800"
+          poster="videos/luma_short_poster.jpg"
+          preload="metadata"
+          playsinline
+          crossorigin="anonymous"
+          aria-label="Luma Short cinema video player"
+        >
+          <source src="videos/luma_short.mp4" type="video/mp4">
+          <p>Your browser does not support HTML5 MP4 playback. <a href="videos/luma_short.mp4">Download Luma Short (MP4)</a>.</p>
+        </video>
+      </div>
+    </div>
+
+    <!-- Center Feature Premiere Overlay -->
+    <div class="feature-overlay" id="featureOverlay">
+      <div class="feature-card">
+        <span class="feature-badge">Now Showing &bull; 2.40:1 Scope</span>
+        <h2 class="feature-heading">Luma Short</h2>
+        <p class="feature-meta">
+          Take your seat in the WebXR Grand Theater. Dim the sconces, part the crimson curtains, or launch directly in VR/AR.
+        </p>
+        <button type="button" id="bigPlayBtn" class="cinema-btn is-primary play-feature-btn">
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M8 5.14v13.72a1 1 0 0 0 1.52.85l11.02-6.86a1 1 0 0 0 0-1.7L9.52 4.29A1 1 0 0 0 8 5.14Z"/>
+          </svg>
+          <span>Play Feature</span>
+        </button>
+        <div class="feature-subactions">
+          <button type="button" id="overlayVrBtn" class="cinema-btn is-xr-accent" hidden>Watch in VR Theater</button>
+          <button type="button" id="overlay2dBtn" class="cinema-btn">Open 2D Video Player</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Live Status Toast -->
+    <div id="cinemaToast" class="cinema-toast" role="status" aria-live="polite" aria-atomic="true"></div>
+  </main>
+
+  <!-- Bottom Cinema Transport & Theater Controls -->
+  <aside class="theater-dock-wrap" aria-label="Video and theater controls">
+    <div class="theater-dock" id="theaterDock">
+      <!-- Timeline Row -->
+      <div class="timeline-row">
+        <span id="currentTimeLabel" class="time-readout">0:00</span>
+        <div class="seek-slider-wrap">
+          <label for="seekSlider" class="visually-hidden">Video timeline</label>
+          <input
+            type="range"
+            id="seekSlider"
+            class="cinema-range"
+            min="0"
+            max="32"
+            step="0.05"
+            value="0"
+            aria-label="Seek video position"
+          >
+        </div>
+        <span id="durationLabel" class="time-readout is-duration">0:32</span>
+      </div>
+
+      <!-- Buttons Row -->
+      <div class="controls-row">
+        <!-- Playback Controls -->
+        <div class="controls-group">
+          <button type="button" id="playPauseBtn" class="cinema-btn is-primary dock-btn" aria-pressed="false" aria-label="Play video">
+            <svg id="playIcon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path d="M8 5.14v13.72a1 1 0 0 0 1.52.85l11.02-6.86a1 1 0 0 0 0-1.7L9.52 4.29A1 1 0 0 0 8 5.14Z"/>
+            </svg>
+            <svg id="pauseIcon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" hidden>
+              <rect x="6" y="5" width="4" height="14" rx="1"/>
+              <rect x="14" y="5" width="4" height="14" rx="1"/>
+            </svg>
+            <span id="playPauseText" class="btn-label-desktop">Play</span>
+          </button>
+
+          <button type="button" id="rewindBtn" class="cinema-btn dock-btn icon-only" aria-label="Rewind 10 seconds">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M3 12a9 9 0 1 0 3-6.7L3 8"/>
+              <path d="M3 3v5h5"/>
+              <path d="M10 15V9l-2 1"/>
+              <rect x="13" y="9" width="3" height="6" rx="1.5"/>
+            </svg>
+          </button>
+
+          <button type="button" id="forwardBtn" class="cinema-btn dock-btn icon-only" aria-label="Forward 10 seconds">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 12a9 9 0 1 1-3-6.7L21 8"/>
+              <path d="M21 3v5h-5"/>
+              <path d="M10 15V9l-2 1"/>
+              <rect x="13" y="9" width="3" height="6" rx="1.5"/>
+            </svg>
+          </button>
+
+          <div class="volume-group">
+            <button type="button" id="muteBtn" class="cinema-btn dock-btn icon-only" aria-pressed="false" aria-label="Mute audio">
+              <svg id="volOnIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
+                <path d="M15.54 8.46a5 5 0 0 1 0 7.07"/>
+                <path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>
+              </svg>
+              <svg id="volOffIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden>
+                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
+                <line x1="22" y1="9" x2="16" y2="15"/>
+                <line x1="16" y1="9" x2="22" y2="15"/>
+              </svg>
+            </button>
+            <label for="volumeSlider" class="visually-hidden">Volume</label>
+            <input
+              type="range"
+              id="volumeSlider"
+              class="cinema-range volume-slider"
+              min="0"
+              max="1"
+              step="0.02"
+              value="0.9"
+              aria-label="Volume level"
+            >
+          </div>
+
+          <button type="button" id="loopBtn" class="cinema-btn dock-btn" aria-pressed="true" aria-label="Toggle video loop">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="m17 2 4 4-4 4"/>
+              <path d="M3 11v-1a4 4 0 0 1 4-4h14"/>
+              <path d="m7 22-4-4 4-4"/>
+              <path d="M21 13v1a4 4 0 0 1-4 4H3"/>
+            </svg>
+            <span class="btn-label-desktop">Loop</span>
+          </button>
+
+          <label for="speedSelect" class="visually-hidden">Playback speed</label>
+          <select id="speedSelect" class="cinema-select" aria-label="Playback speed">
+            <option value="0.5">0.5&times;</option>
+            <option value="0.75">0.75&times;</option>
+            <option value="1" selected>1&times;</option>
+            <option value="1.25">1.25&times;</option>
+            <option value="1.5">1.5&times;</option>
+            <option value="2">2&times;</option>
+          </select>
+        </div>
+
+        <!-- Theater Environment Controls -->
+        <div class="controls-group">
+          <label for="seatSelect" class="visually-hidden">Theater seat</label>
+          <select id="seatSelect" class="cinema-select" aria-label="Choose theater seat">
+            <option value="prime" selected>Prime Row D</option>
+            <option value="front">Front Row A</option>
+            <option value="balcony">VIP Balcony</option>
+            <option value="booth">Projection View</option>
+          </select>
+
+          <button type="button" id="lightsBtn" class="cinema-btn dock-btn" aria-label="Cycle theater house lighting">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"/>
+              <path d="M9 18h6"/>
+              <path d="M10 22h4"/>
+            </svg>
+            <span id="lightsLabel" class="btn-label-desktop">Lights: Auto</span>
+          </button>
+
+          <button type="button" id="curtainsBtn" class="cinema-btn dock-btn" aria-pressed="true" aria-label="Toggle stage curtains">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M3 4h18"/>
+              <path d="M4 4v16c2.5-1.5 4-4 4-8V4"/>
+              <path d="M20 4v16c-2.5-1.5-4-4-4-8V4"/>
+            </svg>
+            <span class="btn-label-desktop">Curtains</span>
+          </button>
+
+          <button type="button" id="recenterBtn" class="cinema-btn dock-btn icon-only" aria-label="Center theater view on screen">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="3"/>
+              <path d="M12 2v4"/>
+              <path d="M12 18v4"/>
+              <path d="M2 12h4"/>
+              <path d="M18 12h4"/>
+            </svg>
+          </button>
+
+          <button type="button" id="fullscreenBtn" class="cinema-btn dock-btn icon-only" aria-pressed="false" aria-label="Toggle fullscreen">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M8 3H5a2 2 0 0 0-2 2v3"/>
+              <path d="M21 8V5a2 2 0 0 0-2-2h-3"/>
+              <path d="M3 16v3a2 2 0 0 0 2 2h3"/>
+              <path d="M16 21h3a2 2 0 0 0 2-2v-3"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- Native Accessible Dialog: Theater Guide & Shortcuts -->
+  <dialog id="theaterHelpDialog" class="theater-dialog" aria-labelledby="helpDialogTitle" closedby="any">
+    <div class="dialog-inner">
+      <div class="dialog-header">
+        <h2 id="helpDialogTitle">WebXR Grand Theater Guide</h2>
+        <button type="button" id="closeHelpDialogBtn" class="cinema-btn dock-btn icon-only" aria-label="Close theater guide">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18"/>
+            <line x1="6" y1="6" x2="18" y2="18"/>
+          </svg>
+        </button>
+      </div>
+
+      <p class="dialog-note">
+        Drag anywhere in the auditorium to look around the 3D theater, click the cinema screen to play or pause, and switch seats between Prime Row D, Front Row A, VIP Balcony, and the Projection Booth. On Meta Quest or WebXR headsets, use <strong>Enter VR</strong> for the full seated theater with laser-pointer controls or <strong>AR Screen</strong> to float the screen in your room.
+      </p>
+
+      <ul class="shortcut-list">
+        <li><span>Play / Pause</span><kbd>Space</kbd></li>
+        <li><span>Seek &minus;5s / +5s</span><kbd>&larr; / &rarr;</kbd></li>
+        <li><span>Rewind / Forward 10s</span><kbd>J / L</kbd></li>
+        <li><span>Mute / Unmute</span><kbd>M</kbd></li>
+        <li><span>Switch Seat</span><kbd>1 &ndash; 4</kbd></li>
+        <li><span>Cycle House Lights</span><kbd>H</kbd></li>
+        <li><span>Toggle Curtains</span><kbd>C</kbd></li>
+        <li><span>Fullscreen</span><kbd>F</kbd></li>
+      </ul>
+
+      <form method="dialog" class="dialog-footer">
+        <button type="submit" class="cinema-btn is-primary">Return to Theater</button>
+      </form>
+    </div>
+  </dialog>
+
+  <script type="module" src="js/theater_xr.js"></script>
+  <script src="js/analytics.js" defer></script>
+</body>
+</html>

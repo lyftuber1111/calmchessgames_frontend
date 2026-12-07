@@ -45,8 +45,9 @@ export const RELATIVISTIC_ENEMY_SHIP_TEMPLATE = {
   "hits_to_destroy": 2,
   "armor": 2,
   "armor_strength": 2,
-  "has_force_field": 1,
-  "shield": 1,
+  "has_force_field": 0,
+  "shield": 0,
+  "shield_capacity_hits": 0,
   "speed": 200,
   "attack_damage": 2,
   "weapon_name": "Quad Tachyon Lance Missiles",
@@ -109,6 +110,11 @@ function normalizeStage2EnemyConfig(incomingConfig = {}, fallbackDevice = 'deskt
   normalized.height = 2.52;
   normalized.depth = 6.0;
   normalized.circumference = 16.71;
+  normalized.hits = 2;
+  normalized.hits_to_destroy = 2;
+  normalized.has_force_field = 0;
+  normalized.shield = 0;
+  normalized.shield_capacity_hits = 0;
   normalized.pool_size = Math.max(15, Math.min(Number(normalized.pool_size) || 16, 20));
   return normalized;
 }
@@ -298,8 +304,8 @@ export class EventHorizonObjectPool extends StageObjectPool {
       initial_weapon_pool_size: 300,
       initial_enemy_pool_size: 16,
       waves: [
-        { "wave_number": 1, "enemy_count": 5, "interval_seconds": 0, "delay_ms": 0, "description": "Wave 1: Recon Vanguard (5 Enemies)" },
-        { "wave_number": 2, "enemy_count": 10, "interval_seconds": 15, "delay_ms": 15000, "description": "Wave 2: Full Assault Swarm (10 Enemies)" }
+        { "wave_number": 1, "enemy_count": 5, "interval_seconds": 0, "delay_ms": 0, "enemy_shield_hits": 0, "enemy_hits_to_destroy": 2, "description": "Wave 1: Recon Vanguard (5 Enemies | Shield 0 | 2 Hits)" },
+        { "wave_number": 2, "enemy_count": 10, "interval_seconds": 15, "delay_ms": 15000, "enemy_shield_hits": 0, "enemy_hits_to_destroy": 2, "description": "Wave 2: Full Assault Swarm (10 Enemies | Shield 0 | 2 Hits)" }
       ],
       total_waves: 2,
       wave_interval_seconds: 15,

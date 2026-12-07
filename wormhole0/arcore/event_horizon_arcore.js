@@ -231,14 +231,18 @@ export const stageConfig = {
         "enemy_count": 5,
         "interval_seconds": 0,
         "delay_ms": 0,
-        "description": "Wave 1: Recon Vanguard (5 Enemies)"
+        "enemy_shield_hits": 0,
+        "enemy_hits_to_destroy": 2,
+        "description": "Wave 1: Recon Vanguard (5 Enemies | Shield 0 | 2 Hits)"
     },
     {
         "wave_number": 2,
         "enemy_count": 10,
         "interval_seconds": 15,
         "delay_ms": 15000,
-        "description": "Wave 2: Full Assault Swarm (10 Enemies)"
+        "enemy_shield_hits": 0,
+        "enemy_hits_to_destroy": 2,
+        "description": "Wave 2: Full Assault Swarm (10 Enemies | Shield 0 | 2 Hits)"
     }
 ],
   total_waves: 2,
@@ -390,8 +394,9 @@ export const stageConfig = {
         "hits_to_destroy": 2,
         "armor": 2,
         "armor_strength": 2,
-        "has_force_field": 1,
-        "shield": 1,
+        "has_force_field": 0,
+        "shield": 0,
+        "shield_capacity_hits": 0,
         "speed": 200,
         "attack_damage": RELATIVISTIC_SHIP_MISSILE_DAMAGE,
         "weapon_name": "Quad Tachyon Lance Missiles",
@@ -499,7 +504,7 @@ export const stageConfig = {
         "device_type": "all",
         "trigger_events": "Tachyon Flux Distortions, Interceptor Ambush Wave",
         "drop_on_enemy_kill": 1,
-        "drop_chance_pct": 50,
+        "drop_chance_pct": 10,
         "enemy_id": "all",
         "boost_percentage": 35,
         "description": "Tachyon-stabilized cellular lattice repairing kinetic hull fissures. Restores 35% hull integrity.",
@@ -524,7 +529,7 @@ export const stageConfig = {
         "device_type": "all",
         "trigger_events": "Ion Cloud Interference, Wormhole Coil Resonance Alert",
         "drop_on_enemy_kill": 1,
-        "drop_chance_pct": 70,
+        "drop_chance_pct": 10,
         "enemy_id": "all",
         "boost_percentage": 40,
         "description": "Re-polarizes phase deflector shields against relativistic radiation. Boosts shield capacity by +40%.",
@@ -1332,6 +1337,11 @@ function buildProceduralStageEnemiesList(sourceEnemies = stageConfig.enemies) {
     model_3d_url: '',
     procedural_model_url: RELATIVISTIC_SHIP_PROCEDURAL_MODEL_URL,
     scale: RELATIVISTIC_ENEMY_SHIP_SCALE,
+    hits: 2,
+    hits_to_destroy: 2,
+    has_force_field: 0,
+    shield: 0,
+    shield_capacity_hits: 0,
     custom_from_db: true
   }));
 }
@@ -1597,13 +1607,15 @@ export function pullEnemyWave(waveNumber = 1, engineApi = null, context = {}) {
   ensureStageProceduralEnemyPool(api, targetScene);
 
   const waves = stageConfig.waves || [
-    { wave_number: 1, enemy_count: 5, interval_seconds: 0 },
-    { wave_number: 2, enemy_count: 10, interval_seconds: 15 }
+    { wave_number: 1, enemy_count: 5, interval_seconds: 0, enemy_shield_hits: 0, enemy_hits_to_destroy: 2 },
+    { wave_number: 2, enemy_count: 10, interval_seconds: 15, enemy_shield_hits: 0, enemy_hits_to_destroy: 2 }
   ];
   const waveCfg = waves.find(w => w.wave_number === waveNumber) || waves[waveNumber - 1] || {
     wave_number: waveNumber,
     enemy_count: waveNumber === 1 ? 5 : 10,
-    interval_seconds: waveNumber === 1 ? 0 : 15
+    interval_seconds: waveNumber === 1 ? 0 : 15,
+    enemy_shield_hits: 0,
+    enemy_hits_to_destroy: 2
   };
 
   return api.spawnEnemyWaveFromPool(waveCfg.enemy_count, waveCfg, stageConfig.enemies);

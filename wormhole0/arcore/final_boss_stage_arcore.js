@@ -49,8 +49,8 @@ export const STAGE5_MISSILE_DECAL_NAMES = Array.isArray(STAGE5_LOCAL_MISSILE_DEC
     ];
 
 export const STAGE5_WEAPON_DECAL_NAMES = [...STAGE5_LASER_DECAL_NAMES, ...STAGE5_MISSILE_DECAL_NAMES];
-export const STAGE5_LASER_DAMAGE = 7;
-export const STAGE5_MISSILE_DAMAGE = 5;
+export const STAGE5_LASER_DAMAGE = 1;
+export const STAGE5_MISSILE_DAMAGE = 1;
 
 export function setOverlordWeaponDecalEnabled(enemyOrMesh, kind, idxOrAll, enabled) {
   const mesh = (enemyOrMesh && enemyOrMesh.mesh) ? enemyOrMesh.mesh : enemyOrMesh;
@@ -125,9 +125,10 @@ export const stageConfig = {
     xrMode: 'mobile-ar',
     description: "",
     parScore: 5000,
-    requiredKills: 25,
-    warpTargetDistance: 10000,
-    missionObjectives: "Destroy 25 Overlord hostiles including the Singularity Overlord Titan and breach the singularity core < 10,000 KM.",
+    requiredKills: 16,
+    warpTargetDistance: 30000,
+    requiredWaves: 0,
+    missionObjectives: "Use Tachyon Lance to break shields, destroy 16 Overlord Titans across 5 paced waves, and breach the singularity core < 30,000 KM.",
     eventsWithin: "Final Boss Appears",
     endLevelEvent: "Boss Destroyed",
     cockpitOverlayAsset: "scene_images/screen_decals_spider_web_overlay_4.glb",
@@ -152,35 +153,60 @@ export const stageConfig = {
   },
   events_within_level: "Final Boss Appears",
   end_level_event: "Boss Destroyed",
-  mission_objectives: "Destroy 25 Overlord hostiles including the Singularity Overlord Titan and breach the singularity core < 10,000 KM.",
-  required_enemy_kills: 25,
-  warp_target_distance: 10000,
+  mission_objectives: "Use Tachyon Lance to break shields, destroy 16 Overlord Titans across 5 paced waves, and breach the singularity core < 30,000 KM.",
+  required_enemy_kills: 16,
+  warp_target_distance: 30000,
+  required_waves: 0,
   description: "",
   par_score: 5000,
   waves: [
     {
         "wave_number": 1,
-        "enemy_count": 6,
+        "enemy_count": 3,
         "interval_seconds": 0,
         "delay_ms": 0,
-        "description": "Wave 1: Sector Assault (6 Enemies)"
+        "enemy_shield_hits": 2,
+        "enemy_hits_to_destroy": 2,
+        "description": "Wave 1: Overlord Vanguard (3 Titans | Shield 2 | 2 Hits)"
     },
     {
         "wave_number": 2,
-        "enemy_count": 10,
+        "enemy_count": 4,
         "interval_seconds": 15,
         "delay_ms": 15000,
-        "description": "Wave 2: Sector Assault (10 Enemies)"
+        "enemy_shield_hits": 2,
+        "enemy_hits_to_destroy": 2,
+        "description": "Wave 2: Crimson Flankers (4 Titans | Shield 2 | 2 Hits)"
     },
     {
         "wave_number": 3,
-        "enemy_count": 9,
+        "enemy_count": 4,
         "interval_seconds": 15,
         "delay_ms": 30000,
-        "description": "Wave 3: Sector Assault (9 Enemies)"
+        "enemy_shield_hits": 2,
+        "enemy_hits_to_destroy": 2,
+        "description": "Wave 3: Epicenter Guard (4 Titans | Shield 2 | 2 Hits)"
+    },
+    {
+        "wave_number": 4,
+        "enemy_count": 4,
+        "interval_seconds": 16,
+        "delay_ms": 46000,
+        "enemy_shield_hits": 2,
+        "enemy_hits_to_destroy": 3,
+        "description": "Wave 4: Overlord Heavy Wing (4 Titans | Shield 2 | 3 Hits)"
+    },
+    {
+        "wave_number": 5,
+        "enemy_count": 5,
+        "interval_seconds": 17,
+        "delay_ms": 63000,
+        "enemy_shield_hits": 2,
+        "enemy_hits_to_destroy": 3,
+        "description": "Wave 5: Singularity Overlord Finale (5 Titans | Shield 2 | 3 Hits)"
     }
 ],
-  total_waves: 3,
+  total_waves: 5,
   wave_interval_seconds: 15,
   visual: {
     themeName: "Warp Cyan Corridor",
@@ -242,9 +268,9 @@ export const stageConfig = {
         "color": "#ff00aa",
         "damage": 5,
         "bullet_speed": 1050,
-        "energy_drain_pct": 18,
+        "energy_drain_pct": 6,
         "can_overheat": 1,
-        "cooldown_seconds": 5.5,
+        "cooldown_seconds": 3,
         "acquire_event": "default_start",
         "description": "Heavy antimatter pulse array piercing dark matter shields.",
         "scale": 1,
@@ -296,10 +322,12 @@ export const stageConfig = {
         "depth": (SINGULARITY_OVERLORD_METADATA && SINGULARITY_OVERLORD_METADATA.dimensions && SINGULARITY_OVERLORD_METADATA.dimensions.depth) || 9.03,
         "circumference": (SINGULARITY_OVERLORD_METADATA && SINGULARITY_OVERLORD_METADATA.circumference) || 24.66,
         "color": "#ef4444",
-        "hits": 45,
-        "armor": 100,
+        "hits": 2,
+        "hits_to_destroy": 2,
+        "armor": 40,
         "has_force_field": 1,
-        "shield": 20,
+        "shield": 2,
+        "shield_capacity_hits": 2,
         "speed": 85,
         "attack_damage": STAGE5_LASER_DAMAGE,
         "weapon_name": "Overlord Annihilator & Gravitational Torpedoes",
@@ -314,10 +342,10 @@ export const stageConfig = {
         "weapon_special_fx": "cockpit_overlay_decals",
         "weapon_special_fx_file": "scene_images/screen_decals_spider_web_overlay_4.glb",
         "weapon_special_fx_type": "overlay",
-        "fire_rate": 2.8,
-        "fire_rate_seconds": 2.8,
-        "fire_rate_ms": 2800,
-        "fire_rate_times_per_sec": 0.357,
+        "fire_rate": 4.0,
+        "fire_rate_seconds": 4.0,
+        "fire_rate_ms": 4000,
+        "fire_rate_times_per_sec": 0.25,
         "weapons": [
             {
                 "id": "ew_overlord_lasers",
@@ -331,9 +359,9 @@ export const stageConfig = {
                 "scale": 1.2, "scale_x": 1, "scale_y": 1, "scale_z": 1,
                 "size_x": 1.2, "size_y": 1.2, "size_z": 1.8,
                 "dimensions": { "x": 1.2, "y": 1.2, "z": 1.8 },
-                "fire_rate_times_per_sec": 0.357,
-                "fire_interval_ms": 2800,
-                "fire_rate_seconds": 2.8,
+                "fire_rate_times_per_sec": 0.25,
+                "fire_interval_ms": 4000,
+                "fire_rate_seconds": 4.0,
                 "damage": STAGE5_LASER_DAMAGE,
                 "speed": 650,
                 "color": "#ef4444",
@@ -354,9 +382,9 @@ export const stageConfig = {
                 "scale": 1.2, "scale_x": 1, "scale_y": 1, "scale_z": 1,
                 "size_x": 1, "size_y": 1, "size_z": 1.8,
                 "dimensions": { "x": 1, "y": 1, "z": 1.8 },
-                "fire_rate_times_per_sec": 0.286,
-                "fire_interval_ms": 3500,
-                "fire_rate_seconds": 3.5,
+                "fire_rate_times_per_sec": 0.217,
+                "fire_interval_ms": 4600,
+                "fire_rate_seconds": 4.6,
                 "damage": STAGE5_MISSILE_DAMAGE,
                 "speed": 480,
                 "color": "#ff1688",
@@ -367,8 +395,8 @@ export const stageConfig = {
             }
         ],
         "score": 10000,
-        "threat": "Extreme",
-        "piercing": "quantum_disruptor",
+        "threat": "High",
+        "piercing": "tachyon_lance",
         "pool_size": 25,
         "quick_effect_primary": "none",
         "quick_effect_secondary": "none",
@@ -382,7 +410,58 @@ export const stageConfig = {
         "destruction_particle_scale": 2
     }
 ],
-  powerups: [],
+  powerups: [
+    {
+        "id": 9,
+        "powerup_id": "health_pack_s5",
+        "powerup_name": "Overlord Singularity Repair Core",
+        "powerup_type": "health",
+        "restore_both": 0,
+        "icon": "💖",
+        "model_3d_type": "icosahedron",
+        "model_3d_url": "",
+        "color_hex": "#10b981",
+        "scale": 1.2,
+        "length": 3.0,
+        "height": 3.0,
+        "depth": 3.0,
+        "circumference": 7.5,
+        "stage_level": 5,
+        "device_type": "all",
+        "trigger_events": "Final Boss Appears",
+        "drop_on_enemy_kill": 1,
+        "drop_chance_pct": 20,
+        "enemy_id": "all",
+        "boost_percentage": 55,
+        "description": "Restores +55% hull integrity (10% chance on shield destroy, 20% chance on enemy destroy).",
+        "is_enabled": 1
+    },
+    {
+        "id": 10,
+        "powerup_id": "shield_cell_s5",
+        "powerup_name": "Overlord Aegis Shield Matrix",
+        "powerup_type": "shield",
+        "restore_both": 0,
+        "icon": "🛡️",
+        "model_3d_type": "octahedron",
+        "model_3d_url": "",
+        "color_hex": "#00f0ff",
+        "scale": 1.2,
+        "length": 3.2,
+        "height": 3.2,
+        "depth": 3.2,
+        "circumference": 8.0,
+        "stage_level": 5,
+        "device_type": "all",
+        "trigger_events": "Final Boss Appears",
+        "drop_on_enemy_kill": 1,
+        "drop_chance_pct": 20,
+        "enemy_id": "all",
+        "boost_percentage": 65,
+        "description": "Restores +65% deflector shield power (10% chance on shield destroy, 20% chance on enemy destroy).",
+        "is_enabled": 1
+    }
+],
   environment: {
     "id": 9,
     "env_id": "final_boss_singularity_s5",
@@ -425,10 +504,10 @@ export const stageConfig = {
     {
         "id": "kills",
         "type": "kills",
-        "target": 25,
+        "target": 16,
         "current": 0,
-        "title": "Destroy 25 Overlord Hostiles",
-        "description": "Destroy 25 Overlord hostiles including the Singularity Overlord Titan and breach the singularity core < 10,000 KM.",
+        "title": "Destroy 16 Overlord Titans",
+        "description": "Use Tachyon Lance to break shields, destroy 16 Overlord Titans across 5 paced waves, and breach the singularity core < 30,000 KM.",
         "requiredForWarp": true,
         "actionText": "🎯 Target Threat",
         "actionId": "target_enemy"
@@ -436,9 +515,9 @@ export const stageConfig = {
     {
         "id": "distance",
         "type": "distance",
-        "target": 10000,
-        "title": "Singularity Epicenter Proximity < 10,000 KM",
-        "description": "Breach core epicenter perimeter threshold < 10,000 KM",
+        "target": 30000,
+        "title": "Singularity Epicenter Proximity < 30,000 KM",
+        "description": "Breach core epicenter perimeter threshold < 30,000 KM",
         "requiredForWarp": true,
         "actionText": "🛰️ Lock Vector",
         "actionId": "lock_vector"
@@ -933,12 +1012,12 @@ export function updateEnemyMovement(e, delta, context) {
     const lbolt = laserBolts[li];
     if (!lbolt || !lbolt.mesh) continue;
     const ldist = lbolt.mesh.position.distanceTo(e.mesh.position);
-    if (ldist < 7.2) {
+    if (ldist < 3.6) {
       const dodgeDir = new THREE.Vector3().subVectors(e.mesh.position, lbolt.mesh.position);
       dodgeDir.z = 0;
       if (dodgeDir.lengthSq() > 0.001) {
         dodgeDir.normalize();
-        e.mesh.position.addScaledVector(dodgeDir, 20.0 * delta);
+        e.mesh.position.addScaledVector(dodgeDir, 7.0 * delta);
       }
       break;
     }
@@ -1226,15 +1305,21 @@ export function pullEnemyWave(waveNumber = 1, engineApi = null, context = {}) {
   const targetScene = (context && context.scene) || (api && api.scene) || (typeof window !== 'undefined' && window.scene) || null;
   ensureStageProceduralEnemyPool(api, targetScene);
 
-  const waves = stageConfig.waves || [
-    { wave_number: 1, enemy_count: 6, interval_seconds: 0 },
-    { wave_number: 2, enemy_count: 10, interval_seconds: 15 },
-    { wave_number: 3, enemy_count: 9, interval_seconds: 15 }
-  ];
-  const waveCfg = waves.find(w => w.wave_number === waveNumber) || waves[waveNumber - 1] || {
+  const liveWaves = (api.state && Array.isArray(api.state.stageWaves) && api.state.stageWaves.length > 0)
+    ? api.state.stageWaves
+    : (stageConfig.waves || [
+      { wave_number: 1, enemy_count: 3, interval_seconds: 0, enemy_shield_hits: 2, enemy_hits_to_destroy: 2 },
+      { wave_number: 2, enemy_count: 4, interval_seconds: 15, enemy_shield_hits: 2, enemy_hits_to_destroy: 2 },
+      { wave_number: 3, enemy_count: 4, interval_seconds: 15, enemy_shield_hits: 2, enemy_hits_to_destroy: 2 },
+      { wave_number: 4, enemy_count: 4, interval_seconds: 16, enemy_shield_hits: 2, enemy_hits_to_destroy: 3 },
+      { wave_number: 5, enemy_count: 5, interval_seconds: 17, enemy_shield_hits: 2, enemy_hits_to_destroy: 3 }
+    ]);
+  const waveCfg = liveWaves.find(w => Number(w.wave_number) === Number(waveNumber)) || liveWaves[waveNumber - 1] || {
     wave_number: waveNumber,
-    enemy_count: waveNumber === 1 ? 6 : (waveNumber === 2 ? 10 : 9),
-    interval_seconds: waveNumber === 1 ? 0 : 15
+    enemy_count: waveNumber === 1 ? 3 : (waveNumber >= 5 ? 5 : 4),
+    interval_seconds: waveNumber === 1 ? 0 : 15,
+    enemy_shield_hits: 2,
+    enemy_hits_to_destroy: waveNumber >= 4 ? 3 : 2
   };
 
   return api.spawnEnemyWaveFromPool(waveCfg.enemy_count, waveCfg, stageConfig.enemies);
@@ -1256,16 +1341,40 @@ export function updateStageWaves(engineApi, context = {}) {
 
   const now = context.now || performance.now();
   const activeEnemies = context.activeEnemies || (typeof api.getActiveEnemies === 'function' ? api.getActiveEnemies() : []);
-  const totalWaves = stageConfig.total_waves || (Array.isArray(stageConfig.waves) ? stageConfig.waves.length : 3);
-  const waveIntervalMs = (stageConfig.wave_interval_seconds || 15) * 1000;
+  const liveWaves = (Array.isArray(st.stageWaves) && st.stageWaves.length > 0) ? st.stageWaves : (stageConfig.waves || []);
+  const totalWaves = (st.totalWaves && st.totalWaves > 0) ? st.totalWaves : (stageConfig.total_waves || liveWaves.length || 5);
+  const defaultIntervalSec = st.waveIntervalSeconds || stageConfig.wave_interval_seconds || 15;
 
   if (st.currentWave === 0) {
     pullEnemyWave(1, api, context);
   } else if (st.currentWave < totalWaves) {
     const waveElapsed = now - (st.waveStartTime || 0);
+    const nextWaveNum = st.currentWave + 1;
+    const nextWaveCfg = liveWaves.find(w => Number(w.wave_number) === nextWaveNum) || liveWaves[nextWaveNum - 1];
+    const nextIntervalSec = (nextWaveCfg && Number(nextWaveCfg.interval_seconds) > 0)
+      ? Number(nextWaveCfg.interval_seconds)
+      : defaultIntervalSec;
+    const waveIntervalMs = Math.max(2500, nextIntervalSec * 1000);
     const curWaveRemaining = activeEnemies.filter(e => e && e.isActive && e.waveNumber === st.currentWave).length;
-    if (waveElapsed >= waveIntervalMs || (curWaveRemaining === 0 && waveElapsed >= 4500)) {
-      pullEnemyWave(st.currentWave + 1, api, context);
+    if (waveElapsed >= waveIntervalMs || (curWaveRemaining === 0 && waveElapsed >= 2500)) {
+      pullEnemyWave(nextWaveNum, api, context);
+    }
+  } else {
+    const liveActive = activeEnemies.filter(e => e && e.isActive && e.mesh && !(e.mesh.userData && e.mesh.userData.inPool));
+    const reqKills = Number(st.stageRequiredKills || stageConfig.required_enemy_kills || 16);
+    const killsDone = Number(st.stageKills || 0);
+    const deficit = reqKills - (killsDone + liveActive.length);
+    const waveElapsed = now - (st.waveStartTime || 0);
+    if (deficit > 0 && waveElapsed >= (liveActive.length === 0 ? 2500 : 5000)) {
+      api.spawnEnemyWaveFromPool(deficit, {
+        wave_number: totalWaves,
+        enemy_count: deficit,
+        interval_seconds: 0,
+        enemy_shield_hits: 2,
+        enemy_hits_to_destroy: 2,
+        isReinforcement: true,
+        description: `Reinforcement Wave (${deficit} Titan${deficit === 1 ? '' : 's'})`
+      }, stageConfig.enemies);
     }
   }
 }

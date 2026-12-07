@@ -1930,7 +1930,7 @@ class WeaponsSystem {
       isAvailable: true
     });
 
-    // Stage 2 Initial Weapon: Tachyon Lance
+    // Universal Shield-Breaker Weapon: Tachyon Lance (available from Stage 1 onward to break enemy shields)
     this.registerWeapon({
       id: 'tachyon_lance',
       name: 'Tachyon Lance',
@@ -1939,22 +1939,22 @@ class WeaponsSystem {
       colorHex: 0xffd166,
       cssColor: '#ffd166',
       glowColor: 'rgba(255, 209, 102, 0.65)',
-      energyCost: 20,
+      energyCost: 8,
       canOverheat: true,
-      cooldownDurationSec: 7,
+      cooldownDurationSec: 3,
       damagePerHit: 3,
       bulletSpeed: 850,
       boltLength: 12.0,
       boltRadius: 0.20,
       bulletLifetime: 2.8,
       bulletLightIntensity: 5.0,
-      description: 'Piercing tachyon singularity lance. Initial weapon for Stage 2.',
-      stageUnlocked: 2,
-      isInitialWeapon: true,
+      description: 'Shield-breaker tachyon lance. Only weapon that destroys enemy shields — available across all stages.',
+      stageUnlocked: 1,
+      isInitialWeapon: false,
       isAcquirable: true,
-      acquireEvent: 'warp_horizon_jump',
-      acquired: false,
-      isAvailable: false
+      acquireEvent: 'default_start',
+      acquired: true,
+      isAvailable: true
     });
 
     // Stage 3 Weapon: Quantum Plasma Torpedo
@@ -2007,6 +2007,33 @@ class WeaponsSystem {
       isInitialWeapon: true,
       isAcquirable: true,
       acquireEvent: 'deep_core_breakthrough',
+      acquired: false,
+      isAvailable: false
+    });
+
+    // Stage 5 Initial Weapon: Quantum Disruptor
+    this.registerWeapon({
+      id: 'quantum_disruptor',
+      name: 'Quantum Disruptor',
+      shortName: 'QUANTUM DISRUPTOR',
+      icon: '⚡',
+      colorHex: 0xff00aa,
+      cssColor: '#ff00aa',
+      glowColor: 'rgba(255, 0, 170, 0.65)',
+      energyCost: 6,
+      canOverheat: true,
+      cooldownDurationSec: 3,
+      damagePerHit: 5,
+      bulletSpeed: 1050,
+      boltLength: 11.0,
+      boltRadius: 0.22,
+      bulletLifetime: 2.8,
+      bulletLightIntensity: 5.5,
+      description: 'Heavy antimatter pulse array for Stage 5 hull destruction after Tachyon Lance breaks shields.',
+      stageUnlocked: 5,
+      isInitialWeapon: true,
+      isAcquirable: true,
+      acquireEvent: 'default_start',
       acquired: false,
       isAvailable: false
     });
@@ -2072,11 +2099,15 @@ class WeaponsSystem {
       w.overheatRemainingMs = 0;
 
       const wStage = parseInt(w.stageUnlocked) || 1;
-      const unlockedAtStage = (wStage < lvl) || (wStage === lvl && (w.isInitialWeapon || w.acquireEvent === 'default_start'));
+      const isTachyonShieldBreaker = (id === 'tachyon_lance');
+      const unlockedAtStage = isTachyonShieldBreaker || (wStage < lvl) || (wStage === lvl && (w.isInitialWeapon || w.acquireEvent === 'default_start'));
       w.acquired = unlockedAtStage;
       w.isAvailable = unlockedAtStage;
 
       if (wStage === lvl && w.isInitialWeapon && unlockedAtStage) {
+        initialId = w.id;
+      }
+      if (lvl === 2 && isTachyonShieldBreaker && !initialId) {
         initialId = w.id;
       }
     }
@@ -2548,8 +2579,12 @@ const DEFAULT_STAGE_POWERUPS = [
   { id: 4, powerup_id: 'shield_cell_s2', powerup_name: 'Ion Shield Harmonizer', powerup_type: 'shield', icon: '🔰', model_3d_type: 'torus', model_3d_url: '', color_hex: '#38bdf8', scale: 1.0, length: 2.8, height: 2.8, depth: 2.8, circumference: 7.0, stage_level: 2, device_type: 'all', trigger_events: 'Ion Cloud Interference, Wormhole Coil Resonance Alert', drop_on_enemy_kill: 1, drop_chance_pct: 75, enemy_id: 'all', boost_percentage: 40, is_enabled: 1 },
   { id: 5, powerup_id: 'health_pack_s3', powerup_name: 'Graviton Integrity Restorer', powerup_type: 'health', icon: '🧪', model_3d_type: 'icosahedron', model_3d_url: '', color_hex: '#a855f7', scale: 1.0, length: 2.5, height: 2.5, depth: 2.5, circumference: 6.0, stage_level: 3, device_type: 'all', trigger_events: 'Gravitational Tidal Waves, Core Guardian Awakening', drop_on_enemy_kill: 1, drop_chance_pct: 70, enemy_id: 'all', boost_percentage: 45, is_enabled: 1 },
   { id: 6, powerup_id: 'shield_cell_s3', powerup_name: 'Singularity Void Barrier', powerup_type: 'shield', icon: '🔷', model_3d_type: 'sphere', model_3d_url: '', color_hex: '#6366f1', scale: 1.0, length: 3.0, height: 3.0, depth: 3.0, circumference: 7.5, stage_level: 3, device_type: 'all', trigger_events: 'Singularity Probe Deployment, Heavy Antimatter Eruptions', drop_on_enemy_kill: 1, drop_chance_pct: 75, enemy_id: 'all', boost_percentage: 50, is_enabled: 1 },
-  { id: 7, powerup_id: 'health_pack_s4', powerup_name: 'Quantum Regenerative Core', powerup_type: 'health', icon: '💖', model_3d_type: 'icosahedron', model_3d_url: '', color_hex: '#ec4899', scale: 1.1, length: 2.8, height: 2.8, depth: 2.8, circumference: 7.0, stage_level: 4, device_type: 'all', trigger_events: 'Phase-Shift Anomalies, Quantum Dreadnought Confrontation', drop_on_enemy_kill: 1, drop_chance_pct: 75, enemy_id: 'all', boost_percentage: 50, is_enabled: 1 },
-  { id: 8, powerup_id: 'shield_cell_s4', powerup_name: 'Omni-Phase Deflector Matrix', powerup_type: 'shield', icon: '🛡️', model_3d_type: 'octahedron', model_3d_url: '', color_hex: '#00f0ff', scale: 1.2, length: 3.2, height: 3.2, depth: 3.2, circumference: 8.0, stage_level: 4, device_type: 'all', trigger_events: 'Multi-Dimensional Phasing, Antimatter Vortex', drop_on_enemy_kill: 1, drop_chance_pct: 80, enemy_id: 'all', boost_percentage: 60, is_enabled: 1 }
+  { id: 7, powerup_id: 'health_pack_s4', powerup_name: 'Quantum Regenerative Core', powerup_type: 'health', icon: '💖', model_3d_type: 'icosahedron', model_3d_url: '', color_hex: '#ec4899', scale: 1.1, length: 2.8, height: 2.8, depth: 2.8, circumference: 7.0, stage_level: 4, device_type: 'all', trigger_events: 'Phase-Shift Anomalies, Quantum Dreadnought Confrontation', drop_on_enemy_kill: 1, drop_chance_pct: 20, enemy_id: 'all', boost_percentage: 50, is_enabled: 1 },
+  { id: 8, powerup_id: 'shield_cell_s4', powerup_name: 'Omni-Phase Deflector Matrix', powerup_type: 'shield', icon: '🛡️', model_3d_type: 'octahedron', model_3d_url: '', color_hex: '#00f0ff', scale: 1.2, length: 3.2, height: 3.2, depth: 3.2, circumference: 8.0, stage_level: 4, device_type: 'all', trigger_events: 'Multi-Dimensional Phasing, Antimatter Vortex', drop_on_enemy_kill: 1, drop_chance_pct: 20, enemy_id: 'all', boost_percentage: 60, is_enabled: 1 },
+  { id: 9, powerup_id: 'health_pack_s5', powerup_name: 'Overlord Singularity Repair Core', powerup_type: 'health', icon: '💖', model_3d_type: 'icosahedron', model_3d_url: '', color_hex: '#10b981', scale: 1.2, length: 3.0, height: 3.0, depth: 3.0, circumference: 7.5, stage_level: 5, device_type: 'all', trigger_events: 'Final Boss Appears, Titan Core Overcharge', drop_on_enemy_kill: 1, drop_chance_pct: 20, enemy_id: 'all', boost_percentage: 55, is_enabled: 1 },
+  { id: 10, powerup_id: 'shield_cell_s5', powerup_name: 'Overlord Aegis Shield Matrix', powerup_type: 'shield', icon: '🛡️', model_3d_type: 'octahedron', model_3d_url: '', color_hex: '#00f0ff', scale: 1.2, length: 3.2, height: 3.2, depth: 3.2, circumference: 8.0, stage_level: 5, device_type: 'all', trigger_events: 'Final Boss Appears, Dreadnought Gravitational Wave', drop_on_enemy_kill: 1, drop_chance_pct: 20, enemy_id: 'all', boost_percentage: 65, is_enabled: 1 },
+  { id: 11, powerup_id: 'health_pack_s6', powerup_name: 'Nebula Nanite Hull Cell', powerup_type: 'health', icon: '💚', model_3d_type: 'icosahedron', model_3d_url: '', color_hex: '#10b981', scale: 1.1, length: 2.8, height: 2.8, depth: 2.8, circumference: 7.0, stage_level: 6, device_type: 'all', trigger_events: 'Plasma Storm Discharge', drop_on_enemy_kill: 1, drop_chance_pct: 20, enemy_id: 'all', boost_percentage: 50, is_enabled: 1 },
+  { id: 12, powerup_id: 'shield_cell_s6', powerup_name: 'Nebula Ion Shield Cell', powerup_type: 'shield', icon: '🛡️', model_3d_type: 'octahedron', model_3d_url: '', color_hex: '#00f0ff', scale: 1.2, length: 3.0, height: 3.0, depth: 3.0, circumference: 7.5, stage_level: 6, device_type: 'all', trigger_events: 'Ion Cloud Density Spike', drop_on_enemy_kill: 1, drop_chance_pct: 20, enemy_id: 'all', boost_percentage: 55, is_enabled: 1 }
 ];
 
 async function fetchGameManagerDatabaseValues(stageLevel = null, deviceType = null) {
@@ -2736,8 +2771,15 @@ function applyGameManagerValues(data, stageLevel = 1, deviceType = null) {
         existing.specialFxType = wSpecialFxType;
         existing.isEnabled = true;
         existing.description = rawW.description || existing.description;
-        existing.isAvailable = isAvailable;
-        existing.acquired = isAcquired;
+        if (wid === 'tachyon_lance') {
+          existing.isAvailable = true;
+          existing.acquired = true;
+          if (existing.energyCost > 12) existing.energyCost = 8;
+          if (existing.cooldownDurationSec > 5) existing.cooldownDurationSec = 3;
+        } else {
+          existing.isAvailable = isAvailable;
+          existing.acquired = isAcquired;
+        }
       } else {
         // Register new weapon from database
         weaponsSystem.registerWeapon({
@@ -2768,9 +2810,16 @@ function applyGameManagerValues(data, stageLevel = 1, deviceType = null) {
       }
     }
 
-    // Ensure higher-stage weapons not present in DB rows are also re-locked on earlier stages
+    // Ensure higher-stage weapons not present in DB rows are also re-locked on earlier stages,
+    // while keeping Tachyon Lance unlocked across all stages (required to destroy enemy shields).
     for (const w of Object.values(weaponsSystem.weapons)) {
-      if (!w || seenWeaponIds.has(w.id)) continue;
+      if (!w) continue;
+      if (w.id === 'tachyon_lance') {
+        w.acquired = true;
+        w.isAvailable = true;
+        continue;
+      }
+      if (seenWeaponIds.has(w.id)) continue;
       const wStage = parseInt(w.stageUnlocked) || 1;
       if (wStage > currentStage) {
         w.acquired = false;
@@ -9400,24 +9449,28 @@ function create3DPowerupMesh(pConfig) {
   };
 }
 
-function spawn3DPowerUp(pConfig, spawnPos = null) {
+function spawn3DPowerUp(pConfig, spawnPos = null, spawnOptions = {}) {
   if (!scene || !pConfig) return null;
 
+  const bypassEnergyGates = Boolean(spawnOptions && spawnOptions.bypassEnergyGates);
+  const fromCombatDrop = Boolean(spawnOptions && spawnOptions.fromCombatDrop);
   const isDualRestore = pConfig.restore_both == 1 || pConfig.restoreBoth == 1;
   const isHealth = (pConfig.powerup_type || '').toLowerCase() === 'health';
   const isShield = (pConfig.powerup_type || '').toLowerCase() === 'shield';
 
-  if (isDualRestore) {
-    // Only spawn dual restore if player is not already at 100% health AND 100% shield
-    if ((state.playerHealth || 0) >= (state.maxHealth || 100) && (state.playerShield || 0) >= (state.maxShield || 100)) {
-      return null;
-    }
-  } else {
-    // Requirement: Don't make health powerups until shield has depleted to 0%
-    if (isHealth && (state.playerShield || 0) > 0) return null;
+  if (!bypassEnergyGates) {
+    if (isDualRestore) {
+      // Only spawn dual restore if player is not already at 100% health AND 100% shield
+      if ((state.playerHealth || 0) >= (state.maxHealth || 100) && (state.playerShield || 0) >= (state.maxShield || 100)) {
+        return null;
+      }
+    } else {
+      // Requirement: Don't make health powerups until shield has depleted to 0%
+      if (isHealth && (state.playerShield || 0) > 0) return null;
 
-    // Requirement: Don't make shield power ups if health is not 100%
-    if (isShield && (state.playerHealth || 0) < (state.maxHealth || 100)) return null;
+      // Requirement: Don't make shield power ups if health is not 100%
+      if (isShield && (state.playerHealth || 0) < (state.maxHealth || 100)) return null;
+    }
   }
 
   const boostPct = parseFloat(pConfig.boost_pct !== undefined ? pConfig.boost_pct : pConfig.boost_percentage) || 25.0;
@@ -9481,7 +9534,8 @@ function spawn3DPowerUp(pConfig, spawnPos = null) {
     rotSpeedX: (Math.random() - 0.5) * 2.5 + 1.2,
     rotSpeedY: (Math.random() - 0.5) * 2.5 + 1.2,
     rotSpeedZ: (Math.random() - 0.5) * 2.0,
-    collected: false
+    collected: false,
+    fromCombatDrop: fromCombatDrop
   };
 
   active3DPowerups.push(powerupInstance);
@@ -9504,7 +9558,7 @@ function pruneUncollectedPowerupsByEnergyState() {
 
   for (let i = active3DPowerups.length - 1; i >= 0; i--) {
     const p = active3DPowerups[i];
-    if (!p || p.collected) continue;
+    if (!p || p.collected || p.fromCombatDrop) continue;
 
     const isDual = p.restore_both == 1 || (p.config && (p.config.restore_both == 1 || p.config.restoreBoth == 1));
 
@@ -9870,62 +9924,117 @@ function calculateSafeFarPowerupSpawnPos(deathPos) {
   return bestPos;
 }
 
-function checkEnemyPowerupDrop(enemyConfig, position) {
-  if (!enemyConfig || !position) return;
-  const powerupList = window.activeStagePowerups || state.stagePowerups || DEFAULT_STAGE_POWERUPS || [];
-  if (!powerupList.length) return;
+const SHIELD_BREAK_DROP_CHANCE_PCT = 10;
+const ENEMY_KILL_DROP_CHANCE_PCT = 20;
+const SHIELD_PIERCE_WEAPON_ID = 'tachyon_lance';
+let lastShieldBlockedToastAt = 0;
+
+function isTachyonLanceWeapon(weaponId) {
+  const id = String(weaponId || '').trim().toLowerCase();
+  return id === SHIELD_PIERCE_WEAPON_ID || id.includes('tachyon_lance') || id.includes('tachyon');
+}
+
+function getStageCombatDropTemplates(currentStage, currentDev) {
+  const allSources = [
+    ...(Array.isArray(window.activeStagePowerups) ? window.activeStagePowerups : []),
+    ...(Array.isArray(state.stagePowerups) ? state.stagePowerups : []),
+    ...(Array.isArray(DEFAULT_STAGE_POWERUPS) ? DEFAULT_STAGE_POWERUPS : [])
+  ];
+
+  const matchStage = (p) => {
+    if (!p) return false;
+    if (p.is_active === 0 || p.is_active === '0' || p.is_active === false) return false;
+    if (p.is_enabled === 0 || p.is_enabled === '0' || p.is_enabled === false) return false;
+    const pStage = parseInt(p.stage_level, 10);
+    if (pStage !== currentStage && pStage !== 0) return false;
+    const pDev = String(p.device_type || 'all').toLowerCase();
+    return pDev === 'all' || pDev === currentDev;
+  };
+
+  let healthTpl = allSources.find(p => matchStage(p) && String(p.powerup_type || '').toLowerCase() === 'health');
+  let shieldTpl = allSources.find(p => matchStage(p) && String(p.powerup_type || '').toLowerCase() === 'shield');
+
+  if (!healthTpl) {
+    healthTpl = {
+      powerup_id: `health_pack_s${currentStage}`,
+      powerup_name: 'Hull Repair Core',
+      powerup_type: 'health',
+      icon: '💖',
+      model_3d_type: 'icosahedron',
+      model_3d_url: '',
+      color_hex: '#10b981',
+      scale: 1.15,
+      stage_level: currentStage,
+      device_type: 'all',
+      drop_on_enemy_kill: 1,
+      drop_chance_pct: ENEMY_KILL_DROP_CHANCE_PCT,
+      enemy_id: 'all',
+      boost_percentage: 50,
+      is_enabled: 1
+    };
+  }
+  if (!shieldTpl) {
+    shieldTpl = {
+      powerup_id: `shield_cell_s${currentStage}`,
+      powerup_name: 'Deflector Shield Cell',
+      powerup_type: 'shield',
+      icon: '🛡️',
+      model_3d_type: 'octahedron',
+      model_3d_url: '',
+      color_hex: '#00f0ff',
+      scale: 1.15,
+      stage_level: currentStage,
+      device_type: 'all',
+      drop_on_enemy_kill: 1,
+      drop_chance_pct: ENEMY_KILL_DROP_CHANCE_PCT,
+      enemy_id: 'all',
+      boost_percentage: 55,
+      is_enabled: 1
+    };
+  }
+  return { healthTpl, shieldTpl };
+}
+
+/**
+ * Combat Powerup Drop Rule:
+ * - 10% chance of spawning a Shield or Health powerup every time an enemy shield is destroyed
+ * - 20% chance of spawning a Shield or Health powerup every time an enemy is destroyed
+ */
+function rollCombatPowerupDrop(enemyConfig, position, chancePct = ENEMY_KILL_DROP_CHANCE_PCT, reason = 'enemy_destroyed', forcedRoll = null) {
+  if (!position) return null;
+  const pct = Math.max(0, Math.min(100, Number(chancePct) || 0));
+  const roll = (forcedRoll !== null && forcedRoll !== undefined && Number.isFinite(Number(forcedRoll)))
+    ? Number(forcedRoll)
+    : (Math.random() * 100);
+  if (roll >= pct) return null;
 
   const currentDev = (currentActiveDeviceType || 'desktop').toLowerCase();
   const currentStage = currentActiveStage || 1;
+  const { healthTpl, shieldTpl } = getStageCombatDropTemplates(currentStage, currentDev);
 
-  for (const p of powerupList) {
-    if (p.is_active === 0 || p.is_active === '0' || p.is_active === false) continue;
-    if (parseInt(p.stage_level) !== currentStage && parseInt(p.stage_level) !== 0) continue;
-
-    const pDev = (p.device_type || 'all').toLowerCase();
-    if (pDev !== 'all' && pDev !== currentDev) continue;
-
-    const dropOnKill = (p.drop_on_enemy_kill == 1 || p.drop_on_enemy_kill === true || p.drop_on_enemy_kill === '1');
-    if (!dropOnKill) continue;
-
-    const isHealth = (p.powerup_type || '').toLowerCase() === 'health';
-    const isShield = (p.powerup_type || '').toLowerCase() === 'shield';
-
-    // Requirement: Don't make health powerups until shield has depleted to 0%
-    if (isHealth && (state.playerShield || 0) > 0) continue;
-
-    // Requirement: Don't make shield power ups if health is not 100%
-    if (isShield && (state.playerHealth || 0) < (state.maxHealth || 100)) continue;
-
-    // Check target enemy type (match against all identifier fields)
-    const targetEnemy = (p.drop_enemy_type || p.enemy_id || 'all').trim().toLowerCase();
-    const enemyId = (enemyConfig.enemy_id || enemyConfig.id || '').toLowerCase();
-    const enemyName = (enemyConfig.name || enemyConfig.enemy_name || '').toLowerCase();
-    const enemyModel = (enemyConfig.model_3d_type || '').toLowerCase();
-
-    const enemyMatches = (targetEnemy === 'all' ||
-      targetEnemy === enemyId ||
-      targetEnemy === enemyName ||
-      targetEnemy === enemyModel ||
-      enemyId.includes(targetEnemy) ||
-      enemyName.includes(targetEnemy) ||
-      targetEnemy.includes(enemyId));
-
-    if (!enemyMatches) continue;
-
-    // Check drop chance percentage
-    const chance = parseFloat(p.drop_chance_pct) !== undefined && !isNaN(parseFloat(p.drop_chance_pct))
-      ? parseFloat(p.drop_chance_pct)
-      : 75.0;
-    const roll = Math.random() * 100;
-    if (roll <= chance) {
-      // Requirement: When a power up displays make it display far away from where the enemy was destroyed
-      // but give it proximity detection so it doesn't collide with other un destroyed enemies
-      const dropSpawn = calculateSafeFarPowerupSpawnPos(position);
-      spawn3DPowerUp(p, dropSpawn);
-      break; // Drop one powerup per enemy kill
-    }
+  // 50/50 choice between Shield or Health powerup
+  const chosen = (Math.random() < 0.5) ? shieldTpl : healthTpl;
+  const dropSpawn = calculateSafeFarPowerupSpawnPos(position);
+  const spawned = spawn3DPowerUp(chosen, dropSpawn, { bypassEnergyGates: true, fromCombatDrop: true });
+  if (spawned) {
+    const label = chosen.powerup_type === 'health' ? '💖 HEALTH POWERUP' : '🛡️ SHIELD POWERUP';
+    const srcTag = reason === 'shield_destroyed' ? 'SHIELD BREAK' : 'HOSTILE DESTROYED';
+    showToast(`${label} APPEARED (${srcTag})!`);
   }
+  return spawned;
+}
+
+function checkEnemyPowerupDrop(enemyConfig, position) {
+  if (!enemyConfig || !position) return null;
+  return rollCombatPowerupDrop(enemyConfig, position, ENEMY_KILL_DROP_CHANCE_PCT, 'enemy_destroyed');
+}
+
+if (typeof window !== 'undefined') {
+  window.SHIELD_BREAK_DROP_CHANCE_PCT = SHIELD_BREAK_DROP_CHANCE_PCT;
+  window.ENEMY_KILL_DROP_CHANCE_PCT = ENEMY_KILL_DROP_CHANCE_PCT;
+  window.SHIELD_PIERCE_WEAPON_ID = SHIELD_PIERCE_WEAPON_ID;
+  window.isTachyonLanceWeapon = isTachyonLanceWeapon;
+  window.rollCombatPowerupDrop = rollCombatPowerupDrop;
 }
 
 function checkEventPowerupAppearance(eventName) {
@@ -11493,26 +11602,45 @@ function updateEnemiesCombat(delta) {
       const insideCrosshair = isTargetInCrosshairOutsideCircle(e.mesh, collisionRadius);
 
       if (dist < hitThreshold || insideCrosshair) {
-        // Laser impact! Enforce per-wave enemy shield capacity first, then hull hits to destroy.
+        // Laser impact!
+        // Rule: ONLY Tachyon Lance can damage/destroy an active enemy shield.
+        // Once the shield is destroyed (or absent), ANY weapon damages and destroys the enemy.
         boltConsumed = true;
         const curShield = Math.max(0, Number(e.currentShieldHits) || 0);
         if (curShield > 0) {
-          e.currentShieldHits = curShield - 1;
-          if (e.mesh && e.mesh.userData) {
-            e.mesh.userData.currentShieldHits = e.currentShieldHits;
-          }
-          if (e.currentShieldHits > 0) {
-            const impactDir = new THREE.Vector3().subVectors(boltCurrPos, e.mesh.position);
-            syncEnemyShieldDecals(e.mesh, e.currentShieldHits, e.maxShieldHits || curShield);
-            triggerEnemyShieldDecalHit(e.mesh, impactDir);
+          const impactDir = new THREE.Vector3().subVectors(boltCurrPos, e.mesh.position);
+          if (isTachyonLanceWeapon(bolt.weaponId)) {
+            e.currentShieldHits = curShield - 1;
+            if (e.mesh && e.mesh.userData) {
+              e.mesh.userData.currentShieldHits = e.currentShieldHits;
+            }
+            if (e.currentShieldHits > 0) {
+              syncEnemyShieldDecals(e.mesh, e.currentShieldHits, e.maxShieldHits || curShield);
+              triggerEnemyShieldDecalHit(e.mesh, impactDir);
+            } else {
+              // Shield destroyed! Turn off all 4 shield decals & roll 10% chance for Shield/Health powerup.
+              syncEnemyShieldDecals(e.mesh, 0, e.maxShieldHits || curShield);
+              rollCombatPowerupDrop(e.config || {}, e.mesh.position.clone(), SHIELD_BREAK_DROP_CHANCE_PCT, 'shield_destroyed');
+            }
+            triggerEnemyHitSpark(e.mesh.position, true);
+            if (audioMgr && typeof audioMgr.playObjectiveTone === 'function') {
+              audioMgr.playObjectiveTone(e.currentShieldHits === 0 ? 'action_complete' : 'click');
+            }
           } else {
-            syncEnemyShieldDecals(e.mesh, 0, e.maxShieldHits || curShield);
-          }
-          triggerEnemyHitSpark(e.mesh.position, true);
-          if (audioMgr && typeof audioMgr.playObjectiveTone === 'function') {
-            audioMgr.playObjectiveTone(e.currentShieldHits === 0 ? 'action_complete' : 'click');
+            // Non-Tachyon weapons deflect off active shields without damaging them
+            syncEnemyShieldDecals(e.mesh, curShield, e.maxShieldHits || curShield);
+            triggerEnemyShieldDecalHit(e.mesh, impactDir);
+            triggerEnemyHitSpark(e.mesh.position, true);
+            if (audioMgr && typeof audioMgr.playObjectiveTone === 'function') {
+              audioMgr.playObjectiveTone('click');
+            }
+            if (now - lastShieldBlockedToastAt > 3500) {
+              lastShieldBlockedToastAt = now;
+              showToast('🛡️ SHIELD BLOCKED — SWITCH TO TACHYON LANCE TO DESTROY SHIELDS!');
+            }
           }
         } else {
+          // Shield is down: ANY weapon damages hull and destroys the enemy (20% powerup drop on destroy)
           const remainingHits = Math.max(1, Number(e.currentHits) || 1) - 1;
           e.currentHits = remainingHits;
           if (e.mesh && e.mesh.userData) {
@@ -14099,8 +14227,8 @@ function getDeviceControlsHint() {
 }
 
 function getFallbackObjectivesForStage(stageLevel) {
-  const reqKills = state.stageRequiredKills || (stageLevel === 1 ? 20 : stageLevel === 2 ? 15 : stageLevel === 3 ? 16 : stageLevel === 4 ? 16 : 25);
-  const targetDist = state.stageTargetDistance || (stageLevel === 1 ? 65000 : stageLevel === 2 ? 35000 : stageLevel === 3 ? 35000 : stageLevel === 4 ? 30000 : stageLevel === 5 ? 10000 : 5000);
+  const reqKills = state.stageRequiredKills || (stageLevel === 1 ? 20 : stageLevel === 2 ? 15 : (stageLevel === 3 || stageLevel === 4 || stageLevel === 5) ? 16 : 25);
+  const targetDist = state.stageTargetDistance || (stageLevel === 1 ? 65000 : stageLevel === 2 ? 35000 : stageLevel === 3 ? 35000 : (stageLevel === 4 || stageLevel === 5) ? 30000 : 5000);
   const reqWaves = (state.stageRequiredWaves !== undefined && state.stageRequiredWaves !== null)
     ? Math.max(0, parseInt(state.stageRequiredWaves, 10) || 0)
     : (stageLevel === 1 ? 10 : 0);
@@ -14133,7 +14261,7 @@ function getFallbackObjectivesForStage(stageLevel) {
       ];
     case 5:
       return [
-        { id: 'obj-kills', key: 'kills', type: 'kills', target: reqKills, requiredForWarp: true, title: `Destroy ${reqKills} Overlord Hostiles`, desc: 'Destroy 25 hostiles including heavy escort fighters and dreadnoughts.', action: 'target_hostile', actionLabel: '🎯 Target Threat' },
+        { id: 'obj-kills', key: 'kills', type: 'kills', target: reqKills, requiredForWarp: true, title: `Destroy ${reqKills} Overlord Titans`, desc: 'Break Titan shields with Tachyon Lance, then destroy 16 Overlord Titans across 5 paced waves.', action: 'target_hostile', actionLabel: '🎯 Target Threat' },
         { id: 'obj-distance', key: 'distance', type: 'distance', target: targetDist, requiredForWarp: true, title: `Singularity Epicenter Proximity < ${targetDist.toLocaleString()} KM`, desc: `Breach core epicenter perimeter threshold < ${targetDist.toLocaleString()} KM.`, action: 'vector_lock', actionLabel: '🛰️ Lock Vector' }
       ];
     case 6:

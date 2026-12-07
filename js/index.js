@@ -54,74 +54,78 @@
       CryptoTransport.ensureHttps();
   }
 
+  const SEGMENTS_CACHE_KEY = 'calmchess_segments_v2';
+  const CENTER_LOGO_CACHE_KEY = 'calmchess_center_logo_url_v2';
+
+  // Purge legacy stale localStorage cache keys from older builds
+  try {
+      localStorage.removeItem('calmchess_segments');
+      localStorage.removeItem('calmchess_center_logo_url');
+  } catch (e) {}
+
   let currentSegments = [
-      { ring_type: 'inner', segment_index: 0, title: 'Chess Game', url: 'chess.html', description: 'Offline Stockfish chess engine' },
-      { ring_type: 'inner', segment_index: 1, title: 'Chess Tactics', url: 'chess.html', description: 'Interactive chess engine & tactics' },
-      { ring_type: 'inner', segment_index: 2, title: 'Mobility App', url: 'mobility.html', description: 'Exercise and mobility routines' },
-      { ring_type: 'inner', segment_index: 3, title: 'Video Chat', url: 'video-chat.html', description: 'Live peer-to-peer video chat' },
-      { ring_type: 'outer', segment_index: 0, title: 'About Us', url: '#about', description: 'Company history and mission' },
-      { ring_type: 'outer', segment_index: 1, title: 'Engine Specs', url: 'specs.html', description: 'Hardware & architecture specs' },
-      { ring_type: 'outer', segment_index: 2, title: 'Leaderboard', url: 'leaderboard.html', description: 'Global player scores' },
-      { ring_type: 'outer', segment_index: 3, title: 'Contact', url: '#contact', description: 'Get in touch with support' },
-      { ring_type: 'outer', segment_index: 4, title: 'Bug House', url: 'bughouse.html', description: 'Bug house chess simulation' },
-      { ring_type: 'outer', segment_index: 5, title: 'Documentation', url: 'docs.html', description: 'API and game rules' }
+      { ring_type: 'inner', segment_index: 0, title: 'Theater', url: 'theater.html', description: 'WebXR Theater', is_active: 1 },
+      { ring_type: 'inner', segment_index: 1, title: '', url: '', description: '', is_active: 1 },
+      { ring_type: 'inner', segment_index: 2, title: '', url: '', description: '', is_active: 1 },
+      { ring_type: 'inner', segment_index: 3, title: 'Store Clerk', url: 'store_clerk/addy4.html', description: 'Addy Works At Walmart As A Store Clerk', is_active: 1 },
+      { ring_type: 'outer', segment_index: 0, title: 'WormHole XR', url: 'wormhole0/wormhole0.html', description: 'XR Sci-fi Game', is_active: 1 },
+      { ring_type: 'outer', segment_index: 1, title: 'Night Shift', url: 'work/work_tonight.html', description: "Addyson's Job At Target", is_active: 1 },
+      { ring_type: 'outer', segment_index: 2, title: 'About Us', url: '#about', description: 'Company history and mission', is_active: 1 },
+      { ring_type: 'outer', segment_index: 3, title: 'Contact', url: 'contact.html', description: 'Get in touch with support', is_active: 1 },
+      { ring_type: 'outer', segment_index: 4, title: 'Clickers', url: 'clicker_game/clicker_game.html', description: "Addyson's Clicker Game", is_active: 1 },
+      { ring_type: 'outer', segment_index: 5, title: 'Chess', url: 'chess.html', description: 'Chess Against StockFish With Gemini AI Couching.', is_active: 1 }
   ];
 
+  async function fetchJsonWithTimeout(url, timeoutMs = 6000) {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+      try {
+          const response = await fetch(url, {
+              method: 'GET',
+              cache: 'no-store',
+              headers: { 'Accept': 'application/json' },
+              signal: controller.signal
+          });
+          if (!response.ok) return null;
+          return await response.json();
+      } finally {
+          clearTimeout(timeoutId);
+      }
+  }
+
   async function fetchSegments() {
-      try {
-          const cachedSegments = localStorage.getItem('calmchess_segments');
-          if (cachedSegments) {
-              const parsed = JSON.parse(cachedSegments);
-              if (Array.isArray(parsed) && parsed.length > 0) {
-                  currentSegments = parsed.filter(s => s.ring_type !== 'center');
-                  renderRings();
-                  renderGamesGrid();
-              }
-          }
-      } catch (e) {
-          console.warn('Error reading cached segments:', e);
-      }
+      let loadedFromApi = false;
+      const cacheBust = `t=${Date.now()}`;
 
       try {
-          const cachedLogoUrl = localStorage.getItem('calmchess_center_logo_url');
-          if (cachedLogoUrl !== null && cachedLogoUrl !== '') {
-              centerLogoUrl = cachedLogoUrl;
-          }
-      } catch (e) {
-          console.warn('Error reading cached center logo URL:', e);
-      }
-
-      try {
-          const controller = new AbortController();
-          const timeoutId = setTimeout(() => controller.abort(), 8000);
-
           const candidateUrls = [
-              `${API_BASE}/get_segments.php`,
-              './get_segments.php',
-              '/get_segments.php',
-              'https://api.calmchessgames.com/get_segments.php'
+              `${API_BASE}/get_segments.php?${cacheBust}`
           ];
+          const host = (window.location.hostname || '').toLowerCase();
+          if (host && host !== 'calmchessgames.com' && host !== 'www.calmchessgames.com' && window.location.protocol !== 'file:') {
+              candidateUrls.push(`./get_segments.php?${cacheBust}`);
+              candidateUrls.push(`/get_segments.php?${cacheBust}`);
+          }
           const uniqueUrls = [...new Set(candidateUrls)];
 
           let data = null;
           for (const url of uniqueUrls) {
               try {
-                  const response = await fetch(url, { signal: controller.signal });
-                  if (response.ok) {
-                      data = await response.json();
-                      if (data && data.success) break;
+                  const candidateData = await fetchJsonWithTimeout(url, 6000);
+                  if (candidateData && candidateData.success) {
+                      data = candidateData;
+                      break;
                   }
               } catch (e) {}
           }
-          clearTimeout(timeoutId);
 
           if (data && data.success) {
               if (data.center_logo_url !== undefined && data.center_logo_url !== null && data.center_logo_url !== '') {
                   centerLogoUrl = data.center_logo_url;
-                  localStorage.setItem('calmchess_center_logo_url', centerLogoUrl);
+                  try { localStorage.setItem(CENTER_LOGO_CACHE_KEY, centerLogoUrl); } catch (e) {}
               } else if (data.data && data.data.center_logo_url !== undefined && data.data.center_logo_url !== '') {
                   centerLogoUrl = data.data.center_logo_url;
-                  localStorage.setItem('calmchess_center_logo_url', centerLogoUrl);
+                  try { localStorage.setItem(CENTER_LOGO_CACHE_KEY, centerLogoUrl); } catch (e) {}
               }
 
               const apiSegments = data.segments || (data.data && data.data.segments);
@@ -129,29 +133,47 @@
                   const centerSeg = apiSegments.find(s => s.ring_type === 'center');
                   if (centerSeg && centerSeg.url) {
                       centerLogoUrl = centerSeg.url;
-                      localStorage.setItem('calmchess_center_logo_url', centerLogoUrl);
+                      try { localStorage.setItem(CENTER_LOGO_CACHE_KEY, centerLogoUrl); } catch (e) {}
                   }
 
                   const ringItems = apiSegments.filter(s => s.ring_type === 'inner' || s.ring_type === 'outer');
                   if (ringItems.length > 0) {
-                      currentSegments = ringItems.map(apiSeg => {
-                          const fallback = currentSegments.find(s => s.ring_type === apiSeg.ring_type && parseInt(s.segment_index, 10) === parseInt(apiSeg.segment_index, 10));
-                          return {
-                              ring_type: apiSeg.ring_type,
-                              segment_index: parseInt(apiSeg.segment_index, 10),
-                              title: apiSeg.title !== undefined ? apiSeg.title : (fallback ? fallback.title : ''),
-                              url: apiSeg.url !== undefined ? apiSeg.url : (fallback ? fallback.url : ''),
-                              description: apiSeg.description !== undefined ? apiSeg.description : (fallback ? fallback.description : ''),
-                              is_active: apiSeg.is_active !== undefined ? parseInt(apiSeg.is_active, 10) : 1
-                          };
-                      });
-                      localStorage.setItem('calmchess_segments', JSON.stringify(currentSegments));
+                      currentSegments = ringItems.map(apiSeg => ({
+                          ring_type: apiSeg.ring_type,
+                          segment_index: parseInt(apiSeg.segment_index, 10),
+                          title: apiSeg.title !== undefined && apiSeg.title !== null ? String(apiSeg.title) : '',
+                          url: apiSeg.url !== undefined && apiSeg.url !== null ? String(apiSeg.url) : '',
+                          description: apiSeg.description !== undefined && apiSeg.description !== null ? String(apiSeg.description) : '',
+                          is_active: apiSeg.is_active !== undefined ? parseInt(apiSeg.is_active, 10) : 1
+                      }));
+                      try { localStorage.setItem(SEGMENTS_CACHE_KEY, JSON.stringify(currentSegments)); } catch (e) {}
+                      loadedFromApi = true;
                   }
               }
           }
       } catch (err) {
-          console.warn('Using cached or fallback segments due to API connection error:', err);
+          console.warn('Error fetching live segments from API:', err);
       }
+
+      // Only fall back to cached segments if the live backend API could not be reached
+      if (!loadedFromApi) {
+          try {
+              const cachedSegments = localStorage.getItem(SEGMENTS_CACHE_KEY);
+              if (cachedSegments) {
+                  const parsed = JSON.parse(cachedSegments);
+                  if (Array.isArray(parsed) && parsed.length > 0) {
+                      currentSegments = parsed.filter(s => s.ring_type === 'inner' || s.ring_type === 'outer');
+                  }
+              }
+              const cachedLogoUrl = localStorage.getItem(CENTER_LOGO_CACHE_KEY);
+              if (cachedLogoUrl !== null && cachedLogoUrl !== '') {
+                  centerLogoUrl = cachedLogoUrl;
+              }
+          } catch (e) {
+              console.warn('Error reading cached segments:', e);
+          }
+      }
+
       renderRings();
       renderGamesGrid();
   }
@@ -384,18 +406,20 @@
       const grid = document.getElementById('gamesGrid');
       if (!grid) return;
       grid.innerHTML = '';
-      currentSegments.filter(s => s.ring_type !== 'center').forEach(seg => {
-          const card = document.createElement('div');
-          card.className = 'game-card';
-          card.innerHTML = `
-              <div>
-                  <h3>${seg.title}</h3>
-                  <p>${seg.description || 'Explore interactive features and games.'}</p>
-              </div>
-              <a href="${seg.url}" class="btn" style="display:inline-block; margin-top:15px; text-align:center;">Launch Page</a>
-          `;
-          grid.appendChild(card);
-      });
+      currentSegments
+          .filter(s => s.ring_type !== 'center' && ((s.title && s.title.trim() !== '') || (s.url && s.url.trim() !== '')))
+          .forEach(seg => {
+              const card = document.createElement('div');
+              card.className = 'game-card';
+              card.innerHTML = `
+                  <div>
+                      <h3>${seg.title}</h3>
+                      <p>${seg.description || 'Explore interactive features and games.'}</p>
+                  </div>
+                  <a href="${seg.url || '#'}" class="btn" style="display:inline-block; margin-top:15px; text-align:center;">Launch Page</a>
+              `;
+              grid.appendChild(card);
+          });
   }
 
   function toggleSegmentIds(isChecked) {
@@ -435,11 +459,11 @@
 
   // Standalone admin portal redirect fallback if invoked programmatically
   function promptAdminPassword() {
-      window.location.href = 'https://api.calmchessgames.com/admin/admin.html';
+      window.location.href = 'https://api.calmchessgames.com/admin/';
   }
 
   function openAdminModal() {
-      window.location.href = 'https://api.calmchessgames.com/admin/admin.html';
+      window.location.href = 'https://api.calmchessgames.com/admin/';
   }
 
   // Explicit Global Scope Binding
@@ -454,6 +478,10 @@
 
   renderRings();
   renderGamesGrid();
-  window.addEventListener('DOMContentLoaded', fetchSegments);
+  if (document.readyState === 'loading') {
+      window.addEventListener('DOMContentLoaded', fetchSegments);
+  } else {
+      fetchSegments();
+  }
 
 })(window);

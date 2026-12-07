@@ -79,6 +79,11 @@ import * as THREE from 'three';
   const theaterDock = document.getElementById('theaterDock');
   const controlsTabBtn = document.getElementById('controlsTabBtn');
 
+  const theaterHeaderWrap = document.getElementById('theaterHeaderWrap');
+  const theaterHeaderTray = document.getElementById('theaterHeaderTray');
+  const theaterHeader = document.getElementById('theaterHeader');
+  const topTabBtn = document.getElementById('topTabBtn');
+
   if (!canvas || !video) return;
 
   // ---------------------------------------------------------------------------
@@ -125,6 +130,7 @@ import * as THREE from 'three';
   let houseLightsCurrent = 0.78;
   let is2DMode = false;
   let isControlsOpen = false;
+  let isTopMenuOpen = false;
   let isSeeking = false;
   let hasStartedOnce = false;
   let hudIdleTimer = null;
@@ -303,8 +309,33 @@ import * as THREE from 'three';
     setControlsOpen(!isControlsOpen, announce);
   }
 
-  // Ensure initial collapsed drawer state matches DOM
+  // Sliding Top Controls Drawer State
+  function setTopMenuOpen(open, announce = false) {
+    isTopMenuOpen = Boolean(open);
+    if (theaterHeaderWrap) {
+      theaterHeaderWrap.classList.toggle('is-open', isTopMenuOpen);
+    }
+    if (theaterHeader) {
+      theaterHeader.inert = !isTopMenuOpen;
+    }
+    if (topTabBtn) {
+      topTabBtn.setAttribute('aria-expanded', String(isTopMenuOpen));
+    }
+    if (isTopMenuOpen) {
+      wakeHud();
+    }
+    if (announce) {
+      showToast(isTopMenuOpen ? 'Top Menu Opened' : 'Top Menu Hidden');
+    }
+  }
+
+  function toggleTopMenu(announce = false) {
+    setTopMenuOpen(!isTopMenuOpen, announce);
+  }
+
+  // Ensure initial collapsed drawer states match DOM
   setControlsOpen(false, false);
+  setTopMenuOpen(false, false);
 
   function fetchWithTimeout(url, options = {}, timeoutMs = 5000) {
     if (typeof AbortController === 'undefined') {
@@ -937,6 +968,8 @@ import * as THREE from 'three';
       set2DMode: apply2DMode,
       setControlsOpen,
       toggleControlsDrawer,
+      setTopMenuOpen,
+      toggleTopMenu,
       getMovies: () => movieCatalog.map((m) => ({ ...m })),
       refreshMovies: () => refreshMovieCatalog({ silent: false, applyUrlParam: false }),
       selectMovie: (idOrQuery, opts) => selectMovie(idOrQuery, opts),
@@ -946,6 +979,7 @@ import * as THREE from 'three';
         currentMovie: { ...currentMovie },
         movieCount: movieCatalog.length,
         controlsOpen: isControlsOpen,
+        topMenuOpen: isTopMenuOpen,
         is2DMode,
         isInXR: false,
         paused: video.paused,
@@ -2720,6 +2754,77 @@ import * as THREE from 'three';
       controlsTabBtn.addEventListener('pointercancel', finishTabDrag);
     }
 
+    // Top Controls Pull-Tab: Click Toggle + Vertical Swipe/Drag-to-Slide
+    if (topTabBtn && theaterHeaderWrap && theaterHeaderTray && theaterHeader) {
+      let topDragActive = false;
+      let topDragMoved = false;
+      let suppressNextTopClick = false;
+      let topDragStartY = 0;
+      let topDragStartOffset = 0;
+      let topDragHeaderHeight = 76;
+
+      topTabBtn.addEventListener('click', () => {
+        if (suppressNextTopClick) {
+          suppressNextTopClick = false;
+          return;
+        }
+        toggleTopMenu(false);
+      });
+
+      topTabBtn.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0 && e.pointerType === 'mouse') return;
+        topDragActive = true;
+        topDragMoved = false;
+        topDragStartY = e.clientY;
+        topDragHeaderHeight = Math.max(theaterHeader.getBoundingClientRect().height || 76, 48);
+        topDragStartOffset = isTopMenuOpen ? 0 : -topDragHeaderHeight;
+        try {
+          topTabBtn.setPointerCapture(e.pointerId);
+        } catch (_) {}
+      });
+
+      topTabBtn.addEventListener('pointermove', (e) => {
+        if (!topDragActive) return;
+        const dy = e.clientY - topDragStartY;
+        if (!topDragMoved && Math.abs(dy) > 6) {
+          topDragMoved = true;
+          theaterHeaderWrap.classList.add('is-dragging');
+          theaterHeader.inert = false;
+        }
+        if (topDragMoved) {
+          const nextY = THREE.MathUtils.clamp(topDragStartOffset + dy, -topDragHeaderHeight, 0);
+          theaterHeaderTray.style.transform = `translateY(${nextY}px)`;
+        }
+      });
+
+      const finishTopDrag = (e) => {
+        if (!topDragActive) return;
+        topDragActive = false;
+        try {
+          topTabBtn.releasePointerCapture(e.pointerId);
+        } catch (_) {}
+        theaterHeaderWrap.classList.remove('is-dragging');
+        theaterHeaderTray.style.transform = '';
+
+        if (topDragMoved) {
+          suppressNextTopClick = true;
+          setTimeout(() => {
+            suppressNextTopClick = false;
+          }, 0);
+          const dy = e.clientY - topDragStartY;
+          const threshold = Math.min(topDragHeaderHeight * 0.28, 36);
+          if (isTopMenuOpen) {
+            setTopMenuOpen(dy >= -threshold, false);
+          } else {
+            setTopMenuOpen(dy > threshold, false);
+          }
+        }
+      };
+
+      topTabBtn.addEventListener('pointerup', finishTopDrag);
+      topTabBtn.addEventListener('pointercancel', finishTopDrag);
+    }
+
     // Keyboard shortcuts
     document.addEventListener('keydown', (e) => {
       if (isAnyModalOpen()) return;
@@ -2728,15 +2833,26 @@ import * as THREE from 'three';
 
       wakeHud();
       switch (e.key.toLowerCase()) {
+        case 'u':
+          e.preventDefault();
+          toggleTopMenu(true);
+          break;
         case 't':
           e.preventDefault();
           toggleControlsDrawer(true);
           break;
         case 'escape':
-          if (isControlsOpen) {
+          if (isControlsOpen || isTopMenuOpen) {
             e.preventDefault();
-            setControlsOpen(false, false);
-            if (controlsTabBtn) controlsTabBtn.focus();
+            const hadControlsOpen = isControlsOpen;
+            if (isControlsOpen) {
+              setControlsOpen(false, false);
+              if (controlsTabBtn) controlsTabBtn.focus();
+            }
+            if (isTopMenuOpen) {
+              setTopMenuOpen(false, false);
+              if (!hadControlsOpen && topTabBtn) topTabBtn.focus();
+            }
           }
           break;
         case 'o':
@@ -2966,6 +3082,8 @@ import * as THREE from 'three';
     recenterView,
     setControlsOpen,
     toggleControlsDrawer,
+    setTopMenuOpen,
+    toggleTopMenu,
     getMovies: () => movieCatalog.map((m) => ({ ...m })),
     refreshMovies: () => refreshMovieCatalog({ silent: false, applyUrlParam: false }),
     selectMovie: (idOrQuery, opts) => selectMovie(idOrQuery, opts),
@@ -2975,6 +3093,7 @@ import * as THREE from 'three';
       currentMovie: { ...currentMovie },
       movieCount: movieCatalog.length,
       controlsOpen: isControlsOpen,
+      topMenuOpen: isTopMenuOpen,
       currentSeatKey,
       lightMode: LIGHT_MODES[currentLightModeIdx],
       curtainsOpenTarget,

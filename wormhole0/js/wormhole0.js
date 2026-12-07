@@ -645,12 +645,12 @@ const state = {
     { wave_number: 2, enemy_count: 2, interval_seconds: 10, delay_ms: 10000, enemy_shield_hits: 0, enemy_hits_to_destroy: 1, description: 'Wave 2: Corridor Probe Wing (2 Enemies | Shield 0 | 1 Hit)' },
     { wave_number: 3, enemy_count: 3, interval_seconds: 10, delay_ms: 20000, enemy_shield_hits: 0, enemy_hits_to_destroy: 1, description: 'Wave 3: Perimeter Patrol (3 Enemies | Shield 0 | 1 Hit)' },
     { wave_number: 4, enemy_count: 3, interval_seconds: 10, delay_ms: 30000, enemy_shield_hits: 0, enemy_hits_to_destroy: 1, description: 'Wave 4: Recon Flankers (3 Enemies | Shield 0 | 1 Hit)' },
-    { wave_number: 5, enemy_count: 3, interval_seconds: 10, delay_ms: 40000, enemy_shield_hits: 1, enemy_hits_to_destroy: 1, description: 'Wave 5: Shielded Vanguard (3 Enemies | Shield 1 | 1 Hit)' },
-    { wave_number: 6, enemy_count: 3, interval_seconds: 11, delay_ms: 51000, enemy_shield_hits: 1, enemy_hits_to_destroy: 1, description: 'Wave 6: Ion Skirmishers (3 Enemies | Shield 1 | 1 Hit)' },
-    { wave_number: 7, enemy_count: 4, interval_seconds: 11, delay_ms: 62000, enemy_shield_hits: 1, enemy_hits_to_destroy: 1, description: 'Wave 7: Interceptor Flight (4 Enemies | Shield 1 | 1 Hit)' },
-    { wave_number: 8, enemy_count: 4, interval_seconds: 11, delay_ms: 73000, enemy_shield_hits: 1, enemy_hits_to_destroy: 2, description: 'Wave 8: Armored Escort Wing (4 Enemies | Shield 1 | 2 Hits)' },
-    { wave_number: 9, enemy_count: 4, interval_seconds: 12, delay_ms: 85000, enemy_shield_hits: 1, enemy_hits_to_destroy: 2, description: 'Wave 9: Horizon Guard Squadron (4 Enemies | Shield 1 | 2 Hits)' },
-    { wave_number: 10, enemy_count: 5, interval_seconds: 12, delay_ms: 97000, enemy_shield_hits: 2, enemy_hits_to_destroy: 2, description: 'Wave 10: Final Entry Command Wave (5 Enemies | Shield 2 | 2 Hits)' }
+    { wave_number: 5, enemy_count: 3, interval_seconds: 10, delay_ms: 40000, enemy_shield_hits: 0, enemy_hits_to_destroy: 1, description: 'Wave 5: Unshielded Vanguard (3 Enemies | Shield 0 | 1 Hit)' },
+    { wave_number: 6, enemy_count: 3, interval_seconds: 11, delay_ms: 51000, enemy_shield_hits: 0, enemy_hits_to_destroy: 1, description: 'Wave 6: Ion Skirmishers (3 Enemies | Shield 0 | 1 Hit)' },
+    { wave_number: 7, enemy_count: 4, interval_seconds: 11, delay_ms: 62000, enemy_shield_hits: 0, enemy_hits_to_destroy: 1, description: 'Wave 7: Interceptor Flight (4 Enemies | Shield 0 | 1 Hit)' },
+    { wave_number: 8, enemy_count: 4, interval_seconds: 11, delay_ms: 73000, enemy_shield_hits: 0, enemy_hits_to_destroy: 2, description: 'Wave 8: Armored Escort Wing (4 Enemies | Shield 0 | 2 Hits)' },
+    { wave_number: 9, enemy_count: 4, interval_seconds: 12, delay_ms: 85000, enemy_shield_hits: 0, enemy_hits_to_destroy: 2, description: 'Wave 9: Horizon Guard Squadron (4 Enemies | Shield 0 | 2 Hits)' },
+    { wave_number: 10, enemy_count: 5, interval_seconds: 12, delay_ms: 97000, enemy_shield_hits: 0, enemy_hits_to_destroy: 2, description: 'Wave 10: Final Entry Command Wave (5 Enemies | Shield 0 | 2 Hits)' }
   ],
 
   // Hardware Diagnostics & Mode Recommendation
@@ -2573,18 +2573,18 @@ function hexToRgbaString(hex, alpha = 0.65) {
 }
 
 const DEFAULT_STAGE_POWERUPS = [
-  { id: 1, powerup_id: 'health_pack_s1', powerup_name: 'Sub-Space Nanite Repair Kit', powerup_type: 'health', icon: '💖', model_3d_type: 'capsule', model_3d_url: '', color_hex: '#00ff88', scale: 1.0, length: 2.5, height: 2.5, depth: 2.5, circumference: 6.0, stage_level: 1, device_type: 'all', trigger_events: 'Asteroid Debris Belt, Anomaly Alpha Spike', drop_on_enemy_kill: 1, drop_chance_pct: 70, enemy_id: 'void_recon_drone', boost_percentage: 25, is_enabled: 1 },
-  { id: 2, powerup_id: 'shield_cell_s1', powerup_name: 'Deflector Shield Overcharger', powerup_type: 'shield', icon: '🛡️', model_3d_type: 'octahedron', model_3d_url: '', color_hex: '#00f0ff', scale: 1.0, length: 2.5, height: 2.5, depth: 2.5, circumference: 6.0, stage_level: 1, device_type: 'all', trigger_events: 'Nav-Beacon Calibration, Plasma Surge Alert', drop_on_enemy_kill: 1, drop_chance_pct: 80, enemy_id: 'all', boost_percentage: 30, is_enabled: 1 },
-  { id: 3, powerup_id: 'health_pack_s2', powerup_name: 'Tachyon Infused Hull Matrix', powerup_type: 'health', icon: '💚', model_3d_type: 'dodecahedron', model_3d_url: '', color_hex: '#10b981', scale: 1.0, length: 2.5, height: 2.5, depth: 2.5, circumference: 6.0, stage_level: 2, device_type: 'all', trigger_events: 'Tachyon Flux Distortions, Interceptor Ambush Wave', drop_on_enemy_kill: 1, drop_chance_pct: 65, enemy_id: 'phase_interceptor', boost_percentage: 35, is_enabled: 1 },
-  { id: 4, powerup_id: 'shield_cell_s2', powerup_name: 'Ion Shield Harmonizer', powerup_type: 'shield', icon: '🔰', model_3d_type: 'torus', model_3d_url: '', color_hex: '#38bdf8', scale: 1.0, length: 2.8, height: 2.8, depth: 2.8, circumference: 7.0, stage_level: 2, device_type: 'all', trigger_events: 'Ion Cloud Interference, Wormhole Coil Resonance Alert', drop_on_enemy_kill: 1, drop_chance_pct: 75, enemy_id: 'all', boost_percentage: 40, is_enabled: 1 },
-  { id: 5, powerup_id: 'health_pack_s3', powerup_name: 'Graviton Integrity Restorer', powerup_type: 'health', icon: '🧪', model_3d_type: 'icosahedron', model_3d_url: '', color_hex: '#a855f7', scale: 1.0, length: 2.5, height: 2.5, depth: 2.5, circumference: 6.0, stage_level: 3, device_type: 'all', trigger_events: 'Gravitational Tidal Waves, Core Guardian Awakening', drop_on_enemy_kill: 1, drop_chance_pct: 70, enemy_id: 'all', boost_percentage: 45, is_enabled: 1 },
-  { id: 6, powerup_id: 'shield_cell_s3', powerup_name: 'Singularity Void Barrier', powerup_type: 'shield', icon: '🔷', model_3d_type: 'sphere', model_3d_url: '', color_hex: '#6366f1', scale: 1.0, length: 3.0, height: 3.0, depth: 3.0, circumference: 7.5, stage_level: 3, device_type: 'all', trigger_events: 'Singularity Probe Deployment, Heavy Antimatter Eruptions', drop_on_enemy_kill: 1, drop_chance_pct: 75, enemy_id: 'all', boost_percentage: 50, is_enabled: 1 },
-  { id: 7, powerup_id: 'health_pack_s4', powerup_name: 'Quantum Regenerative Core', powerup_type: 'health', icon: '💖', model_3d_type: 'icosahedron', model_3d_url: '', color_hex: '#ec4899', scale: 1.1, length: 2.8, height: 2.8, depth: 2.8, circumference: 7.0, stage_level: 4, device_type: 'all', trigger_events: 'Phase-Shift Anomalies, Quantum Dreadnought Confrontation', drop_on_enemy_kill: 1, drop_chance_pct: 20, enemy_id: 'all', boost_percentage: 50, is_enabled: 1 },
-  { id: 8, powerup_id: 'shield_cell_s4', powerup_name: 'Omni-Phase Deflector Matrix', powerup_type: 'shield', icon: '🛡️', model_3d_type: 'octahedron', model_3d_url: '', color_hex: '#00f0ff', scale: 1.2, length: 3.2, height: 3.2, depth: 3.2, circumference: 8.0, stage_level: 4, device_type: 'all', trigger_events: 'Multi-Dimensional Phasing, Antimatter Vortex', drop_on_enemy_kill: 1, drop_chance_pct: 20, enemy_id: 'all', boost_percentage: 60, is_enabled: 1 },
-  { id: 9, powerup_id: 'health_pack_s5', powerup_name: 'Overlord Singularity Repair Core', powerup_type: 'health', icon: '💖', model_3d_type: 'icosahedron', model_3d_url: '', color_hex: '#10b981', scale: 1.2, length: 3.0, height: 3.0, depth: 3.0, circumference: 7.5, stage_level: 5, device_type: 'all', trigger_events: 'Final Boss Appears, Titan Core Overcharge', drop_on_enemy_kill: 1, drop_chance_pct: 20, enemy_id: 'all', boost_percentage: 55, is_enabled: 1 },
-  { id: 10, powerup_id: 'shield_cell_s5', powerup_name: 'Overlord Aegis Shield Matrix', powerup_type: 'shield', icon: '🛡️', model_3d_type: 'octahedron', model_3d_url: '', color_hex: '#00f0ff', scale: 1.2, length: 3.2, height: 3.2, depth: 3.2, circumference: 8.0, stage_level: 5, device_type: 'all', trigger_events: 'Final Boss Appears, Dreadnought Gravitational Wave', drop_on_enemy_kill: 1, drop_chance_pct: 20, enemy_id: 'all', boost_percentage: 65, is_enabled: 1 },
-  { id: 11, powerup_id: 'health_pack_s6', powerup_name: 'Nebula Nanite Hull Cell', powerup_type: 'health', icon: '💚', model_3d_type: 'icosahedron', model_3d_url: '', color_hex: '#10b981', scale: 1.1, length: 2.8, height: 2.8, depth: 2.8, circumference: 7.0, stage_level: 6, device_type: 'all', trigger_events: 'Plasma Storm Discharge', drop_on_enemy_kill: 1, drop_chance_pct: 20, enemy_id: 'all', boost_percentage: 50, is_enabled: 1 },
-  { id: 12, powerup_id: 'shield_cell_s6', powerup_name: 'Nebula Ion Shield Cell', powerup_type: 'shield', icon: '🛡️', model_3d_type: 'octahedron', model_3d_url: '', color_hex: '#00f0ff', scale: 1.2, length: 3.0, height: 3.0, depth: 3.0, circumference: 7.5, stage_level: 6, device_type: 'all', trigger_events: 'Ion Cloud Density Spike', drop_on_enemy_kill: 1, drop_chance_pct: 20, enemy_id: 'all', boost_percentage: 55, is_enabled: 1 }
+  { id: 1, powerup_id: 'health_pack_s1', powerup_name: 'Sub-Space Nanite Repair Kit', powerup_type: 'health', icon: '💖', model_3d_type: 'capsule', model_3d_url: '', color_hex: '#00ff88', scale: 1.0, length: 2.5, height: 2.5, depth: 2.5, circumference: 6.0, stage_level: 1, device_type: 'all', trigger_events: 'Asteroid Debris Belt, Anomaly Alpha Spike', drop_on_enemy_kill: 1, drop_chance_pct: 10, enemy_id: 'void_recon_drone', boost_percentage: 25, is_enabled: 1 },
+  { id: 2, powerup_id: 'shield_cell_s1', powerup_name: 'Deflector Shield Overcharger', powerup_type: 'shield', icon: '🛡️', model_3d_type: 'octahedron', model_3d_url: '', color_hex: '#00f0ff', scale: 1.0, length: 2.5, height: 2.5, depth: 2.5, circumference: 6.0, stage_level: 1, device_type: 'all', trigger_events: 'Nav-Beacon Calibration, Plasma Surge Alert', drop_on_enemy_kill: 1, drop_chance_pct: 10, enemy_id: 'all', boost_percentage: 30, is_enabled: 1 },
+  { id: 3, powerup_id: 'health_pack_s2', powerup_name: 'Tachyon Infused Hull Matrix', powerup_type: 'health', icon: '💚', model_3d_type: 'dodecahedron', model_3d_url: '', color_hex: '#10b981', scale: 1.0, length: 2.5, height: 2.5, depth: 2.5, circumference: 6.0, stage_level: 2, device_type: 'all', trigger_events: 'Tachyon Flux Distortions, Interceptor Ambush Wave', drop_on_enemy_kill: 1, drop_chance_pct: 10, enemy_id: 'phase_interceptor', boost_percentage: 35, is_enabled: 1 },
+  { id: 4, powerup_id: 'shield_cell_s2', powerup_name: 'Ion Shield Harmonizer', powerup_type: 'shield', icon: '🔰', model_3d_type: 'torus', model_3d_url: '', color_hex: '#38bdf8', scale: 1.0, length: 2.8, height: 2.8, depth: 2.8, circumference: 7.0, stage_level: 2, device_type: 'all', trigger_events: 'Ion Cloud Interference, Wormhole Coil Resonance Alert', drop_on_enemy_kill: 1, drop_chance_pct: 10, enemy_id: 'all', boost_percentage: 40, is_enabled: 1 },
+  { id: 5, powerup_id: 'health_pack_s3', powerup_name: 'Graviton Integrity Restorer', powerup_type: 'health', icon: '🧪', model_3d_type: 'icosahedron', model_3d_url: '', color_hex: '#a855f7', scale: 1.0, length: 2.5, height: 2.5, depth: 2.5, circumference: 6.0, stage_level: 3, device_type: 'all', trigger_events: 'Gravitational Tidal Waves, Core Guardian Awakening', drop_on_enemy_kill: 1, drop_chance_pct: 10, enemy_id: 'all', boost_percentage: 45, is_enabled: 1 },
+  { id: 6, powerup_id: 'shield_cell_s3', powerup_name: 'Singularity Void Barrier', powerup_type: 'shield', icon: '🔷', model_3d_type: 'sphere', model_3d_url: '', color_hex: '#6366f1', scale: 1.0, length: 3.0, height: 3.0, depth: 3.0, circumference: 7.5, stage_level: 3, device_type: 'all', trigger_events: 'Singularity Probe Deployment, Heavy Antimatter Eruptions', drop_on_enemy_kill: 1, drop_chance_pct: 10, enemy_id: 'all', boost_percentage: 50, is_enabled: 1 },
+  { id: 7, powerup_id: 'health_pack_s4', powerup_name: 'Quantum Regenerative Core', powerup_type: 'health', icon: '💖', model_3d_type: 'icosahedron', model_3d_url: '', color_hex: '#ec4899', scale: 1.1, length: 2.8, height: 2.8, depth: 2.8, circumference: 7.0, stage_level: 4, device_type: 'all', trigger_events: 'Phase-Shift Anomalies, Quantum Dreadnought Confrontation', drop_on_enemy_kill: 1, drop_chance_pct: 10, enemy_id: 'all', boost_percentage: 50, is_enabled: 1 },
+  { id: 8, powerup_id: 'shield_cell_s4', powerup_name: 'Omni-Phase Deflector Matrix', powerup_type: 'shield', icon: '🛡️', model_3d_type: 'octahedron', model_3d_url: '', color_hex: '#00f0ff', scale: 1.2, length: 3.2, height: 3.2, depth: 3.2, circumference: 8.0, stage_level: 4, device_type: 'all', trigger_events: 'Multi-Dimensional Phasing, Antimatter Vortex', drop_on_enemy_kill: 1, drop_chance_pct: 10, enemy_id: 'all', boost_percentage: 60, is_enabled: 1 },
+  { id: 9, powerup_id: 'health_pack_s5', powerup_name: 'Overlord Singularity Repair Core', powerup_type: 'health', icon: '💖', model_3d_type: 'icosahedron', model_3d_url: '', color_hex: '#10b981', scale: 1.2, length: 3.0, height: 3.0, depth: 3.0, circumference: 7.5, stage_level: 5, device_type: 'all', trigger_events: 'Final Boss Appears, Titan Core Overcharge', drop_on_enemy_kill: 1, drop_chance_pct: 10, enemy_id: 'all', boost_percentage: 55, is_enabled: 1 },
+  { id: 10, powerup_id: 'shield_cell_s5', powerup_name: 'Overlord Aegis Shield Matrix', powerup_type: 'shield', icon: '🛡️', model_3d_type: 'octahedron', model_3d_url: '', color_hex: '#00f0ff', scale: 1.2, length: 3.2, height: 3.2, depth: 3.2, circumference: 8.0, stage_level: 5, device_type: 'all', trigger_events: 'Final Boss Appears, Dreadnought Gravitational Wave', drop_on_enemy_kill: 1, drop_chance_pct: 10, enemy_id: 'all', boost_percentage: 65, is_enabled: 1 },
+  { id: 11, powerup_id: 'health_pack_s6', powerup_name: 'Nebula Nanite Hull Cell', powerup_type: 'health', icon: '💚', model_3d_type: 'icosahedron', model_3d_url: '', color_hex: '#10b981', scale: 1.1, length: 2.8, height: 2.8, depth: 2.8, circumference: 7.0, stage_level: 6, device_type: 'all', trigger_events: 'Plasma Storm Discharge', drop_on_enemy_kill: 1, drop_chance_pct: 10, enemy_id: 'all', boost_percentage: 50, is_enabled: 1 },
+  { id: 12, powerup_id: 'shield_cell_s6', powerup_name: 'Nebula Ion Shield Cell', powerup_type: 'shield', icon: '🛡️', model_3d_type: 'octahedron', model_3d_url: '', color_hex: '#00f0ff', scale: 1.2, length: 3.0, height: 3.0, depth: 3.0, circumference: 7.5, stage_level: 6, device_type: 'all', trigger_events: 'Ion Cloud Density Spike', drop_on_enemy_kill: 1, drop_chance_pct: 10, enemy_id: 'all', boost_percentage: 55, is_enabled: 1 }
 ];
 
 async function fetchGameManagerDatabaseValues(stageLevel = null, deviceType = null) {
@@ -2887,8 +2887,17 @@ function applyGameManagerValues(data, stageLevel = 1, deviceType = null) {
         } catch (_) {}
       }
       if (parsedStageWaves) {
-        STAGE_REGISTRY[lvl].waves = parsedStageWaves;
-        STAGE_REGISTRY[lvl].totalWaves = parsedStageWaves.length;
+        STAGE_REGISTRY[lvl].waves = (lvl === 1)
+          ? parsedStageWaves.map(w => w ? {
+              ...w,
+              enemy_shield_hits: 0,
+              shield_hits: 0,
+              description: typeof w.description === 'string'
+                ? w.description.replace(/Shield\s+[1-9]\d*/gi, 'Shield 0').replace(/Shielded Vanguard/gi, 'Unshielded Vanguard')
+                : w.description
+            } : w)
+          : parsedStageWaves;
+        STAGE_REGISTRY[lvl].totalWaves = STAGE_REGISTRY[lvl].waves.length;
       } else if (s.total_waves !== undefined && s.total_waves !== null && s.total_waves !== '') {
         const twParsed = parseInt(s.total_waves, 10);
         if (!isNaN(twParsed) && twParsed > 0) STAGE_REGISTRY[lvl].totalWaves = twParsed;
@@ -3267,7 +3276,7 @@ function applyGameManagerValues(data, stageLevel = 1, deviceType = null) {
         enemy_id: p.enemy_id || p.drop_enemy_type || 'all',
         drop_enemy_type: p.drop_enemy_type || p.enemy_id || 'all',
         drop_on_enemy_kill: (p.drop_on_enemy_kill == 1 || p.drop_on_enemy_kill === true || p.drop_on_enemy_kill === '1') ? 1 : 0,
-        drop_chance_pct: parsePNum(p.drop_chance_pct, 65),
+        drop_chance_pct: parsePNum(p.drop_chance_pct, 10),
         model_3d_type: p.model_3d_type || ((p.powerup_type || '').toLowerCase() === 'shield' ? 'octahedron' : 'capsule'),
         model_3d_url: p.model_3d_url || '',
         scale: parsePNum(p.scale, 1.0),
@@ -5523,12 +5532,12 @@ async function loadStageDeviceModule(stageLevel = 1, deviceType = 'desktop', tra
         { wave_number: 2, enemy_count: 2, interval_seconds: 10, delay_ms: 10000, enemy_shield_hits: 0, enemy_hits_to_destroy: 1, description: 'Wave 2: Corridor Probe Wing (2 Enemies | Shield 0 | 1 Hit)' },
         { wave_number: 3, enemy_count: 3, interval_seconds: 10, delay_ms: 20000, enemy_shield_hits: 0, enemy_hits_to_destroy: 1, description: 'Wave 3: Perimeter Patrol (3 Enemies | Shield 0 | 1 Hit)' },
         { wave_number: 4, enemy_count: 3, interval_seconds: 10, delay_ms: 30000, enemy_shield_hits: 0, enemy_hits_to_destroy: 1, description: 'Wave 4: Recon Flankers (3 Enemies | Shield 0 | 1 Hit)' },
-        { wave_number: 5, enemy_count: 3, interval_seconds: 10, delay_ms: 40000, enemy_shield_hits: 1, enemy_hits_to_destroy: 1, description: 'Wave 5: Shielded Vanguard (3 Enemies | Shield 1 | 1 Hit)' },
-        { wave_number: 6, enemy_count: 3, interval_seconds: 11, delay_ms: 51000, enemy_shield_hits: 1, enemy_hits_to_destroy: 1, description: 'Wave 6: Ion Skirmishers (3 Enemies | Shield 1 | 1 Hit)' },
-        { wave_number: 7, enemy_count: 4, interval_seconds: 11, delay_ms: 62000, enemy_shield_hits: 1, enemy_hits_to_destroy: 1, description: 'Wave 7: Interceptor Flight (4 Enemies | Shield 1 | 1 Hit)' },
-        { wave_number: 8, enemy_count: 4, interval_seconds: 11, delay_ms: 73000, enemy_shield_hits: 1, enemy_hits_to_destroy: 2, description: 'Wave 8: Armored Escort Wing (4 Enemies | Shield 1 | 2 Hits)' },
-        { wave_number: 9, enemy_count: 4, interval_seconds: 12, delay_ms: 85000, enemy_shield_hits: 1, enemy_hits_to_destroy: 2, description: 'Wave 9: Horizon Guard Squadron (4 Enemies | Shield 1 | 2 Hits)' },
-        { wave_number: 10, enemy_count: 5, interval_seconds: 12, delay_ms: 97000, enemy_shield_hits: 2, enemy_hits_to_destroy: 2, description: 'Wave 10: Final Entry Command Wave (5 Enemies | Shield 2 | 2 Hits)' }
+        { wave_number: 5, enemy_count: 3, interval_seconds: 10, delay_ms: 40000, enemy_shield_hits: 0, enemy_hits_to_destroy: 1, description: 'Wave 5: Unshielded Vanguard (3 Enemies | Shield 0 | 1 Hit)' },
+        { wave_number: 6, enemy_count: 3, interval_seconds: 11, delay_ms: 51000, enemy_shield_hits: 0, enemy_hits_to_destroy: 1, description: 'Wave 6: Ion Skirmishers (3 Enemies | Shield 0 | 1 Hit)' },
+        { wave_number: 7, enemy_count: 4, interval_seconds: 11, delay_ms: 62000, enemy_shield_hits: 0, enemy_hits_to_destroy: 1, description: 'Wave 7: Interceptor Flight (4 Enemies | Shield 0 | 1 Hit)' },
+        { wave_number: 8, enemy_count: 4, interval_seconds: 11, delay_ms: 73000, enemy_shield_hits: 0, enemy_hits_to_destroy: 2, description: 'Wave 8: Armored Escort Wing (4 Enemies | Shield 0 | 2 Hits)' },
+        { wave_number: 9, enemy_count: 4, interval_seconds: 12, delay_ms: 85000, enemy_shield_hits: 0, enemy_hits_to_destroy: 2, description: 'Wave 9: Horizon Guard Squadron (4 Enemies | Shield 0 | 2 Hits)' },
+        { wave_number: 10, enemy_count: 5, interval_seconds: 12, delay_ms: 97000, enemy_shield_hits: 0, enemy_hits_to_destroy: 2, description: 'Wave 10: Final Entry Command Wave (5 Enemies | Shield 0 | 2 Hits)' }
       ]
     : [
         { wave_number: 1, enemy_count: 5, interval_seconds: 0, delay_ms: 0, enemy_shield_hits: 0, enemy_hits_to_destroy: 1, description: 'Wave 1: Recon Vanguard (5 Enemies)' },
@@ -5898,6 +5907,16 @@ async function loadStageDeviceModule(stageLevel = 1, deviceType = 'desktop', tra
       if (regStageOv.requiredWaves !== undefined) state.stageRequiredWaves = Math.min(state.totalWaves, Math.max(0, regStageOv.requiredWaves));
       if (regStageOv.requiredEnemyKills !== undefined) state.stageRequiredKills = Math.max(0, regStageOv.requiredEnemyKills);
       if (regStageOv.warpTargetDistance !== undefined) state.stageTargetDistance = Math.max(1000, regStageOv.warpTargetDistance);
+    }
+    if (stage.level === 1 && Array.isArray(state.stageWaves)) {
+      state.stageWaves = state.stageWaves.map(w => w ? {
+        ...w,
+        enemy_shield_hits: 0,
+        shield_hits: 0,
+        description: typeof w.description === 'string'
+          ? w.description.replace(/Shield\s+[1-9]\d*/gi, 'Shield 0').replace(/Shielded Vanguard/gi, 'Unshielded Vanguard')
+          : w.description
+      } : w);
     }
     state.currentWave = 0;
     state.waveStartTime = 0;
@@ -7802,7 +7821,9 @@ function destroyEnemyInstance(e, enemyIndex = -1, forceIgnoreRange = false) {
     e.mesh.userData.movementActive = false;
     e.mesh.userData.physicsActive = false;
     e.mesh.userData.weaponsActive = false;
-    syncEnemyShieldDecals(e.mesh, 0, 0);
+    if (e.mesh.userData && e.mesh.userData.shieldDecalsController) {
+      syncEnemyShieldDecals(e.mesh, 0, 0);
+    }
   }
 
   if (e.fromPool && currentStageObjectPool) {
@@ -9924,8 +9945,9 @@ function calculateSafeFarPowerupSpawnPos(deathPos) {
   return bestPos;
 }
 
-const SHIELD_BREAK_DROP_CHANCE_PCT = 10;
-const ENEMY_KILL_DROP_CHANCE_PCT = 20;
+const POWERUP_APPEAR_CHANCE_PCT = 10;
+const SHIELD_BREAK_DROP_CHANCE_PCT = POWERUP_APPEAR_CHANCE_PCT;
+const ENEMY_KILL_DROP_CHANCE_PCT = POWERUP_APPEAR_CHANCE_PCT;
 const SHIELD_PIERCE_WEAPON_ID = 'tachyon_lance';
 let lastShieldBlockedToastAt = 0;
 
@@ -9998,7 +10020,8 @@ function getStageCombatDropTemplates(currentStage, currentDev) {
 /**
  * Combat Powerup Drop Rule:
  * - 10% chance of spawning a Shield or Health powerup every time an enemy shield is destroyed
- * - 20% chance of spawning a Shield or Health powerup every time an enemy is destroyed
+ * - 10% chance of spawning a Shield or Health powerup every time an enemy is destroyed
+ * - 10% chance of spawning a Shield or Health powerup on stage event trigger
  */
 function rollCombatPowerupDrop(enemyConfig, position, chancePct = ENEMY_KILL_DROP_CHANCE_PCT, reason = 'enemy_destroyed', forcedRoll = null) {
   if (!position) return null;
@@ -10030,6 +10053,7 @@ function checkEnemyPowerupDrop(enemyConfig, position) {
 }
 
 if (typeof window !== 'undefined') {
+  window.POWERUP_APPEAR_CHANCE_PCT = POWERUP_APPEAR_CHANCE_PCT;
   window.SHIELD_BREAK_DROP_CHANCE_PCT = SHIELD_BREAK_DROP_CHANCE_PCT;
   window.ENEMY_KILL_DROP_CHANCE_PCT = ENEMY_KILL_DROP_CHANCE_PCT;
   window.SHIELD_PIERCE_WEAPON_ID = SHIELD_PIERCE_WEAPON_ID;
@@ -10064,11 +10088,13 @@ function checkEventPowerupAppearance(eventName) {
 
     const rawEvents = (p.trigger_events || '').toLowerCase().split(',').map(s => s.trim());
     if (rawEvents.includes(normalizedEvent)) {
-      // Event matches!
+      // Event matches! Shield or Health powerups only appear 10% of the time.
       const eventKey = `${currentStage}_${p.powerup_id || p.id}_${normalizedEvent}`;
       if (!triggeredPowerupEventSet.has(eventKey)) {
         triggeredPowerupEventSet.add(eventKey);
-        spawn3DPowerUp(p);
+        if ((Math.random() * 100) < POWERUP_APPEAR_CHANCE_PCT) {
+          spawn3DPowerUp(p);
+        }
       }
     }
   }
@@ -10428,8 +10454,10 @@ function create3DEnemyMesh(config = {}) {
         group.add(pivot);
         group.userData.loadedAsset = loadedModel;
         group.userData.modelPivot = pivot;
-        ensureEnemyShieldDecals(group);
-        refitEnemyShieldDecals(group);
+        if (Number(currentActiveStage) !== 1) {
+          ensureEnemyShieldDecals(group);
+          refitEnemyShieldDecals(group);
+        }
       } catch (procErr) {
         console.warn('[Enemy 3D] Error attaching loaded model:', procErr);
       }
@@ -10461,7 +10489,9 @@ function create3DEnemyMesh(config = {}) {
       circumference: userCircumference,
       radius: userRadius
     };
-    ensureEnemyShieldDecals(group);
+    if (Number(currentActiveStage) !== 1) {
+      ensureEnemyShieldDecals(group);
+    }
     return group;
   }
 
@@ -10489,7 +10519,9 @@ function create3DEnemyMesh(config = {}) {
     attachQuickEffectsToMesh(group, config);
   }
 
-  ensureEnemyShieldDecals(group);
+  if (Number(currentActiveStage) !== 1) {
+    ensureEnemyShieldDecals(group);
+  }
   return group;
 }
 
@@ -10683,6 +10715,7 @@ function spawnEnemyWaveFromPool(forcedCount = null, waveConfig = null, enemyPool
     const targetScatterX = colSlot * cellW;
     const targetScatterY = rowSlot * cellH;
 
+    const isStage1NoShieldDecals = (Number(currentActiveStage) === 1);
     const waveHitsOverride = waveConfig
       ? (waveConfig.enemy_hits_to_destroy ?? waveConfig.hits_to_destroy ?? waveConfig.hits)
       : undefined;
@@ -10692,9 +10725,11 @@ function spawnEnemyWaveFromPool(forcedCount = null, waveConfig = null, enemyPool
     const hits = (waveHitsOverride !== undefined && waveHitsOverride !== null && waveHitsOverride !== '')
       ? Math.max(1, parseInt(waveHitsOverride, 10) || 1)
       : Math.max(1, parseInt(cfg.hits_to_destroy || cfg.hits || 2, 10) || 1);
-    const shieldHits = (waveShieldOverride !== undefined && waveShieldOverride !== null && waveShieldOverride !== '')
-      ? Math.max(0, parseInt(waveShieldOverride, 10) || 0)
-      : (cfg.has_force_field ? Math.max(0, parseInt(cfg.shield_capacity_hits ?? cfg.shield ?? 0, 10) || 0) : 0);
+    const shieldHits = isStage1NoShieldDecals
+      ? 0
+      : ((waveShieldOverride !== undefined && waveShieldOverride !== null && waveShieldOverride !== '')
+          ? Math.max(0, parseInt(waveShieldOverride, 10) || 0)
+          : (cfg.has_force_field ? Math.max(0, parseInt(cfg.shield_capacity_hits ?? cfg.shield ?? 0, 10) || 0) : 0));
     const weaponDmg = parseInt(cfg.weapon_damage || cfg.attack_damage || 6);
     const weaponSpeed = parseInt(cfg.weapon_speed || 480);
     const weaponColor = cfg.weapon_color || '#ff0055';
@@ -10791,8 +10826,12 @@ function spawnEnemyWaveFromPool(forcedCount = null, waveConfig = null, enemyPool
     mesh.userData.maxHits = hits;
     mesh.userData.currentShieldHits = shieldHits;
     mesh.userData.maxShieldHits = shieldHits;
-    ensureEnemyShieldDecals(mesh);
-    syncEnemyShieldDecals(mesh, shieldHits, shieldHits);
+    if (!isStage1NoShieldDecals) {
+      ensureEnemyShieldDecals(mesh);
+      syncEnemyShieldDecals(mesh, shieldHits, shieldHits);
+    } else if (mesh.userData && mesh.userData.shieldDecalsController) {
+      syncEnemyShieldDecals(mesh, 0, 0);
+    }
 
     if (!fromPool && scene && mesh.parent !== scene) {
       scene.add(mesh);
@@ -10805,8 +10844,11 @@ function spawnEnemyWaveFromPool(forcedCount = null, waveConfig = null, enemyPool
     const waveToastLabel = (waveConfig && waveConfig.isReinforcement)
       ? 'REINFORCEMENT WAVE'
       : `WAVE ${waveNum}/${state.totalWaves}`;
+    const waveShieldDisplay = (Number(currentActiveStage) === 1)
+      ? 0
+      : Math.max(0, parseInt(waveConfig && waveConfig.enemy_shield_hits !== undefined ? waveConfig.enemy_shield_hits : 0, 10) || 0);
     const waveDefenseTag = (waveConfig && (waveConfig.enemy_shield_hits !== undefined || waveConfig.enemy_hits_to_destroy !== undefined))
-      ? ` [SHIELD ${Math.max(0, parseInt(waveConfig.enemy_shield_hits ?? 0, 10) || 0)} | ${Math.max(1, parseInt(waveConfig.enemy_hits_to_destroy ?? 1, 10) || 1)} HIT${(parseInt(waveConfig.enemy_hits_to_destroy ?? 1, 10) || 1) === 1 ? '' : 'S'}]`
+      ? ` [SHIELD ${waveShieldDisplay} | ${Math.max(1, parseInt(waveConfig.enemy_hits_to_destroy ?? 1, 10) || 1)} HIT${(parseInt(waveConfig.enemy_hits_to_destroy ?? 1, 10) || 1) === 1 ? '' : 'S'}]`
       : '';
     showToast(`⚠️ ${waveToastLabel}: ${swarmCount} HOSTILES ENGAGED!${waveDefenseTag}`);
     console.log(`[Wormhole XR Engine] Pulled Wave ${waveNum}/${state.totalWaves} (${swarmCount} enemies) from pool. Active enemies: ${active3DEnemies.length}`);
@@ -11640,7 +11682,7 @@ function updateEnemiesCombat(delta) {
             }
           }
         } else {
-          // Shield is down: ANY weapon damages hull and destroys the enemy (20% powerup drop on destroy)
+          // Shield is down: ANY weapon damages hull and destroys the enemy (10% powerup drop on destroy)
           const remainingHits = Math.max(1, Number(e.currentHits) || 1) - 1;
           e.currentHits = remainingHits;
           if (e.mesh && e.mesh.userData) {

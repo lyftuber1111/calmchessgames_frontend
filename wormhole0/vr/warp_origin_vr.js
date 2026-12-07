@@ -317,54 +317,54 @@ export const stageConfig = {
         "enemy_count": 3,
         "interval_seconds": 10,
         "delay_ms": 40000,
-        "enemy_shield_hits": 1,
+        "enemy_shield_hits": 0,
         "enemy_hits_to_destroy": 1,
-        "description": "Wave 5: Shielded Vanguard (3 Enemies | Shield 1 | 1 Hit)"
+        "description": "Wave 5: Unshielded Vanguard (3 Enemies | Shield 0 | 1 Hit)"
     },
     {
         "wave_number": 6,
         "enemy_count": 3,
         "interval_seconds": 11,
         "delay_ms": 51000,
-        "enemy_shield_hits": 1,
+        "enemy_shield_hits": 0,
         "enemy_hits_to_destroy": 1,
-        "description": "Wave 6: Ion Skirmishers (3 Enemies | Shield 1 | 1 Hit)"
+        "description": "Wave 6: Ion Skirmishers (3 Enemies | Shield 0 | 1 Hit)"
     },
     {
         "wave_number": 7,
         "enemy_count": 4,
         "interval_seconds": 11,
         "delay_ms": 62000,
-        "enemy_shield_hits": 1,
+        "enemy_shield_hits": 0,
         "enemy_hits_to_destroy": 1,
-        "description": "Wave 7: Interceptor Flight (4 Enemies | Shield 1 | 1 Hit)"
+        "description": "Wave 7: Interceptor Flight (4 Enemies | Shield 0 | 1 Hit)"
     },
     {
         "wave_number": 8,
         "enemy_count": 4,
         "interval_seconds": 11,
         "delay_ms": 73000,
-        "enemy_shield_hits": 1,
+        "enemy_shield_hits": 0,
         "enemy_hits_to_destroy": 2,
-        "description": "Wave 8: Armored Escort Wing (4 Enemies | Shield 1 | 2 Hits)"
+        "description": "Wave 8: Armored Escort Wing (4 Enemies | Shield 0 | 2 Hits)"
     },
     {
         "wave_number": 9,
         "enemy_count": 4,
         "interval_seconds": 12,
         "delay_ms": 85000,
-        "enemy_shield_hits": 1,
+        "enemy_shield_hits": 0,
         "enemy_hits_to_destroy": 2,
-        "description": "Wave 9: Horizon Guard Squadron (4 Enemies | Shield 1 | 2 Hits)"
+        "description": "Wave 9: Horizon Guard Squadron (4 Enemies | Shield 0 | 2 Hits)"
     },
     {
         "wave_number": 10,
         "enemy_count": 5,
         "interval_seconds": 12,
         "delay_ms": 97000,
-        "enemy_shield_hits": 2,
+        "enemy_shield_hits": 0,
         "enemy_hits_to_destroy": 2,
-        "description": "Wave 10: Final Entry Command Wave (5 Enemies | Shield 2 | 2 Hits)"
+        "description": "Wave 10: Final Entry Command Wave (5 Enemies | Shield 0 | 2 Hits)"
     }
 ],
   total_waves: 10,
@@ -773,7 +773,7 @@ export const stageConfig = {
         "device_type": "all",
         "trigger_events": "Asteroid Debris Belt, Anomaly Alpha Spike",
         "drop_on_enemy_kill": 1,
-        "drop_chance_pct": 60,
+        "drop_chance_pct": 10,
         "enemy_id": "void_recon_drone",
         "boost_percentage": 25,
         "description": "Rapid nano-repair canister synthesized during debris fields and scout incursions. Restores 25% hull integrity.",
@@ -798,7 +798,7 @@ export const stageConfig = {
         "device_type": "all",
         "trigger_events": "Nav-Beacon Calibration, Plasma Surge Alert",
         "drop_on_enemy_kill": 1,
-        "drop_chance_pct": 75,
+        "drop_chance_pct": 10,
         "enemy_id": "all",
         "boost_percentage": 30,
         "description": "High-frequency deflector charge harmonic. Overcharges magnetic shield buffer by +30%.",
@@ -2191,7 +2191,7 @@ export function pullEnemyWave(waveNumber = 1, engineApi = null, context = {}) {
     wave_number: waveNumber,
     enemy_count: 3,
     interval_seconds: waveNumber === 1 ? 0 : 10,
-    enemy_shield_hits: waveNumber >= 5 ? 1 : 0,
+    enemy_shield_hits: 0,
     enemy_hits_to_destroy: waveNumber >= 8 ? 2 : 1
   };
 

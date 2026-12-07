@@ -456,12 +456,12 @@ export class WarpOriginObjectPool extends StageObjectPool {
         { "wave_number": 2, "enemy_count": 2, "interval_seconds": 10, "delay_ms": 10000, "enemy_shield_hits": 0, "enemy_hits_to_destroy": 1, "description": "Wave 2: Corridor Probe Wing (2 Enemies | Shield 0 | 1 Hit)" },
         { "wave_number": 3, "enemy_count": 3, "interval_seconds": 10, "delay_ms": 20000, "enemy_shield_hits": 0, "enemy_hits_to_destroy": 1, "description": "Wave 3: Perimeter Patrol (3 Enemies | Shield 0 | 1 Hit)" },
         { "wave_number": 4, "enemy_count": 3, "interval_seconds": 10, "delay_ms": 30000, "enemy_shield_hits": 0, "enemy_hits_to_destroy": 1, "description": "Wave 4: Recon Flankers (3 Enemies | Shield 0 | 1 Hit)" },
-        { "wave_number": 5, "enemy_count": 3, "interval_seconds": 10, "delay_ms": 40000, "enemy_shield_hits": 1, "enemy_hits_to_destroy": 1, "description": "Wave 5: Shielded Vanguard (3 Enemies | Shield 1 | 1 Hit)" },
-        { "wave_number": 6, "enemy_count": 3, "interval_seconds": 11, "delay_ms": 51000, "enemy_shield_hits": 1, "enemy_hits_to_destroy": 1, "description": "Wave 6: Ion Skirmishers (3 Enemies | Shield 1 | 1 Hit)" },
-        { "wave_number": 7, "enemy_count": 4, "interval_seconds": 11, "delay_ms": 62000, "enemy_shield_hits": 1, "enemy_hits_to_destroy": 1, "description": "Wave 7: Interceptor Flight (4 Enemies | Shield 1 | 1 Hit)" },
-        { "wave_number": 8, "enemy_count": 4, "interval_seconds": 11, "delay_ms": 73000, "enemy_shield_hits": 1, "enemy_hits_to_destroy": 2, "description": "Wave 8: Armored Escort Wing (4 Enemies | Shield 1 | 2 Hits)" },
-        { "wave_number": 9, "enemy_count": 4, "interval_seconds": 12, "delay_ms": 85000, "enemy_shield_hits": 1, "enemy_hits_to_destroy": 2, "description": "Wave 9: Horizon Guard Squadron (4 Enemies | Shield 1 | 2 Hits)" },
-        { "wave_number": 10, "enemy_count": 5, "interval_seconds": 12, "delay_ms": 97000, "enemy_shield_hits": 2, "enemy_hits_to_destroy": 2, "description": "Wave 10: Final Entry Command Wave (5 Enemies | Shield 2 | 2 Hits)" }
+        { "wave_number": 5, "enemy_count": 3, "interval_seconds": 10, "delay_ms": 40000, "enemy_shield_hits": 0, "enemy_hits_to_destroy": 1, "description": "Wave 5: Unshielded Vanguard (3 Enemies | Shield 0 | 1 Hit)" },
+        { "wave_number": 6, "enemy_count": 3, "interval_seconds": 11, "delay_ms": 51000, "enemy_shield_hits": 0, "enemy_hits_to_destroy": 1, "description": "Wave 6: Ion Skirmishers (3 Enemies | Shield 0 | 1 Hit)" },
+        { "wave_number": 7, "enemy_count": 4, "interval_seconds": 11, "delay_ms": 62000, "enemy_shield_hits": 0, "enemy_hits_to_destroy": 1, "description": "Wave 7: Interceptor Flight (4 Enemies | Shield 0 | 1 Hit)" },
+        { "wave_number": 8, "enemy_count": 4, "interval_seconds": 11, "delay_ms": 73000, "enemy_shield_hits": 0, "enemy_hits_to_destroy": 2, "description": "Wave 8: Armored Escort Wing (4 Enemies | Shield 0 | 2 Hits)" },
+        { "wave_number": 9, "enemy_count": 4, "interval_seconds": 12, "delay_ms": 85000, "enemy_shield_hits": 0, "enemy_hits_to_destroy": 2, "description": "Wave 9: Horizon Guard Squadron (4 Enemies | Shield 0 | 2 Hits)" },
+        { "wave_number": 10, "enemy_count": 5, "interval_seconds": 12, "delay_ms": 97000, "enemy_shield_hits": 0, "enemy_hits_to_destroy": 2, "description": "Wave 10: Final Entry Command Wave (5 Enemies | Shield 0 | 2 Hits)" }
       ],
       total_waves: 10,
       wave_interval_seconds: 10,

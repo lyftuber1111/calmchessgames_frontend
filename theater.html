@@ -184,7 +184,7 @@
     body.mode-2d .video-frame-2d {
       max-inline-size: min(1320px, 94vw);
       max-block-size: 100%;
-      aspect-ratio: 1920 / 800;
+      aspect-ratio: var(--video-aspect, 1920 / 800);
       block-size: auto;
       padding: 8px;
       border-radius: 14px;
@@ -675,6 +675,27 @@
       border-color: var(--gold-primary);
     }
 
+    .movie-select {
+      max-inline-size: 190px;
+      text-overflow: ellipsis;
+    }
+
+    .movie-count-badge {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-inline-size: 20px;
+      block-size: 20px;
+      padding: 0 6px;
+      border-radius: var(--radius-pill);
+      background: rgba(255, 215, 0, 0.2);
+      border: 1px solid rgba(255, 215, 0, 0.45);
+      color: var(--gold-primary);
+      font-size: 0.72rem;
+      font-weight: 700;
+      line-height: 1;
+    }
+
     /* =====================================================================
        Toast Feedback Banner (Seat change, Lights, XR status)
        ===================================================================== */
@@ -722,10 +743,20 @@
       box-shadow: 0 24px 72px rgba(0, 0, 0, 0.85);
     }
 
+    dialog.theater-dialog:modal {
+      overscroll-behavior: contain;
+    }
+
     dialog.theater-dialog::backdrop {
       background: rgba(4, 3, 7, 0.78);
       backdrop-filter: blur(6px);
       -webkit-backdrop-filter: blur(6px);
+      overflow: hidden;
+      overscroll-behavior: contain;
+    }
+
+    dialog.movie-library-dialog {
+      inline-size: min(680px, calc(100vw - 28px));
     }
 
     .dialog-inner {
@@ -744,9 +775,165 @@
       padding-bottom: 12px;
     }
 
+    .dialog-header-actions {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .dialog-header h1,
     .dialog-header h2 {
       font-size: 1.15rem;
       color: var(--gold-primary);
+    }
+
+    .movie-search-bar {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .movie-search-input {
+      inline-size: 100%;
+      min-block-size: 42px;
+      padding: 9px 14px;
+      border-radius: 12px;
+      border: 1px solid rgba(255, 215, 0, 0.28);
+      background: rgba(9, 7, 13, 0.82);
+      color: var(--text-main);
+      font-size: 0.9rem;
+    }
+
+    .movie-search-input::placeholder {
+      color: var(--text-muted);
+    }
+
+    .movie-library-status {
+      font-size: 0.82rem;
+      color: var(--text-muted);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .movie-library-list {
+      list-style: none;
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+      gap: 12px;
+    }
+
+    .movie-card-btn {
+      appearance: none;
+      inline-size: 100%;
+      display: grid;
+      grid-template-columns: 92px 1fr;
+      align-items: center;
+      gap: 12px;
+      padding: 10px;
+      border-radius: 14px;
+      border: 1px solid rgba(255, 215, 0, 0.2);
+      background: rgba(255, 255, 255, 0.04);
+      color: var(--text-main);
+      text-align: start;
+      cursor: pointer;
+      transition: background-color 0.2s, border-color 0.2s, transform 0.12s;
+    }
+
+    .movie-card-btn:hover {
+      background: rgba(143, 20, 39, 0.36);
+      border-color: var(--gold-primary);
+      transform: translateY(-1px);
+    }
+
+    .movie-card-btn[aria-current="true"] {
+      background: linear-gradient(135deg, rgba(143, 20, 39, 0.52), rgba(255, 215, 0, 0.14));
+      border-color: var(--gold-primary);
+      box-shadow: 0 0 22px rgba(255, 215, 0, 0.18);
+    }
+
+    .movie-thumb {
+      inline-size: 92px;
+      block-size: 56px;
+      border-radius: 8px;
+      overflow: hidden;
+      background: linear-gradient(135deg, #2d0914, #120b18);
+      border: 1px solid rgba(255, 215, 0, 0.25);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--gold-warm);
+      flex-shrink: 0;
+    }
+
+    .movie-thumb img {
+      inline-size: 100%;
+      block-size: 100%;
+      object-fit: cover;
+      display: block;
+    }
+
+    .movie-thumb svg {
+      inline-size: 26px;
+      block-size: 26px;
+      opacity: 0.85;
+    }
+
+    .movie-card-info {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      min-inline-size: 0;
+    }
+
+    .movie-card-title {
+      font-size: 0.92rem;
+      font-weight: 700;
+      color: #fff;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .movie-card-meta {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+      font-size: 0.74rem;
+      color: var(--text-muted);
+    }
+
+    .movie-pill {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 7px;
+      border-radius: var(--radius-pill);
+      background: rgba(255, 215, 0, 0.12);
+      border: 1px solid rgba(255, 215, 0, 0.28);
+      color: var(--gold-warm);
+      font-size: 0.68rem;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+    }
+
+    .movie-pill.is-playing {
+      background: var(--gold-primary);
+      border-color: var(--gold-primary);
+      color: #140d05;
+    }
+
+    .movie-empty-state {
+      padding: 18px;
+      border-radius: 12px;
+      border: 1px dashed rgba(255, 215, 0, 0.28);
+      background: rgba(255, 255, 255, 0.03);
+      color: var(--text-muted);
+      font-size: 0.86rem;
+      text-align: center;
     }
 
     .shortcut-list {
@@ -846,7 +1033,7 @@
       </nav>
       <div class="marquee-title-wrap">
         <span class="marquee-kicker">Calm Chess Grand Cinema &bull; WebXR</span>
-        <h1 class="marquee-title">Luma Short</h1>
+        <h1 class="marquee-title" id="marqueeTitle">Luma Short</h1>
       </div>
     </div>
 
@@ -855,6 +1042,21 @@
         <span class="xr-status-dot" aria-hidden="true"></span>
         <span id="xrStatusText">3D Cinema Ready</span>
       </span>
+
+      <button type="button" id="moviePickerBtn" class="cinema-btn" aria-label="Browse and select movies">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="2" y="4" width="20" height="16" rx="2"/>
+          <path d="M7 4v16"/>
+          <path d="M17 4v16"/>
+          <path d="M2 8h5"/>
+          <path d="M2 12h20"/>
+          <path d="M2 16h5"/>
+          <path d="M17 8h5"/>
+          <path d="M17 16h5"/>
+        </svg>
+        <span>Movies</span>
+        <span id="movieCountBadge" class="movie-count-badge">1</span>
+      </button>
 
       <button type="button" id="enterVrBtn" class="cinema-btn is-xr-accent" hidden>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -920,10 +1122,10 @@
     <!-- Center Feature Premiere Overlay -->
     <div class="feature-overlay" id="featureOverlay">
       <div class="feature-card">
-        <span class="feature-badge">Now Showing &bull; 2.40:1 Scope</span>
-        <h2 class="feature-heading">Luma Short</h2>
-        <p class="feature-meta">
-          Take your seat in the WebXR Grand Theater. Dim the sconces, part the crimson curtains, or launch directly in VR/AR.
+        <span class="feature-badge" id="featureBadge">Now Showing &bull; 2.40:1 Scope</span>
+        <h2 class="feature-heading" id="featureHeading">Luma Short</h2>
+        <p class="feature-meta" id="featureMeta">
+          Take your seat in the WebXR Grand Theater. Pick a movie from the library, dim the sconces, part the crimson curtains, or launch directly in VR/AR.
         </p>
         <button type="button" id="bigPlayBtn" class="cinema-btn is-primary play-feature-btn">
           <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
@@ -932,6 +1134,7 @@
           <span>Play Feature</span>
         </button>
         <div class="feature-subactions">
+          <button type="button" id="overlayMoviesBtn" class="cinema-btn">Choose Movie</button>
           <button type="button" id="overlayVrBtn" class="cinema-btn is-xr-accent" hidden>Watch in VR Theater</button>
           <button type="button" id="overlay2dBtn" class="cinema-btn">Open 2D Video Player</button>
         </div>
@@ -1046,6 +1249,11 @@
 
         <!-- Theater Environment Controls -->
         <div class="controls-group">
+          <label for="movieSelect" class="visually-hidden">Select movie</label>
+          <select id="movieSelect" class="cinema-select movie-select" aria-label="Select movie to watch">
+            <option value="builtin-luma-short" selected>Luma Short</option>
+          </select>
+
           <label for="seatSelect" class="visually-hidden">Theater seat</label>
           <select id="seatSelect" class="cinema-select" aria-label="Choose theater seat">
             <option value="prime" selected>Prime Row D</option>
@@ -1095,11 +1303,60 @@
     </div>
   </aside>
 
+  <!-- Native Accessible Dialog: Now Showing Movie Library -->
+  <dialog id="movieLibraryDialog" class="theater-dialog movie-library-dialog" aria-labelledby="movieDialogTitle" closedby="any">
+    <div class="dialog-inner">
+      <div class="dialog-header">
+        <h1 id="movieDialogTitle">Now Showing &mdash; Movie Library</h1>
+        <div class="dialog-header-actions">
+          <button type="button" id="refreshMoviesBtn" class="cinema-btn dock-btn" aria-label="Refresh movies directory">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 12a9 9 0 1 1-2.64-6.36"/>
+              <path d="M21 3v6h-6"/>
+            </svg>
+            <span class="btn-label-desktop">Refresh</span>
+          </button>
+          <button type="button" id="closeMovieDialogBtn" class="cinema-btn dock-btn icon-only" aria-label="Close movie library">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <line x1="18" y1="6" x2="6" y2="18"/>
+              <line x1="6" y1="6" x2="18" y2="18"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <search class="movie-search-bar">
+        <label for="movieSearchInput" class="visually-hidden">Filter movies</label>
+        <input
+          type="search"
+          id="movieSearchInput"
+          class="movie-search-input"
+          placeholder="Filter movies by title or filename..."
+          autocomplete="off"
+        >
+      </search>
+
+      <div class="movie-library-status">
+        <span id="movieLibraryStatus">Scanning movies directory&hellip;</span>
+      </div>
+
+      <ul id="movieLibraryList" class="movie-library-list" role="list"></ul>
+
+      <p class="dialog-note">
+        Add any <code>.mp4</code>, <code>.webm</code>, <code>.m4v</code>, <code>.mov</code>, or <code>.ogv</code> file to the <code>movies/</code> directory (on the server or frontend repo) and click <strong>Refresh</strong> to watch it in the theater. Optional matching posters (<code>name_poster.jpg</code>) and captions (<code>name.vtt</code>) are detected automatically.
+      </p>
+
+      <form method="dialog" class="dialog-footer">
+        <button type="submit" class="cinema-btn is-primary">Return to Theater</button>
+      </form>
+    </div>
+  </dialog>
+
   <!-- Native Accessible Dialog: Theater Guide & Shortcuts -->
   <dialog id="theaterHelpDialog" class="theater-dialog" aria-labelledby="helpDialogTitle" closedby="any">
     <div class="dialog-inner">
       <div class="dialog-header">
-        <h2 id="helpDialogTitle">WebXR Grand Theater Guide</h2>
+        <h1 id="helpDialogTitle">WebXR Grand Theater Guide</h1>
         <button type="button" id="closeHelpDialogBtn" class="cinema-btn dock-btn icon-only" aria-label="Close theater guide">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <line x1="18" y1="6" x2="6" y2="18"/>
@@ -1109,11 +1366,13 @@
       </div>
 
       <p class="dialog-note">
-        Drag anywhere in the auditorium to look around the 3D theater, click the cinema screen to play or pause, and switch seats between Prime Row D, Front Row A, VIP Balcony, and the Projection Booth. On Meta Quest or WebXR headsets, use <strong>Enter VR</strong> for the full seated theater with laser-pointer controls or <strong>AR Screen</strong> to float the screen in your room.
+        Drag anywhere in the auditorium to look around the 3D theater, click the cinema screen to play or pause, pick any feature from the <strong>Movies</strong> library, and switch seats between Prime Row D, Front Row A, VIP Balcony, and the Projection Booth. On Meta Quest or WebXR headsets, use <strong>Enter VR</strong> for the full seated theater with laser-pointer controls or <strong>AR Screen</strong> to float the screen in your room.
       </p>
 
-      <ul class="shortcut-list">
+      <ul class="shortcut-list" role="list">
         <li><span>Play / Pause</span><kbd>Space</kbd></li>
+        <li><span>Open Movie Library</span><kbd>O</kbd></li>
+        <li><span>Prev / Next Movie</span><kbd>[ / ]</kbd></li>
         <li><span>Seek &minus;5s / +5s</span><kbd>&larr; / &rarr;</kbd></li>
         <li><span>Rewind / Forward 10s</span><kbd>J / L</kbd></li>
         <li><span>Mute / Unmute</span><kbd>M</kbd></li>

@@ -1,6 +1,8 @@
 wormhole0/3D_Cross_Hair_1_original_backup.glb
 *.mp4
 !videos/luma_short.mp4
+!movies/*.mp4
+!movies/**/*.mp4
 scratch/
 meshy_test_0/models/
 meshy_yest_0/

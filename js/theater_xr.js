@@ -1,7 +1,9 @@
 /**
  * Calm Chess Computers & Games — WebXR Grand Cinema Theater
- * Interactive 3D & WebXR (VR + AR) movie theater showcasing videos/luma_short.mp4
- * on a curved 2.40:1 CinemaScope screen with dynamic screen bounce lighting,
+ * Interactive 3D & WebXR (VR + AR) movie theater supporting dynamic movie
+ * selection from the backend PHP movies/ directory (movies_api.php) and
+ * frontend movies/ directory (manifest.json + GitHub API), plus videos/luma_short.mp4.
+ * Features dynamic aspect-ratio screen masking, real-time screen bounce lighting,
  * motorized velvet curtains, stadium seating, volumetric projector beam,
  * spatial VR laser controls, and an embedded 2D player fallback.
  */
@@ -17,11 +19,27 @@ import * as THREE from 'three';
   const canvas = document.getElementById('xrTheaterCanvas');
   const stageEl = document.getElementById('theaterStage');
   const video = document.getElementById('theaterVideo');
+  const videoFrame2d = document.querySelector('.video-frame-2d');
   const featureOverlay = document.getElementById('featureOverlay');
   const toastEl = document.getElementById('cinemaToast');
 
+  const marqueeTitleEl = document.getElementById('marqueeTitle');
+  const featureBadgeEl = document.getElementById('featureBadge');
+  const featureHeadingEl = document.getElementById('featureHeading');
+
   const xrStatusPill = document.getElementById('xrStatusPill');
   const xrStatusText = document.getElementById('xrStatusText');
+  const moviePickerBtn = document.getElementById('moviePickerBtn');
+  const movieCountBadge = document.getElementById('movieCountBadge');
+  const overlayMoviesBtn = document.getElementById('overlayMoviesBtn');
+  const movieSelect = document.getElementById('movieSelect');
+  const movieLibraryDialog = document.getElementById('movieLibraryDialog');
+  const closeMovieDialogBtn = document.getElementById('closeMovieDialogBtn');
+  const refreshMoviesBtn = document.getElementById('refreshMoviesBtn');
+  const movieSearchInput = document.getElementById('movieSearchInput');
+  const movieLibraryStatus = document.getElementById('movieLibraryStatus');
+  const movieLibraryList = document.getElementById('movieLibraryList');
+
   const enterVrBtn = document.getElementById('enterVrBtn');
   const enterArBtn = document.getElementById('enterArBtn');
   const overlayVrBtn = document.getElementById('overlayVrBtn');
@@ -109,6 +127,46 @@ import * as THREE from 'three';
   let xrModeType = null; // 'vr' | 'ar' | null
   let activeXrSession = null;
 
+  // Movie Library Catalog State
+  const BACKEND_MOVIES_API_URL = 'https://api.calmchessgames.com/movies_api.php';
+  const GITHUB_MOVIES_API_URL =
+    'https://api.github.com/repos/lyftuber1111/calmchessgames_frontend/contents/movies';
+  const FRONTEND_MANIFEST_URL = 'movies/manifest.json';
+
+  const VIDEO_EXT_MIME = {
+    mp4: 'video/mp4',
+    m4v: 'video/mp4',
+    webm: 'video/webm',
+    ogv: 'video/ogg',
+    mov: 'video/quicktime'
+  };
+  const POSTER_EXTS = new Set(['jpg', 'jpeg', 'png', 'webp']);
+
+  const DEFAULT_MOVIE = {
+    id: 'builtin-luma-short',
+    slug: 'luma-short',
+    title: 'Luma Short',
+    filename: 'luma_short.mp4',
+    url: 'videos/luma_short.mp4',
+    poster: 'videos/luma_short_poster.jpg',
+    captions: null,
+    mime: 'video/mp4',
+    format: 'MP4',
+    sizeBytes: 0,
+    source: 'featured',
+    sourceLabel: 'Featured'
+  };
+
+  let movieCatalog = [DEFAULT_MOVIE];
+  let currentMovie = DEFAULT_MOVIE;
+  let currentAspectLabel = '2.40:1 Scope';
+  let isLoadingMovies = false;
+  let movieSelectionToken = 0;
+
+  // Hooks assigned once 3D scene initializes (no-op in pure 2D fallback)
+  let onMovieChanged3D = null;
+  let onVideoAspect3D = null;
+
   // Video defaults
   video.loop = true;
   video.volume = 0.9;
@@ -123,28 +181,644 @@ import * as THREE from 'three';
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => {
       toastEl.classList.remove('is-visible');
-    }, 2200);
+    }, 2400);
   }
 
-  // Helper: Format MM:SS
+  // Helper: Format MM:SS (or H:MM:SS for long movies)
   function formatTime(sec) {
     if (!Number.isFinite(sec) || sec < 0) return '0:00';
     const total = Math.floor(sec);
-    const m = Math.floor(total / 60);
+    const h = Math.floor(total / 3600);
+    const m = Math.floor((total % 3600) / 60);
     const s = total % 60;
+    if (h > 0) {
+      return `${h}:${m < 10 ? '0' : ''}${m}:${s < 10 ? '0' : ''}${s}`;
+    }
     return `${m}:${s < 10 ? '0' : ''}${s}`;
+  }
+
+  // Helper: Format file size in MB/GB
+  function formatFileSize(bytes) {
+    if (!Number.isFinite(bytes) || bytes <= 0) return '';
+    if (bytes >= 1024 * 1024 * 1024) {
+      return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+    }
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  }
+
+  // Helper: Format filename stem into readable title
+  function formatMovieTitleFromFilename(name) {
+    const cleanName = String(name || '').split('/').pop().split('?')[0];
+    const stem = cleanName.replace(/\.[^.]+$/, '');
+    const spaced = stem.replace(/[_\-]+/g, ' ').replace(/\s+/g, ' ').trim();
+    if (!spaced) return 'Untitled Feature';
+    return spaced.replace(/\b\w/g, (ch) => ch.toUpperCase());
+  }
+
+  function slugifyMovieName(str) {
+    return String(str || '')
+      .toLowerCase()
+      .replace(/\.[^.]+$/, '')
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '') || 'movie';
+  }
+
+  function describeAspectRatio(width, height) {
+    if (!width || !height) return 'Cinema Feature';
+    const ratio = width / height;
+    if (Math.abs(ratio - 2.4) < 0.08 || Math.abs(ratio - 2.39) < 0.08) return '2.40:1 Scope';
+    if (Math.abs(ratio - 2.35) < 0.06) return '2.35:1 Scope';
+    if (Math.abs(ratio - 1.85) < 0.06) return '1.85:1 Flat';
+    if (Math.abs(ratio - 16 / 9) < 0.06) return '16:9 Widescreen';
+    if (Math.abs(ratio - 4 / 3) < 0.06) return '4:3 Classic';
+    if (ratio < 0.9) return `${ratio.toFixed(2)}:1 Vertical`;
+    return `${ratio.toFixed(2)}:1`;
+  }
+
+  function getFileExtension(pathOrName) {
+    const clean = String(pathOrName || '').split('?')[0].split('#')[0];
+    const dot = clean.lastIndexOf('.');
+    return dot >= 0 ? clean.slice(dot + 1).toLowerCase() : '';
+  }
+
+  function getFileStemLower(pathOrName) {
+    const clean = String(pathOrName || '').split('/').pop().split('?')[0].split('#')[0];
+    const dot = clean.lastIndexOf('.');
+    return (dot >= 0 ? clean.slice(0, dot) : clean).toLowerCase();
+  }
+
+  function normalizeFrontendMovieUrl(rawPath) {
+    const trimmed = String(rawPath || '').trim();
+    if (!trimmed) return '';
+    if (/^https?:\/\//i.test(trimmed) || trimmed.startsWith('/') || trimmed.startsWith('movies/') || trimmed.startsWith('videos/')) {
+      return trimmed;
+    }
+    return `movies/${trimmed.replace(/^\.?\//, '')}`;
+  }
+
+  function isAnyModalOpen() {
+    return Boolean((helpDialog && helpDialog.open) || (movieLibraryDialog && movieLibraryDialog.open));
   }
 
   // Helper: Wake HUD & schedule auto-hide during playback
   function wakeHud() {
     document.body.classList.remove('hud-idle');
     clearTimeout(hudIdleTimer);
-    if (!video.paused && !is2DMode && !isInXR && !(helpDialog && helpDialog.open)) {
+    if (!video.paused && !is2DMode && !isInXR && !isAnyModalOpen()) {
       hudIdleTimer = setTimeout(() => {
-        if (!video.paused && !is2DMode && !isSeeking) {
+        if (!video.paused && !is2DMode && !isSeeking && !isAnyModalOpen()) {
           document.body.classList.add('hud-idle');
         }
       }, 3600);
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Movie Directory Discovery (Backend PHP API + Frontend movies/ + Built-in)
+  // ---------------------------------------------------------------------------
+  async function fetchBackendMovies() {
+    const endpoints = [BACKEND_MOVIES_API_URL];
+    const host = (window.location.hostname || '').toLowerCase();
+    if (
+      host &&
+      host !== 'calmchessgames.com' &&
+      host !== 'www.calmchessgames.com' &&
+      window.location.protocol !== 'file:'
+    ) {
+      endpoints.push('./movies_api.php');
+    }
+
+    const collected = [];
+    for (const endpoint of endpoints) {
+      try {
+        const res = await fetch(endpoint, {
+          method: 'GET',
+          headers: { Accept: 'application/json' },
+          cache: 'no-store'
+        });
+        if (!res.ok) continue;
+        const ct = (res.headers.get('content-type') || '').toLowerCase();
+        if (!ct.includes('json')) continue;
+        const payload = await res.json();
+        if (!payload || !Array.isArray(payload.movies)) continue;
+        for (const item of payload.movies) {
+          if (!item || !item.url) continue;
+          collected.push({
+            id: item.id || `backend-${slugifyMovieName(item.filename || item.title)}`,
+            slug: item.slug || slugifyMovieName(item.filename || item.title),
+            title: item.title || formatMovieTitleFromFilename(item.filename || item.url),
+            filename: item.filename || String(item.url).split('/').pop(),
+            url: item.url,
+            poster: item.poster || null,
+            captions: item.captions || null,
+            mime: item.mime || VIDEO_EXT_MIME[getFileExtension(item.filename || item.url)] || 'video/mp4',
+            format: item.format || getFileExtension(item.filename || item.url).toUpperCase() || 'MP4',
+            sizeBytes: Number(item.size_bytes || item.sizeBytes || 0),
+            source: 'backend',
+            sourceLabel: 'Movies Server'
+          });
+        }
+      } catch (_) {
+        // Backend unreachable or offline; continue with other sources
+      }
+    }
+    return collected;
+  }
+
+  async function fetchFrontendManifestMovies() {
+    try {
+      const res = await fetch(FRONTEND_MANIFEST_URL, {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+        cache: 'no-store'
+      });
+      if (!res.ok) return [];
+      const data = await res.json();
+      const rawList = Array.isArray(data) ? data : Array.isArray(data && data.movies) ? data.movies : [];
+      const results = [];
+      for (const entry of rawList) {
+        if (typeof entry === 'string') {
+          const url = normalizeFrontendMovieUrl(entry);
+          const ext = getFileExtension(url);
+          if (!VIDEO_EXT_MIME[ext]) continue;
+          const filename = url.split('/').pop();
+          results.push({
+            id: `frontend-${slugifyMovieName(filename)}`,
+            slug: slugifyMovieName(filename),
+            title: formatMovieTitleFromFilename(filename),
+            filename,
+            url,
+            poster: null,
+            captions: null,
+            mime: VIDEO_EXT_MIME[ext],
+            format: ext.toUpperCase(),
+            sizeBytes: 0,
+            source: 'frontend',
+            sourceLabel: 'Movies Folder'
+          });
+        } else if (entry && typeof entry === 'object') {
+          const rawUrl = entry.url || entry.file || entry.src || entry.filename;
+          if (!rawUrl) continue;
+          const url = normalizeFrontendMovieUrl(rawUrl);
+          const ext = getFileExtension(url) || 'mp4';
+          const filename = entry.filename || url.split('/').pop();
+          results.push({
+            id: entry.id || `frontend-${slugifyMovieName(filename || entry.title)}`,
+            slug: entry.slug || slugifyMovieName(filename || entry.title),
+            title: entry.title || formatMovieTitleFromFilename(filename),
+            filename,
+            url,
+            poster: entry.poster ? normalizeFrontendMovieUrl(entry.poster) : null,
+            captions: entry.captions ? normalizeFrontendMovieUrl(entry.captions) : null,
+            mime: entry.mime || VIDEO_EXT_MIME[ext] || 'video/mp4',
+            format: (entry.format || ext).toUpperCase(),
+            sizeBytes: Number(entry.size_bytes || entry.sizeBytes || 0),
+            source: 'frontend',
+            sourceLabel: 'Movies Folder'
+          });
+        }
+      }
+      return results;
+    } catch (_) {
+      return [];
+    }
+  }
+
+  function pairDirectoryFilesToMovies(entries, basePrefix, source, sourceLabel) {
+    const posters = new Map();
+    const captions = new Map();
+    const videos = [];
+
+    for (const item of entries) {
+      const name = item.name;
+      if (!name || name.startsWith('.')) continue;
+      const ext = getFileExtension(name);
+      const stem = getFileStemLower(name);
+      if (VIDEO_EXT_MIME[ext]) {
+        videos.push(item);
+      } else if (POSTER_EXTS.has(ext)) {
+        posters.set(stem, name);
+      } else if (ext === 'vtt') {
+        captions.set(stem, name);
+      }
+    }
+
+    return videos.map((vf) => {
+      const ext = getFileExtension(vf.name);
+      const stem = getFileStemLower(vf.name);
+      const posterName =
+        posters.get(`${stem}_poster`) ||
+        posters.get(`${stem}-poster`) ||
+        posters.get(stem) ||
+        null;
+      const captionName = captions.get(stem) || captions.get(`${stem}.en`) || null;
+      const encodedName = encodeURIComponent(vf.name);
+      return {
+        id: `${source}-${slugifyMovieName(vf.name)}`,
+        slug: slugifyMovieName(vf.name),
+        title: formatMovieTitleFromFilename(vf.name),
+        filename: vf.name,
+        url: `${basePrefix}${encodedName}`,
+        poster: posterName ? `${basePrefix}${encodeURIComponent(posterName)}` : null,
+        captions: captionName ? `${basePrefix}${encodeURIComponent(captionName)}` : null,
+        mime: VIDEO_EXT_MIME[ext] || 'video/mp4',
+        format: ext.toUpperCase(),
+        sizeBytes: Number(vf.size || 0),
+        source,
+        sourceLabel
+      };
+    });
+  }
+
+  async function fetchGitHubFrontendMovies() {
+    try {
+      const res = await fetch(GITHUB_MOVIES_API_URL, {
+        method: 'GET',
+        headers: { Accept: 'application/vnd.github+json' },
+        cache: 'no-store'
+      });
+      if (!res.ok) return [];
+      const items = await res.json();
+      if (!Array.isArray(items)) return [];
+      const files = items
+        .filter((it) => it && it.type === 'file' && typeof it.name === 'string')
+        .map((it) => ({ name: it.name, size: Number(it.size || 0) }));
+      return pairDirectoryFilesToMovies(files, 'movies/', 'frontend', 'Movies Folder');
+    } catch (_) {
+      return [];
+    }
+  }
+
+  async function fetchLocalDirectoryMovies() {
+    const host = (window.location.hostname || '').toLowerCase();
+    const isLocal =
+      host === 'localhost' ||
+      host === '127.0.0.1' ||
+      host === '::1' ||
+      /^192\.168\.|^10\.|^100\./.test(host);
+    if (!isLocal || window.location.protocol === 'file:') return [];
+
+    try {
+      const res = await fetch('movies/', { method: 'GET', cache: 'no-store' });
+      if (!res.ok) return [];
+      const ct = (res.headers.get('content-type') || '').toLowerCase();
+      if (!ct.includes('html')) return [];
+      const html = await res.text();
+      const doc = new DOMParser().parseFromString(html, 'text/html');
+      const links = Array.from(doc.querySelectorAll('a[href]'));
+      const files = [];
+      for (const a of links) {
+        const href = (a.getAttribute('href') || '').split('?')[0].split('#')[0];
+        if (!href || href.endsWith('/') || href.startsWith('..') || href.startsWith('/')) continue;
+        let decoded = href;
+        try {
+          decoded = decodeURIComponent(href);
+        } catch (_) {}
+        files.push({ name: decoded, size: 0 });
+      }
+      return pairDirectoryFilesToMovies(files, 'movies/', 'frontend', 'Movies Folder');
+    } catch (_) {
+      return [];
+    }
+  }
+
+  function mergeMovieCatalogs(discoveredLists) {
+    const byKey = new Map();
+    const result = [];
+
+    const addOrMerge = (movie) => {
+      if (!movie || !movie.url) return;
+      const key = `${movie.source}|${String(movie.filename || movie.url).toLowerCase()}`;
+      if (byKey.has(key)) {
+        const existing = byKey.get(key);
+        if (!existing.poster && movie.poster) existing.poster = movie.poster;
+        if (!existing.captions && movie.captions) existing.captions = movie.captions;
+        if (!existing.sizeBytes && movie.sizeBytes) existing.sizeBytes = movie.sizeBytes;
+        return;
+      }
+      // Also avoid duplicate URLs across sources
+      const normUrl = String(movie.url).toLowerCase();
+      if (result.some((m) => String(m.url).toLowerCase() === normUrl)) return;
+
+      const copy = { ...movie };
+      byKey.set(key, copy);
+      result.push(copy);
+    };
+
+    addOrMerge(DEFAULT_MOVIE);
+    for (const list of discoveredLists) {
+      if (!Array.isArray(list)) continue;
+      for (const m of list) addOrMerge(m);
+    }
+
+    // Keep featured default first, then sort discovered movies alphabetically
+    const featured = result.filter((m) => m.id === DEFAULT_MOVIE.id);
+    const others = result
+      .filter((m) => m.id !== DEFAULT_MOVIE.id)
+      .sort((a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: 'base' }));
+    return [...featured, ...others];
+  }
+
+  function updateMovieBadgeAndSelect() {
+    if (movieCountBadge) {
+      movieCountBadge.textContent = String(movieCatalog.length);
+    }
+    if (movieSelect) {
+      movieSelect.innerHTML = '';
+      for (const m of movieCatalog) {
+        const opt = document.createElement('option');
+        opt.value = m.id;
+        opt.textContent = m.title;
+        if (m.id === currentMovie.id) opt.selected = true;
+        movieSelect.appendChild(opt);
+      }
+    }
+  }
+
+  function renderMovieLibraryList() {
+    if (!movieLibraryList) return;
+    const query = movieSearchInput ? movieSearchInput.value.trim().toLowerCase() : '';
+    const filtered = movieCatalog.filter((m) => {
+      if (!query) return true;
+      return (
+        m.title.toLowerCase().includes(query) ||
+        (m.filename && m.filename.toLowerCase().includes(query)) ||
+        (m.sourceLabel && m.sourceLabel.toLowerCase().includes(query))
+      );
+    });
+
+    if (movieLibraryStatus) {
+      if (isLoadingMovies) {
+        movieLibraryStatus.textContent = 'Scanning movies directory…';
+      } else {
+        const total = movieCatalog.length;
+        const showing = filtered.length;
+        movieLibraryStatus.textContent =
+          query && showing !== total
+            ? `Showing ${showing} of ${total} movie${total === 1 ? '' : 's'}`
+            : `${total} movie${total === 1 ? '' : 's'} available in the theater`;
+      }
+    }
+
+    movieLibraryList.innerHTML = '';
+
+    if (filtered.length === 0) {
+      const li = document.createElement('li');
+      li.className = 'movie-empty-state';
+      li.textContent = query
+        ? `No movies matched "${movieSearchInput.value.trim()}".`
+        : 'No movies found yet. Add video files to the movies/ directory and click Refresh.';
+      movieLibraryList.appendChild(li);
+      return;
+    }
+
+    for (const m of filtered) {
+      const li = document.createElement('li');
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'movie-card-btn';
+      const isCurrent = m.id === currentMovie.id;
+      if (isCurrent) btn.setAttribute('aria-current', 'true');
+
+      const thumb = document.createElement('span');
+      thumb.className = 'movie-thumb';
+      thumb.setAttribute('aria-hidden', 'true');
+      if (m.poster) {
+        const img = document.createElement('img');
+        img.src = m.poster;
+        img.alt = '';
+        img.loading = 'lazy';
+        img.width = 92;
+        img.height = 56;
+        thumb.appendChild(img);
+      } else {
+        thumb.innerHTML =
+          '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M7 4v16"/><path d="M17 4v16"/><path d="M2 12h20"/></svg>';
+      }
+
+      const info = document.createElement('span');
+      info.className = 'movie-card-info';
+
+      const titleEl = document.createElement('span');
+      titleEl.className = 'movie-card-title';
+      titleEl.textContent = m.title;
+
+      const metaEl = document.createElement('span');
+      metaEl.className = 'movie-card-meta';
+
+      if (isCurrent) {
+        const playingPill = document.createElement('span');
+        playingPill.className = 'movie-pill is-playing';
+        playingPill.textContent = 'Now Playing';
+        metaEl.appendChild(playingPill);
+      }
+
+      const srcPill = document.createElement('span');
+      srcPill.className = 'movie-pill';
+      srcPill.textContent = m.sourceLabel || 'Movies';
+      metaEl.appendChild(srcPill);
+
+      const details = [m.format, formatFileSize(m.sizeBytes)].filter(Boolean).join(' • ');
+      if (details) {
+        const detSpan = document.createElement('span');
+        detSpan.textContent = details;
+        metaEl.appendChild(detSpan);
+      }
+
+      info.appendChild(titleEl);
+      info.appendChild(metaEl);
+      btn.appendChild(thumb);
+      btn.appendChild(info);
+
+      btn.addEventListener('click', () => {
+        selectMovie(m.id, { autoplay: true, announce: true });
+        if (movieLibraryDialog && movieLibraryDialog.open) {
+          movieLibraryDialog.close();
+        }
+      });
+
+      li.appendChild(btn);
+      movieLibraryList.appendChild(li);
+    }
+  }
+
+  function updateMovieChromeText(movie, aspectLabel) {
+    currentAspectLabel = aspectLabel || 'Cinema Feature';
+    document.title = `${movie.title} — WebXR Grand Theater | Calm Chess Computers & Games`;
+    if (marqueeTitleEl) marqueeTitleEl.textContent = movie.title;
+    if (featureHeadingEl) featureHeadingEl.textContent = movie.title;
+    if (featureBadgeEl) featureBadgeEl.textContent = `Now Showing • ${currentAspectLabel}`;
+    if (canvas) {
+      canvas.setAttribute(
+        'aria-label',
+        `Interactive 3D WebXR cinema theater displaying ${movie.title} on a curved screen`
+      );
+    }
+    video.setAttribute('aria-label', `${movie.title} cinema video player`);
+  }
+
+  function findMovieByQuery(query) {
+    const q = String(query || '').trim().toLowerCase();
+    if (!q) return null;
+    return (
+      movieCatalog.find((m) => m.id.toLowerCase() === q) ||
+      movieCatalog.find((m) => m.slug && m.slug.toLowerCase() === q) ||
+      movieCatalog.find((m) => m.filename && m.filename.toLowerCase() === q) ||
+      movieCatalog.find((m) => m.title.toLowerCase() === q) ||
+      null
+    );
+  }
+
+  function updateUrlMovieParam(movie) {
+    try {
+      const url = new URL(window.location.href);
+      if (movie.id === DEFAULT_MOVIE.id) {
+        url.searchParams.delete('movie');
+      } else {
+        url.searchParams.set('movie', movie.slug || movie.filename || movie.id);
+      }
+      window.history.replaceState(null, '', url.toString());
+    } catch (_) {}
+  }
+
+  function selectMovie(movieIdOrQuery, { autoplay = true, announce = true, updateUrl = true } = {}) {
+    const movie = findMovieByQuery(movieIdOrQuery);
+    if (!movie) return false;
+
+    const isSameMovie = movie.id === currentMovie.id && video.currentSrc;
+    currentMovie = movie;
+    movieSelectionToken += 1;
+    const token = movieSelectionToken;
+
+    updateMovieChromeText(movie, movie.id === DEFAULT_MOVIE.id ? '2.40:1 Scope' : 'Cinema Feature');
+    updateMovieBadgeAndSelect();
+    renderMovieLibraryList();
+    if (updateUrl) updateUrlMovieParam(movie);
+
+    if (!isSameMovie) {
+      video.pause();
+      video.crossOrigin = 'anonymous';
+      video.poster = movie.poster || '';
+
+      // Clear previous <source> and <track> children and load new media cleanly
+      while (video.firstChild) {
+        video.removeChild(video.firstChild);
+      }
+      const sourceEl = document.createElement('source');
+      sourceEl.src = movie.url;
+      sourceEl.type = movie.mime || 'video/mp4';
+      video.appendChild(sourceEl);
+
+      if (movie.captions) {
+        const trackEl = document.createElement('track');
+        trackEl.kind = 'captions';
+        trackEl.srclang = 'en';
+        trackEl.label = 'English';
+        trackEl.src = movie.captions;
+        video.appendChild(trackEl);
+      }
+
+      const fallbackP = document.createElement('p');
+      fallbackP.textContent = 'Your browser does not support HTML5 playback for this video. ';
+      const dlLink = document.createElement('a');
+      dlLink.href = movie.url;
+      dlLink.textContent = `Download ${movie.title}`;
+      fallbackP.appendChild(dlLink);
+      video.appendChild(fallbackP);
+
+      video.src = movie.url;
+      video.load();
+    }
+
+    if (typeof onMovieChanged3D === 'function') {
+      onMovieChanged3D(movie, token);
+    }
+
+    if (autoplay) {
+      if (typeof playVideo === 'function') {
+        playVideo();
+      } else {
+        video.play().catch(() => {});
+      }
+    }
+
+    if (announce) {
+      showToast(`Now Showing: ${movie.title}`);
+    }
+    return true;
+  }
+
+  function switchMovieRelative(delta) {
+    if (movieCatalog.length <= 1) {
+      showToast('Add more videos to the movies/ directory to switch movies');
+      return;
+    }
+    const idx = movieCatalog.findIndex((m) => m.id === currentMovie.id);
+    const nextIdx = (Math.max(idx, 0) + delta + movieCatalog.length) % movieCatalog.length;
+    selectMovie(movieCatalog[nextIdx].id, { autoplay: true, announce: true });
+  }
+
+  async function refreshMovieCatalog({ silent = true, applyUrlParam = false } = {}) {
+    isLoadingMovies = true;
+    renderMovieLibraryList();
+
+    const settled = await Promise.allSettled([
+      fetchBackendMovies(),
+      fetchFrontendManifestMovies(),
+      fetchGitHubFrontendMovies(),
+      fetchLocalDirectoryMovies()
+    ]);
+
+    const discoveredLists = settled
+      .filter((r) => r.status === 'fulfilled' && Array.isArray(r.value))
+      .map((r) => r.value);
+
+    movieCatalog = mergeMovieCatalogs(discoveredLists);
+    isLoadingMovies = false;
+
+    // Ensure currentMovie still references the latest object from catalog
+    const refreshedCurrent = movieCatalog.find((m) => m.id === currentMovie.id);
+    if (refreshedCurrent) {
+      currentMovie = refreshedCurrent;
+    }
+
+    updateMovieBadgeAndSelect();
+    renderMovieLibraryList();
+
+    if (applyUrlParam) {
+      try {
+        const requested = new URLSearchParams(window.location.search).get('movie');
+        if (requested) {
+          const matched = findMovieByQuery(requested);
+          if (matched && matched.id !== currentMovie.id) {
+            selectMovie(matched.id, { autoplay: false, announce: true, updateUrl: false });
+          }
+        }
+      } catch (_) {}
+    }
+
+    if (!silent) {
+      showToast(
+        `Movie Library refreshed (${movieCatalog.length} movie${movieCatalog.length === 1 ? '' : 's'})`
+      );
+    }
+    return movieCatalog;
+  }
+
+  // Modern Web Guidance: Safari fallback for <dialog closedby="any"> light-dismiss
+  if (typeof HTMLDialogElement !== 'undefined' && !('closedBy' in HTMLDialogElement.prototype)) {
+    const isOutsideDialog = (e, dialog) => {
+      const r = dialog.getBoundingClientRect();
+      return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+    };
+    for (const dialog of document.querySelectorAll('dialog[closedby="any"]')) {
+      let pressedOutside = false;
+      dialog.addEventListener('pointerdown', (e) => {
+        pressedOutside = isOutsideDialog(e, dialog);
+      });
+      dialog.addEventListener('pointerup', (e) => {
+        if (pressedOutside && isOutsideDialog(e, dialog)) dialog.close();
+      });
     }
   }
 
@@ -194,10 +868,46 @@ import * as THREE from 'three';
   video.setAttribute('tabindex', '-1');
   video.setAttribute('aria-hidden', 'true');
 
+  // Shared 3D state handles (safe defaults when WebGL fallback is active)
+  let usingLiveVideoTex = false;
+  let screenMat = null;
+  let videoTexture = null;
+  let lookYaw = 0;
+  let lookPitch = 0;
+  let targetLookYaw = 0;
+  let targetLookPitch = 0;
+
   if (!renderer) {
     if (xrStatusText) xrStatusText.textContent = '2D Cinema Mode';
     apply2DMode(true, false);
     bindCommonControls(null);
+    refreshMovieCatalog({ silent: true, applyUrlParam: true });
+    window.CalmChessTheaterXR = {
+      play: playVideo,
+      pause: () => {
+        video.pause();
+        syncPlayUi();
+      },
+      togglePlayPause,
+      set2DMode: apply2DMode,
+      getMovies: () => movieCatalog.map((m) => ({ ...m })),
+      refreshMovies: () => refreshMovieCatalog({ silent: false, applyUrlParam: false }),
+      selectMovie: (idOrQuery, opts) => selectMovie(idOrQuery, opts),
+      nextMovie: () => switchMovieRelative(1),
+      prevMovie: () => switchMovieRelative(-1),
+      getState: () => ({
+        currentMovie: { ...currentMovie },
+        movieCount: movieCatalog.length,
+        is2DMode,
+        isInXR: false,
+        paused: video.paused,
+        currentTime: video.currentTime,
+        duration: video.duration,
+        videoWidth: video.videoWidth,
+        videoHeight: video.videoHeight,
+        readyState: video.readyState
+      })
+    };
     return;
   }
 
@@ -229,10 +939,6 @@ import * as THREE from 'three';
   scene.add(cameraRig);
 
   // Desktop/Mobile smooth look-around orientation offsets
-  let lookYaw = 0;
-  let lookPitch = 0;
-  let targetLookYaw = 0;
-  let targetLookPitch = 0;
   const currentCamPos = SEATS[currentSeatKey].pos.clone();
   const currentLookTarget = SEATS[currentSeatKey].lookAt.clone();
   function updateResponsiveCameraFov() {
@@ -363,12 +1069,17 @@ import * as THREE from 'three';
     return tex;
   }
 
-  function createMarqueeCrestTexture() {
-    const c = document.createElement('canvas');
-    c.width = 1024;
-    c.height = 160;
-    const ctx = c.getContext('2d');
+  // Dynamic Illuminated Marquee Crest above Proscenium (updates when movie changes)
+  const marqueeCanvas = document.createElement('canvas');
+  marqueeCanvas.width = 1024;
+  marqueeCanvas.height = 160;
+  const marqueeCtx = marqueeCanvas.getContext('2d');
+  const marqueeTexture = new THREE.CanvasTexture(marqueeCanvas);
+  marqueeTexture.colorSpace = THREE.SRGBColorSpace;
 
+  function drawMarqueeCrest(titleText, aspectText) {
+    if (!marqueeCtx) return;
+    const ctx = marqueeCtx;
     ctx.fillStyle = '#18080f';
     ctx.fillRect(0, 0, 1024, 160);
 
@@ -396,13 +1107,57 @@ import * as THREE from 'three';
     ctx.textBaseline = 'middle';
     ctx.fillText('CALM CHESS GRAND CINEMA', 512, 66);
 
+    const safeTitle = String(titleText || 'FEATURE PRESENTATION').toUpperCase().slice(0, 34);
+    const safeAspect = String(aspectText || 'CINEMA FEATURE').toUpperCase();
     ctx.fillStyle = '#f5e6c4';
     ctx.font = '600 24px "Segoe UI", system-ui, sans-serif';
-    ctx.fillText('NOW SHOWING  •  LUMA SHORT  •  2.40:1 SCOPE', 512, 114);
+    ctx.fillText(`NOW SHOWING  •  ${safeTitle}  •  ${safeAspect}`, 512, 114, 930);
 
-    const tex = new THREE.CanvasTexture(c);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    return tex;
+    marqueeTexture.needsUpdate = true;
+  }
+
+  drawMarqueeCrest(currentMovie.title, currentAspectLabel);
+
+  // Procedural fallback cinema title card texture when a movie has no poster image
+  const titleCardCanvas = document.createElement('canvas');
+  titleCardCanvas.width = 1280;
+  titleCardCanvas.height = 534;
+  const titleCardCtx = titleCardCanvas.getContext('2d');
+  const titleCardTexture = new THREE.CanvasTexture(titleCardCanvas);
+  titleCardTexture.colorSpace = THREE.SRGBColorSpace;
+
+  function drawScreenTitleCard(titleText, subtitleText) {
+    if (!titleCardCtx) return;
+    const ctx = titleCardCtx;
+    const W = titleCardCanvas.width;
+    const H = titleCardCanvas.height;
+
+    const bg = ctx.createRadialGradient(W * 0.5, H * 0.42, 40, W * 0.5, H * 0.5, W * 0.6);
+    bg.addColorStop(0, '#3a0b18');
+    bg.addColorStop(0.55, '#120814');
+    bg.addColorStop(1, '#06040a');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, W, H);
+
+    ctx.strokeStyle = 'rgba(255, 215, 0, 0.45)';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(36, 36, W - 72, H - 72);
+
+    ctx.fillStyle = '#e8b94a';
+    ctx.font = '700 24px "Segoe UI", system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('CALM CHESS GRAND CINEMA  •  NOW SHOWING', W * 0.5, H * 0.34);
+
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '800 62px Georgia, "Times New Roman", serif';
+    ctx.fillText(String(titleText || 'Feature Presentation'), W * 0.5, H * 0.52, W - 140);
+
+    ctx.fillStyle = '#c8bfb2';
+    ctx.font = '600 24px "Segoe UI", system-ui, sans-serif';
+    ctx.fillText(subtitleText || 'Press Play to start feature presentation', W * 0.5, H * 0.68, W - 160);
+
+    titleCardTexture.needsUpdate = true;
   }
 
   function createExitSignTexture() {
@@ -519,27 +1274,83 @@ import * as THREE from 'three';
   }
 
   // VideoTexture + PosterTexture
-  const videoTexture = new THREE.VideoTexture(video);
+  videoTexture = new THREE.VideoTexture(video);
   videoTexture.colorSpace = THREE.SRGBColorSpace;
   videoTexture.minFilter = THREE.LinearFilter;
   videoTexture.magFilter = THREE.LinearFilter;
   videoTexture.generateMipmaps = false;
 
-  const posterTexture = new THREE.TextureLoader().load('videos/luma_short_poster.jpg');
+  const posterLoader = new THREE.TextureLoader();
+  posterLoader.setCrossOrigin('anonymous');
+
+  const posterTexture = posterLoader.load('videos/luma_short_poster.jpg');
   posterTexture.colorSpace = THREE.SRGBColorSpace;
+  let activePosterTexture = posterTexture;
 
-  let usingLiveVideoTex = false;
+  usingLiveVideoTex = false;
 
-  const screenMat = new THREE.MeshBasicMaterial({
+  screenMat = new THREE.MeshBasicMaterial({
     map: posterTexture,
     toneMapped: false
   });
+
+  const BASE_SCREEN_ASPECT = SCREEN_WIDTH / SCREEN_HEIGHT; // 2.40
 
   const screenGeo = buildCurvedScreenGeometry(SCREEN_WIDTH, SCREEN_HEIGHT, SCREEN_CURVE_RADIUS);
   const screenMesh = new THREE.Mesh(screenGeo, screenMat);
   screenMesh.position.set(0, SCREEN_CENTER_Y, SCREEN_Z);
   screenMesh.name = 'CinemaScreen';
   screenAssemblyGroup.add(screenMesh);
+
+  onVideoAspect3D = (videoW, videoH, aspectLabel) => {
+    if (!videoW || !videoH) return;
+    const ratio = videoW / videoH;
+    if (ratio < BASE_SCREEN_ASPECT) {
+      screenMesh.scale.set(THREE.MathUtils.clamp(ratio / BASE_SCREEN_ASPECT, 0.25, 1.0), 1, 1);
+    } else {
+      screenMesh.scale.set(1, THREE.MathUtils.clamp(BASE_SCREEN_ASPECT / ratio, 0.4, 1.0), 1);
+    }
+    drawMarqueeCrest(currentMovie.title, aspectLabel);
+    if (isInXR) drawVrSpatialConsole();
+  };
+
+  onMovieChanged3D = (movie, token) => {
+    usingLiveVideoTex = false;
+    screenMesh.scale.set(1, 1, 1);
+    drawMarqueeCrest(movie.title, currentAspectLabel);
+
+    if (movie.poster) {
+      drawScreenTitleCard(movie.title, 'Loading movie poster & feature…');
+      screenMat.map = titleCardTexture;
+      screenMat.needsUpdate = true;
+      posterLoader.load(
+        movie.poster,
+        (loadedTex) => {
+          if (token !== movieSelectionToken) {
+            loadedTex.dispose();
+            return;
+          }
+          loadedTex.colorSpace = THREE.SRGBColorSpace;
+          if (activePosterTexture && activePosterTexture !== posterTexture) {
+            activePosterTexture.dispose();
+          }
+          activePosterTexture = loadedTex;
+          if (!usingLiveVideoTex) {
+            screenMat.map = loadedTex;
+            screenMat.needsUpdate = true;
+          }
+        },
+        undefined,
+        () => {}
+      );
+    } else {
+      drawScreenTitleCard(movie.title, `${movie.sourceLabel || 'Movies'} • Ready to play`);
+      screenMat.map = titleCardTexture;
+      screenMat.needsUpdate = true;
+    }
+
+    if (isInXR) drawVrSpatialConsole();
+  };
 
   // Curved Black Masking Backing Frame slightly behind screen
   const backingGeo = buildCurvedScreenGeometry(
@@ -576,7 +1387,7 @@ import * as THREE from 'three';
 
   // Illuminated Marquee Crest above Proscenium
   const marqueeMat = new THREE.MeshBasicMaterial({
-    map: createMarqueeCrestTexture()
+    map: marqueeTexture
   });
   const marqueeSign = new THREE.Mesh(new THREE.PlaneGeometry(5.6, 0.88), marqueeMat);
   marqueeSign.position.set(0, SCREEN_CENTER_Y + SCREEN_HEIGHT * 0.5 + 1.26, PROSCENIUM_Z + 0.12);
@@ -1132,13 +1943,14 @@ import * as THREE from 'three';
 
   // Normalized UV regions for the VR Spatial Control Console
   const VR_BUTTONS = [
-    { id: 'play', label: () => (video.paused ? 'PLAY' : 'PAUSE'), x: 0.04, y: 0.44, w: 0.14, h: 0.42 },
-    { id: 'rew', label: () => '-10s', x: 0.20, y: 0.44, w: 0.10, h: 0.42 },
-    { id: 'fwd', label: () => '+10s', x: 0.32, y: 0.44, w: 0.10, h: 0.42 },
-    { id: 'mute', label: () => (video.muted ? 'UNMUTE' : 'MUTE'), x: 0.44, y: 0.44, w: 0.12, h: 0.42 },
-    { id: 'seat', label: () => 'SEAT', x: 0.58, y: 0.44, w: 0.11, h: 0.42 },
-    { id: 'lights', label: () => 'LIGHTS', x: 0.71, y: 0.44, w: 0.12, h: 0.42 },
-    { id: 'exit', label: () => 'EXIT XR', x: 0.85, y: 0.44, w: 0.11, h: 0.42 }
+    { id: 'play', label: () => (video.paused ? 'PLAY' : 'PAUSE'), x: 0.03, y: 0.44, w: 0.12, h: 0.42 },
+    { id: 'rew', label: () => '-10s', x: 0.16, y: 0.44, w: 0.09, h: 0.42 },
+    { id: 'fwd', label: () => '+10s', x: 0.26, y: 0.44, w: 0.09, h: 0.42 },
+    { id: 'movie', label: () => 'MOVIE', x: 0.36, y: 0.44, w: 0.13, h: 0.42 },
+    { id: 'mute', label: () => (video.muted ? 'UNMUTE' : 'MUTE'), x: 0.50, y: 0.44, w: 0.11, h: 0.42 },
+    { id: 'seat', label: () => 'SEAT', x: 0.62, y: 0.44, w: 0.11, h: 0.42 },
+    { id: 'lights', label: () => 'LIGHTS', x: 0.74, y: 0.44, w: 0.11, h: 0.42 },
+    { id: 'exit', label: () => 'EXIT XR', x: 0.86, y: 0.44, w: 0.11, h: 0.42 }
   ];
   const VR_SEEK_RECT = { x: 0.04, y: 0.14, w: 0.92, h: 0.18 };
   let hoveredVrButtonId = null;
@@ -1180,7 +1992,10 @@ import * as THREE from 'three';
     vrHudCtx.fillStyle = '#f5e6c4';
     vrHudCtx.font = '700 22px "Segoe UI", system-ui, sans-serif';
     vrHudCtx.textAlign = 'left';
-    vrHudCtx.fillText(`LUMA SHORT  •  ${SEATS[currentSeatKey].label}`, sx, sy - 2);
+    const movieIdx = Math.max(0, movieCatalog.findIndex((m) => m.id === currentMovie.id));
+    const movieCounter = movieCatalog.length > 1 ? ` (${movieIdx + 1}/${movieCatalog.length})` : '';
+    const vrTitle = `${currentMovie.title.toUpperCase().slice(0, 26)}${movieCounter}  •  ${SEATS[currentSeatKey].label}`;
+    vrHudCtx.fillText(vrTitle, sx, sy - 2, sw * 0.72);
     vrHudCtx.textAlign = 'right';
     vrHudCtx.fillText(`${formatTime(video.currentTime)} / ${formatTime(dur)}`, sx + sw, sy - 2);
 
@@ -1245,6 +2060,9 @@ import * as THREE from 'three';
             break;
           case 'fwd':
             seekRelative(10);
+            break;
+          case 'movie':
+            switchMovieRelative(1);
             break;
           case 'mute':
             toggleMute();
@@ -1329,7 +2147,7 @@ import * as THREE from 'three';
   // Playback, Seating, Lighting & Curtain Control Functions
   // ---------------------------------------------------------------------------
   function activateLiveVideoTexture() {
-    if (usingLiveVideoTex) return;
+    if (!renderer || !screenMat || !videoTexture || usingLiveVideoTex) return;
     if (video.readyState >= 2) {
       screenMat.map = videoTexture;
       screenMat.needsUpdate = true;
@@ -1632,6 +2450,19 @@ import * as THREE from 'three';
     video.addEventListener('loadedmetadata', () => {
       syncTimelineUi();
       activateLiveVideoTexture();
+      if (video.videoWidth > 0 && video.videoHeight > 0) {
+        const aspectLabel = describeAspectRatio(video.videoWidth, video.videoHeight);
+        updateMovieChromeText(currentMovie, aspectLabel);
+        if (videoFrame2d) {
+          videoFrame2d.style.setProperty('--video-aspect', `${video.videoWidth} / ${video.videoHeight}`);
+        }
+        if (typeof onVideoAspect3D === 'function') {
+          onVideoAspect3D(video.videoWidth, video.videoHeight, aspectLabel);
+        }
+      }
+    });
+    video.addEventListener('error', () => {
+      showToast(`Unable to load "${currentMovie.title}"`);
     });
     video.addEventListener('loadeddata', activateLiveVideoTexture);
     video.addEventListener('canplay', activateLiveVideoTexture);
@@ -1692,6 +2523,33 @@ import * as THREE from 'three';
       });
     }
 
+    if (movieSelect) {
+      movieSelect.addEventListener('change', () => {
+        selectMovie(movieSelect.value, { autoplay: true, announce: true });
+      });
+    }
+
+    const openMovieLibrary = () => {
+      if (!movieLibraryDialog) return;
+      document.body.classList.remove('hud-idle');
+      renderMovieLibraryList();
+      movieLibraryDialog.showModal();
+    };
+
+    if (moviePickerBtn) moviePickerBtn.addEventListener('click', openMovieLibrary);
+    if (overlayMoviesBtn) overlayMoviesBtn.addEventListener('click', openMovieLibrary);
+    if (closeMovieDialogBtn && movieLibraryDialog) {
+      closeMovieDialogBtn.addEventListener('click', () => movieLibraryDialog.close());
+    }
+    if (refreshMoviesBtn) {
+      refreshMoviesBtn.addEventListener('click', () => {
+        refreshMovieCatalog({ silent: false, applyUrlParam: false });
+      });
+    }
+    if (movieSearchInput) {
+      movieSearchInput.addEventListener('input', () => renderMovieLibraryList());
+    }
+
     if (seatSelect) {
       seatSelect.addEventListener('change', () => setSeat(seatSelect.value, true));
     }
@@ -1743,12 +2601,28 @@ import * as THREE from 'three';
 
     // Keyboard shortcuts
     document.addEventListener('keydown', (e) => {
-      if (helpDialog && helpDialog.open) return;
+      if (isAnyModalOpen()) return;
       const tag = e.target && e.target.tagName ? e.target.tagName.toLowerCase() : '';
       if (tag === 'input' || tag === 'select' || tag === 'textarea') return;
 
       wakeHud();
       switch (e.key.toLowerCase()) {
+        case 'o':
+          if (movieLibraryDialog) {
+            e.preventDefault();
+            document.body.classList.remove('hud-idle');
+            renderMovieLibraryList();
+            movieLibraryDialog.showModal();
+          }
+          break;
+        case '[':
+          e.preventDefault();
+          switchMovieRelative(-1);
+          break;
+        case ']':
+          e.preventDefault();
+          switchMovieRelative(1);
+          break;
         case ' ':
         case 'k':
           e.preventDefault();
@@ -1815,6 +2689,7 @@ import * as THREE from 'three';
 
   bindCommonControls(true);
   detectWebXRSupport();
+  refreshMovieCatalog({ silent: true, applyUrlParam: true });
 
   // ---------------------------------------------------------------------------
   // Main Render Loop (Desktop 3D + WebXR VR/AR)
@@ -1957,7 +2832,14 @@ import * as THREE from 'three';
     cycleHouseLights,
     toggleCurtains,
     recenterView,
+    getMovies: () => movieCatalog.map((m) => ({ ...m })),
+    refreshMovies: () => refreshMovieCatalog({ silent: false, applyUrlParam: false }),
+    selectMovie: (idOrQuery, opts) => selectMovie(idOrQuery, opts),
+    nextMovie: () => switchMovieRelative(1),
+    prevMovie: () => switchMovieRelative(-1),
     getState: () => ({
+      currentMovie: { ...currentMovie },
+      movieCount: movieCatalog.length,
       currentSeatKey,
       lightMode: LIGHT_MODES[currentLightModeIdx],
       curtainsOpenTarget,

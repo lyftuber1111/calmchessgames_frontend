@@ -28,6 +28,14 @@ import {
   createWormholeGraphic,
   installStageWormhole
 } from './wormhole_graphic_0.js';
+import {
+  ensureEnemyShieldDecals,
+  syncEnemyShieldDecals,
+  triggerEnemyShieldDecalHit,
+  updateEnemyShieldDecals,
+  refitEnemyShieldDecals,
+  SHIELD_DECAL_NAMES
+} from './enemy_shield_decals_0.js';
 
 // Delegate cockpit overlay decal on/off operations to the active stage .js module
 function callStageDecalHelper(fnName, ...args) {
@@ -1985,9 +1993,9 @@ class WeaponsSystem {
       colorHex: 0x10b981,
       cssColor: '#10b981',
       glowColor: 'rgba(16, 185, 129, 0.65)',
-      energyCost: 15,
+      energyCost: 5,
       canOverheat: true,
-      cooldownDurationSec: 6,
+      cooldownDurationSec: 3,
       damagePerHit: 4,
       bulletSpeed: 950,
       boltLength: 10.0,
@@ -2540,8 +2548,8 @@ const DEFAULT_STAGE_POWERUPS = [
   { id: 4, powerup_id: 'shield_cell_s2', powerup_name: 'Ion Shield Harmonizer', powerup_type: 'shield', icon: '🔰', model_3d_type: 'torus', model_3d_url: '', color_hex: '#38bdf8', scale: 1.0, length: 2.8, height: 2.8, depth: 2.8, circumference: 7.0, stage_level: 2, device_type: 'all', trigger_events: 'Ion Cloud Interference, Wormhole Coil Resonance Alert', drop_on_enemy_kill: 1, drop_chance_pct: 75, enemy_id: 'all', boost_percentage: 40, is_enabled: 1 },
   { id: 5, powerup_id: 'health_pack_s3', powerup_name: 'Graviton Integrity Restorer', powerup_type: 'health', icon: '🧪', model_3d_type: 'icosahedron', model_3d_url: '', color_hex: '#a855f7', scale: 1.0, length: 2.5, height: 2.5, depth: 2.5, circumference: 6.0, stage_level: 3, device_type: 'all', trigger_events: 'Gravitational Tidal Waves, Core Guardian Awakening', drop_on_enemy_kill: 1, drop_chance_pct: 70, enemy_id: 'all', boost_percentage: 45, is_enabled: 1 },
   { id: 6, powerup_id: 'shield_cell_s3', powerup_name: 'Singularity Void Barrier', powerup_type: 'shield', icon: '🔷', model_3d_type: 'sphere', model_3d_url: '', color_hex: '#6366f1', scale: 1.0, length: 3.0, height: 3.0, depth: 3.0, circumference: 7.5, stage_level: 3, device_type: 'all', trigger_events: 'Singularity Probe Deployment, Heavy Antimatter Eruptions', drop_on_enemy_kill: 1, drop_chance_pct: 75, enemy_id: 'all', boost_percentage: 50, is_enabled: 1 },
-  { id: 7, powerup_id: 'health_pack_s4', powerup_name: 'Quantum Regenerative Core', powerup_type: 'health', icon: '💖', model_3d_type: 'icosahedron', model_3d_url: '', color_hex: '#ec4899', scale: 1.1, length: 2.8, height: 2.8, depth: 2.8, circumference: 7.0, stage_level: 4, device_type: 'all', trigger_events: 'Phase-Shift Anomalies, Quantum Dreadnought Confrontation', drop_on_enemy_kill: 1, drop_chance_pct: 65, enemy_id: 'quantum_dreadnought', boost_percentage: 50, is_enabled: 1 },
-  { id: 8, powerup_id: 'shield_cell_s4', powerup_name: 'Omni-Phase Deflector Matrix', powerup_type: 'shield', icon: '🛡️', model_3d_type: 'octahedron', model_3d_url: '', color_hex: '#00f0ff', scale: 1.2, length: 3.2, height: 3.2, depth: 3.2, circumference: 8.0, stage_level: 4, device_type: 'all', trigger_events: 'Multi-Dimensional Phasing, Antimatter Vortex', drop_on_enemy_kill: 1, drop_chance_pct: 85, enemy_id: 'all', boost_percentage: 60, is_enabled: 1 }
+  { id: 7, powerup_id: 'health_pack_s4', powerup_name: 'Quantum Regenerative Core', powerup_type: 'health', icon: '💖', model_3d_type: 'icosahedron', model_3d_url: '', color_hex: '#ec4899', scale: 1.1, length: 2.8, height: 2.8, depth: 2.8, circumference: 7.0, stage_level: 4, device_type: 'all', trigger_events: 'Phase-Shift Anomalies, Quantum Dreadnought Confrontation', drop_on_enemy_kill: 1, drop_chance_pct: 75, enemy_id: 'all', boost_percentage: 50, is_enabled: 1 },
+  { id: 8, powerup_id: 'shield_cell_s4', powerup_name: 'Omni-Phase Deflector Matrix', powerup_type: 'shield', icon: '🛡️', model_3d_type: 'octahedron', model_3d_url: '', color_hex: '#00f0ff', scale: 1.2, length: 3.2, height: 3.2, depth: 3.2, circumference: 8.0, stage_level: 4, device_type: 'all', trigger_events: 'Multi-Dimensional Phasing, Antimatter Vortex', drop_on_enemy_kill: 1, drop_chance_pct: 80, enemy_id: 'all', boost_percentage: 60, is_enabled: 1 }
 ];
 
 async function fetchGameManagerDatabaseValues(stageLevel = null, deviceType = null) {
@@ -7745,9 +7753,7 @@ function destroyEnemyInstance(e, enemyIndex = -1, forceIgnoreRange = false) {
     e.mesh.userData.movementActive = false;
     e.mesh.userData.physicsActive = false;
     e.mesh.userData.weaponsActive = false;
-    if (e.mesh.userData.waveShieldShell) {
-      e.mesh.userData.waveShieldShell.visible = false;
-    }
+    syncEnemyShieldDecals(e.mesh, 0, 0);
   }
 
   if (e.fromPool && currentStageObjectPool) {
@@ -10303,7 +10309,7 @@ function create3DEnemyMesh(config = {}) {
 
         for (let ci = group.children.length - 1; ci >= 0; ci--) {
           const c = group.children[ci];
-          if (c && !c.isLight && c !== pivot && c !== loadedModel) {
+          if (c && !c.isLight && c !== pivot && c !== loadedModel && !(c.userData && c.userData.isEnemyShieldDecalsGroup)) {
             group.remove(c);
             try { disposeMeshHierarchy(c); } catch (e) {}
           }
@@ -10313,6 +10319,8 @@ function create3DEnemyMesh(config = {}) {
         group.add(pivot);
         group.userData.loadedAsset = loadedModel;
         group.userData.modelPivot = pivot;
+        ensureEnemyShieldDecals(group);
+        refitEnemyShieldDecals(group);
       } catch (procErr) {
         console.warn('[Enemy 3D] Error attaching loaded model:', procErr);
       }
@@ -10344,6 +10352,7 @@ function create3DEnemyMesh(config = {}) {
       circumference: userCircumference,
       radius: userRadius
     };
+    ensureEnemyShieldDecals(group);
     return group;
   }
 
@@ -10371,45 +10380,46 @@ function create3DEnemyMesh(config = {}) {
     attachQuickEffectsToMesh(group, config);
   }
 
+  ensureEnemyShieldDecals(group);
   return group;
 }
 
-let sharedEnemyWaveShieldGeo = null;
-function syncEnemyShieldVisual(mesh, currentShieldHits, maxShieldHits) {
-  if (!mesh) return;
-  const activeShield = Math.max(0, Number(currentShieldHits) || 0);
-  const maxShield = Math.max(activeShield, Number(maxShieldHits) || 0);
-  mesh.userData = mesh.userData || {};
-  let shell = mesh.userData.waveShieldShell || (typeof mesh.getObjectByName === 'function' ? mesh.getObjectByName('enemy_wave_shield_shell') : null);
-  if (activeShield <= 0) {
-    if (shell) shell.visible = false;
-    return;
-  }
-  if (!shell) {
-    if (!sharedEnemyWaveShieldGeo) {
-      sharedEnemyWaveShieldGeo = new THREE.SphereGeometry(1.95, 14, 10);
+// Universal 4-Decal Enemy Shield API (`Decal_QuantumShield_Barrier`, `Decal_QuantumShield_EmitterRing`, `hit_decal`, `ripple_decal`)
+if (typeof window !== 'undefined') {
+  window.SHIELD_DECAL_NAMES = SHIELD_DECAL_NAMES;
+  window.setEnemyShieldDecalVisible = function setEnemyShieldDecalVisible(decalName, visible) {
+    let count = 0;
+    for (let i = 0; i < active3DEnemies.length; i++) {
+      const e = active3DEnemies[i];
+      if (!e || !e.mesh) continue;
+      const ctrl = ensureEnemyShieldDecals(e.mesh);
+      if (ctrl && ctrl.setVisible(decalName, visible)) count++;
     }
-    const shieldMat = new THREE.MeshBasicMaterial({
-      color: 0x00f0ff,
-      transparent: true,
-      opacity: 0.24,
-      wireframe: false,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      side: THREE.DoubleSide
-    });
-    shell = new THREE.Mesh(sharedEnemyWaveShieldGeo, shieldMat);
-    shell.name = 'enemy_wave_shield_shell';
-    shell.userData.isShieldOverlay = true;
-    mesh.add(shell);
-    mesh.userData.waveShieldShell = shell;
-  }
-  shell.visible = true;
-  if (shell.material) {
-    const ratio = maxShield > 0 ? Math.max(0.35, activeShield / maxShield) : 1.0;
-    shell.material.opacity = 0.14 + 0.16 * ratio;
-    shell.material.color.setHex(activeShield >= 2 ? 0x38bdf8 : 0x00f0ff);
-  }
+    return count;
+  };
+  window.toggleEnemyShieldDecal = function toggleEnemyShieldDecal(decalName) {
+    let lastState = false;
+    for (let i = 0; i < active3DEnemies.length; i++) {
+      const e = active3DEnemies[i];
+      if (!e || !e.mesh) continue;
+      const ctrl = ensureEnemyShieldDecals(e.mesh);
+      if (ctrl) lastState = ctrl.toggle(decalName);
+    }
+    return lastState;
+  };
+  window.setAllEnemyShieldDecalsVisible = function setAllEnemyShieldDecalsVisible(visible) {
+    let count = 0;
+    for (let i = 0; i < active3DEnemies.length; i++) {
+      const e = active3DEnemies[i];
+      if (!e || !e.mesh) continue;
+      const ctrl = ensureEnemyShieldDecals(e.mesh);
+      if (ctrl) {
+        ctrl.setShieldEnabled(Boolean(visible));
+        count++;
+      }
+    }
+    return count;
+  };
 }
 
 function triggerEnemyHitSpark(position, isShieldHit = false) {
@@ -10672,7 +10682,8 @@ function spawnEnemyWaveFromPool(forcedCount = null, waveConfig = null, enemyPool
     mesh.userData.maxHits = hits;
     mesh.userData.currentShieldHits = shieldHits;
     mesh.userData.maxShieldHits = shieldHits;
-    syncEnemyShieldVisual(mesh, shieldHits, shieldHits);
+    ensureEnemyShieldDecals(mesh);
+    syncEnemyShieldDecals(mesh, shieldHits, shieldHits);
 
     if (!fromPool && scene && mesh.parent !== scene) {
       scene.add(mesh);
@@ -11208,6 +11219,7 @@ function updateEnemiesCombat(delta) {
     e.distanceToPlayerUnits = postMoveDist;
     e.distanceToPlayerKm = postMoveDist * KM_PER_WORLD_UNIT;
     e.inWeaponRange = postMoveDist <= WEAPON_MAX_RANGE_UNITS;
+    updateEnemyShieldDecals(e.mesh, delta, now * 0.001);
 
     // Decoupled Enemy Multi-Weapon Firing: each weapon checks its own millisecond cadence timer
     if (e.weapons && Array.isArray(e.weapons) && e.weapons.length > 0) {
@@ -11489,7 +11501,13 @@ function updateEnemiesCombat(delta) {
           if (e.mesh && e.mesh.userData) {
             e.mesh.userData.currentShieldHits = e.currentShieldHits;
           }
-          syncEnemyShieldVisual(e.mesh, e.currentShieldHits, e.maxShieldHits || curShield);
+          if (e.currentShieldHits > 0) {
+            const impactDir = new THREE.Vector3().subVectors(boltCurrPos, e.mesh.position);
+            syncEnemyShieldDecals(e.mesh, e.currentShieldHits, e.maxShieldHits || curShield);
+            triggerEnemyShieldDecalHit(e.mesh, impactDir);
+          } else {
+            syncEnemyShieldDecals(e.mesh, 0, e.maxShieldHits || curShield);
+          }
           triggerEnemyHitSpark(e.mesh.position, true);
           if (audioMgr && typeof audioMgr.playObjectiveTone === 'function') {
             audioMgr.playObjectiveTone(e.currentShieldHits === 0 ? 'action_complete' : 'click');
@@ -14081,8 +14099,8 @@ function getDeviceControlsHint() {
 }
 
 function getFallbackObjectivesForStage(stageLevel) {
-  const reqKills = state.stageRequiredKills || (stageLevel === 1 ? 20 : stageLevel === 2 ? 15 : stageLevel === 3 ? 16 : 25);
-  const targetDist = state.stageTargetDistance || (stageLevel === 1 ? 65000 : stageLevel === 2 ? 35000 : stageLevel === 3 ? 35000 : (stageLevel === 4 || stageLevel === 5) ? 10000 : 5000);
+  const reqKills = state.stageRequiredKills || (stageLevel === 1 ? 20 : stageLevel === 2 ? 15 : stageLevel === 3 ? 16 : stageLevel === 4 ? 16 : 25);
+  const targetDist = state.stageTargetDistance || (stageLevel === 1 ? 65000 : stageLevel === 2 ? 35000 : stageLevel === 3 ? 35000 : stageLevel === 4 ? 30000 : stageLevel === 5 ? 10000 : 5000);
   const reqWaves = (state.stageRequiredWaves !== undefined && state.stageRequiredWaves !== null)
     ? Math.max(0, parseInt(state.stageRequiredWaves, 10) || 0)
     : (stageLevel === 1 ? 10 : 0);
@@ -14110,8 +14128,8 @@ function getFallbackObjectivesForStage(stageLevel) {
       ];
     case 4:
       return [
-        { id: 'obj-kills', key: 'kills', type: 'kills', target: reqKills, requiredForWarp: true, title: `Annihilate ${reqKills} Quantum Dreadnoughts`, desc: 'Destroy phase-shifting capital dreadnoughts and combat escort wings.', action: 'target_hostile', actionLabel: '🎯 Target Threat' },
-        { id: 'obj-distance', key: 'distance', type: 'distance', target: targetDist, requiredForWarp: true, title: `Extraction Conduit Proximity < ${targetDist.toLocaleString()} KM`, desc: 'Navigate vessel into quantum extraction conduit coordinates < 10,000 KM.', action: 'vector_lock', actionLabel: '🛰️ Lock Vector' }
+        { id: 'obj-kills', key: 'kills', type: 'kills', target: reqKills, requiredForWarp: true, title: `Destroy ${reqKills} Quantum Dreadnoughts`, desc: 'Destroy shielded Quantum Dreadnoughts across 5 paced waves.', action: 'target_hostile', actionLabel: '🎯 Target Threat' },
+        { id: 'obj-distance', key: 'distance', type: 'distance', target: targetDist, requiredForWarp: true, title: `Extraction Conduit Proximity < ${targetDist.toLocaleString()} KM`, desc: `Navigate vessel into quantum extraction conduit coordinates < ${targetDist.toLocaleString()} KM.`, action: 'vector_lock', actionLabel: '🛰️ Lock Vector' }
       ];
     case 5:
       return [

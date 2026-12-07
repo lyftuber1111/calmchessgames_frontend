@@ -48,7 +48,7 @@ export const STAGE4_SHIELD_DECAL_NAMES = Array.isArray(STAGE4_LOCAL_SHIELD_DECAL
   ? [...STAGE4_LOCAL_SHIELD_DECAL_NAMES]
   : ['Decal_QuantumShield_Barrier', 'Decal_QuantumShield_EmitterRing', 'hit_decal', 'ripple_decal'];
 
-export const STAGE4_WEAPON_DAMAGE = 6;
+export const STAGE4_WEAPON_DAMAGE = 1;
 
 export function getDreadnoughtWeaponDecals(enemyOrMesh) {
   const mesh = (enemyOrMesh && enemyOrMesh.mesh) ? enemyOrMesh.mesh : enemyOrMesh;
@@ -95,9 +95,10 @@ export function resetDreadnoughtWeaponDecals(enemyOrMesh) {
   setDreadnoughtWeaponDecalEnabled(mesh, 'all', false);
   const ctrl = mesh.userData && (mesh.userData.proceduralController || mesh.userData.quantumDreadnought);
   if (ctrl) {
-    if (typeof ctrl.setShieldEnabled === 'function') ctrl.setShieldEnabled(true);
-    if (typeof ctrl.setHitDecalEnabled === 'function') ctrl.setHitDecalEnabled(false);
-    if (typeof ctrl.setRippleDecalEnabled === 'function') ctrl.setRippleDecalEnabled(false);
+    const hasActiveShield = (mesh.userData && mesh.userData.currentShieldHits !== undefined)
+      ? (Number(mesh.userData.currentShieldHits) > 0)
+      : true;
+    if (typeof ctrl.setShieldEnabled === 'function') ctrl.setShieldEnabled(hasActiveShield);
   }
   const ud = mesh.userData;
   if (ud) {
@@ -142,9 +143,10 @@ export const stageConfig = {
     xrMode: 'desktop-vr',
     description: "Deepest reaches beyond physical spacetime. Omnipresent temporal warping and reality fractures.",
     parScore: 50000,
-    requiredKills: 25,
-    warpTargetDistance: 10000,
-    missionObjectives: "Annihilate 25 Quantum Dreadnoughts and reach quantum extraction conduit < 10,000 KM.",
+    requiredKills: 16,
+    warpTargetDistance: 30000,
+    requiredWaves: 0,
+    missionObjectives: "Destroy 16 Quantum Dreadnoughts across 5 paced waves and reach quantum extraction conduit < 30,000 KM.",
     eventsWithin: "Phase-Shift Anomalies, Multi-Dimensional Phasing, Antimatter Vortex, Quantum Dreadnought Confrontation",
     endLevelEvent: "Quantum Conduit Realignment & Safe Extraction",
     cockpitOverlayAsset: "scene_images/screen_decals_spider_web_overlay_4.glb",
@@ -169,36 +171,61 @@ export const stageConfig = {
   },
   events_within_level: "Phase-Shift Anomalies, Multi-Dimensional Phasing, Antimatter Vortex, Quantum Dreadnought Confrontation",
   end_level_event: "Quantum Conduit Realignment & Safe Extraction",
-  mission_objectives: "Annihilate 25 Quantum Dreadnoughts and reach quantum extraction conduit < 10,000 KM.",
-  required_enemy_kills: 25,
-  warp_target_distance: 10000,
+  mission_objectives: "Destroy 16 Quantum Dreadnoughts across 5 paced waves and reach quantum extraction conduit < 30,000 KM.",
+  required_enemy_kills: 16,
+  warp_target_distance: 30000,
+  required_waves: 0,
   description: "Deepest reaches beyond physical spacetime. Omnipresent temporal warping and reality fractures.",
   par_score: 50000,
   waves: [
     {
         "wave_number": 1,
-        "enemy_count": 6,
+        "enemy_count": 3,
         "interval_seconds": 0,
         "delay_ms": 0,
-        "description": "Wave 1: Sector Assault (6 Enemies)"
+        "enemy_shield_hits": 2,
+        "enemy_hits_to_destroy": 2,
+        "description": "Wave 1: Quantum Vanguard (3 Dreadnoughts, Shield 2, 2 Hits)"
     },
     {
         "wave_number": 2,
-        "enemy_count": 10,
-        "interval_seconds": 15,
-        "delay_ms": 15000,
-        "description": "Wave 2: Sector Assault (10 Enemies)"
+        "enemy_count": 4,
+        "interval_seconds": 14,
+        "delay_ms": 14000,
+        "enemy_shield_hits": 2,
+        "enemy_hits_to_destroy": 2,
+        "description": "Wave 2: Phase Flankers (4 Dreadnoughts, Shield 2, 2 Hits)"
     },
     {
         "wave_number": 3,
-        "enemy_count": 9,
+        "enemy_count": 4,
+        "interval_seconds": 14,
+        "delay_ms": 28000,
+        "enemy_shield_hits": 2,
+        "enemy_hits_to_destroy": 2,
+        "description": "Wave 3: Conduit Escort (4 Dreadnoughts, Shield 2, 2 Hits)"
+    },
+    {
+        "wave_number": 4,
+        "enemy_count": 4,
         "interval_seconds": 15,
-        "delay_ms": 30000,
-        "description": "Wave 3: Sector Assault (9 Enemies)"
+        "delay_ms": 43000,
+        "enemy_shield_hits": 2,
+        "enemy_hits_to_destroy": 3,
+        "description": "Wave 4: Quantum Heavy Wing (4 Dreadnoughts, Shield 2, 3 Hits)"
+    },
+    {
+        "wave_number": 5,
+        "enemy_count": 5,
+        "interval_seconds": 16,
+        "delay_ms": 59000,
+        "enemy_shield_hits": 2,
+        "enemy_hits_to_destroy": 3,
+        "description": "Wave 5: Dreadnought Command Fleet (5 Dreadnoughts, Shield 2, 3 Hits)"
     }
 ],
-  total_waves: 3,
-  wave_interval_seconds: 15,
+  total_waves: 5,
+  wave_interval_seconds: 14,
   visual: {
     themeName: "Quantum Phasor Magenta",
     colors: {
@@ -259,9 +286,9 @@ export const stageConfig = {
         "color": "#10b981",
         "damage": 4,
         "bullet_speed": 950,
-        "energy_drain_pct": 15,
+        "energy_drain_pct": 5,
         "can_overheat": 1,
-        "cooldown_seconds": 6,
+        "cooldown_seconds": 3,
         "acquire_event": "deep_core_breakthrough",
         "description": "Sub-atomic pulse rifle optimized for deep singularity warfare.",
         "scale": 1,
@@ -313,10 +340,12 @@ export const stageConfig = {
         "depth": (QUANTUM_DREADNOUGHT_METADATA && QUANTUM_DREADNOUGHT_METADATA.dimensions && QUANTUM_DREADNOUGHT_METADATA.dimensions.depth) || 7.0,
         "circumference": (QUANTUM_DREADNOUGHT_METADATA && QUANTUM_DREADNOUGHT_METADATA.circumference) || 18.89,
         "color": "#ef476f",
-        "hits": 35,
-        "armor": 90,
+        "hits": 2,
+        "hits_to_destroy": 2,
+        "armor": 35,
         "has_force_field": 1,
-        "shield": 15,
+        "shield": 2,
+        "shield_capacity_hits": 2,
         "speed": 90,
         "attack_damage": STAGE4_WEAPON_DAMAGE,
         "weapon_name": "Quantum Rapid-Fire Laser Array",
@@ -335,10 +364,10 @@ export const stageConfig = {
         "weapon_special_fx": "cockpit_overlay_decals",
         "weapon_special_fx_file": "scene_images/screen_decals_spider_web_overlay_4.glb",
         "weapon_special_fx_type": "overlay",
-        "fire_rate": 2.4,
-        "fire_rate_seconds": 2.4,
-        "fire_rate_ms": 2400,
-        "fire_rate_times_per_sec": 0.417,
+        "fire_rate": 3.8,
+        "fire_rate_seconds": 3.8,
+        "fire_rate_ms": 3800,
+        "fire_rate_times_per_sec": 0.263,
         "weapons": [
             {
                 "id": "ew_quantum_dreadnought_0",
@@ -354,9 +383,9 @@ export const stageConfig = {
                 "scale": 1, "scale_x": 1, "scale_y": 1, "scale_z": 1,
                 "size_x": 1, "size_y": 1, "size_z": 1,
                 "dimensions": { "x": 1, "y": 1, "z": 1 },
-                "fire_rate_times_per_sec": 0.417,
-                "fire_interval_ms": 2400,
-                "fire_rate_seconds": 2.4,
+                "fire_rate_times_per_sec": 0.263,
+                "fire_interval_ms": 3800,
+                "fire_rate_seconds": 3.8,
                 "damage": STAGE4_WEAPON_DAMAGE,
                 "speed": 650,
                 "color": "#ff2b68",
@@ -402,8 +431,8 @@ export const stageConfig = {
         "device_type": "all",
         "trigger_events": "Phase-Shift Anomalies, Quantum Dreadnought Confrontation",
         "drop_on_enemy_kill": 1,
-        "drop_chance_pct": 60,
-        "enemy_id": "quantum_dreadnought",
+        "drop_chance_pct": 75,
+        "enemy_id": "all",
         "boost_percentage": 50,
         "description": "Sub-atomic phase reconstructor restoring vessel structural integrity by +50%.",
         "is_enabled": 1
@@ -476,10 +505,10 @@ export const stageConfig = {
     {
         "id": "kills",
         "type": "kills",
-        "target": 25,
+        "target": 16,
         "current": 0,
-        "title": "Annihilate 25 Quantum Dreadnoughts",
-        "description": "Annihilate 25 Quantum Dreadnoughts and reach quantum extraction conduit < 10,000 KM.",
+        "title": "Destroy 16 Quantum Dreadnoughts",
+        "description": "Destroy 16 Quantum Dreadnoughts across 5 paced waves and reach quantum extraction conduit < 30,000 KM.",
         "requiredForWarp": true,
         "actionText": "🎯 Target Threat",
         "actionId": "target_enemy"
@@ -487,9 +516,9 @@ export const stageConfig = {
     {
         "id": "distance",
         "type": "distance",
-        "target": 10000,
-        "title": "Extraction Conduit Proximity < 10,000 KM",
-        "description": "Navigate vessel into quantum extraction conduit coordinates < 10,000 KM",
+        "target": 30000,
+        "title": "Extraction Conduit Proximity < 30,000 KM",
+        "description": "Navigate vessel into quantum extraction conduit coordinates < 30,000 KM",
         "requiredForWarp": true,
         "actionText": "🛰️ Lock Vector",
         "actionId": "lock_vector"
@@ -688,13 +717,15 @@ function tickStage4WeaponAndShieldTimers(e, dt, now, context) {
     return;
   }
 
-  // Auto-clear temporary shield hit_decal & ripple_decal after shockwave finishes
+  // Auto-clear temporary shield hit_decal & ripple_decal only if enemy shield has been depleted
   if (e._shieldHitClearAt && now >= e._shieldHitClearAt) {
     e._shieldHitClearAt = 0;
-    const ctrl = ud && (ud.proceduralController || ud.quantumDreadnought);
-    if (ctrl) {
-      if (typeof ctrl.setHitDecalEnabled === 'function') ctrl.setHitDecalEnabled(false);
-      if (typeof ctrl.setRippleDecalEnabled === 'function') ctrl.setRippleDecalEnabled(false);
+    if ((e.currentShieldHits || 0) <= 0) {
+      const ctrl = ud && (ud.proceduralController || ud.quantumDreadnought);
+      if (ctrl) {
+        if (typeof ctrl.setHitDecalEnabled === 'function') ctrl.setHitDecalEnabled(false);
+        if (typeof ctrl.setRippleDecalEnabled === 'function') ctrl.setRippleDecalEnabled(false);
+      }
     }
   }
 
@@ -959,18 +990,20 @@ export function updateEnemyMovement(e, delta, context) {
     const lbolt = laserBolts[li];
     if (!lbolt || !lbolt.mesh) continue;
     const ldist = lbolt.mesh.position.distanceTo(e.mesh.position);
-    if (ldist < 7.2) {
+    if (ldist < 3.6) {
       const dodgeDir = new THREE.Vector3().subVectors(e.mesh.position, lbolt.mesh.position);
-      // Trigger hex hit_decal & ripple_decal shockwave when player fire grazes the quantum shield
-      const ctrl = e.mesh.userData && (e.mesh.userData.proceduralController || e.mesh.userData.quantumDreadnought);
-      if (ctrl && typeof ctrl.triggerShieldHit === 'function' && (!e._shieldHitClearAt || now > e._shieldHitClearAt - 800)) {
-        ctrl.triggerShieldHit(new THREE.Vector3(-dodgeDir.x, -dodgeDir.y, Math.max(0.4, -dodgeDir.z)).normalize());
-        e._shieldHitClearAt = now + 1400;
+      // Trigger hex hit_decal & ripple_decal shockwave only while quantum shield is still active
+      if ((e.currentShieldHits || 0) > 0) {
+        const ctrl = e.mesh.userData && (e.mesh.userData.proceduralController || e.mesh.userData.quantumDreadnought);
+        if (ctrl && typeof ctrl.triggerShieldHit === 'function' && (!e._shieldHitClearAt || now > e._shieldHitClearAt - 800)) {
+          ctrl.triggerShieldHit(new THREE.Vector3(-dodgeDir.x, -dodgeDir.y, Math.max(0.4, -dodgeDir.z)).normalize());
+          e._shieldHitClearAt = now + 1400;
+        }
       }
       dodgeDir.z = 0;
       if (dodgeDir.lengthSq() > 0.001) {
         dodgeDir.normalize();
-        e.mesh.position.addScaledVector(dodgeDir, 20.0 * delta);
+        e.mesh.position.addScaledVector(dodgeDir, 7.0 * delta);
       }
       break;
     }
@@ -1258,15 +1291,21 @@ export function pullEnemyWave(waveNumber = 1, engineApi = null, context = {}) {
   const targetScene = (context && context.scene) || (api && api.scene) || (typeof window !== 'undefined' && window.scene) || null;
   ensureStageProceduralEnemyPool(api, targetScene);
 
-  const waves = stageConfig.waves || [
-    { wave_number: 1, enemy_count: 6, interval_seconds: 0 },
-    { wave_number: 2, enemy_count: 10, interval_seconds: 15 },
-    { wave_number: 3, enemy_count: 9, interval_seconds: 15 }
-  ];
-  const waveCfg = waves.find(w => w.wave_number === waveNumber) || waves[waveNumber - 1] || {
+  const liveWaves = (api.state && Array.isArray(api.state.stageWaves) && api.state.stageWaves.length > 0)
+    ? api.state.stageWaves
+    : (stageConfig.waves || [
+      { wave_number: 1, enemy_count: 3, interval_seconds: 0, enemy_shield_hits: 2, enemy_hits_to_destroy: 2 },
+      { wave_number: 2, enemy_count: 4, interval_seconds: 14, enemy_shield_hits: 2, enemy_hits_to_destroy: 2 },
+      { wave_number: 3, enemy_count: 4, interval_seconds: 14, enemy_shield_hits: 2, enemy_hits_to_destroy: 2 },
+      { wave_number: 4, enemy_count: 4, interval_seconds: 15, enemy_shield_hits: 2, enemy_hits_to_destroy: 3 },
+      { wave_number: 5, enemy_count: 5, interval_seconds: 16, enemy_shield_hits: 2, enemy_hits_to_destroy: 3 }
+    ]);
+  const waveCfg = liveWaves.find(w => Number(w.wave_number) === Number(waveNumber)) || liveWaves[waveNumber - 1] || {
     wave_number: waveNumber,
-    enemy_count: waveNumber === 1 ? 6 : (waveNumber === 2 ? 10 : 9),
-    interval_seconds: waveNumber === 1 ? 0 : 15
+    enemy_count: waveNumber === 1 ? 3 : (waveNumber >= 5 ? 5 : 4),
+    interval_seconds: waveNumber === 1 ? 0 : 14,
+    enemy_shield_hits: 2,
+    enemy_hits_to_destroy: waveNumber >= 4 ? 3 : 2
   };
 
   return api.spawnEnemyWaveFromPool(waveCfg.enemy_count, waveCfg, stageConfig.enemies);
@@ -1288,16 +1327,40 @@ export function updateStageWaves(engineApi, context = {}) {
 
   const now = context.now || performance.now();
   const activeEnemies = context.activeEnemies || (typeof api.getActiveEnemies === 'function' ? api.getActiveEnemies() : []);
-  const totalWaves = stageConfig.total_waves || (Array.isArray(stageConfig.waves) ? stageConfig.waves.length : 3);
-  const waveIntervalMs = (stageConfig.wave_interval_seconds || 15) * 1000;
+  const liveWaves = (Array.isArray(st.stageWaves) && st.stageWaves.length > 0) ? st.stageWaves : (stageConfig.waves || []);
+  const totalWaves = (st.totalWaves && st.totalWaves > 0) ? st.totalWaves : (stageConfig.total_waves || liveWaves.length || 5);
+  const defaultIntervalSec = st.waveIntervalSeconds || stageConfig.wave_interval_seconds || 14;
 
   if (st.currentWave === 0) {
     pullEnemyWave(1, api, context);
   } else if (st.currentWave < totalWaves) {
     const waveElapsed = now - (st.waveStartTime || 0);
+    const nextWaveNum = st.currentWave + 1;
+    const nextWaveCfg = liveWaves.find(w => Number(w.wave_number) === nextWaveNum) || liveWaves[nextWaveNum - 1];
+    const nextIntervalSec = (nextWaveCfg && Number(nextWaveCfg.interval_seconds) > 0)
+      ? Number(nextWaveCfg.interval_seconds)
+      : defaultIntervalSec;
+    const waveIntervalMs = Math.max(2500, nextIntervalSec * 1000);
     const curWaveRemaining = activeEnemies.filter(e => e && e.isActive && e.waveNumber === st.currentWave).length;
-    if (waveElapsed >= waveIntervalMs || (curWaveRemaining === 0 && waveElapsed >= 4500)) {
-      pullEnemyWave(st.currentWave + 1, api, context);
+    if (waveElapsed >= waveIntervalMs || (curWaveRemaining === 0 && waveElapsed >= 2500)) {
+      pullEnemyWave(nextWaveNum, api, context);
+    }
+  } else {
+    const liveActive = activeEnemies.filter(e => e && e.isActive && e.mesh && !(e.mesh.userData && e.mesh.userData.inPool));
+    const reqKills = Number(st.stageRequiredKills || stageConfig.required_enemy_kills || 16);
+    const killsDone = Number(st.stageKills || 0);
+    const deficit = reqKills - (killsDone + liveActive.length);
+    const waveElapsed = now - (st.waveStartTime || 0);
+    if (deficit > 0 && waveElapsed >= (liveActive.length === 0 ? 2500 : 5000)) {
+      api.spawnEnemyWaveFromPool(deficit, {
+        wave_number: totalWaves,
+        enemy_count: deficit,
+        interval_seconds: 0,
+        enemy_shield_hits: 2,
+        enemy_hits_to_destroy: 2,
+        isReinforcement: true,
+        description: `Reinforcement Wave (${deficit} Dreadnought${deficit === 1 ? '' : 's'})`
+      }, stageConfig.enemies);
     }
   }
 }

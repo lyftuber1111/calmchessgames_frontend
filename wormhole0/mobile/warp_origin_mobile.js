@@ -237,11 +237,14 @@ export const stageConfig = {
     theme: "Warp Cyan Corridor",
     device: 'mobile',
     xrMode: 'mobile-xr',
-    description: "Initial entry vector into unstable hyperspace corridor. Low grav-shearing and entry reconnaissance.",
-    parScore: 5000,
-    requiredKills: 10,
-    warpTargetDistance: 50000,
-    missionObjectives: "Destroy 10 Void Recon Drones and pilot vessel to within < 50,000 KM of singularity core to unlock warp.",
+    description: "Initial entry vector into unstable hyperspace corridor. Easy 10-wave introductory sector.",
+    parScore: 4500,
+    requiredKills: 20,
+    warpTargetDistance: 65000,
+    requiredWaves: 10,
+    totalWaves: 10,
+    waveIntervalSeconds: 10,
+    missionObjectives: "Easy Entry Mission: Survive all 10 enemy waves, destroy 20 hostile drones/interceptors, and fly within < 65,000 KM of the cyan singularity core to unlock the warp jump gate.",
     eventsWithin: "Sub-space Entry, Nav-Beacon Calibration, Asteroid Debris Belt, Anomaly Alpha Spike, Plasma Surge Alert",
     endLevelEvent: "Warp Horizon Jump Gate Initialized",
     cockpitOverlayAsset: "scene_images/screen_decals_spider_web_overlay_4.glb",
@@ -266,29 +269,106 @@ export const stageConfig = {
   },
   events_within_level: "Sub-space Entry, Nav-Beacon Calibration, Asteroid Debris Belt, Anomaly Alpha Spike, Plasma Surge Alert",
   end_level_event: "Warp Horizon Jump Gate Initialized",
-  mission_objectives: "Destroy 10 Void Recon Drones and pilot vessel to within < 50,000 KM of singularity core to unlock warp.",
-  required_enemy_kills: 10,
-  warp_target_distance: 50000,
-  description: "Initial entry vector into unstable hyperspace corridor. Low grav-shearing and entry reconnaissance.",
-  par_score: 5000,
+  mission_objectives: "Easy Entry Mission: Survive all 10 enemy waves, destroy 20 hostile drones/interceptors, and fly within < 65,000 KM of the cyan singularity core to unlock the warp jump gate.",
+  required_enemy_kills: 20,
+  warp_target_distance: 65000,
+  required_waves: 10,
+  description: "Initial entry vector into unstable hyperspace corridor. Easy 10-wave introductory sector.",
+  par_score: 4500,
   waves: [
     {
         "wave_number": 1,
-        "enemy_count": 5,
+        "enemy_count": 2,
         "interval_seconds": 0,
         "delay_ms": 0,
-        "description": "Wave 1: Recon Vanguard (5 Enemies)"
+        "enemy_shield_hits": 0,
+        "enemy_hits_to_destroy": 1,
+        "description": "Wave 1: Entry Scout Pair (2 Enemies | Shield 0 | 1 Hit)"
     },
     {
         "wave_number": 2,
-        "enemy_count": 10,
-        "interval_seconds": 15,
-        "delay_ms": 15000,
-        "description": "Wave 2: Full Assault Swarm (10 Enemies)"
+        "enemy_count": 2,
+        "interval_seconds": 10,
+        "delay_ms": 10000,
+        "enemy_shield_hits": 0,
+        "enemy_hits_to_destroy": 1,
+        "description": "Wave 2: Corridor Probe Wing (2 Enemies | Shield 0 | 1 Hit)"
+    },
+    {
+        "wave_number": 3,
+        "enemy_count": 3,
+        "interval_seconds": 10,
+        "delay_ms": 20000,
+        "enemy_shield_hits": 0,
+        "enemy_hits_to_destroy": 1,
+        "description": "Wave 3: Perimeter Patrol (3 Enemies | Shield 0 | 1 Hit)"
+    },
+    {
+        "wave_number": 4,
+        "enemy_count": 3,
+        "interval_seconds": 10,
+        "delay_ms": 30000,
+        "enemy_shield_hits": 0,
+        "enemy_hits_to_destroy": 1,
+        "description": "Wave 4: Recon Flankers (3 Enemies | Shield 0 | 1 Hit)"
+    },
+    {
+        "wave_number": 5,
+        "enemy_count": 3,
+        "interval_seconds": 10,
+        "delay_ms": 40000,
+        "enemy_shield_hits": 1,
+        "enemy_hits_to_destroy": 1,
+        "description": "Wave 5: Shielded Vanguard (3 Enemies | Shield 1 | 1 Hit)"
+    },
+    {
+        "wave_number": 6,
+        "enemy_count": 3,
+        "interval_seconds": 11,
+        "delay_ms": 51000,
+        "enemy_shield_hits": 1,
+        "enemy_hits_to_destroy": 1,
+        "description": "Wave 6: Ion Skirmishers (3 Enemies | Shield 1 | 1 Hit)"
+    },
+    {
+        "wave_number": 7,
+        "enemy_count": 4,
+        "interval_seconds": 11,
+        "delay_ms": 62000,
+        "enemy_shield_hits": 1,
+        "enemy_hits_to_destroy": 1,
+        "description": "Wave 7: Interceptor Flight (4 Enemies | Shield 1 | 1 Hit)"
+    },
+    {
+        "wave_number": 8,
+        "enemy_count": 4,
+        "interval_seconds": 11,
+        "delay_ms": 73000,
+        "enemy_shield_hits": 1,
+        "enemy_hits_to_destroy": 2,
+        "description": "Wave 8: Armored Escort Wing (4 Enemies | Shield 1 | 2 Hits)"
+    },
+    {
+        "wave_number": 9,
+        "enemy_count": 4,
+        "interval_seconds": 12,
+        "delay_ms": 85000,
+        "enemy_shield_hits": 1,
+        "enemy_hits_to_destroy": 2,
+        "description": "Wave 9: Horizon Guard Squadron (4 Enemies | Shield 1 | 2 Hits)"
+    },
+    {
+        "wave_number": 10,
+        "enemy_count": 5,
+        "interval_seconds": 12,
+        "delay_ms": 97000,
+        "enemy_shield_hits": 2,
+        "enemy_hits_to_destroy": 2,
+        "description": "Wave 10: Final Entry Command Wave (5 Enemies | Shield 2 | 2 Hits)"
     }
 ],
-  total_waves: 2,
-  wave_interval_seconds: 15,
+  total_waves: 10,
+  wave_interval_seconds: 10,
   visual: {
     themeName: "Warp Cyan Corridor",
     colors: {
@@ -446,14 +526,14 @@ export const stageConfig = {
         enemyKey: 'drone_phase_interceptor_3',
         enemyId: 'phase_interceptor',
         initialSize: 12,
-        maxSize: 16
+        maxSize: 20
       },
       'recon_drone_2.8m': {
         poolName: RECON_DRONE_PROCEDURAL_ENEMY_POOL_NAME,
         enemyKey: 'recon_drone_2.8m',
         enemyId: 'void_recon_drone',
         initialSize: 12,
-        maxSize: 16
+        maxSize: 20
       }
     }
   },
@@ -766,24 +846,38 @@ export const stageConfig = {
   objectives: [
     {
         "id": "kills",
+        "key": "kills",
         "type": "kills",
-        "target": 10,
+        "target": 20,
         "current": 0,
-        "title": "Destroy 10 Void Recon Drones",
-        "description": "Destroy 10 Void Recon Drones and pilot vessel to within < 50,000 KM of singularity core to unlock warp.",
+        "title": "Destroy 20 Hostile Drones & Interceptors",
+        "description": "Easy Entry Mission: Destroy 20 hostile units across the 10 incoming waves.",
         "requiredForWarp": true,
         "actionText": "🎯 Target Threat",
         "actionId": "target_enemy"
     },
     {
         "id": "distance",
+        "key": "distance",
         "type": "distance",
-        "target": 50000,
-        "title": "Singularity Proximity < 50,000 KM",
-        "description": "Pilot vessel to within < 50,000 KM of cyan singularity core",
+        "target": 65000,
+        "title": "Singularity Proximity < 65,000 KM",
+        "description": "Pilot vessel to within < 65,000 KM of cyan singularity core",
         "requiredForWarp": true,
         "actionText": "🛰️ Lock Vector",
         "actionId": "lock_vector"
+    },
+    {
+        "id": "waves",
+        "key": "waves",
+        "type": "waves",
+        "target": 10,
+        "current": 0,
+        "title": "Survive All 10 Enemy Waves",
+        "description": "Engage all 10 hostile waves (gentle shield 0–2 & 1–2 hits to destroy)",
+        "requiredForWarp": true,
+        "actionText": "🌊 Engage Wave",
+        "actionId": "target_enemy"
     }
 ],
   controls: {
@@ -2090,14 +2184,15 @@ export function pullEnemyWave(waveNumber = 1, engineApi = null, context = {}) {
   const targetScene = (context && context.scene) || (api && api.scene) || (typeof window !== 'undefined' && window.scene) || null;
   ensureStageProceduralEnemyPools(api, targetScene);
 
-  const waves = stageConfig.waves || [
-    { wave_number: 1, enemy_count: 5, interval_seconds: 0 },
-    { wave_number: 2, enemy_count: 10, interval_seconds: 15 }
-  ];
-  const waveCfg = waves.find(w => w.wave_number === waveNumber) || waves[waveNumber - 1] || {
+  const waves = (api.state && Array.isArray(api.state.stageWaves) && api.state.stageWaves.length > 0)
+    ? api.state.stageWaves
+    : (stageConfig.waves || []);
+  const waveCfg = waves.find(w => Number(w.wave_number) === Number(waveNumber)) || waves[waveNumber - 1] || {
     wave_number: waveNumber,
-    enemy_count: waveNumber === 1 ? 5 : 10,
-    interval_seconds: waveNumber === 1 ? 0 : 15
+    enemy_count: 3,
+    interval_seconds: waveNumber === 1 ? 0 : 10,
+    enemy_shield_hits: waveNumber >= 5 ? 1 : 0,
+    enemy_hits_to_destroy: waveNumber >= 8 ? 2 : 1
   };
 
   return api.spawnEnemyWaveFromPool(waveCfg.enemy_count, waveCfg, stageConfig.enemies);
@@ -2119,16 +2214,51 @@ export function updateStageWaves(engineApi, context = {}) {
 
   const now = context.now || performance.now();
   const activeEnemies = context.activeEnemies || (typeof api.getActiveEnemies === 'function' ? api.getActiveEnemies() : []);
-  const totalWaves = stageConfig.total_waves || (Array.isArray(stageConfig.waves) ? stageConfig.waves.length : 2);
-  const waveIntervalMs = (stageConfig.wave_interval_seconds || 15) * 1000;
+  const liveActiveEnemies = activeEnemies.filter(e =>
+    e && e.isActive !== false && e.mesh &&
+    !(e.mesh.userData && e.mesh.userData.inPool) &&
+    !(e.mesh.userData && e.mesh.userData.isActive === false)
+  );
+  const activeWavesList = (Array.isArray(st.stageWaves) && st.stageWaves.length > 0)
+    ? st.stageWaves
+    : (Array.isArray(stageConfig.waves) ? stageConfig.waves : []);
+  const totalWaves = Number(st.totalWaves) || activeWavesList.length || stageConfig.total_waves || 10;
+  const defaultIntervalSec = Number(st.waveIntervalSeconds) || stageConfig.wave_interval_seconds || 10;
+  const requiredKills = Number(
+    st.stageRequiredKills !== undefined && st.stageRequiredKills !== null
+      ? st.stageRequiredKills
+      : (stageConfig.required_enemy_kills ?? 20)
+  ) || 0;
+  const killsDone = Number(st.stageKills) || 0;
 
   if (st.currentWave === 0) {
     pullEnemyWave(1, api, context);
   } else if (st.currentWave < totalWaves) {
     const waveElapsed = now - (st.waveStartTime || 0);
-    const curWaveRemaining = activeEnemies.filter(e => e && e.isActive && e.waveNumber === st.currentWave).length;
-    if (waveElapsed >= waveIntervalMs || (curWaveRemaining === 0 && waveElapsed >= 4500)) {
-      pullEnemyWave(st.currentWave + 1, api, context);
+    const nextWaveNum = st.currentWave + 1;
+    const nextWaveCfg = activeWavesList.find(w => Number(w.wave_number) === nextWaveNum) || activeWavesList[nextWaveNum - 1];
+    const nextIntervalSec = (nextWaveCfg && nextWaveCfg.interval_seconds !== undefined && Number(nextWaveCfg.interval_seconds) > 0)
+      ? Number(nextWaveCfg.interval_seconds)
+      : defaultIntervalSec;
+    const waveIntervalMs = Math.max(2500, nextIntervalSec * 1000);
+    const curWaveRemaining = liveActiveEnemies.filter(e => e.waveNumber === st.currentWave).length;
+    if (waveElapsed >= waveIntervalMs || (curWaveRemaining === 0 && waveElapsed >= 2500)) {
+      pullEnemyWave(nextWaveNum, api, context);
+    }
+  } else if (requiredKills > 0 && killsDone + liveActiveEnemies.length < requiredKills) {
+    const waveElapsed = now - (st.waveStartTime || 0);
+    const deficit = requiredKills - (killsDone + liveActiveEnemies.length);
+    const minDelay = liveActiveEnemies.length === 0 ? 1500 : 4000;
+    if (deficit > 0 && waveElapsed >= minDelay) {
+      api.spawnEnemyWaveFromPool(deficit, {
+        wave_number: totalWaves,
+        enemy_count: deficit,
+        interval_seconds: 0,
+        enemy_shield_hits: 0,
+        enemy_hits_to_destroy: 1,
+        isReinforcement: true,
+        description: `Reinforcement Wave (${deficit} Hostile${deficit === 1 ? '' : 's'})`
+      }, stageConfig.enemies);
     }
   }
 }

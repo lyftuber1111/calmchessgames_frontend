@@ -607,9 +607,10 @@ const state = {
   stagePowerups: [],
   score: 0,
   stageKills: 0,
-  stageRequiredKills: 10,
-  stageTargetDistance: 50000,
-  stageMissionBriefing: '',
+  stageRequiredKills: 20,
+  stageTargetDistance: 65000,
+  stageRequiredWaves: 10,
+  stageMissionBriefing: 'Easy Entry Mission: Survive all 10 enemy waves, destroy 20 hostile drones/interceptors, and fly within < 65,000 KM of the cyan singularity core to unlock the warp jump gate.',
   activeStageObjectives: [],
   objectiveActionStates: {},
   lockedTargetEnemy: null,
@@ -625,15 +626,23 @@ const state = {
 
   // Stage Wave Progression State
   currentWave: 0,
-  totalWaves: 2,
-  waveIntervalSeconds: 15,
+  totalWaves: 10,
+  waveIntervalSeconds: 10,
   waveStartTime: 0,
   waveEnemiesSpawned: 0,
   waveEnemiesRemaining: 0,
   waveCompleted: false,
   stageWaves: [
-    { wave_number: 1, enemy_count: 5, interval_seconds: 0, delay_ms: 0, description: 'Wave 1: Recon Vanguard (5 Enemies)' },
-    { wave_number: 2, enemy_count: 10, interval_seconds: 15, delay_ms: 15000, description: 'Wave 2: Full Assault Swarm (10 Enemies)' }
+    { wave_number: 1, enemy_count: 2, interval_seconds: 0, delay_ms: 0, enemy_shield_hits: 0, enemy_hits_to_destroy: 1, description: 'Wave 1: Entry Scout Pair (2 Enemies | Shield 0 | 1 Hit)' },
+    { wave_number: 2, enemy_count: 2, interval_seconds: 10, delay_ms: 10000, enemy_shield_hits: 0, enemy_hits_to_destroy: 1, description: 'Wave 2: Corridor Probe Wing (2 Enemies | Shield 0 | 1 Hit)' },
+    { wave_number: 3, enemy_count: 3, interval_seconds: 10, delay_ms: 20000, enemy_shield_hits: 0, enemy_hits_to_destroy: 1, description: 'Wave 3: Perimeter Patrol (3 Enemies | Shield 0 | 1 Hit)' },
+    { wave_number: 4, enemy_count: 3, interval_seconds: 10, delay_ms: 30000, enemy_shield_hits: 0, enemy_hits_to_destroy: 1, description: 'Wave 4: Recon Flankers (3 Enemies | Shield 0 | 1 Hit)' },
+    { wave_number: 5, enemy_count: 3, interval_seconds: 10, delay_ms: 40000, enemy_shield_hits: 1, enemy_hits_to_destroy: 1, description: 'Wave 5: Shielded Vanguard (3 Enemies | Shield 1 | 1 Hit)' },
+    { wave_number: 6, enemy_count: 3, interval_seconds: 11, delay_ms: 51000, enemy_shield_hits: 1, enemy_hits_to_destroy: 1, description: 'Wave 6: Ion Skirmishers (3 Enemies | Shield 1 | 1 Hit)' },
+    { wave_number: 7, enemy_count: 4, interval_seconds: 11, delay_ms: 62000, enemy_shield_hits: 1, enemy_hits_to_destroy: 1, description: 'Wave 7: Interceptor Flight (4 Enemies | Shield 1 | 1 Hit)' },
+    { wave_number: 8, enemy_count: 4, interval_seconds: 11, delay_ms: 73000, enemy_shield_hits: 1, enemy_hits_to_destroy: 2, description: 'Wave 8: Armored Escort Wing (4 Enemies | Shield 1 | 2 Hits)' },
+    { wave_number: 9, enemy_count: 4, interval_seconds: 12, delay_ms: 85000, enemy_shield_hits: 1, enemy_hits_to_destroy: 2, description: 'Wave 9: Horizon Guard Squadron (4 Enemies | Shield 1 | 2 Hits)' },
+    { wave_number: 10, enemy_count: 5, interval_seconds: 12, delay_ms: 97000, enemy_shield_hits: 2, enemy_hits_to_destroy: 2, description: 'Wave 10: Final Entry Command Wave (5 Enemies | Shield 2 | 2 Hits)' }
   ],
 
   // Hardware Diagnostics & Mode Recommendation
@@ -2811,6 +2820,30 @@ function applyGameManagerValues(data, stageLevel = 1, deviceType = null) {
         const minDistForStage = (lvl === 5) ? 10000 : 1000;
         STAGE_REGISTRY[lvl].warpTargetDistance = Math.max(minDistForStage, sDistParsed);
       }
+      let parsedStageWaves = null;
+      if (Array.isArray(s.waves) && s.waves.length > 0) {
+        parsedStageWaves = s.waves;
+      } else if (typeof s.waves_json === 'string' && s.waves_json.trim() !== '') {
+        try {
+          const dec = JSON.parse(s.waves_json);
+          if (Array.isArray(dec) && dec.length > 0) parsedStageWaves = dec;
+        } catch (_) {}
+      }
+      if (parsedStageWaves) {
+        STAGE_REGISTRY[lvl].waves = parsedStageWaves;
+        STAGE_REGISTRY[lvl].totalWaves = parsedStageWaves.length;
+      } else if (s.total_waves !== undefined && s.total_waves !== null && s.total_waves !== '') {
+        const twParsed = parseInt(s.total_waves, 10);
+        if (!isNaN(twParsed) && twParsed > 0) STAGE_REGISTRY[lvl].totalWaves = twParsed;
+      }
+      if (s.wave_interval_seconds !== undefined && s.wave_interval_seconds !== null && s.wave_interval_seconds !== '') {
+        const wiParsed = parseFloat(s.wave_interval_seconds);
+        if (!isNaN(wiParsed) && wiParsed > 0) STAGE_REGISTRY[lvl].waveIntervalSeconds = wiParsed;
+      }
+      if (s.required_waves !== undefined && s.required_waves !== null && s.required_waves !== '') {
+        const rwParsed = parseInt(s.required_waves, 10);
+        if (!isNaN(rwParsed)) STAGE_REGISTRY[lvl].requiredWaves = Math.max(0, rwParsed);
+      }
     }
 
     const currentStageRecord = dbStages.find(s => parseInt(s.stage_level) === currentStage);
@@ -2833,6 +2866,21 @@ function applyGameManagerValues(data, stageLevel = 1, deviceType = null) {
         if (!isNaN(parsedDist)) {
           const minDistForStage = (currentStage === 5) ? 10000 : 1000;
           state.stageTargetDistance = Math.max(minDistForStage, parsedDist);
+        }
+      }
+      const regCurrent = STAGE_REGISTRY[currentStage];
+      if (regCurrent) {
+        if (Array.isArray(regCurrent.waves) && regCurrent.waves.length > 0) {
+          state.stageWaves = regCurrent.waves;
+          state.totalWaves = regCurrent.waves.length;
+        } else if (regCurrent.totalWaves) {
+          state.totalWaves = regCurrent.totalWaves;
+        }
+        if (regCurrent.waveIntervalSeconds) {
+          state.waveIntervalSeconds = regCurrent.waveIntervalSeconds;
+        }
+        if (regCurrent.requiredWaves !== undefined) {
+          state.stageRequiredWaves = Math.min(state.totalWaves || regCurrent.requiredWaves, Math.max(0, regCurrent.requiredWaves));
         }
       }
       if (currentStage === 5 && Array.isArray(state.activeStageObjectives)) {
@@ -5407,16 +5455,30 @@ async function loadStageDeviceModule(stageLevel = 1, deviceType = 'desktop', tra
   window.activeStagePowerups = [];
   state.stagePowerups = [];
   window.activeStageConfig = null;
-  state.stageRequiredKills = 10;
-  state.stageTargetDistance = 50000;
+  state.stageRequiredKills = (stage.level === 1) ? 20 : 10;
+  state.stageTargetDistance = (stage.level === 1) ? 65000 : 50000;
+  state.stageRequiredWaves = (stage.level === 1) ? 10 : 0;
   state.stageMissionBriefing = '';
   state.activeStageObjectives = [];
-  state.stageWaves = [
-    { wave_number: 1, enemy_count: 5, interval_seconds: 0, delay_ms: 0, description: 'Wave 1: Recon Vanguard (5 Enemies)' },
-    { wave_number: 2, enemy_count: 10, interval_seconds: 15, delay_ms: 15000, description: 'Wave 2: Full Assault Swarm (10 Enemies)' }
-  ];
-  state.totalWaves = 2;
-  state.waveIntervalSeconds = 15;
+  state.stageWaves = (stage.level === 1)
+    ? [
+        { wave_number: 1, enemy_count: 2, interval_seconds: 0, delay_ms: 0, enemy_shield_hits: 0, enemy_hits_to_destroy: 1, description: 'Wave 1: Entry Scout Pair (2 Enemies | Shield 0 | 1 Hit)' },
+        { wave_number: 2, enemy_count: 2, interval_seconds: 10, delay_ms: 10000, enemy_shield_hits: 0, enemy_hits_to_destroy: 1, description: 'Wave 2: Corridor Probe Wing (2 Enemies | Shield 0 | 1 Hit)' },
+        { wave_number: 3, enemy_count: 3, interval_seconds: 10, delay_ms: 20000, enemy_shield_hits: 0, enemy_hits_to_destroy: 1, description: 'Wave 3: Perimeter Patrol (3 Enemies | Shield 0 | 1 Hit)' },
+        { wave_number: 4, enemy_count: 3, interval_seconds: 10, delay_ms: 30000, enemy_shield_hits: 0, enemy_hits_to_destroy: 1, description: 'Wave 4: Recon Flankers (3 Enemies | Shield 0 | 1 Hit)' },
+        { wave_number: 5, enemy_count: 3, interval_seconds: 10, delay_ms: 40000, enemy_shield_hits: 1, enemy_hits_to_destroy: 1, description: 'Wave 5: Shielded Vanguard (3 Enemies | Shield 1 | 1 Hit)' },
+        { wave_number: 6, enemy_count: 3, interval_seconds: 11, delay_ms: 51000, enemy_shield_hits: 1, enemy_hits_to_destroy: 1, description: 'Wave 6: Ion Skirmishers (3 Enemies | Shield 1 | 1 Hit)' },
+        { wave_number: 7, enemy_count: 4, interval_seconds: 11, delay_ms: 62000, enemy_shield_hits: 1, enemy_hits_to_destroy: 1, description: 'Wave 7: Interceptor Flight (4 Enemies | Shield 1 | 1 Hit)' },
+        { wave_number: 8, enemy_count: 4, interval_seconds: 11, delay_ms: 73000, enemy_shield_hits: 1, enemy_hits_to_destroy: 2, description: 'Wave 8: Armored Escort Wing (4 Enemies | Shield 1 | 2 Hits)' },
+        { wave_number: 9, enemy_count: 4, interval_seconds: 12, delay_ms: 85000, enemy_shield_hits: 1, enemy_hits_to_destroy: 2, description: 'Wave 9: Horizon Guard Squadron (4 Enemies | Shield 1 | 2 Hits)' },
+        { wave_number: 10, enemy_count: 5, interval_seconds: 12, delay_ms: 97000, enemy_shield_hits: 2, enemy_hits_to_destroy: 2, description: 'Wave 10: Final Entry Command Wave (5 Enemies | Shield 2 | 2 Hits)' }
+      ]
+    : [
+        { wave_number: 1, enemy_count: 5, interval_seconds: 0, delay_ms: 0, enemy_shield_hits: 0, enemy_hits_to_destroy: 1, description: 'Wave 1: Recon Vanguard (5 Enemies)' },
+        { wave_number: 2, enemy_count: 10, interval_seconds: 15, delay_ms: 15000, enemy_shield_hits: 0, enemy_hits_to_destroy: 2, description: 'Wave 2: Full Assault Swarm (10 Enemies)' }
+      ];
+  state.totalWaves = state.stageWaves.length;
+  state.waveIntervalSeconds = (stage.level === 1) ? 10 : 15;
   resetStageEnvironmentVisuals();
 
   // Dynamic cache-busting timestamp guarantees browser fetches & executes fresh stage JS on every switch/reload
@@ -5751,14 +5813,34 @@ async function loadStageDeviceModule(stageLevel = 1, deviceType = 'desktop', tra
         if (!isNaN(cfgKills)) state.stageRequiredKills = Math.max(0, cfgKills);
       }
       if (activeCfg.warp_target_distance) state.stageTargetDistance = parseInt(activeCfg.warp_target_distance) || 50000;
+      if (activeCfg.required_waves !== undefined && activeCfg.required_waves !== null && activeCfg.required_waves !== '') {
+        const cfgReqWaves = parseInt(activeCfg.required_waves, 10);
+        if (!isNaN(cfgReqWaves)) state.stageRequiredWaves = Math.max(0, cfgReqWaves);
+      }
       if (activeCfg.mission_objectives) state.stageMissionBriefing = activeCfg.mission_objectives;
       if (activeCfg.objectives) state.activeStageObjectives = activeCfg.objectives;
       if (Array.isArray(activeCfg.waves) && activeCfg.waves.length > 0) state.stageWaves = activeCfg.waves;
       else if (poolWaves) state.stageWaves = poolWaves;
-      if (activeCfg.total_waves) state.totalWaves = parseInt(activeCfg.total_waves) || 2;
+      if (activeCfg.total_waves) state.totalWaves = parseInt(activeCfg.total_waves) || state.stageWaves.length || 2;
+      else if (Array.isArray(state.stageWaves) && state.stageWaves.length > 0) state.totalWaves = state.stageWaves.length;
       if (activeCfg.wave_interval_seconds) state.waveIntervalSeconds = parseFloat(activeCfg.wave_interval_seconds) || 15;
     } else if (poolWaves) {
       state.stageWaves = poolWaves;
+      state.totalWaves = poolWaves.length;
+    }
+    // Apply live DB/Admin Console stage overrides if already synced into STAGE_REGISTRY
+    const regStageOv = STAGE_REGISTRY[stage.level];
+    if (regStageOv) {
+      if (Array.isArray(regStageOv.waves) && regStageOv.waves.length > 0) {
+        state.stageWaves = regStageOv.waves;
+        state.totalWaves = regStageOv.waves.length;
+      } else if (regStageOv.totalWaves) {
+        state.totalWaves = regStageOv.totalWaves;
+      }
+      if (regStageOv.waveIntervalSeconds) state.waveIntervalSeconds = regStageOv.waveIntervalSeconds;
+      if (regStageOv.requiredWaves !== undefined) state.stageRequiredWaves = Math.min(state.totalWaves, Math.max(0, regStageOv.requiredWaves));
+      if (regStageOv.requiredEnemyKills !== undefined) state.stageRequiredKills = Math.max(0, regStageOv.requiredEnemyKills);
+      if (regStageOv.warpTargetDistance !== undefined) state.stageTargetDistance = Math.max(1000, regStageOv.warpTargetDistance);
     }
     state.currentWave = 0;
     state.waveStartTime = 0;
@@ -7663,6 +7745,9 @@ function destroyEnemyInstance(e, enemyIndex = -1, forceIgnoreRange = false) {
     e.mesh.userData.movementActive = false;
     e.mesh.userData.physicsActive = false;
     e.mesh.userData.weaponsActive = false;
+    if (e.mesh.userData.waveShieldShell) {
+      e.mesh.userData.waveShieldShell.visible = false;
+    }
   }
 
   if (e.fromPool && currentStageObjectPool) {
@@ -10289,6 +10374,58 @@ function create3DEnemyMesh(config = {}) {
   return group;
 }
 
+let sharedEnemyWaveShieldGeo = null;
+function syncEnemyShieldVisual(mesh, currentShieldHits, maxShieldHits) {
+  if (!mesh) return;
+  const activeShield = Math.max(0, Number(currentShieldHits) || 0);
+  const maxShield = Math.max(activeShield, Number(maxShieldHits) || 0);
+  mesh.userData = mesh.userData || {};
+  let shell = mesh.userData.waveShieldShell || (typeof mesh.getObjectByName === 'function' ? mesh.getObjectByName('enemy_wave_shield_shell') : null);
+  if (activeShield <= 0) {
+    if (shell) shell.visible = false;
+    return;
+  }
+  if (!shell) {
+    if (!sharedEnemyWaveShieldGeo) {
+      sharedEnemyWaveShieldGeo = new THREE.SphereGeometry(1.95, 14, 10);
+    }
+    const shieldMat = new THREE.MeshBasicMaterial({
+      color: 0x00f0ff,
+      transparent: true,
+      opacity: 0.24,
+      wireframe: false,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide
+    });
+    shell = new THREE.Mesh(sharedEnemyWaveShieldGeo, shieldMat);
+    shell.name = 'enemy_wave_shield_shell';
+    shell.userData.isShieldOverlay = true;
+    mesh.add(shell);
+    mesh.userData.waveShieldShell = shell;
+  }
+  shell.visible = true;
+  if (shell.material) {
+    const ratio = maxShield > 0 ? Math.max(0.35, activeShield / maxShield) : 1.0;
+    shell.material.opacity = 0.14 + 0.16 * ratio;
+    shell.material.color.setHex(activeShield >= 2 ? 0x38bdf8 : 0x00f0ff);
+  }
+}
+
+function triggerEnemyHitSpark(position, isShieldHit = false) {
+  if (!scene || !position) return;
+  try {
+    if (typeof spawnSparksBurstExplosion === 'function') {
+      spawnSparksBurstExplosion(
+        position.clone(),
+        isShieldHit ? 14 : 18,
+        isShieldHit ? 0.48 : 0.42,
+        isShieldHit ? 0x00f0ff : 0xff9f1c
+      );
+    }
+  } catch (_) {}
+}
+
 function spawnEnemyWaveFromPool(forcedCount = null, waveConfig = null, enemyPoolOverride = null) {
   if (!state.hasStarted || state.isPaused || state.isGameOver || state.isHyperWarping) return [];
   if (!scene || !camera) return [];
@@ -10427,7 +10564,18 @@ function spawnEnemyWaveFromPool(forcedCount = null, waveConfig = null, enemyPool
     const targetScatterX = colSlot * cellW;
     const targetScatterY = rowSlot * cellH;
 
-    const hits = parseInt(cfg.hits_to_destroy || cfg.hits || 2);
+    const waveHitsOverride = waveConfig
+      ? (waveConfig.enemy_hits_to_destroy ?? waveConfig.hits_to_destroy ?? waveConfig.hits)
+      : undefined;
+    const waveShieldOverride = waveConfig
+      ? (waveConfig.enemy_shield_hits ?? waveConfig.shield_hits ?? waveConfig.shield)
+      : undefined;
+    const hits = (waveHitsOverride !== undefined && waveHitsOverride !== null && waveHitsOverride !== '')
+      ? Math.max(1, parseInt(waveHitsOverride, 10) || 1)
+      : Math.max(1, parseInt(cfg.hits_to_destroy || cfg.hits || 2, 10) || 1);
+    const shieldHits = (waveShieldOverride !== undefined && waveShieldOverride !== null && waveShieldOverride !== '')
+      ? Math.max(0, parseInt(waveShieldOverride, 10) || 0)
+      : (cfg.has_force_field ? Math.max(0, parseInt(cfg.shield_capacity_hits ?? cfg.shield ?? 0, 10) || 0) : 0);
     const weaponDmg = parseInt(cfg.weapon_damage || cfg.attack_damage || 6);
     const weaponSpeed = parseInt(cfg.weapon_speed || 480);
     const weaponColor = cfg.weapon_color || '#ff0055';
@@ -10490,6 +10638,9 @@ function spawnEnemyWaveFromPool(forcedCount = null, waveConfig = null, enemyPool
       targetScatterY,
       currentHits: hits,
       maxHits: hits,
+      currentShieldHits: shieldHits,
+      maxShieldHits: shieldHits,
+      hasShield: shieldHits > 0,
       weaponDmg,
       weaponSpeed,
       weaponColor,
@@ -10517,6 +10668,12 @@ function spawnEnemyWaveFromPool(forcedCount = null, waveConfig = null, enemyPool
       isActive: true
     };
 
+    mesh.userData.currentHits = hits;
+    mesh.userData.maxHits = hits;
+    mesh.userData.currentShieldHits = shieldHits;
+    mesh.userData.maxShieldHits = shieldHits;
+    syncEnemyShieldVisual(mesh, shieldHits, shieldHits);
+
     if (!fromPool && scene && mesh.parent !== scene) {
       scene.add(mesh);
     }
@@ -10528,8 +10685,16 @@ function spawnEnemyWaveFromPool(forcedCount = null, waveConfig = null, enemyPool
     const waveToastLabel = (waveConfig && waveConfig.isReinforcement)
       ? 'REINFORCEMENT WAVE'
       : `WAVE ${waveNum}/${state.totalWaves}`;
-    showToast(`⚠️ ${waveToastLabel}: ${swarmCount} HOSTILES ENGAGED!`);
-    console.log(`[Wormhole XR Engine] Pulled Wave ${waveNum} (${swarmCount} enemies) from pool. Active enemies: ${active3DEnemies.length}`);
+    const waveDefenseTag = (waveConfig && (waveConfig.enemy_shield_hits !== undefined || waveConfig.enemy_hits_to_destroy !== undefined))
+      ? ` [SHIELD ${Math.max(0, parseInt(waveConfig.enemy_shield_hits ?? 0, 10) || 0)} | ${Math.max(1, parseInt(waveConfig.enemy_hits_to_destroy ?? 1, 10) || 1)} HIT${(parseInt(waveConfig.enemy_hits_to_destroy ?? 1, 10) || 1) === 1 ? '' : 'S'}]`
+      : '';
+    showToast(`⚠️ ${waveToastLabel}: ${swarmCount} HOSTILES ENGAGED!${waveDefenseTag}`);
+    console.log(`[Wormhole XR Engine] Pulled Wave ${waveNum}/${state.totalWaves} (${swarmCount} enemies) from pool. Active enemies: ${active3DEnemies.length}`);
+    if (typeof renderStageObjectivesUI === 'function') {
+      renderStageObjectivesUI();
+    } else if (typeof evaluateWarpReadiness === 'function') {
+      evaluateWarpReadiness();
+    }
     return spawnedList;
   } finally {
     state.waveSpawnInProgress = false;
@@ -10931,23 +11096,27 @@ function updateEnemiesCombat(delta) {
   }
 
   // Built-in wave progression guarantee (ensures all scheduled waves and any missing required kills spawn)
-  const waveIntervalMs = (state.waveIntervalSeconds || 15) * 1000;
+  const defaultWaveIntervalSec = state.waveIntervalSeconds || 15;
   const liveActiveEnemies = active3DEnemies.filter(e =>
     e && e.isActive !== false && e.mesh &&
     !(e.mesh.userData && e.mesh.userData.inPool) &&
     !(e.mesh.userData && e.mesh.userData.isActive === false)
   );
   if (state.currentWave === 0 && liveActiveEnemies.length === 0 && state.hasStarted && !state.isGameOver && !state.isPaused) {
-    const wave1Cfg = (state.stageWaves && state.stageWaves[0]) || { wave_number: 1, enemy_count: 5 };
-    spawnEnemyWaveFromPool(wave1Cfg.enemy_count || 5, wave1Cfg);
+    const wave1Cfg = (state.stageWaves && state.stageWaves[0]) || { wave_number: 1, enemy_count: 2, enemy_shield_hits: 0, enemy_hits_to_destroy: 1 };
+    spawnEnemyWaveFromPool(wave1Cfg.enemy_count || 2, wave1Cfg);
   } else if (state.currentWave >= 1 && state.currentWave < state.totalWaves) {
     const waveElapsed = now - state.waveStartTime;
+    const nextWaveNum = state.currentWave + 1;
+    const nextWaveCfg = (state.stageWaves && (state.stageWaves.find(w => Number(w.wave_number) === nextWaveNum) || state.stageWaves[nextWaveNum - 1]))
+      || { wave_number: nextWaveNum, enemy_count: 4, interval_seconds: defaultWaveIntervalSec, enemy_shield_hits: 0, enemy_hits_to_destroy: 1 };
+    const nextIntervalSec = (nextWaveCfg.interval_seconds !== undefined && Number(nextWaveCfg.interval_seconds) > 0)
+      ? Number(nextWaveCfg.interval_seconds)
+      : defaultWaveIntervalSec;
+    const waveIntervalMs = Math.max(2500, nextIntervalSec * 1000);
     const curWaveEnemiesLeft = liveActiveEnemies.filter(e => e.waveNumber === state.currentWave).length;
-    if (waveElapsed >= waveIntervalMs || (curWaveEnemiesLeft === 0 && waveElapsed >= 5000)) {
-      const nextWaveNum = state.currentWave + 1;
-      const nextWaveCfg = (state.stageWaves && (state.stageWaves.find(w => w.wave_number === nextWaveNum) || state.stageWaves[nextWaveNum - 1]))
-        || { wave_number: nextWaveNum, enemy_count: 10 };
-      spawnEnemyWaveFromPool(nextWaveCfg.enemy_count || 10, nextWaveCfg);
+    if (waveElapsed >= waveIntervalMs || (curWaveEnemiesLeft === 0 && waveElapsed >= 2500)) {
+      spawnEnemyWaveFromPool(nextWaveCfg.enemy_count || 4, nextWaveCfg);
     }
   } else if (state.currentWave >= state.totalWaves && state.stageRequiredKills > 0 && state.stageKills + liveActiveEnemies.length < state.stageRequiredKills) {
     const waveElapsed = now - state.waveStartTime;
@@ -11312,10 +11481,31 @@ function updateEnemiesCombat(delta) {
       const insideCrosshair = isTargetInCrosshairOutsideCircle(e.mesh, collisionRadius);
 
       if (dist < hitThreshold || insideCrosshair) {
-        // Laser impact! Enemy within <= 10,000 KM destroyed on laser bolt hit!
+        // Laser impact! Enforce per-wave enemy shield capacity first, then hull hits to destroy.
         boltConsumed = true;
-        e.currentHits = 0;
-        destroyEnemyInstance(e, ei);
+        const curShield = Math.max(0, Number(e.currentShieldHits) || 0);
+        if (curShield > 0) {
+          e.currentShieldHits = curShield - 1;
+          if (e.mesh && e.mesh.userData) {
+            e.mesh.userData.currentShieldHits = e.currentShieldHits;
+          }
+          syncEnemyShieldVisual(e.mesh, e.currentShieldHits, e.maxShieldHits || curShield);
+          triggerEnemyHitSpark(e.mesh.position, true);
+          if (audioMgr && typeof audioMgr.playObjectiveTone === 'function') {
+            audioMgr.playObjectiveTone(e.currentShieldHits === 0 ? 'action_complete' : 'click');
+          }
+        } else {
+          const remainingHits = Math.max(1, Number(e.currentHits) || 1) - 1;
+          e.currentHits = remainingHits;
+          if (e.mesh && e.mesh.userData) {
+            e.mesh.userData.currentHits = remainingHits;
+          }
+          if (remainingHits <= 0) {
+            destroyEnemyInstance(e, ei);
+          } else {
+            triggerEnemyHitSpark(e.mesh.position, false);
+          }
+        }
         break;
       }
     }
@@ -13891,15 +14081,23 @@ function getDeviceControlsHint() {
 }
 
 function getFallbackObjectivesForStage(stageLevel) {
-  const reqKills = state.stageRequiredKills || (stageLevel === 1 ? 10 : stageLevel === 2 ? 15 : stageLevel === 3 ? 20 : 25);
-  const targetDist = state.stageTargetDistance || (stageLevel === 1 ? 50000 : stageLevel === 2 ? 35000 : stageLevel === 3 ? 20000 : (stageLevel === 4 || stageLevel === 5) ? 10000 : 5000);
+  const reqKills = state.stageRequiredKills || (stageLevel === 1 ? 20 : stageLevel === 2 ? 15 : stageLevel === 3 ? 20 : 25);
+  const targetDist = state.stageTargetDistance || (stageLevel === 1 ? 65000 : stageLevel === 2 ? 35000 : stageLevel === 3 ? 20000 : (stageLevel === 4 || stageLevel === 5) ? 10000 : 5000);
+  const reqWaves = (state.stageRequiredWaves !== undefined && state.stageRequiredWaves !== null)
+    ? Math.max(0, parseInt(state.stageRequiredWaves, 10) || 0)
+    : (stageLevel === 1 ? 10 : 0);
 
   switch (stageLevel) {
-    case 1:
-      return [
-        { id: 'obj-kills', key: 'kills', type: 'kills', target: reqKills, requiredForWarp: true, title: `Destroy ${reqKills} Void Recon Drones`, desc: 'Shoot down hostile scout probes emerging from cyan entry vector.', action: 'target_hostile', actionLabel: '🎯 Target Threat' },
-        { id: 'obj-distance', key: 'distance', type: 'distance', target: targetDist, requiredForWarp: true, title: `Singularity Proximity < ${targetDist.toLocaleString()} KM`, desc: 'Pilot vessel to within < 50,000 KM of cyan singularity core.', action: 'vector_lock', actionLabel: '🛰️ Lock Vector' }
+    case 1: {
+      const s1Objs = [
+        { id: 'obj-kills', key: 'kills', type: 'kills', target: reqKills, requiredForWarp: true, title: `Destroy ${reqKills} Hostile Drones & Interceptors`, desc: `Shoot down ${reqKills} easy drones and interceptors across ${state.totalWaves || 10} incoming waves.`, action: 'target_hostile', actionLabel: '🎯 Target Threat' },
+        { id: 'obj-distance', key: 'distance', type: 'distance', target: targetDist, requiredForWarp: true, title: `Singularity Proximity < ${targetDist.toLocaleString()} KM`, desc: `Pilot vessel to within < ${targetDist.toLocaleString()} KM of cyan singularity core.`, action: 'vector_lock', actionLabel: '🛰️ Lock Vector' }
       ];
+      if (reqWaves > 0) {
+        s1Objs.push({ id: 'obj-waves', key: 'waves', type: 'waves', target: reqWaves, requiredForWarp: true, title: `Survive All ${reqWaves} Enemy Waves`, desc: `Engage all ${reqWaves} hostile waves (gentle shield 0–2 & 1–2 hits to destroy).`, action: 'target_hostile', actionLabel: '🌊 Engage Wave' });
+      }
+      return s1Objs;
+    }
     case 2:
       return [
         { id: 'obj-kills', key: 'kills', type: 'kills', target: reqKills, requiredForWarp: true, title: `Destroy ${reqKills} Tachyon Cruisers & Interceptors`, desc: 'Neutralize high-speed relativistic combat interceptors in amber flux stream.', action: 'target_hostile', actionLabel: '🎯 Target Threat' },
@@ -14022,20 +14220,41 @@ function renderStageObjectivesUI() {
   if (briefingBox) briefingBox.textContent = briefing;
 
   const distKm = getWormholeDistanceKm();
+  const reqWaves = Math.max(0, parseInt(state.stageRequiredWaves || 0, 10) || 0);
   const killsProgress = Math.min(1.0, state.stageKills / Math.max(1, state.stageRequiredKills));
   const distProgress = distKm <= state.stageTargetDistance ? 1.0 : Math.max(0, 1.0 - (distKm - state.stageTargetDistance) / 100000);
+  const wavesProgress = reqWaves > 0 ? Math.min(1.0, (state.currentWave || 0) / reqWaves) : 1.0;
   const killsCompleted = state.stageKills >= state.stageRequiredKills;
   const distCompleted = distKm <= state.stageTargetDistance;
+  const wavesCompleted = reqWaves <= 0 || (state.currentWave || 0) >= reqWaves;
 
-  // Retrieve configured or fallback objectives (strictly the 2 Mission Objectives)
+  // Retrieve configured or fallback objectives (Kills, Distance, and optional Waves)
   const rawObjectives = (state.activeStageObjectives && state.activeStageObjectives.length > 0)
     ? state.activeStageObjectives
     : getFallbackObjectivesForStage(currentActiveStage);
 
-  // Strictly filter to the 2 Admin Console Mission Objectives: Kills and Distance
-  const objectives = rawObjectives.filter(o => o.key === 'kills' || o.key === 'distance' || o.id === 'kills' || o.id === 'distance').slice(0, 2);
+  const objectives = rawObjectives.filter(o =>
+    o.key === 'kills' || o.key === 'distance' || o.key === 'waves' ||
+    o.id === 'kills' || o.id === 'distance' || o.id === 'waves' ||
+    o.id === 'obj-kills' || o.id === 'obj-distance' || o.id === 'obj-waves' ||
+    o.type === 'kills' || o.type === 'distance' || o.type === 'waves'
+  ).slice(0, 3);
   if (objectives.length === 0) {
     objectives.push(...getFallbackObjectivesForStage(currentActiveStage));
+  }
+  const hasWavesObj = objectives.some(o => o.key === 'waves' || o.id === 'waves' || o.id === 'obj-waves' || o.type === 'waves');
+  if (reqWaves > 0 && !hasWavesObj) {
+    objectives.push({
+      id: 'obj-waves',
+      key: 'waves',
+      type: 'waves',
+      target: reqWaves,
+      requiredForWarp: true,
+      title: `Survive All ${reqWaves} Enemy Waves`,
+      desc: `Engage all ${reqWaves} incoming enemy waves to authorize warp jump.`,
+      action: 'target_hostile',
+      actionLabel: '🌊 Engage Wave'
+    });
   }
 
   let completedCount = 0;
@@ -14045,8 +14264,9 @@ function renderStageObjectivesUI() {
   const deviceHint = getDeviceControlsHint();
 
   let html = `
-    <div style="font-size:0.62rem; color:var(--cyan-neon); background:rgba(0,240,255,0.08); border:1px solid rgba(0,240,255,0.25); border-radius:4px; padding:4px 8px; margin-bottom:8px; display:flex; align-items:center; gap:6px;">
+    <div style="font-size:0.62rem; color:var(--cyan-neon); background:rgba(0,240,255,0.08); border:1px solid rgba(0,240,255,0.25); border-radius:4px; padding:4px 8px; margin-bottom:8px; display:flex; align-items:center; justify-content:space-between; gap:6px; flex-wrap:wrap;">
       <span>${deviceHint}</span>
+      <span style="color:#d8b4fe; font-weight:bold;">🌊 WAVE ${Math.min(state.currentWave || 0, state.totalWaves || 1)} / ${state.totalWaves || 1}</span>
     </div>
   `;
 
@@ -14057,13 +14277,21 @@ function renderStageObjectivesUI() {
     let statusColor = '#f59e0b';
     let actionHtml = '';
 
-    const isKills = obj.key === 'kills' || obj.id === 'kills';
+    const isKills = obj.key === 'kills' || obj.id === 'kills' || obj.id === 'obj-kills' || obj.type === 'kills';
+    const isWaves = obj.key === 'waves' || obj.id === 'waves' || obj.id === 'obj-waves' || obj.type === 'waves';
     if (isKills) {
       isCompleted = killsCompleted;
       progressPct = Math.round(killsProgress * 100);
       statusText = isCompleted ? '✓ COMPLETED' : `${state.stageKills} / ${state.stageRequiredKills} KILLS`;
       statusColor = isCompleted ? '#10b981' : '#f59e0b';
       actionHtml = `<button class="btn-action" data-action="${obj.action || 'target_enemy'}" data-target="${obj.id || 'obj-kills'}">${obj.actionLabel || obj.actionText || '🎯 Target Threat'}</button>`;
+    } else if (isWaves) {
+      const targetWaves = Math.max(1, reqWaves || Number(obj.target) || state.totalWaves || 10);
+      isCompleted = wavesCompleted;
+      progressPct = Math.round(wavesProgress * 100);
+      statusText = isCompleted ? '✓ COMPLETED' : `WAVE ${Math.min(state.currentWave || 0, targetWaves)} / ${targetWaves}`;
+      statusColor = isCompleted ? '#10b981' : '#a855f7';
+      actionHtml = `<button class="btn-action" data-action="${obj.action || 'target_enemy'}" data-target="${obj.id || 'obj-waves'}">${obj.actionLabel || obj.actionText || '🌊 Engage Wave'}</button>`;
     } else {
       isCompleted = distCompleted;
       progressPct = Math.round(distProgress * 100);
@@ -14078,8 +14306,9 @@ function renderStageObjectivesUI() {
       ? '<span class="obj-req-badge met">✓ WARP REQUIREMENT MET</span>'
       : '<span class="obj-req-badge req">⚡ REQUIRED BEFORE WARP</span>';
 
-    const cardId = obj.id || (isKills ? 'obj-kills' : 'obj-distance');
-    const barKey = isKills ? 'kills' : 'distance';
+    const cardId = obj.id || (isKills ? 'obj-kills' : (isWaves ? 'obj-waves' : 'obj-distance'));
+    const barKey = isKills ? 'kills' : (isWaves ? 'waves' : 'distance');
+    const barColor = isCompleted ? '#10b981' : (isKills ? '#f59e0b' : (isWaves ? '#a855f7' : '#00f0ff'));
 
     html += `
       <div class="objective-item ${isCompleted ? 'completed' : ''}" id="${cardId}" data-objid="${cardId}">
@@ -14091,7 +14320,7 @@ function renderStageObjectivesUI() {
           ${badgeHtml}
         </div>
         <div class="obj-bar-wrap">
-          <div class="obj-bar" id="bar-${barKey}" style="width:${progressPct}%; background:${isCompleted ? '#10b981' : (isKills ? '#f59e0b' : '#00f0ff')};"></div>
+          <div class="obj-bar" id="bar-${barKey}" style="width:${progressPct}%; background:${barColor};"></div>
         </div>
         <div style="font-size:0.64rem; color:var(--text-dim); margin-top:2px;">
           ${obj.desc || obj.description || ''}
@@ -14162,6 +14391,8 @@ function evaluateWarpReadiness(distKm) {
   }
   const killsMet = state.stageKills >= state.stageRequiredKills;
   const distMet = distKm <= state.stageTargetDistance;
+  const reqWaves = Math.max(0, parseInt(state.stageRequiredWaves || 0, 10) || 0);
+  const wavesMet = reqWaves <= 0 || (state.currentWave || 0) >= reqWaves;
 
   const missingRequirements = [];
   if (!killsMet) {
@@ -14170,9 +14401,12 @@ function evaluateWarpReadiness(distKm) {
   if (!distMet) {
     missingRequirements.push(`Approach Singularity < ${state.stageTargetDistance.toLocaleString()} KM (Current: ${distKm.toLocaleString()} KM)`);
   }
+  if (!wavesMet) {
+    missingRequirements.push(`Engage All ${reqWaves} Waves (Current: ${state.currentWave || 0}/${reqWaves})`);
+  }
 
-  // Warp authorization strictly requires completing the 2 admin console mission objectives
-  const isReady = killsMet && distMet;
+  // Warp authorization requires completing all configured stage mission objectives
+  const isReady = killsMet && distMet && wavesMet;
   state.isWarpReady = isReady;
 
   // Trigger stage objective completion events when transitioning to completed
@@ -14280,6 +14514,10 @@ function triggerWarpJump() {
     }
     if (distKm > state.stageTargetDistance) {
       missing.push(`APPROACH < ${state.stageTargetDistance.toLocaleString()} KM (CURRENT: ${distKm.toLocaleString()} KM)`);
+    }
+    const reqWaves = Math.max(0, parseInt(state.stageRequiredWaves || 0, 10) || 0);
+    if (reqWaves > 0 && (state.currentWave || 0) < reqWaves) {
+      missing.push(`WAVE ${state.currentWave || 0}/${reqWaves} ENGAGED`);
     }
     const missingNotice = missing.length > 0 ? missing.join(' | ') : 'OBJECTIVES INCOMPLETE';
     showToast(`⛔ HYPER-WARP LOCKED: ${missingNotice}`, 3500);

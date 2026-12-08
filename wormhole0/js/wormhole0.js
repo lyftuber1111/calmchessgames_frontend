@@ -9067,7 +9067,43 @@ window.addEventListener('contextmenu', (e) => {
 window.addEventListener('blur', () => {
   state.isLeftMouseDown = false;
   state.isRightMouseDown = false;
+  state.isMouseDown = false;
+  Object.keys(keys).forEach(k => { keys[k] = false; });
 });
+
+function isDesktopDeviceActive() {
+  if (state.isXR) return false;
+  const activeDev = (currentActiveDeviceType || '').toLowerCase();
+  if (activeDev && activeDev !== 'desktop') return false;
+  if (state.xrMode && state.xrMode !== 'desktop-xr') return false;
+  const effType = (detectedHardware && (detectedHardware.activeDeviceType || detectedHardware.type)) || 'desktop';
+  if (effType !== 'desktop') return false;
+  return true;
+}
+
+function isPlayerMovingForwardOrBackward() {
+  if (keys['KeyW'] || keys['ArrowUp'] || keys['KeyS'] || keys['ArrowDown']) {
+    return true;
+  }
+  if (Math.abs(state.throttleValue || 0) > 0.005) {
+    return true;
+  }
+  return false;
+}
+
+function isSpin180Or360Active() {
+  return Boolean(state.activeTurnType || state.isExecuting180Turn || state.isExecuting360Turn);
+}
+
+function canDesktopMousePanCamera() {
+  // Desktop-only restriction across all stages: mouse only pans camera left/right/up/down
+  // while moving forward/backward or while the 180° or 360° button/turn is active.
+  if (!isDesktopDeviceActive()) return true;
+  if (state.isPaused || state.isGameOver || state.isCountdownActive) return false;
+  if (isPlayerMovingForwardOrBackward()) return true;
+  if (isSpin180Or360Active()) return true;
+  return false;
+}
 
 // Full 360-degree Touch Screen Swipe Look on Background Canvas
 let canvasLookTouchId = null;
@@ -9214,12 +9250,15 @@ window.addEventListener('mousemove', (e) => {
     state.crosshair.y += e.movementY * speedScale;
 
     // Smoothly turn/aim ship when crosshair is captured
-    touchLookYaw -= e.movementX * CONFIG.yawSpeed * 0.9;
-    touchLookPitch -= e.movementY * CONFIG.pitchSpeed * 0.9;
-    touchLookPitch = Math.max(-Math.PI * 0.48, Math.min(Math.PI * 0.48, touchLookPitch));
-    state.yaw = lastGyroYaw + touchLookYaw;
-    state.pitch = lastGyroPitch + touchLookPitch;
-    state.pitch = Math.max(-Math.PI * 0.48, Math.min(Math.PI * 0.48, state.pitch));
+    // On desktop devices (all stages), only pan camera left/right/up/down when moving forward/backward or during 180°/360° turn
+    if (canDesktopMousePanCamera()) {
+      touchLookYaw -= e.movementX * CONFIG.yawSpeed * 0.9;
+      touchLookPitch -= e.movementY * CONFIG.pitchSpeed * 0.9;
+      touchLookPitch = Math.max(-Math.PI * 0.48, Math.min(Math.PI * 0.48, touchLookPitch));
+      state.yaw = lastGyroYaw + touchLookYaw;
+      state.pitch = lastGyroPitch + touchLookPitch;
+      state.pitch = Math.max(-Math.PI * 0.48, Math.min(Math.PI * 0.48, state.pitch));
+    }
 
     // Clamp crosshair to viewport bounds
     const margin = 10;
@@ -9286,12 +9325,14 @@ window.addEventListener('mousemove', (e) => {
         state.lastMouseX = e.clientX;
         state.lastMouseY = e.clientY;
 
-        touchLookYaw -= deltaX * CONFIG.yawSpeed;
-        touchLookPitch -= deltaY * CONFIG.pitchSpeed;
-        touchLookPitch = Math.max(-Math.PI * 0.48, Math.min(Math.PI * 0.48, touchLookPitch));
-        state.yaw = lastGyroYaw + touchLookYaw;
-        state.pitch = lastGyroPitch + touchLookPitch;
-        state.pitch = Math.max(-Math.PI * 0.48, Math.min(Math.PI * 0.48, state.pitch));
+        if (canDesktopMousePanCamera()) {
+          touchLookYaw -= deltaX * CONFIG.yawSpeed;
+          touchLookPitch -= deltaY * CONFIG.pitchSpeed;
+          touchLookPitch = Math.max(-Math.PI * 0.48, Math.min(Math.PI * 0.48, touchLookPitch));
+          state.yaw = lastGyroYaw + touchLookYaw;
+          state.pitch = lastGyroPitch + touchLookPitch;
+          state.pitch = Math.max(-Math.PI * 0.48, Math.min(Math.PI * 0.48, state.pitch));
+        }
       }
     }
   }
@@ -16119,6 +16160,9 @@ if (typeof window !== 'undefined') {
   window.updateStageDistanceObjective = updateStageDistanceObjective;
   window.getWormholeDistanceKm = getWormholeDistanceKm;
   window.isMobileInUse = isMobileInUse;
+  window.isDesktopDeviceActive = isDesktopDeviceActive;
+  window.isPlayerMovingForwardOrBackward = isPlayerMovingForwardOrBackward;
+  window.canDesktopMousePanCamera = canDesktopMousePanCamera;
   window.updateMobileControlsVisibility = updateMobileControlsVisibility;
   window.showShieldAndHealthOnHit = showShieldAndHealthOnHit;
   window.active3DPowerups = () => active3DPowerups;

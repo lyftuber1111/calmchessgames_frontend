@@ -1,20 +1,21 @@
 /**
- * Universal 4-Decal Enemy Quantum Shield System (Wormhole0 — All Stages & Devices)
+ * Universal 5-Decal Enemy Quantum Shield System (Wormhole0 — All Stages & Devices)
  * =================================================================================
  * Replaces the legacy plain blue sphere (`enemy_wave_shield_shell`) on ALL enemies
- * with the exact 4 independently code-toggleable shield decals from Stage 4's
+ * with the exact 5 independently code-toggleable shield decals from Stage 4's
  * Quantum Dreadnought (`dreadnaught_ripple_hit_0.js`):
  *
  *   1. `Decal_QuantumShield_Barrier`     — Translucent cyan hex energy barrier shell
  *   2. `Decal_QuantumShield_EmitterRing` — Equatorial glowing cyan emitter ring
  *   3. `hit_decal`                       — Discrete whole-hexagon ON/OFF switching + reboot flash
  *   4. `ripple_decal`                    — 3D vertex-displaced concentric shockwave ripple
+ *   5. `decimate_decal`                  — Shatters/decimates the shield into all its 3D hexagon parts
  *
  * Every decal is a distinct named THREE.Mesh with `transparent: true`, `depthWrite: false`,
  * `side: THREE.DoubleSide`, `userData.isDecal = true`, `userData.decalType = 'shield'`,
  * and can be turned ON or OFF individually or as a group programmatically by code.
  *
- * Enemies that already include native 4-decal quantum shields (such as Stage 4's
+ * Enemies that already include native 5-decal quantum shields (such as Stage 4's
  * `dreadnaught_ripple_hit_0`) reuse their native meshes without duplication.
  */
 
@@ -24,18 +25,23 @@ export const SHIELD_BARRIER_DECAL_NAME = 'Decal_QuantumShield_Barrier';
 export const SHIELD_EMITTER_RING_DECAL_NAME = 'Decal_QuantumShield_EmitterRing';
 export const SHIELD_HIT_DECAL_NAME = 'hit_decal';
 export const SHIELD_RIPPLE_DECAL_NAME = 'ripple_decal';
+export const SHIELD_DECIMATE_DECAL_NAME = 'decimate_decal';
 
 export const SHIELD_DECAL_NAMES = [
   SHIELD_BARRIER_DECAL_NAME,
   SHIELD_EMITTER_RING_DECAL_NAME,
   SHIELD_HIT_DECAL_NAME,
-  SHIELD_RIPPLE_DECAL_NAME
+  SHIELD_RIPPLE_DECAL_NAME,
+  SHIELD_DECIMATE_DECAL_NAME
 ];
 
 const SHIELD_BASE_OPACITY = 0.68;
 const RING_BASE_OPACITY = 0.72;
 const HIT_BASE_OPACITY = 1.0;
 const RIPPLE_BASE_OPACITY = 1.0;
+const DECIMATE_BASE_OPACITY = 1.0;
+const DECIMATE_ONESHOT_DURATION = 1.65;
+const DECIMATE_LOOP_DURATION = 3.0;
 
 // Shared GLSL exact discrete hexagon Voronoi lookup matching the 512x512 cyan hex canvas (sR=32, repeat=3x2)
 const GLSL_CYAN_HEX_CELL_FN = `
@@ -184,15 +190,231 @@ function getSharedShieldAssets(T = THREE) {
   rippleDecalGeo.userData = rippleDecalGeo.userData || {};
   rippleDecalGeo.userData._isSharedAsset = true;
 
+  const decimateDecalGeo = buildGoldbergHexShieldGeometry(T, { rx: 1.0, ry: 1.0, rz: 1.0, subdiv: 5 });
+  decimateDecalGeo.userData = decimateDecalGeo.userData || {};
+  decimateDecalGeo.userData._isSharedAsset = true;
+
   cached = {
     shieldHex,
     barrierGeo,
     emitterRingGeo,
     hitDecalGeo,
-    rippleDecalGeo
+    rippleDecalGeo,
+    decimateDecalGeo
   };
   sharedAssetsByThree.set(T, cached);
   return cached;
+}
+
+/**
+ * Builds a single-draw-call geodesic Goldberg polyhedron (dual of an N-subdivided icosahedron)
+ * composed of discrete individual 3D hexagon tiles covering the entire shield ellipsoid.
+ * Each tile stores its own center, outward normal, local vertex offset, radial distance (0..1),
+ * deterministic random seeds, and 3D tumble axis so the GPU vertex shader can shatter, blast,
+ * spin, and vaporize every hexagon part independently when `decimate_decal` is turned ON.
+ */
+function buildGoldbergHexShieldGeometry(T = THREE, { rx = 1.0, ry = 1.0, rz = 1.0, subdiv = 5 } = {}) {
+  const N = Math.max(2, Math.floor(subdiv));
+  const phi = (1.0 + Math.sqrt(5.0)) * 0.5;
+  const rawVerts = [
+    [-1, phi, 0], [1, phi, 0], [-1, -phi, 0], [1, -phi, 0],
+    [0, -1, phi], [0, 1, phi], [0, -1, -phi], [0, 1, -phi],
+    [phi, 0, -1], [phi, 0, 1], [-phi, 0, -1], [-phi, 0, 1]
+  ].map(([x, y, z]) => {
+    const l = Math.hypot(x, y, z) || 1.0;
+    return [x / l, y / l, z / l];
+  });
+
+  const icoFaces = [
+    [0, 11, 5], [0, 5, 1], [0, 1, 7], [0, 7, 10], [0, 10, 11],
+    [1, 5, 9], [5, 11, 4], [11, 10, 2], [10, 7, 6], [7, 1, 8],
+    [3, 9, 4], [3, 4, 2], [3, 2, 6], [3, 6, 8], [3, 8, 9],
+    [4, 9, 5], [2, 4, 11], [6, 2, 10], [8, 6, 7], [9, 8, 1]
+  ];
+
+  const verts = [];
+  const vertMap = new Map();
+  function getVertIndex(x, y, z) {
+    const l = Math.hypot(x, y, z) || 1.0;
+    const nx = x / l;
+    const ny = y / l;
+    const nz = z / l;
+    const key = `${Math.round(nx * 1e4)},${Math.round(ny * 1e4)},${Math.round(nz * 1e4)}`;
+    let idx = vertMap.get(key);
+    if (idx === undefined) {
+      idx = verts.length;
+      verts.push([nx, ny, nz]);
+      vertMap.set(key, idx);
+    }
+    return idx;
+  }
+
+  const tris = [];
+  for (let f = 0; f < icoFaces.length; f++) {
+    const va = rawVerts[icoFaces[f][0]];
+    const vb = rawVerts[icoFaces[f][1]];
+    const vc = rawVerts[icoFaces[f][2]];
+    const grid = [];
+    for (let i = 0; i <= N; i++) {
+      const row = [];
+      for (let j = 0; j <= N - i; j++) {
+        const wA = N - i - j;
+        const wB = i;
+        const wC = j;
+        row.push(getVertIndex(
+          wA * va[0] + wB * vb[0] + wC * vc[0],
+          wA * va[1] + wB * vb[1] + wC * vc[1],
+          wA * va[2] + wB * vb[2] + wC * vc[2]
+        ));
+      }
+      grid.push(row);
+    }
+    for (let i = 0; i < N; i++) {
+      for (let j = 0; j < N - i; j++) {
+        tris.push([grid[i][j], grid[i + 1][j], grid[i][j + 1]]);
+        if (i + j + 1 < N) {
+          tris.push([grid[i + 1][j], grid[i + 1][j + 1], grid[i][j + 1]]);
+        }
+      }
+    }
+  }
+
+  const triCentroids = new Array(tris.length);
+  const incident = Array.from({ length: verts.length }, () => []);
+  for (let t = 0; t < tris.length; t++) {
+    const [i0, i1, i2] = tris[t];
+    const v0 = verts[i0];
+    const v1 = verts[i1];
+    const v2 = verts[i2];
+    const cx = v0[0] + v1[0] + v2[0];
+    const cy = v0[1] + v1[1] + v2[1];
+    const cz = v0[2] + v1[2] + v2[2];
+    const cl = Math.hypot(cx, cy, cz) || 1.0;
+    triCentroids[t] = [cx / cl, cy / cl, cz / cl];
+    incident[i0].push(t);
+    incident[i1].push(t);
+    incident[i2].push(t);
+  }
+
+  function hash4(seed, a, b, c) {
+    const s1 = Math.sin(seed * 12.9898 + a * 78.233 + b * 37.719 + c * 93.137) * 43758.5453;
+    const s2 = Math.sin(seed * 39.346 + b * 11.135 + c * 83.155 + a * 41.711) * 24634.6345;
+    const s3 = Math.sin(seed * 73.156 + c * 52.235 + a * 19.731 + b * 67.311) * 19384.2731;
+    const s4 = Math.sin(seed * 91.732 + a * 63.173 + b * 29.513 + c * 57.917) * 31947.5819;
+    return [
+      s1 - Math.floor(s1),
+      s2 - Math.floor(s2),
+      s3 - Math.floor(s3),
+      s4 - Math.floor(s4)
+    ];
+  }
+
+  const positions = [];
+  const normals = [];
+  const cellCenters = [];
+  const cellUnitPositions = [];
+  const cellNormals = [];
+  const localOffsets = [];
+  const hexRadials = [];
+  const randAttrs = [];
+  const rotAxes = [];
+  const indices = [];
+
+  for (let u = 0; u < verts.length; u++) {
+    const inc = incident[u];
+    if (!inc || inc.length < 3) continue;
+    const n = verts[u];
+    const ux = Math.abs(n[1]) < 0.9 ? 0 : 1;
+    const uy = Math.abs(n[1]) < 0.9 ? 1 : 0;
+    const uz = 0;
+    let t1x = uy * n[2] - uz * n[1];
+    let t1y = uz * n[0] - ux * n[2];
+    let t1z = ux * n[1] - uy * n[0];
+    const t1l = Math.hypot(t1x, t1y, t1z) || 1.0;
+    t1x /= t1l; t1y /= t1l; t1z /= t1l;
+    const t2x = n[1] * t1z - n[2] * t1y;
+    const t2y = n[2] * t1x - n[0] * t1z;
+    const t2z = n[0] * t1y - n[1] * t1x;
+
+    const ring = inc.map((ti) => {
+      const c = triCentroids[ti];
+      const dx = c[0] - n[0];
+      const dy = c[1] - n[1];
+      const dz = c[2] - n[2];
+      const ang = Math.atan2(dx * t2x + dy * t2y + dz * t2z, dx * t1x + dy * t1y + dz * t1z);
+      return { pt: c, ang };
+    });
+    ring.sort((a, b) => a.ang - b.ang);
+
+    const cx = n[0] * rx;
+    const cy = n[1] * ry;
+    const cz = n[2] * rz;
+    const enx = n[0] / (rx || 1.0);
+    const eny = n[1] / (ry || 1.0);
+    const enz = n[2] / (rz || 1.0);
+    const enl = Math.hypot(enx, eny, enz) || 1.0;
+    const cnx = enx / enl;
+    const cny = eny / enl;
+    const cnz = enz / enl;
+
+    const r4 = hash4(u + 1.0, n[0], n[1], n[2]);
+    let ax = r4[0] * 2.0 - 1.0;
+    let ay = r4[1] * 2.0 - 1.0;
+    let az = r4[2] * 2.0 - 1.0;
+    const al = Math.hypot(ax, ay, az);
+    if (al < 0.05) { ax = t1x; ay = t1y; az = t1z; }
+    else { ax /= al; ay /= al; az /= al; }
+
+    const baseVertexIndex = positions.length / 3;
+
+    // Center vertex of hexagon tile (radial = 0.0)
+    positions.push(cx, cy, cz);
+    normals.push(cnx, cny, cnz);
+    cellCenters.push(cx, cy, cz);
+    cellUnitPositions.push(n[0], n[1], n[2]);
+    cellNormals.push(cnx, cny, cnz);
+    localOffsets.push(0, 0, 0);
+    hexRadials.push(0.0);
+    randAttrs.push(r4[0], r4[1], r4[2], r4[3]);
+    rotAxes.push(ax, ay, az);
+
+    // Rim vertices of hexagon tile (radial = 1.0)
+    const k = ring.length;
+    for (let m = 0; m < k; m++) {
+      const p = ring[m].pt;
+      const qx = p[0] * rx;
+      const qy = p[1] * ry;
+      const qz = p[2] * rz;
+      positions.push(qx, qy, qz);
+      normals.push(cnx, cny, cnz);
+      cellCenters.push(cx, cy, cz);
+      cellUnitPositions.push(n[0], n[1], n[2]);
+      cellNormals.push(cnx, cny, cnz);
+      localOffsets.push(qx - cx, qy - cy, qz - cz);
+      hexRadials.push(1.0);
+      randAttrs.push(r4[0], r4[1], r4[2], r4[3]);
+      rotAxes.push(ax, ay, az);
+    }
+
+    for (let m = 0; m < k; m++) {
+      indices.push(baseVertexIndex, baseVertexIndex + 1 + m, baseVertexIndex + 1 + ((m + 1) % k));
+    }
+  }
+
+  const geo = new T.BufferGeometry();
+  geo.setAttribute('position', new T.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('normal', new T.Float32BufferAttribute(normals, 3));
+  geo.setAttribute('aCellCenter', new T.Float32BufferAttribute(cellCenters, 3));
+  geo.setAttribute('aCellUnitPos', new T.Float32BufferAttribute(cellUnitPositions, 3));
+  geo.setAttribute('aCellNormal', new T.Float32BufferAttribute(cellNormals, 3));
+  geo.setAttribute('aLocalOffset', new T.Float32BufferAttribute(localOffsets, 3));
+  geo.setAttribute('aHexRadial', new T.Float32BufferAttribute(hexRadials, 1));
+  geo.setAttribute('aRand', new T.Float32BufferAttribute(randAttrs, 4));
+  geo.setAttribute('aRotAxis', new T.Float32BufferAttribute(rotAxes, 3));
+  geo.setIndex(indices);
+  geo.computeBoundingBox();
+  geo.computeBoundingSphere();
+  return geo;
 }
 
 /**
@@ -297,6 +519,7 @@ function getNativeShieldController(mesh) {
   const ring = mesh.getObjectByName(SHIELD_EMITTER_RING_DECAL_NAME);
   const hit = mesh.getObjectByName(SHIELD_HIT_DECAL_NAME);
   const ripple = mesh.getObjectByName(SHIELD_RIPPLE_DECAL_NAME);
+  const decimate = mesh.getObjectByName(SHIELD_DECIMATE_DECAL_NAME);
   if (!barrier || !ring || !hit || !ripple) return null;
 
   // Already managed by our universal wrapper
@@ -310,25 +533,32 @@ function getNativeShieldController(mesh) {
     mesh.userData.quantumDreadnought
   )) || null;
 
-  const shieldMeshes = [barrier, ring, hit, ripple];
+  const shieldMeshes = decimate ? [barrier, ring, hit, ripple, decimate] : [barrier, ring, hit, ripple];
   const byName = {
     [SHIELD_BARRIER_DECAL_NAME]: barrier,
     [SHIELD_EMITTER_RING_DECAL_NAME]: ring,
     [SHIELD_HIT_DECAL_NAME]: hit,
     [SHIELD_RIPPLE_DECAL_NAME]: ripple
   };
+  if (decimate) byName[SHIELD_DECIMATE_DECAL_NAME] = decimate;
 
   let _manualOverrides = {};
   let _activeHitUntil = 0;
 
   const wrapper = {
     isNative: true,
-    names: [...SHIELD_DECAL_NAMES],
+    names: decimate ? [...SHIELD_DECAL_NAMES] : [
+      SHIELD_BARRIER_DECAL_NAME,
+      SHIELD_EMITTER_RING_DECAL_NAME,
+      SHIELD_HIT_DECAL_NAME,
+      SHIELD_RIPPLE_DECAL_NAME
+    ],
     meshes: {
       barrier,
       emitterRing: ring,
       hitDecal: hit,
       rippleDecal: ripple,
+      decimateDecal: decimate || null,
       all: shieldMeshes
     },
     setVisible(name, visible) {
@@ -351,6 +581,11 @@ function getNativeShieldController(mesh) {
       const val = Boolean(visible);
       for (const m of shieldMeshes) {
         if (m.name.startsWith(prefixOrType) || (m.userData && m.userData.decalType === prefixOrType)) {
+          if (m.name === SHIELD_DECIMATE_DECAL_NAME && val) {
+            _manualOverrides[m.name] = false;
+            m.visible = false;
+            continue;
+          }
           _manualOverrides[m.name] = val;
           m.visible = val;
         }
@@ -369,6 +604,7 @@ function getNativeShieldController(mesh) {
         ring.visible = val;
         hit.visible = val;
         ripple.visible = val;
+        if (decimate) decimate.visible = false;
       }
     },
     setBarrierEnabled(enabled) {
@@ -383,12 +619,32 @@ function getNativeShieldController(mesh) {
     setRippleDecalEnabled(enabled) {
       this.setVisible(SHIELD_RIPPLE_DECAL_NAME, enabled);
     },
+    setDecimateDecalEnabled(enabled) {
+      if (nativeCtrl && typeof nativeCtrl.setDecimateDecalEnabled === 'function') {
+        _manualOverrides[SHIELD_DECIMATE_DECAL_NAME] = Boolean(enabled);
+        nativeCtrl.setDecimateDecalEnabled(Boolean(enabled));
+        return true;
+      }
+      return this.setVisible(SHIELD_DECIMATE_DECAL_NAME, enabled);
+    },
+    triggerShieldDecimation(impactDir, options = { loop: false }) {
+      if (nativeCtrl && typeof nativeCtrl.triggerShieldDecimation === 'function') {
+        nativeCtrl.triggerShieldDecimation(impactDir, options);
+        return true;
+      }
+      if (decimate) {
+        decimate.visible = true;
+        return true;
+      }
+      return false;
+    },
     setOpacity(opacity) {
       const clamped = Math.max(0, Math.min(1, Number.isFinite(opacity) ? opacity : 1.0));
       if (barrier.material) barrier.material.opacity = clamped;
       if (ring.material) ring.material.opacity = clamped;
       if (hit.material) hit.material.opacity = clamped;
       if (ripple.material) ripple.material.opacity = clamped;
+      if (decimate && decimate.material) decimate.material.opacity = clamped;
     },
     syncShieldState(currentShieldHits, maxShieldHits) {
       const active = Math.max(0, Number(currentShieldHits) || 0);
@@ -405,6 +661,7 @@ function getNativeShieldController(mesh) {
       if (_manualOverrides[SHIELD_EMITTER_RING_DECAL_NAME] === undefined) ring.visible = true;
       if (_manualOverrides[SHIELD_HIT_DECAL_NAME] === undefined) hit.visible = true;
       if (_manualOverrides[SHIELD_RIPPLE_DECAL_NAME] === undefined) ripple.visible = true;
+      if (decimate && _manualOverrides[SHIELD_DECIMATE_DECAL_NAME] === undefined) decimate.visible = false;
       if (barrier.material) barrier.material.opacity = 0.58 + 0.42 * ratio;
       if (ring.material) ring.material.opacity = 0.62 + 0.38 * ratio;
     },
@@ -471,14 +728,20 @@ export function ensureEnemyShieldDecals(mesh, options = {}) {
   let _ringOpacityScale = 1.0;
   let _hitOpacityScale = 1.0;
   let _rippleOpacityScale = 1.0;
+  let _decimateOpacityScale = 1.0;
   let _shieldPulseFactor = 1.0;
   let _ringPulseFactor = 1.0;
   let _hitDecalVisible = false;
+  let _decimateDecalVisible = false;
+  let _decimateStart = -999.0;
+  let _decimateLoop = true;
+  let _decimateTriggeredInternally = false;
   let _manualHitStart = -999.0;
   let _elapsed = 0.0;
   let _phaseSeed = Math.random() * Math.PI * 2;
   let _manualOverrides = {};
   const _manualHitDir = new T.Vector3(0.32, 0.28, 0.90).normalize();
+  const _decimateBreachDir = new T.Vector3(0.28, 0.22, 0.93).normalize();
 
   const hitCycleDirections = [
     new T.Vector3(0.32, 0.28, 0.90).normalize(),
@@ -497,6 +760,7 @@ export function ensureEnemyShieldDecals(mesh, options = {}) {
     uHitDirB: { value: hitCycleDirections[1].clone() },
     uWaveProgB: { value: 0.72 },
     uHitToggleStrength: { value: 0.0 },
+    uDecimateHide: { value: 0.0 },
     uOpacity: { value: SHIELD_BASE_OPACITY }
   };
 
@@ -527,11 +791,13 @@ export function ensureEnemyShieldDecals(mesh, options = {}) {
       uniform vec3 uHitDirB;
       uniform float uWaveProgB;
       uniform float uHitToggleStrength;
+      uniform float uDecimateHide;
       uniform float uOpacity;
       varying vec2 vUv;
       ${GLSL_CYAN_HEX_CELL_FN}
 
       void main() {
+        if (uDecimateHide > 0.5) discard;
         vec2 tiledUv = vUv * uHexRepeat + uHexOffset;
         vec4 hexTex = texture2D(uHexMap, fract(tiledUv));
         float hexMask = 1.0;
@@ -616,6 +882,7 @@ export function ensureEnemyShieldDecals(mesh, options = {}) {
     uWaveProgA: { value: 0.25 },
     uHitDirB: { value: hitCycleDirections[1].clone() },
     uWaveProgB: { value: 0.72 },
+    uDecimateHide: { value: 0.0 },
     uOpacity: { value: HIT_BASE_OPACITY }
   };
 
@@ -645,11 +912,13 @@ export function ensureEnemyShieldDecals(mesh, options = {}) {
       uniform float uWaveProgA;
       uniform vec3 uHitDirB;
       uniform float uWaveProgB;
+      uniform float uDecimateHide;
       uniform float uOpacity;
       varying vec2 vUv;
       ${GLSL_CYAN_HEX_CELL_FN}
 
       void main() {
+        if (uDecimateHide > 0.5) discard;
         vec2 tiledUv = vUv * uHexRepeat + uHexOffset;
         vec4 hexTex = texture2D(uHexMap, fract(tiledUv));
         float hexEdge = smoothstep(0.16, 0.68, hexTex.a);
@@ -721,6 +990,7 @@ export function ensureEnemyShieldDecals(mesh, options = {}) {
     uWaveProgA: { value: 0.25 },
     uHitDirB: { value: hitCycleDirections[1].clone() },
     uWaveProgB: { value: 0.72 },
+    uDecimateHide: { value: 0.0 },
     uOpacity: { value: RIPPLE_BASE_OPACITY }
   };
 
@@ -772,6 +1042,7 @@ export function ensureEnemyShieldDecals(mesh, options = {}) {
       uniform float uWaveProgA;
       uniform vec3 uHitDirB;
       uniform float uWaveProgB;
+      uniform float uDecimateHide;
       uniform float uOpacity;
       varying vec2 vUv;
       varying vec3 vUnitPos;
@@ -790,6 +1061,7 @@ export function ensureEnemyShieldDecals(mesh, options = {}) {
       }
 
       void main() {
+        if (uDecimateHide > 0.5) discard;
         vec3 uPos = normalize(vUnitPos);
         vec2 hexUv = fract(vUv * uHexRepeat + uHexOffset);
         vec4 hexTex = texture2D(uHexMap, hexUv);
@@ -833,12 +1105,204 @@ export function ensureEnemyShieldDecals(mesh, options = {}) {
   rippleDecalMesh.userData.isShieldOverlay = true;
   shieldGroup.add(rippleDecalMesh);
 
-  const shieldMeshes = [barrierMesh, emitterRingMesh, hitDecalMesh, rippleDecalMesh];
+  // --- 5. HEXAGONAL SHIELD DECIMATION DECAL (`decimate_decal`) ---
+  // When turned ON, suppresses the intact barrier & shatters the shield into all 252 discrete 3D hexagon parts!
+  const decimateUniforms = {
+    uTime: { value: 0.0 },
+    uProgress: { value: 0.0 },
+    uBreachDir: { value: _decimateBreachDir.clone() },
+    uEllipsoidScale: { value: new T.Vector3(1.65, 1.15, 2.05) },
+    uScatterScale: { value: 1.65 },
+    uOpacity: { value: DECIMATE_BASE_OPACITY }
+  };
+
+  const decimateDecalMat = new T.ShaderMaterial({
+    uniforms: decimateUniforms,
+    transparent: true,
+    blending: T.AdditiveBlending,
+    depthWrite: false,
+    toneMapped: false,
+    side: T.DoubleSide,
+    polygonOffset: true,
+    polygonOffsetFactor: -4,
+    polygonOffsetUnits: -4,
+    vertexShader: `
+      attribute vec3 aCellCenter;
+      attribute vec3 aCellUnitPos;
+      attribute vec3 aCellNormal;
+      attribute vec3 aLocalOffset;
+      attribute float aHexRadial;
+      attribute vec4 aRand;
+      attribute vec3 aRotAxis;
+
+      uniform float uTime;
+      uniform float uProgress;
+      uniform vec3 uBreachDir;
+      uniform vec3 uEllipsoidScale;
+      uniform float uScatterScale;
+
+      varying float vHexRadial;
+      varying float vTileAge;
+      varying float vFractureGlow;
+      varying vec4 vRand;
+
+      vec3 rotateRodrigues(vec3 v, vec3 axis, float angle) {
+        float c = cos(angle);
+        float s = sin(angle);
+        return v * c + cross(axis, v) * s + axis * dot(axis, v) * (1.0 - c);
+      }
+
+      void main() {
+        vHexRadial = aHexRadial;
+        vRand = aRand;
+
+        vec3 uDir = normalize(aCellUnitPos);
+        float angDist = acos(clamp(dot(uDir, normalize(uBreachDir)), -1.0, 1.0));
+        float delay = (angDist / 3.14159265) * 0.34 + aRand.x * 0.14;
+        float tTile = clamp((uProgress - delay) / max(0.08, 1.0 - delay), 0.0, 1.0);
+        vTileAge = tTile;
+
+        // Pre-shatter energy crack flare right as breach wave reaches this hexagon
+        float preDist = delay - uProgress;
+        float preCrack = smoothstep(0.14, 0.0, preDist) * step(0.0, preDist);
+        float postFlash = exp(-tTile * 7.5) * step(0.001, tTile);
+        vFractureGlow = clamp(preCrack + postFlash * 1.45, 0.0, 1.8);
+
+        // Convert to true metric space so tumbling hexagons rotate rigidly without ellipsoid shear
+        vec3 invScale = 1.0 / max(uEllipsoidScale, vec3(0.001));
+        vec3 centerM = aCellCenter * uEllipsoidScale;
+        vec3 offsetM = aLocalOffset * uEllipsoidScale;
+        vec3 outNormalM = normalize(aCellNormal * invScale);
+        vec3 rotAxis = normalize(aRotAxis);
+
+        // Micro-shudder right before detaching
+        float tremor = preCrack * sin(uTime * 68.0 + aRand.y * 40.0) * 0.018;
+
+        // Crisp separation gap + smooth shrink during flight & vaporization
+        float baseGap = mix(0.992, 0.91, smoothstep(0.0, 0.05, tTile));
+        float tileScale = baseGap * mix(1.0, 0.28, pow(tTile, 1.35)) * (1.0 - smoothstep(0.84, 1.0, tTile));
+
+        // Rigid 3D tumbling spin per individual hexagon
+        float spinDir = aRand.w > 0.5 ? 1.0 : -1.0;
+        float spinAngle = tTile * tTile * (4.2 + aRand.z * 8.2) * spinDir;
+        vec3 rotatedOffsetM = rotateRodrigues(offsetM * tileScale, rotAxis, spinAngle);
+
+        // Explosive radial blast + tangential separation scatter + gentle zero-G drift
+        float easeOut = 1.0 - pow(1.0 - tTile, 2.35);
+        float flyDist = (0.42 + aRand.y * 1.55) * uScatterScale * easeOut;
+        vec3 tangentM = normalize(cross(outNormalM, rotAxis) + vec3(0.0001, 0.0002, 0.0003));
+        float tangSpread = (aRand.x - 0.5) * 0.72 * uScatterScale * easeOut;
+        vec3 driftM = vec3(0.0, -0.22 * tTile * tTile * uScatterScale, 0.0);
+
+        vec3 finalM = centerM + rotatedOffsetM + outNormalM * (flyDist + tremor) + tangentM * tangSpread + driftM;
+        vec3 finalLocal = finalM * invScale;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(finalLocal, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      uniform float uOpacity;
+      varying float vHexRadial;
+      varying float vTileAge;
+      varying float vFractureGlow;
+      varying vec4 vRand;
+
+      void main() {
+        if (vTileAge >= 0.995) discard;
+
+        float outerEdge = smoothstep(0.70, 0.95, vHexRadial);
+        float crispRim = smoothstep(0.84, 0.985, vHexRadial);
+        float interiorFill = (1.0 - outerEdge) * 0.16;
+
+        // Crackling plasma interior dissolve as each hexagon vaporizes
+        float sparkle = 0.5 + 0.5 * sin(vHexRadial * 26.0 - uTime * 16.0 + vRand.y * 19.0);
+        float interiorAlive = 1.0 - smoothstep(0.22, 0.68, vTileAge + (1.0 - vHexRadial) * 0.35 - sparkle * 0.14);
+        float rimAlive = 1.0 - smoothstep(0.68, 0.99, vTileAge);
+
+        vec3 cyanCore = vec3(0.06, 0.90, 1.0);
+        vec3 hotWhite = vec3(0.95, 1.0, 1.0);
+        vec3 plasmaBlue = vec3(0.18, 0.58, 1.0);
+
+        vec3 col = mix(cyanCore, plasmaBlue, smoothstep(0.35, 0.92, vTileAge) * 0.45);
+        col = mix(col, hotWhite, clamp(crispRim * 0.78 + vFractureGlow * 0.65, 0.0, 1.0));
+
+        float energyBoost = 1.12 + vFractureGlow * 0.95 + crispRim * 0.45 * rimAlive;
+        float alpha = (interiorFill * interiorAlive + outerEdge * 0.76 * rimAlive + crispRim * 0.95 * rimAlive + vFractureGlow * outerEdge * 0.65) * uOpacity;
+        alpha *= (1.0 - smoothstep(0.86, 1.0, vTileAge));
+        if (alpha < 0.012) discard;
+
+        gl_FragColor = vec4(col * energyBoost, clamp(alpha, 0.0, 1.0));
+      }
+    `
+  });
+
+  function syncDecimateSuppression() {
+    const hideVal = _decimateDecalVisible ? 1.0 : 0.0;
+    shieldBarrierUniforms.uDecimateHide.value = hideVal;
+    hitUniforms.uDecimateHide.value = hideVal;
+    rippleUniforms.uDecimateHide.value = hideVal;
+    if (_decimateDecalVisible) {
+      emitterRingMat.visible = false;
+    } else {
+      emitterRingMat.visible = true;
+    }
+  }
+
+  let _rawDecimateMatOpacity = DECIMATE_BASE_OPACITY;
+  Object.defineProperty(decimateDecalMat, 'opacity', {
+    configurable: true,
+    enumerable: true,
+    get() { return _rawDecimateMatOpacity; },
+    set(val) {
+      const clamped = Math.max(0, Math.min(1, Number.isFinite(val) ? val : 1.0));
+      _decimateOpacityScale = clamped;
+      _rawDecimateMatOpacity = DECIMATE_BASE_OPACITY * _decimateOpacityScale;
+      decimateUniforms.uOpacity.value = _rawDecimateMatOpacity;
+    }
+  });
+
+  const decimateDecalMesh = new T.Mesh(assets.decimateDecalGeo, decimateDecalMat);
+  decimateDecalMesh.name = SHIELD_DECIMATE_DECAL_NAME;
+  decimateDecalMesh.visible = false;
+  decimateDecalMesh.frustumCulled = false;
+  decimateDecalMesh.userData.isDecal = true;
+  decimateDecalMesh.userData.decalType = 'shield';
+  decimateDecalMesh.userData.isDecimateDecal = true;
+  decimateDecalMesh.userData.isShieldOverlay = true;
+  shieldGroup.add(decimateDecalMesh);
+
+  const _origDecimateVisDesc = Object.getOwnPropertyDescriptor(T.Object3D.prototype, 'visible');
+  Object.defineProperty(decimateDecalMesh, 'visible', {
+    configurable: true,
+    enumerable: true,
+    get() { return _decimateDecalVisible; },
+    set(val) {
+      const next = Boolean(val);
+      const turnedOn = next && !_decimateDecalVisible;
+      _decimateDecalVisible = next;
+      if (_origDecimateVisDesc && _origDecimateVisDesc.set) {
+        _origDecimateVisDesc.set.call(this, _decimateDecalVisible);
+      }
+      if (turnedOn && !_decimateTriggeredInternally) {
+        _decimateStart = _elapsed;
+        _decimateLoop = true;
+        decimateUniforms.uProgress.value = 0.0;
+        decimateUniforms.uBreachDir.value.copy(hitCycleDirections[0]);
+      }
+      if (!next) {
+        decimateUniforms.uProgress.value = 0.0;
+      }
+      syncDecimateSuppression();
+    }
+  });
+
+  const shieldMeshes = [barrierMesh, emitterRingMesh, hitDecalMesh, rippleDecalMesh, decimateDecalMesh];
   const byName = {
     [SHIELD_BARRIER_DECAL_NAME]: barrierMesh,
     [SHIELD_EMITTER_RING_DECAL_NAME]: emitterRingMesh,
     [SHIELD_HIT_DECAL_NAME]: hitDecalMesh,
-    [SHIELD_RIPPLE_DECAL_NAME]: rippleDecalMesh
+    [SHIELD_RIPPLE_DECAL_NAME]: rippleDecalMesh,
+    [SHIELD_DECIMATE_DECAL_NAME]: decimateDecalMesh
   };
 
   function refitBounds() {
@@ -848,6 +1312,9 @@ export function ensureEnemyShieldDecals(mesh, options = {}) {
     emitterRingMesh.scale.set(rx * 1.01, Math.max(0.7, ry * 0.88), rz * 1.01);
     hitDecalMesh.scale.set(rx * 1.008, ry * 1.008, rz * 1.008);
     rippleDecalMesh.scale.set(rx * 1.016, ry * 1.016, rz * 1.016);
+    decimateDecalMesh.scale.set(rx * 1.004, ry * 1.004, rz * 1.004);
+    decimateUniforms.uEllipsoidScale.value.set(rx * 1.004, ry * 1.004, rz * 1.004);
+    decimateUniforms.uScatterScale.value = Math.max(0.85, (rx + ry + rz) / 3.0 * 0.95);
   }
   refitBounds();
 
@@ -858,6 +1325,26 @@ export function ensureEnemyShieldDecals(mesh, options = {}) {
     emitterRingMesh.visible = val;
     hitDecalMesh.visible = val;
     rippleDecalMesh.visible = val;
+    decimateDecalMesh.visible = false;
+  }
+
+  function triggerShieldDecimation(directionVec = null, options = {}) {
+    if (directionVec && typeof directionVec.x === 'number') {
+      _decimateBreachDir.set(directionVec.x, directionVec.y || 0, directionVec.z || 1);
+      if (_decimateBreachDir.lengthSq() < 0.0001) {
+        _decimateBreachDir.set(0.28, 0.22, 0.93);
+      }
+      _decimateBreachDir.normalize();
+    } else {
+      _decimateBreachDir.set(0.28, 0.22, 0.93).normalize();
+    }
+    _decimateStart = _elapsed;
+    _decimateLoop = Boolean(options && options.loop);
+    decimateUniforms.uBreachDir.value.copy(_decimateBreachDir);
+    decimateUniforms.uProgress.value = 0.0;
+    _decimateTriggeredInternally = true;
+    decimateDecalMesh.visible = true;
+    _decimateTriggeredInternally = false;
   }
 
   function triggerShieldHit(directionVec) {
@@ -888,7 +1375,7 @@ export function ensureEnemyShieldDecals(mesh, options = {}) {
       _elapsed += Math.min(0.1, Math.max(0.001, Number(dt) || 0.016));
     }
 
-    if (!barrierMesh.visible && !emitterRingMesh.visible && !hitDecalMesh.visible && !rippleDecalMesh.visible) {
+    if (!barrierMesh.visible && !emitterRingMesh.visible && !hitDecalMesh.visible && !rippleDecalMesh.visible && !decimateDecalMesh.visible) {
       return;
     }
 
@@ -952,6 +1439,25 @@ export function ensureEnemyShieldDecals(mesh, options = {}) {
       rippleUniforms.uWaveProgB.value = progB;
       rippleUniforms.uOpacity.value = _rawRippleMatOpacity;
     }
+    if (decimateDecalMesh.visible) {
+      const decAge = Math.max(0.0, _elapsed - _decimateStart);
+      decimateUniforms.uTime.value = t;
+      decimateUniforms.uOpacity.value = _rawDecimateMatOpacity;
+      if (_decimateLoop) {
+        const cycle = decAge % DECIMATE_LOOP_DURATION;
+        const slot = Math.floor(decAge / DECIMATE_LOOP_DURATION) % hitCycleDirections.length;
+        decimateUniforms.uBreachDir.value.copy(hitCycleDirections[slot]);
+        // Brief intact crack buildup (0..0.22s), full hex shatter (0.22..2.45s), dissolve pause (2.45..3.0s)
+        const activeProg = cycle < 0.22 ? (cycle / 0.22) * 0.04 : Math.min(1.0, 0.04 + ((cycle - 0.22) / 2.23) * 0.96);
+        decimateUniforms.uProgress.value = activeProg;
+      } else {
+        const prog = Math.min(1.0, decAge / DECIMATE_ONESHOT_DURATION);
+        decimateUniforms.uProgress.value = prog;
+        if (decAge >= DECIMATE_ONESHOT_DURATION) {
+          decimateDecalMesh.visible = false;
+        }
+      }
+    }
   }
 
   const controller = {
@@ -963,6 +1469,7 @@ export function ensureEnemyShieldDecals(mesh, options = {}) {
       emitterRing: emitterRingMesh,
       hitDecal: hitDecalMesh,
       rippleDecal: rippleDecalMesh,
+      decimateDecal: decimateDecalMesh,
       all: shieldMeshes
     },
     setVisible(name, visible) {
@@ -985,6 +1492,11 @@ export function ensureEnemyShieldDecals(mesh, options = {}) {
       const val = Boolean(visible);
       for (const m of shieldMeshes) {
         if (m.name.startsWith(prefixOrType) || (m.userData && m.userData.decalType === prefixOrType)) {
+          if (m.name === SHIELD_DECIMATE_DECAL_NAME && val) {
+            _manualOverrides[m.name] = false;
+            m.visible = false;
+            continue;
+          }
           _manualOverrides[m.name] = val;
           m.visible = val;
         }
@@ -1006,12 +1518,16 @@ export function ensureEnemyShieldDecals(mesh, options = {}) {
     setRippleDecalEnabled(enabled) {
       this.setVisible(SHIELD_RIPPLE_DECAL_NAME, enabled);
     },
+    setDecimateDecalEnabled(enabled) {
+      return this.setVisible(SHIELD_DECIMATE_DECAL_NAME, enabled);
+    },
     setOpacity(opacity) {
       const clamped = Math.max(0, Math.min(1, Number.isFinite(opacity) ? opacity : 1.0));
       shieldBarrierMat.opacity = clamped;
       emitterRingMat.opacity = clamped;
       hitDecalMat.opacity = clamped;
       rippleDecalMat.opacity = clamped;
+      decimateDecalMat.opacity = clamped;
     },
     syncShieldState(currentShieldHits, maxShieldHits) {
       const active = Math.max(0, Number(currentShieldHits) || 0);
@@ -1028,10 +1544,12 @@ export function ensureEnemyShieldDecals(mesh, options = {}) {
       if (_manualOverrides[SHIELD_EMITTER_RING_DECAL_NAME] === undefined) emitterRingMesh.visible = true;
       if (_manualOverrides[SHIELD_HIT_DECAL_NAME] === undefined) hitDecalMesh.visible = true;
       if (_manualOverrides[SHIELD_RIPPLE_DECAL_NAME] === undefined) rippleDecalMesh.visible = true;
+      if (_manualOverrides[SHIELD_DECIMATE_DECAL_NAME] === undefined) decimateDecalMesh.visible = false;
       shieldBarrierMat.opacity = 0.58 + 0.42 * ratio;
       emitterRingMat.opacity = 0.62 + 0.38 * ratio;
     },
     triggerShieldHit,
+    triggerShieldDecimation,
     update,
     refitBounds,
     list() {
@@ -1062,6 +1580,7 @@ export function ensureEnemyShieldDecals(mesh, options = {}) {
     shieldRing: emitterRingMesh,
     hitDecal: hitDecalMesh,
     rippleDecal: rippleDecalMesh,
+    decimateDecal: decimateDecalMesh,
     all: mergedAll
   };
 
@@ -1121,7 +1640,35 @@ export function triggerEnemyShieldDecalHit(mesh, worldImpactDir = null) {
 }
 
 /**
- * Advances shader uniforms (hex drift, pulse, hit blink, 3D ripple wave) for non-native shield decals.
+ * Triggers the 3D hexagonal shield decimation shatter (`decimate_decal`) on an enemy mesh.
+ * By default runs as a one-shot combat shatter (`loop: false`) from `worldImpactDir`.
+ */
+export function triggerEnemyShieldDecimation(mesh, worldImpactDir = null, options = { loop: false }) {
+  if (!mesh) return false;
+  const ctrl = ensureEnemyShieldDecals(mesh);
+  if (!ctrl || typeof ctrl.triggerShieldDecimation !== 'function') return false;
+
+  const localDir = new THREE.Vector3(0.28, 0.22, 0.93);
+  if (worldImpactDir && typeof worldImpactDir.x === 'number') {
+    localDir.set(worldImpactDir.x, worldImpactDir.y || 0, worldImpactDir.z || 1);
+    if (localDir.lengthSq() > 0.0001) {
+      localDir.normalize();
+      try {
+        if (mesh.quaternion) {
+          const invQ = mesh.quaternion.clone().invert();
+          localDir.applyQuaternion(invQ).normalize();
+        }
+      } catch (_) {}
+    } else {
+      localDir.set(0.28, 0.22, 0.93).normalize();
+    }
+  }
+  ctrl.triggerShieldDecimation(localDir, options);
+  return true;
+}
+
+/**
+ * Advances shader uniforms (hex drift, pulse, hit blink, 3D ripple wave, hex decimation) for non-native shield decals.
  */
 export function updateEnemyShieldDecals(mesh, dt = 0.016, elapsedSec = null) {
   if (!mesh || !mesh.userData || !mesh.userData.shieldDecalsController) return;

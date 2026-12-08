@@ -32,9 +32,11 @@ import {
   ensureEnemyShieldDecals,
   syncEnemyShieldDecals,
   triggerEnemyShieldDecalHit,
+  triggerEnemyShieldDecimation,
   updateEnemyShieldDecals,
   refitEnemyShieldDecals,
-  SHIELD_DECAL_NAMES
+  SHIELD_DECAL_NAMES,
+  SHIELD_DECIMATE_DECAL_NAME
 } from './enemy_shield_decals_0.js';
 
 // Delegate cockpit overlay decal on/off operations to the active stage .js module
@@ -10554,9 +10556,10 @@ function create3DEnemyMesh(config = {}) {
   return group;
 }
 
-// Universal 4-Decal Enemy Shield API (`Decal_QuantumShield_Barrier`, `Decal_QuantumShield_EmitterRing`, `hit_decal`, `ripple_decal`)
+// Universal 5-Decal Enemy Shield API (`Decal_QuantumShield_Barrier`, `Decal_QuantumShield_EmitterRing`, `hit_decal`, `ripple_decal`, `decimate_decal`)
 if (typeof window !== 'undefined') {
   window.SHIELD_DECAL_NAMES = SHIELD_DECAL_NAMES;
+  window.SHIELD_DECIMATE_DECAL_NAME = SHIELD_DECIMATE_DECAL_NAME;
   window.setEnemyShieldDecalVisible = function setEnemyShieldDecalVisible(decalName, visible) {
     let count = 0;
     for (let i = 0; i < active3DEnemies.length; i++) {
@@ -10587,6 +10590,15 @@ if (typeof window !== 'undefined') {
         ctrl.setShieldEnabled(Boolean(visible));
         count++;
       }
+    }
+    return count;
+  };
+  window.triggerEnemyShieldDecimation = function triggerEnemyShieldDecimationAll(impactDir = null, options = { loop: false }) {
+    let count = 0;
+    for (let i = 0; i < active3DEnemies.length; i++) {
+      const e = active3DEnemies[i];
+      if (!e || !e.mesh) continue;
+      if (triggerEnemyShieldDecimation(e.mesh, impactDir, options)) count++;
     }
     return count;
   };
@@ -11695,8 +11707,10 @@ function updateEnemiesCombat(delta) {
               syncEnemyShieldDecals(e.mesh, e.currentShieldHits, e.maxShieldHits || curShield);
               triggerEnemyShieldDecalHit(e.mesh, impactDir);
             } else {
-              // Shield destroyed! Turn off all 4 shield decals & roll 10% chance for Shield/Health powerup.
+              // Shield destroyed! Turn off intact shield decals, trigger 3D hexagon decimation shatter (`decimate_decal`),
+              // and roll 10% chance for Shield/Health powerup.
               syncEnemyShieldDecals(e.mesh, 0, e.maxShieldHits || curShield);
+              triggerEnemyShieldDecimation(e.mesh, impactDir, { loop: false });
               rollCombatPowerupDrop(e.config || {}, e.mesh.position.clone(), SHIELD_BREAK_DROP_CHANCE_PCT, 'shield_destroyed');
             }
             triggerEnemyHitSpark(e.mesh.position, true);

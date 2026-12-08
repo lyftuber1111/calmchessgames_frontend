@@ -1,5 +1,5 @@
 import * as BasePool from '../js/quantum_realm_pool.js?v=20261206_stage456_proc_v2';
-import { createQuantumOmegaDreadnoughtMesh } from './quantum_realm_images/dreadnaught_ripple_hit_0.js?v=20261206_stage456_proc_v2';
+import { createQuantumOmegaDreadnoughtMesh } from './quantum_realm_images/dreadnaught_ripple_hit_0.js?v=20261207_decimate_v1';
 
 export * from '../js/quantum_realm_pool.js?v=20261206_stage456_proc_v2';
 

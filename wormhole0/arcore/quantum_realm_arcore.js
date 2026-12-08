@@ -17,7 +17,7 @@ import {
   COCKPIT_CRACKS_GLB_URL,
   STAGE_COCKPIT_CRACKS_ASSET_URL,
   STAGE_COCKPIT_CRACKS_ASSET_TYPE
-} from './quantum_realm_pool.js?v=20261206_stage456_proc_v2';
+} from './quantum_realm_pool.js?v=20261207_decimate_v1';
 import {
   createQuantumOmegaDreadnought,
   createQuantumOmegaDreadnoughtMesh,
@@ -27,9 +27,10 @@ import {
   shieldDecalNames as STAGE4_LOCAL_SHIELD_DECAL_NAMES,
   hitDecalName as STAGE4_HIT_DECAL_NAME,
   rippleDecalName as STAGE4_RIPPLE_DECAL_NAME,
+  decimateDecalName as STAGE4_DECIMATE_DECAL_NAME,
   STAGE4_CANNON_LOCAL_ORIGINS,
   metadata as QUANTUM_DREADNOUGHT_METADATA
-} from './quantum_realm_images/dreadnaught_ripple_hit_0.js?v=20261206_stage456_proc_v2';
+} from './quantum_realm_images/dreadnaught_ripple_hit_0.js?v=20261207_decimate_v1';
 
 export const STAGE4_WEAPON_DECAL_NAMES = (
   Array.isArray(STAGE4_LOCAL_WEAPON_DECAL_NAMES) && STAGE4_LOCAL_WEAPON_DECAL_NAMES.length >= 6
@@ -46,7 +47,8 @@ export const STAGE4_WEAPON_DECAL_NAMES = (
 
 export const STAGE4_SHIELD_DECAL_NAMES = Array.isArray(STAGE4_LOCAL_SHIELD_DECAL_NAMES)
   ? [...STAGE4_LOCAL_SHIELD_DECAL_NAMES]
-  : ['Decal_QuantumShield_Barrier', 'Decal_QuantumShield_EmitterRing', 'hit_decal', 'ripple_decal'];
+  : ['Decal_QuantumShield_Barrier', 'Decal_QuantumShield_EmitterRing', 'hit_decal', 'ripple_decal', 'decimate_decal'];
+export { STAGE4_HIT_DECAL_NAME, STAGE4_RIPPLE_DECAL_NAME, STAGE4_DECIMATE_DECAL_NAME };
 
 export const STAGE4_WEAPON_DAMAGE = 1;
 

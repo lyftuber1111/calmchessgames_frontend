@@ -232,27 +232,129 @@ export const stageConfig = {
   description: "High-velocity relativistic light-horizon boundary with intense magnetic shear.",
   par_score: 12000,
   waves: [
-    {
-        "wave_number": 1,
-        "enemy_count": 5,
-        "interval_seconds": 0,
-        "delay_ms": 0,
-        "enemy_shield_hits": 0,
-        "enemy_hits_to_destroy": 2,
-        "description": "Wave 1: Recon Vanguard (5 Enemies | Shield 0 | 2 Hits)"
-    },
-    {
-        "wave_number": 2,
-        "enemy_count": 10,
-        "interval_seconds": 15,
-        "delay_ms": 15000,
-        "enemy_shield_hits": 0,
-        "enemy_hits_to_destroy": 2,
-        "description": "Wave 2: Full Assault Swarm (10 Enemies | Shield 0 | 2 Hits)"
-    }
-],
-  total_waves: 2,
-  wave_interval_seconds: 15,
+      {
+          "wave_number": 1,
+          "enemy_count": 3,
+          "interval_seconds": 0,
+          "delay_ms": 0,
+          "spawn_side": "front",
+          "spawnSide": "front",
+          "spawnBehindPlayer": false,
+          "enemy_shield_hits": 0,
+          "enemy_hits_to_destroy": 2,
+          "description": "Wave 1/10: Randomized 1-5 Enemies (0s | Shield 0 | 2 Hits)"
+      },
+      {
+          "wave_number": 2,
+          "enemy_count": 3,
+          "interval_seconds": 4,
+          "delay_ms": 4000,
+          "spawn_side": "front",
+          "spawnSide": "front",
+          "spawnBehindPlayer": false,
+          "enemy_shield_hits": 0,
+          "enemy_hits_to_destroy": 2,
+          "description": "Wave 2/10: Randomized 1-5 Enemies (2-6s | Shield 0 | 2 Hits)"
+      },
+      {
+          "wave_number": 3,
+          "enemy_count": 3,
+          "interval_seconds": 4,
+          "delay_ms": 8000,
+          "spawn_side": "front",
+          "spawnSide": "front",
+          "spawnBehindPlayer": false,
+          "enemy_shield_hits": 0,
+          "enemy_hits_to_destroy": 2,
+          "description": "Wave 3/10: Randomized 1-5 Enemies (2-6s | Shield 0 | 2 Hits)"
+      },
+      {
+          "wave_number": 4,
+          "enemy_count": 3,
+          "interval_seconds": 4,
+          "delay_ms": 12000,
+          "spawn_side": "front",
+          "spawnSide": "front",
+          "spawnBehindPlayer": false,
+          "enemy_shield_hits": 0,
+          "enemy_hits_to_destroy": 2,
+          "description": "Wave 4/10: Randomized 1-5 Enemies (2-6s | Shield 0 | 2 Hits)"
+      },
+      {
+          "wave_number": 5,
+          "enemy_count": 3,
+          "interval_seconds": 4,
+          "delay_ms": 16000,
+          "spawn_side": "front",
+          "spawnSide": "front",
+          "spawnBehindPlayer": false,
+          "enemy_shield_hits": 0,
+          "enemy_hits_to_destroy": 2,
+          "description": "Wave 5/10: Randomized 1-5 Enemies (2-6s | Shield 0 | 2 Hits)"
+      },
+      {
+          "wave_number": 6,
+          "enemy_count": 3,
+          "interval_seconds": 4,
+          "delay_ms": 20000,
+          "spawn_side": "front",
+          "spawnSide": "front",
+          "spawnBehindPlayer": false,
+          "enemy_shield_hits": 0,
+          "enemy_hits_to_destroy": 2,
+          "description": "Wave 6/10: Randomized 1-5 Enemies (2-6s | Shield 0 | 2 Hits)"
+      },
+      {
+          "wave_number": 7,
+          "enemy_count": 3,
+          "interval_seconds": 4,
+          "delay_ms": 24000,
+          "spawn_side": "front",
+          "spawnSide": "front",
+          "spawnBehindPlayer": false,
+          "enemy_shield_hits": 0,
+          "enemy_hits_to_destroy": 2,
+          "description": "Wave 7/10: Randomized 1-5 Enemies (2-6s | Shield 0 | 2 Hits)"
+      },
+      {
+          "wave_number": 8,
+          "enemy_count": 3,
+          "interval_seconds": 4,
+          "delay_ms": 28000,
+          "spawn_side": "front",
+          "spawnSide": "front",
+          "spawnBehindPlayer": false,
+          "enemy_shield_hits": 0,
+          "enemy_hits_to_destroy": 2,
+          "description": "Wave 8/10: Randomized 1-5 Enemies (2-6s | Shield 0 | 2 Hits)"
+      },
+      {
+          "wave_number": 9,
+          "enemy_count": 3,
+          "interval_seconds": 4,
+          "delay_ms": 32000,
+          "spawn_side": "front",
+          "spawnSide": "front",
+          "spawnBehindPlayer": false,
+          "enemy_shield_hits": 0,
+          "enemy_hits_to_destroy": 2,
+          "description": "Wave 9/10: Randomized 1-5 Enemies (2-6s | Shield 0 | 2 Hits)"
+      },
+      {
+          "wave_number": 10,
+          "enemy_count": 10,
+          "interval_seconds": 4,
+          "delay_ms": 36000,
+          "spawn_side": "front",
+          "spawnSide": "front",
+          "spawnBehindPlayer": false,
+          "enemy_shield_hits": 0,
+          "enemy_hits_to_destroy": 2,
+          "description": "Wave 10/10: Final Wave 10 Enemies (2-6s | Shield 0 | 2 Hits)"
+      }
+  ],
+  total_waves: 10,
+  wave_interval_seconds: 4,
   visual: {
     themeName: "Event Horizon Amber",
     colors: {
@@ -1720,6 +1822,79 @@ export function despawnProceduralEnemyToPool(mesh, enemyConfig = null, engineApi
   return false;
 }
 
+const STAGE_LEVEL_NUM = 2;
+const STAGE_TOTAL_WAVES = 10;
+const STAGE_WAVE_ENEMIES_MIN = 1;
+const STAGE_WAVE_ENEMIES_MAX = 5;
+const STAGE_FINAL_WAVE_ENEMIES = 10;
+const STAGE_WAVE_INTERVAL_MIN_SEC = 2;
+const STAGE_WAVE_INTERVAL_MAX_SEC = 6;
+const STAGE6_REAR_AMBUSH_INTERVAL_SEC = 2;
+
+function _rollStageWaveInt(minVal, maxVal) {
+  return minVal + Math.floor(Math.random() * (maxVal - minVal + 1));
+}
+
+function _buildRandomizedStageWaves() {
+  const defenseForWave = () => ({ enemy_shield_hits: 0, enemy_hits_to_destroy: 2 });
+  const waves = [];
+  let cumMs = 0;
+  for (let w = 1; w <= STAGE_TOTAL_WAVES; w++) {
+    const enemyCount = (w === STAGE_TOTAL_WAVES)
+      ? STAGE_FINAL_WAVE_ENEMIES
+      : _rollStageWaveInt(STAGE_WAVE_ENEMIES_MIN, STAGE_WAVE_ENEMIES_MAX);
+    const isS6W4 = (STAGE_LEVEL_NUM === 6 && w === 4);
+    const isS6W5 = (STAGE_LEVEL_NUM === 6 && w === 5);
+    const intervalSec = (w === 1)
+      ? 0
+      : (isS6W5 ? STAGE6_REAR_AMBUSH_INTERVAL_SEC : _rollStageWaveInt(STAGE_WAVE_INTERVAL_MIN_SEC, STAGE_WAVE_INTERVAL_MAX_SEC));
+    cumMs += intervalSec * 1000;
+    const spawnSide = isS6W5 ? 'behind' : 'front';
+    const def = defenseForWave(w);
+    const entry = {
+      wave_number: w,
+      enemy_count: enemyCount,
+      interval_seconds: intervalSec,
+      delay_ms: cumMs,
+      spawn_side: spawnSide,
+      spawnSide,
+      spawnBehindPlayer: isS6W5,
+      description: `Wave ${w}/${STAGE_TOTAL_WAVES}: ${enemyCount} Enem${enemyCount === 1 ? 'y' : 'ies'}${w > 1 ? ` (${intervalSec}s)` : ''}${isS6W5 ? ' | BEHIND PLAYER (ROTATE 180°)' : (isS6W4 ? ' | IN FRONT OF PLAYER' : '')}`
+    };
+    if (def) {
+      entry.enemy_shield_hits = def.enemy_shield_hits;
+      entry.enemy_hits_to_destroy = def.enemy_hits_to_destroy;
+    }
+    waves.push(entry);
+  }
+  return waves;
+}
+
+function _ensureActiveRandomizedStageWaves(api) {
+  const st = api && api.state;
+  if (st && Array.isArray(st.stageWaves) && st.stageWaves.length === STAGE_TOTAL_WAVES) {
+    st.totalWaves = STAGE_TOTAL_WAVES;
+    return st.stageWaves;
+  }
+  if (api && typeof api.regenerateStageWaves === 'function') {
+    const generated = api.regenerateStageWaves(STAGE_LEVEL_NUM);
+    if (Array.isArray(generated) && generated.length === STAGE_TOTAL_WAVES) {
+      stageConfig.waves = generated;
+      stageConfig.total_waves = STAGE_TOTAL_WAVES;
+      return generated;
+    }
+  }
+  const fallback = _buildRandomizedStageWaves();
+  stageConfig.waves = fallback;
+  stageConfig.total_waves = STAGE_TOTAL_WAVES;
+  if (st) {
+    st.stageWaves = fallback;
+    st.totalWaves = STAGE_TOTAL_WAVES;
+    st.waveIntervalSeconds = fallback[1] ? fallback[1].interval_seconds : 4;
+  }
+  return fallback;
+}
+
 export function pullEnemyWave(waveNumber = 1, engineApi = null, context = {}) {
   const api = engineApi || (context && context.engineApi);
   if (!api || typeof api.spawnEnemyWaveFromPool !== 'function') return [];
@@ -1728,16 +1903,25 @@ export function pullEnemyWave(waveNumber = 1, engineApi = null, context = {}) {
   const targetScene = (context && context.scene) || (api && api.scene) || (typeof window !== 'undefined' && window.scene) || null;
   ensureStageProceduralEnemyPool(api, targetScene);
 
-  const waves = stageConfig.waves || [
-    { wave_number: 1, enemy_count: 5, interval_seconds: 0, enemy_shield_hits: 0, enemy_hits_to_destroy: 2 },
-    { wave_number: 2, enemy_count: 10, interval_seconds: 15, enemy_shield_hits: 0, enemy_hits_to_destroy: 2 }
-  ];
-  const waveCfg = waves.find(w => w.wave_number === waveNumber) || waves[waveNumber - 1] || {
-    wave_number: waveNumber,
-    enemy_count: waveNumber === 1 ? 5 : 10,
-    interval_seconds: waveNumber === 1 ? 0 : 15,
-    enemy_shield_hits: 0,
-    enemy_hits_to_destroy: 2
+  const waves = _ensureActiveRandomizedStageWaves(api);
+  const wNum = Number(waveNumber) || 1;
+  const baseWaveCfg = waves.find(w => Number(w.wave_number) === wNum) || waves[wNum - 1] || _buildRandomizedStageWaves()[Math.max(0, Math.min(STAGE_TOTAL_WAVES - 1, wNum - 1))];
+  const isS6W4 = (STAGE_LEVEL_NUM === 6 && wNum === 4);
+  const isS6W5 = (STAGE_LEVEL_NUM === 6 && wNum === 5);
+  const waveCfg = {
+    ...baseWaveCfg,
+    wave_number: wNum,
+    enemy_count: (wNum === STAGE_TOTAL_WAVES)
+      ? STAGE_FINAL_WAVE_ENEMIES
+      : Math.max(STAGE_WAVE_ENEMIES_MIN, Math.min(STAGE_WAVE_ENEMIES_MAX, Number(baseWaveCfg.enemy_count) || _rollStageWaveInt(STAGE_WAVE_ENEMIES_MIN, STAGE_WAVE_ENEMIES_MAX))),
+    interval_seconds: (wNum === 1)
+      ? 0
+      : (isS6W5
+          ? STAGE6_REAR_AMBUSH_INTERVAL_SEC
+          : Math.max(STAGE_WAVE_INTERVAL_MIN_SEC, Math.min(STAGE_WAVE_INTERVAL_MAX_SEC, Number(baseWaveCfg.interval_seconds) || _rollStageWaveInt(STAGE_WAVE_INTERVAL_MIN_SEC, STAGE_WAVE_INTERVAL_MAX_SEC)))),
+    spawn_side: isS6W5 ? 'behind' : (isS6W4 ? 'front' : (baseWaveCfg.spawn_side || 'front')),
+    spawnSide: isS6W5 ? 'behind' : (isS6W4 ? 'front' : (baseWaveCfg.spawnSide || 'front')),
+    spawnBehindPlayer: isS6W5 || Boolean(baseWaveCfg.spawnBehindPlayer)
   };
 
   return api.spawnEnemyWaveFromPool(waveCfg.enemy_count, waveCfg, stageConfig.enemies);
@@ -1759,16 +1943,54 @@ export function updateStageWaves(engineApi, context = {}) {
 
   const now = context.now || performance.now();
   const activeEnemies = context.activeEnemies || (typeof api.getActiveEnemies === 'function' ? api.getActiveEnemies() : []);
-  const totalWaves = stageConfig.total_waves || (Array.isArray(stageConfig.waves) ? stageConfig.waves.length : 2);
-  const waveIntervalMs = (stageConfig.wave_interval_seconds || 15) * 1000;
+  const liveActiveEnemies = activeEnemies.filter(e =>
+    e && e.isActive !== false && e.mesh &&
+    !(e.mesh.userData && e.mesh.userData.inPool) &&
+    !(e.mesh.userData && e.mesh.userData.isActive === false)
+  );
+  const activeWavesList = _ensureActiveRandomizedStageWaves(api);
+  const totalWaves = STAGE_TOTAL_WAVES;
+  st.totalWaves = totalWaves;
+  const requiredKills = Number(
+    st.stageRequiredKills !== undefined && st.stageRequiredKills !== null
+      ? st.stageRequiredKills
+      : (stageConfig.required_enemy_kills ?? 15)
+  ) || 0;
+  const killsDone = Number(st.stageKills) || 0;
 
   if (st.currentWave === 0) {
     pullEnemyWave(1, api, context);
   } else if (st.currentWave < totalWaves) {
     const waveElapsed = now - (st.waveStartTime || 0);
-    const curWaveRemaining = activeEnemies.filter(e => e && e.isActive && e.waveNumber === st.currentWave).length;
-    if (waveElapsed >= waveIntervalMs || (curWaveRemaining === 0 && waveElapsed >= 4500)) {
-      pullEnemyWave(st.currentWave + 1, api, context);
+    const nextWaveNum = st.currentWave + 1;
+    const nextWaveCfg = activeWavesList.find(w => Number(w.wave_number) === nextWaveNum) || activeWavesList[nextWaveNum - 1];
+    const isS6W5 = (STAGE_LEVEL_NUM === 6 && nextWaveNum === 5);
+    const nextIntervalSec = isS6W5
+      ? STAGE6_REAR_AMBUSH_INTERVAL_SEC
+      : ((nextWaveCfg && nextWaveCfg.interval_seconds !== undefined && Number(nextWaveCfg.interval_seconds) > 0)
+          ? Math.max(STAGE_WAVE_INTERVAL_MIN_SEC, Math.min(STAGE_WAVE_INTERVAL_MAX_SEC, Number(nextWaveCfg.interval_seconds)))
+          : _rollStageWaveInt(STAGE_WAVE_INTERVAL_MIN_SEC, STAGE_WAVE_INTERVAL_MAX_SEC));
+    const waveIntervalMs = Math.max(STAGE_WAVE_INTERVAL_MIN_SEC * 1000, nextIntervalSec * 1000);
+    if (waveElapsed >= waveIntervalMs) {
+      pullEnemyWave(nextWaveNum, api, context);
+    }
+  } else if (requiredKills > 0 && killsDone + liveActiveEnemies.length < requiredKills) {
+    const waveElapsed = now - (st.waveStartTime || 0);
+    const deficit = Math.min(STAGE_FINAL_WAVE_ENEMIES, requiredKills - (killsDone + liveActiveEnemies.length));
+    const minDelay = liveActiveEnemies.length === 0 ? 2000 : 4000;
+    if (deficit > 0 && waveElapsed >= minDelay) {
+      ensureEventHorizonRelativisticOnlyStageEnemy();
+      const targetScene = (context && context.scene) || (api && api.scene) || (typeof window !== 'undefined' && window.scene) || null;
+      ensureStageProceduralEnemyPool(api, targetScene);
+      api.spawnEnemyWaveFromPool(deficit, {
+        wave_number: totalWaves,
+        enemy_count: deficit,
+        interval_seconds: 0,
+        enemy_shield_hits: 0,
+        enemy_hits_to_destroy: 2,
+        isReinforcement: true,
+        description: `Reinforcement Wave (${deficit} Hostile${deficit === 1 ? '' : 's'})`
+      }, stageConfig.enemies);
     }
   }
 }

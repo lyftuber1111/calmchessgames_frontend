@@ -582,6 +582,159 @@ function canPlayerDestroyEnemy(enemyObj, playerPos = null) {
   return isEnemyWithinWeaponRange(enemyObj, playerPos || getActivePlayerPosition());
 }
 
+const STAGE_TOTAL_WAVES = 10;
+const WAVE_ENEMY_COUNT_MIN = 1;
+const WAVE_ENEMY_COUNT_MAX = 5;
+const FINAL_WAVE_ENEMY_COUNT = 10;
+const WAVE_INTERVAL_MIN_SEC = 2;
+const WAVE_INTERVAL_MAX_SEC = 6;
+const STAGE6_REAR_AMBUSH_INTERVAL_SEC = 2;
+let stageWavePlanCounter = 0;
+
+function rollRandomIntInclusive(minVal, maxVal) {
+  const lo = Math.ceil(minVal);
+  const hi = Math.floor(maxVal);
+  return lo + Math.floor(Math.random() * (hi - lo + 1));
+}
+
+function getPlayerHorizontalForwardVector() {
+  const fwd = new THREE.Vector3(0, 0, -1);
+  try {
+    const activeCam = (typeof renderer !== 'undefined' && renderer && renderer.xr && renderer.xr.isPresenting && typeof renderer.xr.getCamera === 'function')
+      ? renderer.xr.getCamera()
+      : (typeof camera !== 'undefined' ? camera : null);
+    if (activeCam) {
+      activeCam.updateMatrixWorld(true);
+      const q = new THREE.Quaternion();
+      activeCam.getWorldQuaternion(q);
+      fwd.set(0, 0, -1).applyQuaternion(q);
+    } else if (typeof state !== 'undefined' && Number.isFinite(state.yaw)) {
+      fwd.set(-Math.sin(state.yaw), 0, -Math.cos(state.yaw));
+    }
+  } catch (_) {
+    if (typeof state !== 'undefined' && Number.isFinite(state.yaw)) {
+      fwd.set(-Math.sin(state.yaw), 0, -Math.cos(state.yaw));
+    }
+  }
+  fwd.y = 0;
+  if (fwd.lengthSq() < 1e-4) {
+    fwd.set(0, 0, -1);
+  } else {
+    fwd.normalize();
+  }
+  return fwd;
+}
+
+function getWaveDefenseDefaultsForStage(stageLevel, waveNum) {
+  const lvl = Number(stageLevel) || 1;
+  if (lvl === 1) {
+    return { enemy_shield_hits: 0, enemy_hits_to_destroy: waveNum >= 8 ? 2 : 1 };
+  }
+  if (lvl === 2) {
+    return { enemy_shield_hits: 0, enemy_hits_to_destroy: 2 };
+  }
+  if (lvl === 3) {
+    return { enemy_shield_hits: waveNum >= 6 ? 2 : 1, enemy_hits_to_destroy: 2 };
+  }
+  if (lvl === 4 || lvl === 5) {
+    return { enemy_shield_hits: 2, enemy_hits_to_destroy: waveNum >= 7 ? 3 : 2 };
+  }
+  // Stage 6 uses per-enemy template durability (Recon Drone = 2 hits, Strike Interceptor = 4 hits, Shield 0)
+  return null;
+}
+
+function generateRandomStageWaves(stageLevel = 1) {
+  const lvl = Number(stageLevel) || 1;
+  const waves = [];
+  let cumulativeMs = 0;
+
+  for (let w = 1; w <= STAGE_TOTAL_WAVES; w++) {
+    const enemyCount = (w === STAGE_TOTAL_WAVES)
+      ? FINAL_WAVE_ENEMY_COUNT
+      : rollRandomIntInclusive(WAVE_ENEMY_COUNT_MIN, WAVE_ENEMY_COUNT_MAX);
+    const isStage6Wave4 = (lvl === 6 && w === 4);
+    const isStage6Wave5 = (lvl === 6 && w === 5);
+    const intervalSec = (w === 1)
+      ? 0
+      : (isStage6Wave5
+          ? STAGE6_REAR_AMBUSH_INTERVAL_SEC
+          : rollRandomIntInclusive(WAVE_INTERVAL_MIN_SEC, WAVE_INTERVAL_MAX_SEC));
+    cumulativeMs += intervalSec * 1000;
+
+    const spawnSide = isStage6Wave5 ? 'behind' : 'front';
+    const spawnBehindPlayer = isStage6Wave5;
+    const defense = getWaveDefenseDefaultsForStage(lvl, w);
+    const sideLabel = isStage6Wave5
+      ? ' | BEHIND PLAYER (ROTATE 180°)'
+      : (isStage6Wave4 ? ' | IN FRONT OF PLAYER' : '');
+    const defenseLabel = defense
+      ? ` | Shield ${defense.enemy_shield_hits} | ${defense.enemy_hits_to_destroy} Hit${defense.enemy_hits_to_destroy === 1 ? '' : 's'}`
+      : '';
+
+    const waveEntry = {
+      wave_number: w,
+      enemy_count: enemyCount,
+      interval_seconds: intervalSec,
+      delay_ms: cumulativeMs,
+      spawn_side: spawnSide,
+      spawnSide,
+      spawnBehindPlayer,
+      description: `Wave ${w}/${STAGE_TOTAL_WAVES}: ${enemyCount} Enem${enemyCount === 1 ? 'y' : 'ies'}${w > 1 ? ` (${intervalSec}s)` : ''}${sideLabel}${defenseLabel}`
+    };
+    if (defense) {
+      waveEntry.enemy_shield_hits = defense.enemy_shield_hits;
+      waveEntry.enemy_hits_to_destroy = defense.enemy_hits_to_destroy;
+    }
+    waves.push(waveEntry);
+  }
+  return waves;
+}
+
+function regenerateStageWavesForPlay(stageLevel = null) {
+  const lvl = Number(stageLevel || currentActiveStage) || 1;
+  const freshWaves = generateRandomStageWaves(lvl);
+  stageWavePlanCounter += 1;
+  const planId = `s${lvl}_run${stageWavePlanCounter}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+
+  state.stageWaves = freshWaves;
+  state.totalWaves = freshWaves.length;
+  state.waveIntervalSeconds = freshWaves[1] ? freshWaves[1].interval_seconds : 4;
+  state.stageWavePlanId = planId;
+  state.wavePlanConsumed = false;
+  state.stage6Wave4Forward = null;
+  state.stage6Wave4SpawnTime = 0;
+
+  if (STAGE_REGISTRY[lvl]) {
+    STAGE_REGISTRY[lvl].waves = freshWaves;
+    STAGE_REGISTRY[lvl].totalWaves = freshWaves.length;
+    STAGE_REGISTRY[lvl].waveIntervalSeconds = state.waveIntervalSeconds;
+  }
+  if (window.activeStageConfig && Number(window.activeStageConfig.stage_level || (window.activeStageConfig.meta && window.activeStageConfig.meta.level) || lvl) === lvl) {
+    window.activeStageConfig.waves = freshWaves;
+    window.activeStageConfig.total_waves = freshWaves.length;
+    window.activeStageConfig.wave_interval_seconds = state.waveIntervalSeconds;
+    if (window.activeStageConfig.meta) {
+      window.activeStageConfig.meta.totalWaves = freshWaves.length;
+      window.activeStageConfig.meta.waveIntervalSeconds = state.waveIntervalSeconds;
+    }
+  }
+  if (activeStageModule && activeStageModule.stageConfig && Number(activeStageModule.stageConfig.stage_level || (activeStageModule.stageConfig.meta && activeStageModule.stageConfig.meta.level) || lvl) === lvl) {
+    activeStageModule.stageConfig.waves = freshWaves;
+    activeStageModule.stageConfig.total_waves = freshWaves.length;
+    activeStageModule.stageConfig.wave_interval_seconds = state.waveIntervalSeconds;
+    if (activeStageModule.stageConfig.meta) {
+      activeStageModule.stageConfig.meta.totalWaves = freshWaves.length;
+      activeStageModule.stageConfig.meta.waveIntervalSeconds = state.waveIntervalSeconds;
+    }
+  }
+
+  console.log(
+    `[Wormhole XR Engine] Generated fresh 10-wave plan (${planId}) for Stage ${lvl}:`,
+    freshWaves.map(w => `W${w.wave_number}:${w.enemy_count}e@${w.interval_seconds}s(${w.spawnSide})`).join(', ')
+  );
+  return freshWaves;
+}
+
 // Dynamic Multi-Stage Device System Configuration
 const STAGE_REGISTRY = {
   1: { level: 1, name: 'Warp Origin', slug: 'warp_origin' },
@@ -720,26 +873,19 @@ const state = {
   isHyperWarping: false,
   warpJumpTimer: 0.0,
 
-  // Stage Wave Progression State
+  // Stage Wave Progression State (10 randomized waves per stage play: 1-5 enemies W1-W9, 10 enemies W10, 2-6s intervals)
   currentWave: 0,
-  totalWaves: 10,
-  waveIntervalSeconds: 10,
+  totalWaves: STAGE_TOTAL_WAVES,
+  waveIntervalSeconds: 4,
   waveStartTime: 0,
   waveEnemiesSpawned: 0,
   waveEnemiesRemaining: 0,
   waveCompleted: false,
-  stageWaves: [
-    { wave_number: 1, enemy_count: 2, interval_seconds: 0, delay_ms: 0, enemy_shield_hits: 0, enemy_hits_to_destroy: 1, description: 'Wave 1: Entry Scout Pair (2 Enemies | Shield 0 | 1 Hit)' },
-    { wave_number: 2, enemy_count: 2, interval_seconds: 10, delay_ms: 10000, enemy_shield_hits: 0, enemy_hits_to_destroy: 1, description: 'Wave 2: Corridor Probe Wing (2 Enemies | Shield 0 | 1 Hit)' },
-    { wave_number: 3, enemy_count: 3, interval_seconds: 10, delay_ms: 20000, enemy_shield_hits: 0, enemy_hits_to_destroy: 1, description: 'Wave 3: Perimeter Patrol (3 Enemies | Shield 0 | 1 Hit)' },
-    { wave_number: 4, enemy_count: 3, interval_seconds: 10, delay_ms: 30000, enemy_shield_hits: 0, enemy_hits_to_destroy: 1, description: 'Wave 4: Recon Flankers (3 Enemies | Shield 0 | 1 Hit)' },
-    { wave_number: 5, enemy_count: 3, interval_seconds: 10, delay_ms: 40000, enemy_shield_hits: 0, enemy_hits_to_destroy: 1, description: 'Wave 5: Unshielded Vanguard (3 Enemies | Shield 0 | 1 Hit)' },
-    { wave_number: 6, enemy_count: 3, interval_seconds: 11, delay_ms: 51000, enemy_shield_hits: 0, enemy_hits_to_destroy: 1, description: 'Wave 6: Ion Skirmishers (3 Enemies | Shield 0 | 1 Hit)' },
-    { wave_number: 7, enemy_count: 4, interval_seconds: 11, delay_ms: 62000, enemy_shield_hits: 0, enemy_hits_to_destroy: 1, description: 'Wave 7: Interceptor Flight (4 Enemies | Shield 0 | 1 Hit)' },
-    { wave_number: 8, enemy_count: 4, interval_seconds: 11, delay_ms: 73000, enemy_shield_hits: 0, enemy_hits_to_destroy: 2, description: 'Wave 8: Armored Escort Wing (4 Enemies | Shield 0 | 2 Hits)' },
-    { wave_number: 9, enemy_count: 4, interval_seconds: 12, delay_ms: 85000, enemy_shield_hits: 0, enemy_hits_to_destroy: 2, description: 'Wave 9: Horizon Guard Squadron (4 Enemies | Shield 0 | 2 Hits)' },
-    { wave_number: 10, enemy_count: 5, interval_seconds: 12, delay_ms: 97000, enemy_shield_hits: 0, enemy_hits_to_destroy: 2, description: 'Wave 10: Final Entry Command Wave (5 Enemies | Shield 0 | 2 Hits)' }
-  ],
+  stageWavePlanId: '',
+  wavePlanConsumed: false,
+  stage6Wave4Forward: null,
+  stage6Wave4SpawnTime: 0,
+  stageWaves: generateRandomStageWaves(1),
 
   // Hardware Diagnostics & Mode Recommendation
   pendingRecommendedMode: 'desktop-xr'
@@ -2965,50 +3111,15 @@ function applyGameManagerValues(data, stageLevel = 1, deviceType = null) {
         const minDistForStage = (lvl === 5) ? 10000 : 1000;
         STAGE_REGISTRY[lvl].warpTargetDistance = Math.max(minDistForStage, sDistParsed);
       }
-      let parsedStageWaves = null;
-      if (Array.isArray(s.waves) && s.waves.length > 0) {
-        parsedStageWaves = s.waves;
-      } else if (typeof s.waves_json === 'string' && s.waves_json.trim() !== '') {
-        try {
-          const dec = JSON.parse(s.waves_json);
-          if (Array.isArray(dec) && dec.length > 0) parsedStageWaves = dec;
-        } catch (_) {}
-      }
-      if (parsedStageWaves) {
-        STAGE_REGISTRY[lvl].waves = (lvl === 1)
-          ? parsedStageWaves.map(w => w ? {
-              ...w,
-              enemy_shield_hits: 0,
-              shield_hits: 0,
-              description: typeof w.description === 'string'
-                ? w.description.replace(/Shield\s+[1-9]\d*/gi, 'Shield 0').replace(/Shielded Vanguard/gi, 'Unshielded Vanguard')
-                : w.description
-            } : w)
-          : (lvl === 2)
-            ? parsedStageWaves.map(w => w ? {
-                ...w,
-                enemy_shield_hits: 0,
-                shield_hits: 0,
-                enemy_hits_to_destroy: 2,
-                hits_to_destroy: 2,
-                hits: 2,
-                description: typeof w.description === 'string'
-                  ? w.description.replace(/Shield\s+[1-9]\d*/gi, 'Shield 0').replace(/\b\d+\s+Hits?\b/gi, '2 Hits')
-                  : w.description
-              } : w)
-            : parsedStageWaves;
-        STAGE_REGISTRY[lvl].totalWaves = STAGE_REGISTRY[lvl].waves.length;
-      } else if (s.total_waves !== undefined && s.total_waves !== null && s.total_waves !== '') {
-        const twParsed = parseInt(s.total_waves, 10);
-        if (!isNaN(twParsed) && twParsed > 0) STAGE_REGISTRY[lvl].totalWaves = twParsed;
-      }
-      if (s.wave_interval_seconds !== undefined && s.wave_interval_seconds !== null && s.wave_interval_seconds !== '') {
-        const wiParsed = parseFloat(s.wave_interval_seconds);
-        if (!isNaN(wiParsed) && wiParsed > 0) STAGE_REGISTRY[lvl].waveIntervalSeconds = wiParsed;
+      // Always enforce the dynamic 10-wave randomized schedule across all stages (1-5 enemies W1-W9, 10 enemies W10, 2-6s intervals; Stage 6 W4 front / W5 behind 2s apart).
+      // Preserve live randomized waves rather than overwriting them with stale static DB wave rows.
+      STAGE_REGISTRY[lvl].totalWaves = STAGE_TOTAL_WAVES;
+      if (!Array.isArray(STAGE_REGISTRY[lvl].waves) || STAGE_REGISTRY[lvl].waves.length !== STAGE_TOTAL_WAVES) {
+        STAGE_REGISTRY[lvl].waves = generateRandomStageWaves(lvl);
       }
       if (s.required_waves !== undefined && s.required_waves !== null && s.required_waves !== '') {
         const rwParsed = parseInt(s.required_waves, 10);
-        if (!isNaN(rwParsed)) STAGE_REGISTRY[lvl].requiredWaves = Math.max(0, rwParsed);
+        if (!isNaN(rwParsed)) STAGE_REGISTRY[lvl].requiredWaves = Math.min(STAGE_TOTAL_WAVES, Math.max(0, rwParsed));
       }
     }
 
@@ -3036,17 +3147,12 @@ function applyGameManagerValues(data, stageLevel = 1, deviceType = null) {
       }
       const regCurrent = STAGE_REGISTRY[currentStage];
       if (regCurrent) {
-        if (Array.isArray(regCurrent.waves) && regCurrent.waves.length > 0) {
-          state.stageWaves = regCurrent.waves;
-          state.totalWaves = regCurrent.waves.length;
-        } else if (regCurrent.totalWaves) {
-          state.totalWaves = regCurrent.totalWaves;
+        if (!Array.isArray(state.stageWaves) || state.stageWaves.length !== STAGE_TOTAL_WAVES) {
+          regenerateStageWavesForPlay(currentStage);
         }
-        if (regCurrent.waveIntervalSeconds) {
-          state.waveIntervalSeconds = regCurrent.waveIntervalSeconds;
-        }
+        state.totalWaves = STAGE_TOTAL_WAVES;
         if (regCurrent.requiredWaves !== undefined) {
-          state.stageRequiredWaves = Math.min(state.totalWaves || regCurrent.requiredWaves, Math.max(0, regCurrent.requiredWaves));
+          state.stageRequiredWaves = Math.min(STAGE_TOTAL_WAVES, Math.max(0, regCurrent.requiredWaves));
         }
       }
       if (currentStage === 5 && Array.isArray(state.activeStageObjectives)) {
@@ -5459,18 +5565,19 @@ function getEngineApi() {
       }
     },
     setWaves: (waves, options = {}) => {
-      if (Array.isArray(waves) && waves.length > 0) {
+      const stageLvl = Number(options.stage_level || currentActiveStage) || 1;
+      if (Array.isArray(waves) && waves.length === STAGE_TOTAL_WAVES && options.preserveCustom === true) {
         state.stageWaves = waves;
+        state.totalWaves = waves.length;
+      } else if (!Array.isArray(state.stageWaves) || state.stageWaves.length !== STAGE_TOTAL_WAVES || options.forceRegenerate === true) {
+        regenerateStageWavesForPlay(stageLvl);
       }
-      if (options.total_waves !== undefined) {
-        state.totalWaves = parseInt(options.total_waves) || 2;
-      }
-      if (options.wave_interval_seconds !== undefined) {
-        state.waveIntervalSeconds = parseFloat(options.wave_interval_seconds) || 15;
-      }
+      state.totalWaves = STAGE_TOTAL_WAVES;
       state.currentWave = 0;
-      console.log(`[Wormhole XR Engine] Stage waves initialized: ${state.totalWaves} waves (interval: ${state.waveIntervalSeconds}s)`);
+      console.log(`[Wormhole XR Engine] Stage waves initialized: ${state.totalWaves} randomized waves (plan: ${state.stageWavePlanId})`);
     },
+    generateRandomStageWaves: (stageLevel = null) => generateRandomStageWaves(stageLevel || currentActiveStage),
+    regenerateStageWaves: (stageLevel = null) => regenerateStageWavesForPlay(stageLevel || currentActiveStage),
     spawnWaveEnemies: (count, waveConfig, enemyPool) => {
       return spawnEnemyWaveFromPool(count, waveConfig, enemyPool);
     },
@@ -5628,30 +5735,7 @@ async function loadStageDeviceModule(stageLevel = 1, deviceType = 'desktop', tra
   state.stageRequiredWaves = (stage.level === 1) ? 10 : 0;
   state.stageMissionBriefing = '';
   state.activeStageObjectives = [];
-  state.stageWaves = (stage.level === 1)
-    ? [
-        { wave_number: 1, enemy_count: 2, interval_seconds: 0, delay_ms: 0, enemy_shield_hits: 0, enemy_hits_to_destroy: 1, description: 'Wave 1: Entry Scout Pair (2 Enemies | Shield 0 | 1 Hit)' },
-        { wave_number: 2, enemy_count: 2, interval_seconds: 10, delay_ms: 10000, enemy_shield_hits: 0, enemy_hits_to_destroy: 1, description: 'Wave 2: Corridor Probe Wing (2 Enemies | Shield 0 | 1 Hit)' },
-        { wave_number: 3, enemy_count: 3, interval_seconds: 10, delay_ms: 20000, enemy_shield_hits: 0, enemy_hits_to_destroy: 1, description: 'Wave 3: Perimeter Patrol (3 Enemies | Shield 0 | 1 Hit)' },
-        { wave_number: 4, enemy_count: 3, interval_seconds: 10, delay_ms: 30000, enemy_shield_hits: 0, enemy_hits_to_destroy: 1, description: 'Wave 4: Recon Flankers (3 Enemies | Shield 0 | 1 Hit)' },
-        { wave_number: 5, enemy_count: 3, interval_seconds: 10, delay_ms: 40000, enemy_shield_hits: 0, enemy_hits_to_destroy: 1, description: 'Wave 5: Unshielded Vanguard (3 Enemies | Shield 0 | 1 Hit)' },
-        { wave_number: 6, enemy_count: 3, interval_seconds: 11, delay_ms: 51000, enemy_shield_hits: 0, enemy_hits_to_destroy: 1, description: 'Wave 6: Ion Skirmishers (3 Enemies | Shield 0 | 1 Hit)' },
-        { wave_number: 7, enemy_count: 4, interval_seconds: 11, delay_ms: 62000, enemy_shield_hits: 0, enemy_hits_to_destroy: 1, description: 'Wave 7: Interceptor Flight (4 Enemies | Shield 0 | 1 Hit)' },
-        { wave_number: 8, enemy_count: 4, interval_seconds: 11, delay_ms: 73000, enemy_shield_hits: 0, enemy_hits_to_destroy: 2, description: 'Wave 8: Armored Escort Wing (4 Enemies | Shield 0 | 2 Hits)' },
-        { wave_number: 9, enemy_count: 4, interval_seconds: 12, delay_ms: 85000, enemy_shield_hits: 0, enemy_hits_to_destroy: 2, description: 'Wave 9: Horizon Guard Squadron (4 Enemies | Shield 0 | 2 Hits)' },
-        { wave_number: 10, enemy_count: 5, interval_seconds: 12, delay_ms: 97000, enemy_shield_hits: 0, enemy_hits_to_destroy: 2, description: 'Wave 10: Final Entry Command Wave (5 Enemies | Shield 0 | 2 Hits)' }
-      ]
-    : (stage.level === 2)
-      ? [
-          { wave_number: 1, enemy_count: 5, interval_seconds: 0, delay_ms: 0, enemy_shield_hits: 0, enemy_hits_to_destroy: 2, description: 'Wave 1: Recon Vanguard (5 Enemies | Shield 0 | 2 Hits)' },
-          { wave_number: 2, enemy_count: 10, interval_seconds: 15, delay_ms: 15000, enemy_shield_hits: 0, enemy_hits_to_destroy: 2, description: 'Wave 2: Full Assault Swarm (10 Enemies | Shield 0 | 2 Hits)' }
-        ]
-      : [
-          { wave_number: 1, enemy_count: 5, interval_seconds: 0, delay_ms: 0, enemy_shield_hits: 0, enemy_hits_to_destroy: 1, description: 'Wave 1: Recon Vanguard (5 Enemies)' },
-          { wave_number: 2, enemy_count: 10, interval_seconds: 15, delay_ms: 15000, enemy_shield_hits: 0, enemy_hits_to_destroy: 2, description: 'Wave 2: Full Assault Swarm (10 Enemies)' }
-        ];
-  state.totalWaves = state.stageWaves.length;
-  state.waveIntervalSeconds = (stage.level === 1) ? 10 : 15;
+  regenerateStageWavesForPlay(stage.level);
   resetStageEnvironmentVisuals();
 
   // Dynamic cache-busting timestamp guarantees browser fetches & executes fresh stage JS on every switch/reload
@@ -5977,9 +6061,6 @@ async function loadStageDeviceModule(stageLevel = 1, deviceType = 'desktop', tra
     if (typeof despawnAllActiveEnemies === 'function') {
       despawnAllActiveEnemies();
     }
-    const poolWaves = (currentStageObjectPool && Array.isArray(currentStageObjectPool.waves) && currentStageObjectPool.waves.length > 0)
-      ? currentStageObjectPool.waves
-      : null;
     if (activeCfg) {
       if (activeCfg.required_enemy_kills !== undefined && activeCfg.required_enemy_kills !== null && activeCfg.required_enemy_kills !== '') {
         const cfgKills = parseInt(activeCfg.required_enemy_kills);
@@ -5988,55 +6069,31 @@ async function loadStageDeviceModule(stageLevel = 1, deviceType = 'desktop', tra
       if (activeCfg.warp_target_distance) state.stageTargetDistance = parseInt(activeCfg.warp_target_distance) || 50000;
       if (activeCfg.required_waves !== undefined && activeCfg.required_waves !== null && activeCfg.required_waves !== '') {
         const cfgReqWaves = parseInt(activeCfg.required_waves, 10);
-        if (!isNaN(cfgReqWaves)) state.stageRequiredWaves = Math.max(0, cfgReqWaves);
+        if (!isNaN(cfgReqWaves)) state.stageRequiredWaves = Math.min(STAGE_TOTAL_WAVES, Math.max(0, cfgReqWaves));
       }
       if (activeCfg.mission_objectives) state.stageMissionBriefing = activeCfg.mission_objectives;
       if (activeCfg.objectives) state.activeStageObjectives = activeCfg.objectives;
-      if (Array.isArray(activeCfg.waves) && activeCfg.waves.length > 0) state.stageWaves = activeCfg.waves;
-      else if (poolWaves) state.stageWaves = poolWaves;
-      if (activeCfg.total_waves) state.totalWaves = parseInt(activeCfg.total_waves) || state.stageWaves.length || 2;
-      else if (Array.isArray(state.stageWaves) && state.stageWaves.length > 0) state.totalWaves = state.stageWaves.length;
-      if (activeCfg.wave_interval_seconds) state.waveIntervalSeconds = parseFloat(activeCfg.wave_interval_seconds) || 15;
-    } else if (poolWaves) {
-      state.stageWaves = poolWaves;
-      state.totalWaves = poolWaves.length;
     }
-    // Apply live DB/Admin Console stage overrides if already synced into STAGE_REGISTRY
+    // Apply live DB/Admin Console stage kill & distance overrides while preserving fresh 10-wave randomized schedule
     const regStageOv = STAGE_REGISTRY[stage.level];
     if (regStageOv) {
-      if (Array.isArray(regStageOv.waves) && regStageOv.waves.length > 0) {
-        state.stageWaves = regStageOv.waves;
-        state.totalWaves = regStageOv.waves.length;
-      } else if (regStageOv.totalWaves) {
-        state.totalWaves = regStageOv.totalWaves;
-      }
-      if (regStageOv.waveIntervalSeconds) state.waveIntervalSeconds = regStageOv.waveIntervalSeconds;
-      if (regStageOv.requiredWaves !== undefined) state.stageRequiredWaves = Math.min(state.totalWaves, Math.max(0, regStageOv.requiredWaves));
+      if (regStageOv.requiredWaves !== undefined) state.stageRequiredWaves = Math.min(STAGE_TOTAL_WAVES, Math.max(0, regStageOv.requiredWaves));
       if (regStageOv.requiredEnemyKills !== undefined) state.stageRequiredKills = Math.max(0, regStageOv.requiredEnemyKills);
       if (regStageOv.warpTargetDistance !== undefined) state.stageTargetDistance = Math.max(1000, regStageOv.warpTargetDistance);
     }
-    if (stage.level === 1 && Array.isArray(state.stageWaves)) {
-      state.stageWaves = state.stageWaves.map(w => w ? {
-        ...w,
-        enemy_shield_hits: 0,
-        shield_hits: 0,
-        description: typeof w.description === 'string'
-          ? w.description.replace(/Shield\s+[1-9]\d*/gi, 'Shield 0').replace(/Shielded Vanguard/gi, 'Unshielded Vanguard')
-          : w.description
-      } : w);
-    } else if (stage.level === 2 && Array.isArray(state.stageWaves)) {
-      state.stageWaves = state.stageWaves.map(w => w ? {
-        ...w,
-        enemy_shield_hits: 0,
-        shield_hits: 0,
-        enemy_hits_to_destroy: 2,
-        hits_to_destroy: 2,
-        hits: 2,
-        description: typeof w.description === 'string'
-          ? w.description.replace(/Shield\s+[1-9]\d*/gi, 'Shield 0').replace(/\b\d+\s+Hits?\b/gi, '2 Hits')
-          : w.description
-      } : w);
+    // Sync freshly generated 10-wave schedule onto activeCfg & state so stage scripts and engine share the exact same random plan
+    if (!Array.isArray(state.stageWaves) || state.stageWaves.length !== STAGE_TOTAL_WAVES) {
+      regenerateStageWavesForPlay(stage.level);
+    } else if (activeCfg) {
+      activeCfg.waves = state.stageWaves;
+      activeCfg.total_waves = STAGE_TOTAL_WAVES;
+      activeCfg.wave_interval_seconds = state.waveIntervalSeconds;
+      if (activeCfg.meta) {
+        activeCfg.meta.totalWaves = STAGE_TOTAL_WAVES;
+        activeCfg.meta.waveIntervalSeconds = state.waveIntervalSeconds;
+      }
     }
+    state.totalWaves = STAGE_TOTAL_WAVES;
     state.currentWave = 0;
     state.waveStartTime = 0;
     state.waveCompleted = false;
@@ -6388,8 +6445,8 @@ async function abortCurrentStageAndStartFresh(targetStage = 1, options = {}) {
         try { activeStageWaveHandler(api, { now: performance.now(), activeEnemies: active3DEnemies }); } catch (e) {}
       }
       if (state.currentWave === 0 && active3DEnemies.length === 0) {
-        const wave1Cfg = (state.stageWaves && state.stageWaves[0]) || { wave_number: 1, enemy_count: 5 };
-        spawnEnemyWaveFromPool(wave1Cfg.enemy_count || 5, wave1Cfg);
+        const wave1Cfg = (state.stageWaves && state.stageWaves[0]) || generateRandomStageWaves(stageNum)[0];
+        spawnEnemyWaveFromPool(wave1Cfg.enemy_count, wave1Cfg);
       }
       if (state.currentWave === 0 && active3DEnemies.length > 0) {
         state.currentWave = 1;
@@ -7752,6 +7809,7 @@ function execute180Turn() {
   if (state.isExecuting360Turn || state.activeTurnType === '360') {
     cancelTurn();
   }
+  touchLookYaw = state.yaw - lastGyroYaw;
   state.isExecuting180Turn = true;
   state.isExecuting360Turn = false;
   state.activeTurnType = '180';
@@ -7775,6 +7833,7 @@ function execute360Turn() {
   if (state.isExecuting180Turn || state.activeTurnType === '180') {
     cancelTurn();
   }
+  touchLookYaw = state.yaw - lastGyroYaw;
   state.isExecuting360Turn = true;
   state.isExecuting180Turn = false;
   state.activeTurnType = '360';
@@ -7877,9 +7936,11 @@ function isTargetInCrosshairOutsideCircle(targetMesh, customRadius3D = null) {
   const camWorldPos = new THREE.Vector3();
   activeCamera.getWorldPosition(camWorldPos);
 
-  // Vector from camera to target
+  // Vector from camera to target (using world quaternion so XR/VR cameraRig 180° turns are honored)
   const toTarget = new THREE.Vector3().subVectors(targetWorldPos, camWorldPos);
-  const camForward = new THREE.Vector3(0, 0, -1).applyQuaternion(activeCamera.quaternion);
+  const camWorldQuat = new THREE.Quaternion();
+  activeCamera.getWorldQuaternion(camWorldQuat);
+  const camForward = new THREE.Vector3(0, 0, -1).applyQuaternion(camWorldQuat);
 
   // Target must be in front of the camera plane
   if (camForward.dot(toTarget) <= 0.1) return false;
@@ -11104,13 +11165,52 @@ function spawnEnemyWaveFromPool(forcedCount = null, waveConfig = null, enemyPool
 
   try {
     const waveNum = waveConfig ? (waveConfig.wave_number || (state.currentWave + 1)) : (state.currentWave + 1);
-    state.currentWave = waveNum;
+    const isReinforcementWave = Boolean(waveConfig && waveConfig.isReinforcement);
+    if (!isReinforcementWave) {
+      state.currentWave = waveNum;
+    }
     state.waveStartTime = performance.now();
     state.waveCompleted = false;
+    state.wavePlanConsumed = true;
 
-    const swarmCount = forcedCount !== null && forcedCount !== undefined
-      ? forcedCount
-      : (waveConfig ? waveConfig.enemy_count : (waveNum === 1 ? 5 : 10));
+    const swarmCount = (!isReinforcementWave && Number(waveNum) === STAGE_TOTAL_WAVES)
+      ? FINAL_WAVE_ENEMY_COUNT
+      : (forcedCount !== null && forcedCount !== undefined
+          ? forcedCount
+          : (waveConfig && waveConfig.enemy_count !== undefined
+              ? waveConfig.enemy_count
+              : rollRandomIntInclusive(WAVE_ENEMY_COUNT_MIN, WAVE_ENEMY_COUNT_MAX)));
+
+    const isStage6 = Number(currentActiveStage) === 6;
+    const isStage6Wave4Front = isStage6 && !isReinforcementWave && Number(waveNum) === 4;
+    const isStage6Wave5Behind = isStage6 && !isReinforcementWave && Number(waveNum) === 5;
+    const explicitSpawnSide = (waveConfig && (waveConfig.spawnSide || waveConfig.spawn_side))
+      ? String(waveConfig.spawnSide || waveConfig.spawn_side).toLowerCase()
+      : null;
+    const spawnBehindPlayer = isStage6Wave5Behind || Boolean(waveConfig && waveConfig.spawnBehindPlayer) || explicitSpawnSide === 'behind';
+    const spawnSide = spawnBehindPlayer ? 'behind' : 'front';
+
+    const activePlayerPos = getActivePlayerPosition();
+    const playerFwdHoriz = getPlayerHorizontalForwardVector();
+    let waveCombatDir;
+    if (spawnBehindPlayer) {
+      // Spawn directly 180° behind the player's current facing (or opposite Stage 6 Wave 4 front vector if unchanged)
+      waveCombatDir = playerFwdHoriz.clone().negate();
+    } else if (isStage6Wave4Front) {
+      // Stage 6 Wave 4 spawns directly in front of the player
+      waveCombatDir = playerFwdHoriz.clone();
+      state.stage6Wave4Forward = waveCombatDir.clone();
+      state.stage6Wave4SpawnTime = state.waveStartTime;
+    } else {
+      waveCombatDir = new THREE.Vector3(0, 0, -1);
+    }
+    waveCombatDir.y = 0;
+    if (waveCombatDir.lengthSq() < 1e-4) {
+      waveCombatDir.set(0, 0, spawnBehindPlayer ? 1 : -1);
+    } else {
+      waveCombatDir.normalize();
+    }
+    const waveCombatRight = new THREE.Vector3(-waveCombatDir.z, 0, waveCombatDir.x).normalize();
 
     const stageUsesSeparateProceduralPool = Boolean(
       (currentStageObjectPool && currentStageObjectPool.hasSeparateProceduralEnemyPool) ||
@@ -11170,12 +11270,25 @@ function spawnEnemyWaveFromPool(forcedCount = null, waveConfig = null, enemyPool
   for (let idx = 0; idx < swarmCount; idx++) {
     const cfg = enemyPool[idx % enemyPool.length];
 
-    // Emerge in formation from the mouth/throat of the wormhole (origin 0,0,0, -Z throat)
+    // Determine spawn coordinates:
+    // - Stage 6 Wave 5 (spawnBehindPlayer): warp in directly behind the player along waveCombatDir
+    // - Stage 6 Wave 4 (isStage6Wave4Front): warp in directly in front of the player along waveCombatDir
+    // - Standard waves: emerge in formation from the mouth/throat of the wormhole (origin 0,0,0, -Z throat)
     const angle = (idx / swarmCount) * Math.PI * 2 + (Math.random() - 0.5) * 0.45;
     const spawnRad = 1.8 + (idx % 3) * 2.2 + Math.random() * 1.5;
-    const spawnX = Math.cos(angle) * spawnRad;
-    const spawnY = Math.sin(angle) * (spawnRad * 0.75);
-    const spawnZ = -6.5 - (idx * 1.6) - Math.random() * 2.5;
+    let spawnX, spawnY, spawnZ;
+    if (spawnBehindPlayer || isStage6Wave4Front) {
+      const spawnDistFromPlayer = (spawnBehindPlayer ? 34.0 : 38.0) + (idx * 1.6) + Math.random() * 2.5;
+      const lateralSpread = Math.cos(angle) * (spawnRad * 1.05);
+      const verticalSpread = Math.sin(angle) * (spawnRad * 0.80);
+      spawnX = activePlayerPos.x + waveCombatDir.x * spawnDistFromPlayer + waveCombatRight.x * lateralSpread;
+      spawnY = activePlayerPos.y + verticalSpread;
+      spawnZ = activePlayerPos.z + waveCombatDir.z * spawnDistFromPlayer + waveCombatRight.z * lateralSpread;
+    } else {
+      spawnX = Math.cos(angle) * spawnRad;
+      spawnY = Math.sin(angle) * (spawnRad * 0.75);
+      spawnZ = -6.5 - (idx * 1.6) - Math.random() * 2.5;
+    }
     const spawnPos = new THREE.Vector3(spawnX, spawnY, spawnZ);
 
     let mesh = null;
@@ -11211,6 +11324,8 @@ function spawnEnemyWaveFromPool(forcedCount = null, waveConfig = null, enemyPool
     mesh.userData.physicsActive = true;
     mesh.userData.weaponsActive = true;
     mesh.userData.waveNumber = waveNum;
+    mesh.userData.spawnSide = spawnSide;
+    mesh.userData.spawnBehindPlayer = spawnBehindPlayer;
 
     // Fly out of wormhole starting small and scaling dynamically up as they travel
     mesh.scale.set(0.1, 0.1, 0.1);
@@ -11306,6 +11421,10 @@ function spawnEnemyWaveFromPool(forcedCount = null, waveConfig = null, enemyPool
       swarmIndex: idx,
       swarmCount,
       waveNumber: waveNum,
+      spawnSide,
+      spawnBehindPlayer,
+      combatDir: waveCombatDir.clone(),
+      combatRight: waveCombatRight.clone(),
       spawnPos: new THREE.Vector3(spawnX, spawnY, spawnZ),
       baseScale,
       speed,
@@ -11375,8 +11494,17 @@ function spawnEnemyWaveFromPool(forcedCount = null, waveConfig = null, enemyPool
     const waveDefenseTag = (waveConfig && (waveConfig.enemy_shield_hits !== undefined || waveConfig.enemy_hits_to_destroy !== undefined))
       ? ` [SHIELD ${waveShieldDisplay} | ${waveHitsDisplay} HIT${waveHitsDisplay === 1 ? '' : 'S'}]`
       : '';
-    showToast(`⚠️ ${waveToastLabel}: ${swarmCount} HOSTILES ENGAGED!${waveDefenseTag}`);
-    console.log(`[Wormhole XR Engine] Pulled Wave ${waveNum}/${state.totalWaves} (${swarmCount} enemies) from pool. Active enemies: ${active3DEnemies.length}`);
+    if (spawnBehindPlayer) {
+      showToast(`⚠️ REAR AMBUSH! ${waveToastLabel}: ${swarmCount} HOSTILE${swarmCount === 1 ? '' : 'S'} BEHIND YOU — ROTATE 180° TO ENGAGE!${waveDefenseTag}`);
+      if (audioMgr && typeof audioMgr.playObjectiveTone === 'function') {
+        try { audioMgr.playObjectiveTone('target_lock'); } catch (_) {}
+      }
+    } else if (isStage6Wave4Front) {
+      showToast(`⚠️ ${waveToastLabel} (FRONT): ${swarmCount} HOSTILE${swarmCount === 1 ? '' : 'S'} IN FRONT — WATCH YOUR SIX!${waveDefenseTag}`);
+    } else {
+      showToast(`⚠️ ${waveToastLabel}: ${swarmCount} HOSTILES ENGAGED!${waveDefenseTag}`);
+    }
+    console.log(`[Wormhole XR Engine] Pulled Wave ${waveNum}/${state.totalWaves} (${swarmCount} enemies, side=${spawnSide}) from pool. Active enemies: ${active3DEnemies.length}`);
     if (typeof renderStageObjectivesUI === 'function') {
       renderStageObjectivesUI();
     } else if (typeof evaluateWarpReadiness === 'function') {
@@ -11397,13 +11525,23 @@ function spawnEnemyFromWormhole() {
   spawnEnemySwarmFromWormhole();
 }
 
-function enforceEnemyMinDistanceToPlayer(pos, playerPos, minDistUnits) {
-  const rx = pos.x - playerPos.x;
+function enforceEnemyMinDistanceToPlayer(pos, playerPos, minDistUnits, combatDir = null) {
+  const dirX = (combatDir && Number.isFinite(combatDir.x)) ? combatDir.x : 0;
+  const dirZ = (combatDir && Number.isFinite(combatDir.z)) ? combatDir.z : -1;
+  const dirLen = Math.hypot(dirX, dirZ) || 1.0;
+  const cX = dirX / dirLen;
+  const cZ = dirZ / dirLen;
+
+  let rx = pos.x - playerPos.x;
   const ry = pos.y - playerPos.y;
   let rz = pos.z - playerPos.z;
-  // Keep enemy in front of player (negative Z relative to player)
-  if (rz > -2.0) {
-    rz = -2.0;
+  // Keep enemy on its assigned combat hemisphere (front: -Z, behind: +Z / -playerFwd)
+  const forwardProj = rx * cX + rz * cZ;
+  if (forwardProj < 2.0) {
+    const pushAmt = 2.0 - forwardProj;
+    rx += cX * pushAmt;
+    rz += cZ * pushAmt;
+    pos.x = playerPos.x + rx;
     pos.z = playerPos.z + rz;
   }
   const dist = Math.hypot(rx, ry, rz);
@@ -11412,7 +11550,7 @@ function enforceEnemyMinDistanceToPlayer(pos, playerPos, minDistUnits) {
       const scale = minDistUnits / dist;
       pos.set(playerPos.x + rx * scale, playerPos.y + ry * scale, playerPos.z + rz * scale);
     } else {
-      pos.set(playerPos.x, playerPos.y, playerPos.z - minDistUnits);
+      pos.set(playerPos.x + cX * minDistUnits, playerPos.y, playerPos.z + cZ * minDistUnits);
     }
   }
 }
@@ -11514,8 +11652,15 @@ function defaultEnemyMovement(e, delta, context) {
   // Exact distance definitions: at 420 KM per Three.js unit
   const dist10k = WEAPON_MAX_RANGE_UNITS; // 10,000 KM (~23.8095 units)
   const dist5k = 5000 / KM_PER_WORLD_UNIT; // 5,000 KM (~11.9048 units)
-  const targetZ10k = playerPos.z - dist10k;
-  const spawnZ = (e.spawnPos && typeof e.spawnPos.z === 'number') ? e.spawnPos.z : -6.5;
+  const rawCdx = (e.combatDir && Number.isFinite(e.combatDir.x)) ? e.combatDir.x : 0;
+  const rawCdz = (e.combatDir && Number.isFinite(e.combatDir.z)) ? e.combatDir.z : (e.spawnBehindPlayer ? 1 : -1);
+  const cLen = Math.hypot(rawCdx, rawCdz) || 1.0;
+  const cDirX = rawCdx / cLen;
+  const cDirZ = rawCdz / cLen;
+  const cRightX = -cDirZ;
+  const cRightZ = cDirX;
+  const combatDirVec = { x: cDirX, y: 0, z: cDirZ };
+  const baseFacingYaw = Math.atan2(-cDirX, -cDirZ);
   const baseScale = e.baseScale || 1.3;
   const forwardTilt10Deg = ENEMY_FORWARD_TILT_10DEG_RAD; // Exact 10 deg forward dive tilt
 
@@ -11544,13 +11689,24 @@ function defaultEnemyMovement(e, delta, context) {
   }
 
   if (e.phase === 'RUSH_OUT' || e.maneuverState === 'RUSH_OUT') {
-    // Fly out of the wormhole towards player, stopping strictly at 10,000 KM
-    e.mesh.position.z += (e.speed || 45) * safeDt;
-    e.mesh.position.x += (playerPos.x + (e.targetScatterX || 0) * 0.25 - e.mesh.position.x) * safeDt * 0.55;
-    e.mesh.position.y += (playerPos.y + (e.targetScatterY || 0) * 0.25 - e.mesh.position.y) * safeDt * 0.55;
+    // Fly toward player along -combatDir, stopping strictly at 10,000 KM on the enemy's hemisphere
+    const rushStep = (e.speed || 45) * safeDt;
+    e.mesh.position.x -= cDirX * rushStep;
+    e.mesh.position.z -= cDirZ * rushStep;
+    const rushTargetLat = (e.targetScatterX || 0) * 0.25;
+    const rushTargetY = playerPos.y + (e.targetScatterY || 0) * 0.25;
+    const curLat = (e.mesh.position.x - playerPos.x) * cRightX + (e.mesh.position.z - playerPos.z) * cRightZ;
+    const latDelta = (rushTargetLat - curLat) * safeDt * 0.55;
+    e.mesh.position.x += cRightX * latDelta;
+    e.mesh.position.z += cRightZ * latDelta;
+    e.mesh.position.y += (rushTargetY - e.mesh.position.y) * safeDt * 0.55;
 
-    const totalDist = Math.max(10, targetZ10k - spawnZ);
-    const distTraveled = e.mesh.position.z - spawnZ;
+    const spawnProj = e.spawnPos
+      ? ((e.spawnPos.x - playerPos.x) * cDirX + (e.spawnPos.z - playerPos.z) * cDirZ)
+      : (playerPos.z + 6.5);
+    const curProj = (e.mesh.position.x - playerPos.x) * cDirX + (e.mesh.position.z - playerPos.z) * cDirZ;
+    const totalDist = Math.max(10, spawnProj - dist10k);
+    const distTraveled = spawnProj - curProj;
     const rushProgress = THREE.MathUtils.clamp(distTraveled / totalDist, 0.0, 1.0);
     const curScale = THREE.MathUtils.lerp(0.12, baseScale, rushProgress);
     e.mesh.scale.set(curScale, curScale, curScale);
@@ -11559,8 +11715,9 @@ function defaultEnemyMovement(e, delta, context) {
     applyDefaultEnemyProximityAvoidance(e, safeDt, activeEnemies, enemyIndex, playerPos, true, 6.0, 3.2);
 
     const preClampRushDist = e.mesh.position.distanceTo(playerPos);
-    if (preClampRushDist <= dist10k || e.mesh.position.z >= playerPos.z - 2.0) {
-      enforceEnemyMinDistanceToPlayer(e.mesh.position, playerPos, dist10k);
+    const postAvoidProj = (e.mesh.position.x - playerPos.x) * cDirX + (e.mesh.position.z - playerPos.z) * cDirZ;
+    if (preClampRushDist <= dist10k || postAvoidProj <= 2.0) {
+      enforceEnemyMinDistanceToPlayer(e.mesh.position, playerPos, dist10k, combatDirVec);
       e.phase = 'SCATTER_AND_EVADE';
       e.maneuverState = 'CRUISE_10K';
       e.stoppedTime = now;
@@ -11571,11 +11728,13 @@ function defaultEnemyMovement(e, delta, context) {
       e.nextDive5kTime = now + 2800 + Math.random() * 5200;
     }
 
-    const rushDx = playerPos.x - e.mesh.position.x;
-    const rushDy = playerPos.y - e.mesh.position.y;
-    const rushDz = Math.max(5.0, playerPos.z - e.mesh.position.z);
-    const rushLookYaw = THREE.MathUtils.clamp(Math.atan2(rushDx, rushDz), -0.35, 0.35);
-    const rushLookPitch = THREE.MathUtils.clamp(-Math.atan2(rushDy, rushDz), -0.20, 0.20);
+    const rToPx = playerPos.x - e.mesh.position.x;
+    const rToPy = playerPos.y - e.mesh.position.y;
+    const rToPz = playerPos.z - e.mesh.position.z;
+    const rushLocalRight = rToPx * cRightX + rToPz * cRightZ;
+    const rushLocalDepth = Math.max(5.0, rToPx * (-cDirX) + rToPz * (-cDirZ));
+    const rushLookYaw = baseFacingYaw + THREE.MathUtils.clamp(Math.atan2(rushLocalRight, rushLocalDepth), -0.35, 0.35);
+    const rushLookPitch = THREE.MathUtils.clamp(-Math.atan2(rToPy, rushLocalDepth), -0.20, 0.20);
     e.mesh.rotation.set(rushLookPitch, rushLookYaw, 0, 'YXZ');
 
     const postRushDist = e.mesh.position.distanceTo(playerPos);
@@ -11603,7 +11762,7 @@ function defaultEnemyMovement(e, delta, context) {
     e.targetScatterY = rowSlot * cellH;
   }
 
-  // Project lateral scatter onto exact 10,000 KM / 5,000 KM spherical combat shells
+  // Project lateral scatter onto exact 10,000 KM / 5,000 KM spherical combat shells along enemy's combatDir hemisphere
   const rawScatterX = e.targetScatterX || 0;
   const rawScatterY = e.targetScatterY || 0;
   const scatterDirLen = Math.hypot(rawScatterX, rawScatterY, dist10k) || dist10k;
@@ -11615,19 +11774,22 @@ function defaultEnemyMovement(e, delta, context) {
     e.maneuverState === 'HOLD_5K'
   );
   const activeShellRadius = isAt5kPhase ? dist5k : shellRadius10k;
-  const screenTargetX = playerPos.x + (rawScatterX / scatterDirLen) * activeShellRadius;
+  const targetLatOffset = (rawScatterX / scatterDirLen) * activeShellRadius;
   const screenTargetY = playerPos.y + (rawScatterY / scatterDirLen) * activeShellRadius;
-  const shellTargetZ10k = playerPos.z - (dist10k / scatterDirLen) * shellRadius10k;
-  const shellTargetZ5k = playerPos.z - (dist10k / scatterDirLen) * dist5k;
-  e.mesh.position.x += (screenTargetX - e.mesh.position.x) * safeDt * 2.2;
-  e.mesh.position.y += (screenTargetY - e.mesh.position.y) * safeDt * 2.2;
+  const targetDepth10k = (dist10k / scatterDirLen) * shellRadius10k;
+  const targetDepth5k = (dist10k / scatterDirLen) * dist5k;
+  const curRelX = e.mesh.position.x - playerPos.x;
+  const curRelZ = e.mesh.position.z - playerPos.z;
+  const curLatOffset = curRelX * cRightX + curRelZ * cRightZ;
+  let curDepthOffset = curRelX * cDirX + curRelZ * cDirZ;
 
   // Multi-frequency sinusoidal evasive weaves
   const t = (now - (e.stoppedTime || now)) * 0.001;
   const evaVx = Math.sin(t * (e.evaFreqX || 1.8) + (e.evaPhaseX || 0)) * (e.evaAmpX || 3.0);
   const evaVy = Math.cos(t * (e.evaFreqY || 1.6) + (e.evaPhaseY || 0)) * (e.evaAmpY || 2.4);
-  e.mesh.position.x += evaVx * safeDt;
-  e.mesh.position.y += evaVy * safeDt;
+
+  let nextLatOffset = curLatOffset + (targetLatOffset - curLatOffset) * safeDt * 2.2 + evaVx * safeDt;
+  e.mesh.position.y += (screenTargetY - e.mesh.position.y) * safeDt * 2.2 + evaVy * safeDt;
 
   // Tactical thruster bursts / jukes (lateral evasion so radial floor stays clean)
   if (now >= (e.nextJukeTime || 0)) {
@@ -11643,12 +11805,16 @@ function defaultEnemyMovement(e, delta, context) {
   }
   if (e.jukeVelocity) {
     if (now < e.jukeEndTime) {
-      e.mesh.position.x += e.jukeVelocity.x * safeDt;
+      nextLatOffset += e.jukeVelocity.x * safeDt;
       e.mesh.position.y += e.jukeVelocity.y * safeDt;
     } else {
       e.jukeVelocity.multiplyScalar(Math.max(0, 1.0 - safeDt * 4.5));
     }
   }
+
+  // Apply updated lateral offset before radial state machine updates depth
+  e.mesh.position.x = playerPos.x + cDirX * curDepthOffset + cRightX * nextLatOffset;
+  e.mesh.position.z = playerPos.z + cDirZ * curDepthOffset + cRightZ * nextLatOffset;
 
   // Reactive dodging of incoming player laser fire
   for (let li = 0; li < laserBolts.length; li++) {
@@ -11657,7 +11823,9 @@ function defaultEnemyMovement(e, delta, context) {
     const ldist = lbolt.mesh.position.distanceTo(e.mesh.position);
     if (ldist < 7.2) {
       const dodgeDir = new THREE.Vector3().subVectors(e.mesh.position, lbolt.mesh.position);
-      dodgeDir.z = 0;
+      const dodgeDepth = dodgeDir.x * cDirX + dodgeDir.z * cDirZ;
+      dodgeDir.x -= cDirX * dodgeDepth;
+      dodgeDir.z -= cDirZ * dodgeDepth;
       if (dodgeDir.lengthSq() > 0.001) {
         dodgeDir.normalize();
         e.mesh.position.addScaledVector(dodgeDir, 20.0 * safeDt);
@@ -11666,10 +11834,18 @@ function defaultEnemyMovement(e, delta, context) {
     }
   }
 
+  const syncDepthToMesh = (newDepth) => {
+    const latNow = (e.mesh.position.x - playerPos.x) * cRightX + (e.mesh.position.z - playerPos.z) * cRightZ;
+    curDepthOffset = newDepth;
+    e.mesh.position.x = playerPos.x + cDirX * newDepth + cRightX * latNow;
+    e.mesh.position.z = playerPos.z + cDirZ * newDepth + cRightZ * latNow;
+  };
+  curDepthOffset = (e.mesh.position.x - playerPos.x) * cDirX + (e.mesh.position.z - playerPos.z) * cDirZ;
+
   // --- Tactical State Machine: Cruise & Evade at 10,000 KM, Randomly Tilt 10 deg Forward -> Fly to 5,000 KM -> Level Off -> Hold 1s -> Fly Back to 10,000 KM ---
   switch (e.maneuverState) {
     case 'CRUISE_10K': {
-      e.mesh.position.z += (shellTargetZ10k - e.mesh.position.z) * safeDt * 3.4;
+      syncDepthToMesh(curDepthOffset + (targetDepth10k - curDepthOffset) * safeDt * 3.4);
       e.forwardTiltProgress = Math.max(0.0, (e.forwardTiltProgress || 0.0) - safeDt * 3.5);
       e.levelPitchProgress = 1.0 - e.forwardTiltProgress;
       e.isLevel = e.forwardTiltProgress <= 0.05;
@@ -11692,7 +11868,7 @@ function defaultEnemyMovement(e, delta, context) {
 
     case 'LEVELING_OFF':
     case 'LEVEL_FIRING': {
-      e.mesh.position.z += (shellTargetZ10k - e.mesh.position.z) * safeDt * 3.4;
+      syncDepthToMesh(curDepthOffset + (targetDepth10k - curDepthOffset) * safeDt * 3.4);
       e.forwardTiltProgress = 0.0;
       e.levelPitchProgress = 1.0;
       e.isLevel = true;
@@ -11715,7 +11891,7 @@ function defaultEnemyMovement(e, delta, context) {
 
     case 'TILTING_FORWARD': {
       // Smoothly tilt 10 degrees forward before flying to 5,000 KM
-      e.mesh.position.z += (shellTargetZ10k - e.mesh.position.z) * safeDt * 3.4;
+      syncDepthToMesh(curDepthOffset + (targetDepth10k - curDepthOffset) * safeDt * 3.4);
       e.forwardTiltProgress = Math.min(1.0, (e.forwardTiltProgress || 0.0) + safeDt * 3.5);
       e.levelPitchProgress = 1.0 - e.forwardTiltProgress;
       e.isLevel = false;
@@ -11734,16 +11910,16 @@ function defaultEnemyMovement(e, delta, context) {
       e.forwardTiltProgress = 1.0;
       e.levelPitchProgress = 0.0;
       e.isLevel = false;
-      e.mesh.position.z += (shellTargetZ5k - e.mesh.position.z) * safeDt * 3.6;
+      syncDepthToMesh(curDepthOffset + (targetDepth5k - curDepthOffset) * safeDt * 3.6);
 
-      const zSpan5k = Math.max(0.5, shellTargetZ5k - shellTargetZ10k);
-      const advanceProgress = THREE.MathUtils.clamp((e.mesh.position.z - shellTargetZ10k) / zSpan5k, 0.0, 1.0);
+      const dSpan5k = Math.max(0.5, targetDepth10k - targetDepth5k);
+      const advanceProgress = THREE.MathUtils.clamp((targetDepth10k - curDepthOffset) / dSpan5k, 0.0, 1.0);
       const curScale = baseScale * (1.0 + 0.02 * advanceProgress);
       e.mesh.scale.set(curScale, curScale, curScale);
 
       const curDist5kCheck = e.mesh.position.distanceTo(playerPos);
-      if (curDist5kCheck <= dist5k + 0.08 || Math.abs(shellTargetZ5k - e.mesh.position.z) < 0.08) {
-        e.mesh.position.z = shellTargetZ5k;
+      if (curDist5kCheck <= dist5k + 0.08 || Math.abs(targetDepth5k - curDepthOffset) < 0.08) {
+        syncDepthToMesh(targetDepth5k);
         e.maneuverState = 'LEVELING_OFF_5K';
         e.hasFiredThisLevel = false;
       }
@@ -11752,7 +11928,7 @@ function defaultEnemyMovement(e, delta, context) {
 
     case 'LEVELING_OFF_5K': {
       // Level off from 10-degree forward tilt to 0 degrees at 5,000 KM
-      e.mesh.position.z += (shellTargetZ5k - e.mesh.position.z) * safeDt * 3.6;
+      syncDepthToMesh(curDepthOffset + (targetDepth5k - curDepthOffset) * safeDt * 3.6);
       e.forwardTiltProgress = Math.max(0.0, (e.forwardTiltProgress || 1.0) - safeDt * 4.0);
       e.levelPitchProgress = 1.0 - e.forwardTiltProgress;
       const curScale = baseScale * 1.02;
@@ -11774,7 +11950,7 @@ function defaultEnemyMovement(e, delta, context) {
       e.forwardTiltProgress = 0.0;
       e.levelPitchProgress = 1.0;
       e.isLevel = true;
-      e.mesh.position.z += (shellTargetZ5k - e.mesh.position.z) * safeDt * 3.6;
+      syncDepthToMesh(curDepthOffset + (targetDepth5k - curDepthOffset) * safeDt * 3.6);
       const curScale = baseScale * 1.02;
       e.mesh.scale.set(curScale, curScale, curScale);
 
@@ -11789,16 +11965,16 @@ function defaultEnemyMovement(e, delta, context) {
       e.forwardTiltProgress = 0.0;
       e.levelPitchProgress = 1.0;
       e.isLevel = true;
-      e.mesh.position.z += (shellTargetZ10k - e.mesh.position.z) * safeDt * 3.0;
+      syncDepthToMesh(curDepthOffset + (targetDepth10k - curDepthOffset) * safeDt * 3.0);
 
-      const zSpanRetreat = Math.max(0.5, shellTargetZ5k - shellTargetZ10k);
-      const retreatProgress = THREE.MathUtils.clamp((shellTargetZ5k - e.mesh.position.z) / zSpanRetreat, 0.0, 1.0);
+      const dSpanRetreat = Math.max(0.5, targetDepth10k - targetDepth5k);
+      const retreatProgress = THREE.MathUtils.clamp((curDepthOffset - targetDepth5k) / dSpanRetreat, 0.0, 1.0);
       const curScale = baseScale * (1.02 - 0.02 * retreatProgress);
       e.mesh.scale.set(curScale, curScale, curScale);
 
       const curRetreatDist = e.mesh.position.distanceTo(playerPos);
-      if (curRetreatDist >= dist10k - 0.08 || Math.abs(shellTargetZ10k - e.mesh.position.z) < 0.08) {
-        e.mesh.position.z = shellTargetZ10k;
+      if (curRetreatDist >= dist10k - 0.08 || Math.abs(targetDepth10k - curDepthOffset) < 0.08) {
+        syncDepthToMesh(targetDepth10k);
         e.mesh.scale.set(baseScale, baseScale, baseScale);
         e.maneuverState = 'CRUISE_10K';
         e.nextDive5kTime = now + 3500 + Math.random() * 6000;
@@ -11827,25 +12003,28 @@ function defaultEnemyMovement(e, delta, context) {
     e.maneuverState === 'HOLD_5K' ||
     e.maneuverState === 'RETREAT_10K'
   );
-  enforceEnemyMinDistanceToPlayer(e.mesh.position, playerPos, isDiveInwardAllowed ? dist5k : dist10k);
+  enforceEnemyMinDistanceToPlayer(e.mesh.position, playerPos, isDiveInwardAllowed ? dist5k : dist10k, combatDirVec);
 
   // --- Look-At Player Orientation & 10-Degree Forward Dive Tilt ---
-  const dx = playerPos.x - e.mesh.position.x;
-  const dy = playerPos.y - e.mesh.position.y;
-  const dz = Math.max(5.0, playerPos.z - e.mesh.position.z);
-  const rawLookYaw = Math.atan2(dx, dz);
-  const rawLookPitch = -Math.atan2(dy, dz);
+  const toPx = playerPos.x - e.mesh.position.x;
+  const toPy = playerPos.y - e.mesh.position.y;
+  const toPz = playerPos.z - e.mesh.position.z;
+  const localRight = toPx * cRightX + toPz * cRightZ;
+  const localDepth = Math.max(5.0, toPx * (-cDirX) + toPz * (-cDirZ));
+  const rawLookYaw = Math.atan2(localRight, localDepth);
+  const rawLookPitch = -Math.atan2(toPy, localDepth);
 
   const gridYawStep = cellW / dist10k;
   const gridPitchStep = cellH / dist10k;
   const snappedYaw = Math.round(rawLookYaw / gridYawStep) * gridYawStep;
   const snappedPitch = Math.round(rawLookPitch / gridPitchStep) * gridPitchStep;
-  const lookYaw = THREE.MathUtils.clamp(THREE.MathUtils.lerp(rawLookYaw, snappedYaw, 0.45), -0.45, 0.45);
+  const lookYaw = baseFacingYaw + THREE.MathUtils.clamp(THREE.MathUtils.lerp(rawLookYaw, snappedYaw, 0.45), -0.45, 0.45);
   const lookPitch = THREE.MathUtils.clamp(THREE.MathUtils.lerp(rawLookPitch, snappedPitch, 0.45), -0.28, 0.28);
 
   const jukeVx = e.jukeVelocity ? e.jukeVelocity.x : 0;
   const jukeVy = e.jukeVelocity ? e.jukeVelocity.y : 0;
-  const netVx = (screenTargetX - e.mesh.position.x) * 1.1 + jukeVx + evaVx;
+  const finalLatOffset = (e.mesh.position.x - playerPos.x) * cRightX + (e.mesh.position.z - playerPos.z) * cRightZ;
+  const netVx = (targetLatOffset - finalLatOffset) * 1.1 + jukeVx + evaVx;
   const netVy = (screenTargetY - e.mesh.position.y) * 1.1 + jukeVy + evaVy;
 
   const isLeveledAt5k = (e.maneuverState === 'HOLD_5K' || e.maneuverState === 'LEVEL_FIRING_5K');
@@ -11884,33 +12063,39 @@ function updateEnemiesCombat(delta) {
     }
   }
 
-  // Built-in wave progression guarantee (ensures all scheduled waves and any missing required kills spawn)
-  const defaultWaveIntervalSec = state.waveIntervalSeconds || 15;
+  // Built-in wave progression guarantee (ensures all 10 randomized waves and any missing required kills spawn)
+  if (!Array.isArray(state.stageWaves) || state.stageWaves.length !== STAGE_TOTAL_WAVES) {
+    regenerateStageWavesForPlay(currentActiveStage);
+  }
+  state.totalWaves = STAGE_TOTAL_WAVES;
+  const defaultWaveIntervalSec = state.waveIntervalSeconds || 4;
   const liveActiveEnemies = active3DEnemies.filter(e =>
     e && e.isActive !== false && e.mesh &&
     !(e.mesh.userData && e.mesh.userData.inPool) &&
     !(e.mesh.userData && e.mesh.userData.isActive === false)
   );
   if (state.currentWave === 0 && liveActiveEnemies.length === 0 && state.hasStarted && !state.isGameOver && !state.isPaused) {
-    const wave1Cfg = (state.stageWaves && state.stageWaves[0]) || { wave_number: 1, enemy_count: 2, enemy_shield_hits: 0, enemy_hits_to_destroy: 1 };
-    spawnEnemyWaveFromPool(wave1Cfg.enemy_count || 2, wave1Cfg);
+    const wave1Cfg = (state.stageWaves && state.stageWaves[0]) || generateRandomStageWaves(currentActiveStage)[0];
+    spawnEnemyWaveFromPool(wave1Cfg.enemy_count, wave1Cfg);
   } else if (state.currentWave >= 1 && state.currentWave < state.totalWaves) {
     const waveElapsed = now - state.waveStartTime;
     const nextWaveNum = state.currentWave + 1;
     const nextWaveCfg = (state.stageWaves && (state.stageWaves.find(w => Number(w.wave_number) === nextWaveNum) || state.stageWaves[nextWaveNum - 1]))
-      || { wave_number: nextWaveNum, enemy_count: 4, interval_seconds: defaultWaveIntervalSec, enemy_shield_hits: 0, enemy_hits_to_destroy: 1 };
-    const nextIntervalSec = (nextWaveCfg.interval_seconds !== undefined && Number(nextWaveCfg.interval_seconds) > 0)
-      ? Number(nextWaveCfg.interval_seconds)
-      : defaultWaveIntervalSec;
-    const waveIntervalMs = Math.max(2500, nextIntervalSec * 1000);
-    const curWaveEnemiesLeft = liveActiveEnemies.filter(e => e.waveNumber === state.currentWave).length;
-    if (waveElapsed >= waveIntervalMs || (curWaveEnemiesLeft === 0 && waveElapsed >= 2500)) {
-      spawnEnemyWaveFromPool(nextWaveCfg.enemy_count || 4, nextWaveCfg);
+      || { wave_number: nextWaveNum, enemy_count: (nextWaveNum === STAGE_TOTAL_WAVES) ? FINAL_WAVE_ENEMY_COUNT : rollRandomIntInclusive(WAVE_ENEMY_COUNT_MIN, WAVE_ENEMY_COUNT_MAX), interval_seconds: (Number(currentActiveStage) === 6 && nextWaveNum === 5) ? STAGE6_REAR_AMBUSH_INTERVAL_SEC : rollRandomIntInclusive(WAVE_INTERVAL_MIN_SEC, WAVE_INTERVAL_MAX_SEC) };
+    const isStage6Wave5 = (Number(currentActiveStage) === 6 && nextWaveNum === 5);
+    const nextIntervalSec = isStage6Wave5
+      ? STAGE6_REAR_AMBUSH_INTERVAL_SEC
+      : ((nextWaveCfg.interval_seconds !== undefined && Number(nextWaveCfg.interval_seconds) > 0)
+          ? Math.max(WAVE_INTERVAL_MIN_SEC, Math.min(WAVE_INTERVAL_MAX_SEC, Number(nextWaveCfg.interval_seconds)))
+          : defaultWaveIntervalSec);
+    const waveIntervalMs = Math.max(WAVE_INTERVAL_MIN_SEC * 1000, nextIntervalSec * 1000);
+    if (waveElapsed >= waveIntervalMs) {
+      spawnEnemyWaveFromPool(nextWaveCfg.enemy_count, nextWaveCfg);
     }
   } else if (state.currentWave >= state.totalWaves && state.stageRequiredKills > 0 && state.stageKills + liveActiveEnemies.length < state.stageRequiredKills) {
     const waveElapsed = now - state.waveStartTime;
-    const deficit = state.stageRequiredKills - (state.stageKills + liveActiveEnemies.length);
-    const minDelay = liveActiveEnemies.length === 0 ? 2000 : 5000;
+    const deficit = Math.min(FINAL_WAVE_ENEMY_COUNT, state.stageRequiredKills - (state.stageKills + liveActiveEnemies.length));
+    const minDelay = liveActiveEnemies.length === 0 ? 2000 : 4000;
     if (deficit > 0 && waveElapsed >= minDelay) {
       spawnEnemyWaveFromPool(deficit, {
         wave_number: state.totalWaves,
@@ -12053,8 +12238,11 @@ function updateEnemiesCombat(delta) {
       }
     }
 
-    // Return enemy to pool when lifetime is over or pushed far behind player
-    if (e.mesh.position.z > playerPos.z + 30 || distToPlayer > 400) {
+    // Return enemy to pool when pushed far past the player opposite its own combat hemisphere or too far away
+    const eCdx = (e.combatDir && Number.isFinite(e.combatDir.x)) ? e.combatDir.x : 0;
+    const eCdz = (e.combatDir && Number.isFinite(e.combatDir.z)) ? e.combatDir.z : (e.spawnBehindPlayer ? 1 : -1);
+    const eHemisphereProj = (e.mesh.position.x - playerPos.x) * eCdx + (e.mesh.position.z - playerPos.z) * eCdz;
+    if (eHemisphereProj < -30 || distToPlayer > 400) {
       e.isActive = false;
       if (e.mesh) {
         e.mesh.userData.inPool = true;
@@ -12204,9 +12392,13 @@ function updateEnemiesCombat(delta) {
       continue;
     }
 
-    // Dissipate out-of-range enemy bolts cleanly before cockpit contact, or when 10,000 KM range / lifetime expires
+    // Dissipate out-of-range enemy bolts cleanly before cockpit contact, when 10,000 KM range / lifetime expires,
+    // or once the bolt has flown > 30 units past the player along its travel direction (works in all 360°)
     const outOfRangeNearCockpit = !boltCanHitPlayer && (currPos.distanceTo(playerPos) <= cockpitRadius + 1.0);
-    if (boltRangeExhausted || outOfRangeNearCockpit || (now - b.spawnTime) * 0.001 > b.lifetime || b.mesh.position.z > playerPos.z + 30) {
+    const passedPlayerAlongDir = (b.direction && Number.isFinite(b.direction.x))
+      ? ((currPos.x - playerPos.x) * b.direction.x + (currPos.y - playerPos.y) * b.direction.y + (currPos.z - playerPos.z) * b.direction.z)
+      : (currPos.z - playerPos.z);
+    if (boltRangeExhausted || outOfRangeNearCockpit || (now - b.spawnTime) * 0.001 > b.lifetime || passedPlayerAlongDir > 30) {
       if (b.fromPool && currentStageObjectPool && typeof currentStageObjectPool.despawnEnemyWeapon === 'function') {
         currentStageObjectPool.despawnEnemyWeapon(b.mesh, b.type);
       } else {
@@ -13655,7 +13847,10 @@ function executeMissionCountdown(isRestart = false, expectedSeq = null) {
     state.lastFrameTime = performance.now();
     centerWormholeOnScreen(true);
 
-    // Trigger Stage Wave 1 upon mission official engagement (pulling 5 enemies from pool)
+    // Generate fresh randomized 10-wave numbers for each stage play before launching Wave 1
+    if (isRestart || state.wavePlanConsumed || !Array.isArray(state.stageWaves) || state.stageWaves.length !== STAGE_TOTAL_WAVES) {
+      regenerateStageWavesForPlay(currentActiveStage);
+    }
     state.currentWave = 0;
     state.waveStartTime = performance.now();
     state.waveCompleted = false;
@@ -13665,8 +13860,8 @@ function executeMissionCountdown(isRestart = false, expectedSeq = null) {
       try { activeStageWaveHandler(api, { now: performance.now(), activeEnemies: active3DEnemies }); } catch (e) {}
     }
     if (state.currentWave === 0 && active3DEnemies.length === 0) {
-      const wave1Cfg = (state.stageWaves && state.stageWaves[0]) || { wave_number: 1, enemy_count: 5 };
-      spawnEnemyWaveFromPool(wave1Cfg.enemy_count || 5, wave1Cfg);
+      const wave1Cfg = (state.stageWaves && state.stageWaves[0]) || generateRandomStageWaves(currentActiveStage)[0];
+      spawnEnemyWaveFromPool(wave1Cfg.enemy_count, wave1Cfg);
     }
     if (state.currentWave === 0 && active3DEnemies.length > 0) {
       state.currentWave = 1;
@@ -14918,22 +15113,22 @@ function getFallbackObjectivesForStage(stageLevel) {
       ];
     case 3:
       return [
-        { id: 'obj-kills', key: 'kills', type: 'kills', target: reqKills, requiredForWarp: true, title: `Destroy ${reqKills} Singularity Guardians`, desc: 'Destroy shielded Singularity Guardians across 5 paced waves.', action: 'target_hostile', actionLabel: '🎯 Target Threat' },
+        { id: 'obj-kills', key: 'kills', type: 'kills', target: reqKills, requiredForWarp: true, title: `Destroy ${reqKills} Singularity Guardians`, desc: 'Destroy shielded Singularity Guardians across 10 randomized waves.', action: 'target_hostile', actionLabel: '🎯 Target Threat' },
         { id: 'obj-distance', key: 'distance', type: 'distance', target: targetDist, requiredForWarp: true, title: `Collapse Perimeter Proximity < ${targetDist.toLocaleString()} KM`, desc: `Penetrate gravitational collapse boundary to within < ${targetDist.toLocaleString()} KM.`, action: 'vector_lock', actionLabel: '🛰️ Lock Vector' }
       ];
     case 4:
       return [
-        { id: 'obj-kills', key: 'kills', type: 'kills', target: reqKills, requiredForWarp: true, title: `Destroy ${reqKills} Quantum Dreadnoughts`, desc: 'Destroy shielded Quantum Dreadnoughts across 5 paced waves.', action: 'target_hostile', actionLabel: '🎯 Target Threat' },
+        { id: 'obj-kills', key: 'kills', type: 'kills', target: reqKills, requiredForWarp: true, title: `Destroy ${reqKills} Quantum Dreadnoughts`, desc: 'Destroy shielded Quantum Dreadnoughts across 10 randomized waves.', action: 'target_hostile', actionLabel: '🎯 Target Threat' },
         { id: 'obj-distance', key: 'distance', type: 'distance', target: targetDist, requiredForWarp: true, title: `Extraction Conduit Proximity < ${targetDist.toLocaleString()} KM`, desc: `Navigate vessel into quantum extraction conduit coordinates < ${targetDist.toLocaleString()} KM.`, action: 'vector_lock', actionLabel: '🛰️ Lock Vector' }
       ];
     case 5:
       return [
-        { id: 'obj-kills', key: 'kills', type: 'kills', target: reqKills, requiredForWarp: true, title: `Destroy ${reqKills} Overlord Titans`, desc: 'Break Titan shields with Tachyon Lance, then destroy 16 Overlord Titans across 5 paced waves.', action: 'target_hostile', actionLabel: '🎯 Target Threat' },
+        { id: 'obj-kills', key: 'kills', type: 'kills', target: reqKills, requiredForWarp: true, title: `Destroy ${reqKills} Overlord Titans`, desc: 'Break Titan shields with Tachyon Lance, then destroy 16 Overlord Titans across 10 randomized waves.', action: 'target_hostile', actionLabel: '🎯 Target Threat' },
         { id: 'obj-distance', key: 'distance', type: 'distance', target: targetDist, requiredForWarp: true, title: `Singularity Epicenter Proximity < ${targetDist.toLocaleString()} KM`, desc: `Breach core epicenter perimeter threshold < ${targetDist.toLocaleString()} KM.`, action: 'vector_lock', actionLabel: '🛰️ Lock Vector' }
       ];
     case 6:
       return [
-        { id: 'obj-kills', key: 'kills', type: 'kills', target: reqKills, requiredForWarp: true, title: `Neutralize ${reqKills} Nebula Defense Sentries`, desc: 'Clear defensive sentries patrolling emerald nebula corridor.', action: 'target_hostile', actionLabel: '🎯 Target Threat' },
+        { id: 'obj-kills', key: 'kills', type: 'kills', target: reqKills, requiredForWarp: true, title: `Neutralize ${reqKills} Nebula Defense Sentries`, desc: 'Clear 10 randomized waves of Nebula sentries — watch for the Wave 4 front / Wave 5 rear 180° ambush!', action: 'target_hostile', actionLabel: '🎯 Target Threat' },
         { id: 'obj-distance', key: 'distance', type: 'distance', target: targetDist, requiredForWarp: true, title: `Command Relay Proximity < ${targetDist.toLocaleString()} KM`, desc: 'Navigate dense asteroid corridor to within < 5,000 KM of outpost relay.', action: 'vector_lock', actionLabel: '🛰️ Lock Vector' }
       ];
     default:
@@ -16543,6 +16738,9 @@ if (typeof window !== 'undefined') {
   window.spawnEnemyFromWormhole = spawnEnemyFromWormhole;
   window.spawnEnemySwarmFromWormhole = spawnEnemySwarmFromWormhole;
   window.spawnEnemyWaveFromPool = spawnEnemyWaveFromPool;
+  window.generateRandomStageWaves = generateRandomStageWaves;
+  window.regenerateStageWavesForPlay = regenerateStageWavesForPlay;
+  window.isTargetInCrosshairOutsideCircle = isTargetInCrosshairOutsideCircle;
   window.destroyEnemyInstance = destroyEnemyInstance;
   window.despawnAllActiveEnemies = despawnAllActiveEnemies;
   window.applyDamageToPlayer = applyDamageToPlayer;

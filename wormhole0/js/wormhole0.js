@@ -8654,6 +8654,16 @@ window.addEventListener('keydown', (e) => {
   // If game is paused or game over, lock out all flight, combat, and weapon controls!
   if (state.isPaused || state.isGameOver) return;
 
+  // Desktop-only (all stages): Q strictly cycles weapons and must never pan/strafe left
+  if (e.code === 'KeyQ' && isDesktopDeviceActive()) {
+    keys['KeyQ'] = false;
+    if (!audioMgr.isInitialized) audioMgr.init();
+    if (!e.repeat) {
+      weaponsSystem.cycleWeapon();
+    }
+    return;
+  }
+
   keys[e.code] = true;
   if (!audioMgr.isInitialized) audioMgr.init();
 
@@ -15342,7 +15352,7 @@ function updateFlight(delta) {
   if (keys['Space']) accel.add(up);
   if (keys['ControlLeft'] || keys['KeyC']) accel.sub(up);
 
-  if (keys['KeyQ']) state.yaw += 0.02;
+  if (keys['KeyQ'] && !isDesktopDeviceActive()) state.yaw += 0.02;
   if (keys['KeyE']) state.yaw -= 0.02;
 
   // Right joystick flight control lockout check (disabled for 2s after tapping fire or before navigating)

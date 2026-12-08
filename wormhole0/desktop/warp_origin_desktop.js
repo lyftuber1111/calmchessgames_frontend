@@ -924,7 +924,7 @@ export const stageConfig = {
     "inputMode": "keyboard_mouse",
     "showVirtualJoysticks": false,
     "enablePointerLock": true,
-    "description": "WASD flight thrust, Mouse aim, Space boost, Tab HUD toggle, Left-Click fire laser"
+    "description": "WASD flight thrust, Mouse aim, Space boost, Tab HUD toggle, Left-Click single shot, Right-Click rapid fire"
 }
 };
 
@@ -3672,6 +3672,7 @@ export function setupDesktopPointerCapture(engineApi) {
         window.state.isPointerLocked = false;
         window.state.isLeftMouseDown = false;
         window.state.isRightMouseDown = false;
+        window.state.desktopRapidFireBurstRemaining = 0;
         window.state.isMouseDown = false;
         window.state.lastPointerLockExitTime = performance.now();
       }

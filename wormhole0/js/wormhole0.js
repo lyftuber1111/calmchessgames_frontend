@@ -788,6 +788,8 @@ const state = {
   isMouseDown: false,
   isLeftMouseDown: false,
   isRightMouseDown: false,
+  desktopRapidFireBurstRemaining: 0,
+  lastOverheatAlertTime: 0,
   lastPointerLockExitTime: 0,
   lastMouseX: 0,
   lastMouseY: 0,
@@ -4124,6 +4126,9 @@ function setGamePaused(paused, skipDrawer = false) {
       }
       state.isPointerLocked = false;
       state.isMouseDown = false;
+      state.isLeftMouseDown = false;
+      state.isRightMouseDown = false;
+      state.desktopRapidFireBurstRemaining = 0;
       document.body.classList.remove('crosshair-captured');
     }
 
@@ -4842,6 +4847,7 @@ window.addEventListener('keydown', (e) => {
         state.crosshairReleased = true;
         state.isLeftMouseDown = false;
         state.isRightMouseDown = false;
+        state.desktopRapidFireBurstRemaining = 0;
         state.isMouseDown = false;
         document.body.classList.remove('crosshair-captured');
       }
@@ -6281,6 +6287,7 @@ async function abortCurrentStageAndStartFresh(targetStage = 1, options = {}) {
     state.keys = {};
     state.isLeftMouseDown = false;
     state.isRightMouseDown = false;
+    state.desktopRapidFireBurstRemaining = 0;
     state.isMouseDown = false;
     state.aimActive = false;
     if (!launchImmediately) {
@@ -8146,20 +8153,34 @@ function createPlayerLaserMesh(activeWpn) {
   return mesh;
 }
 
-function fireLaserBeam() {
-  if (state.isPaused || state.isGameOver || state.isCountdownActive || !state.hasStarted) return;
-  if (!scene || !camera) return;
+const DESKTOP_RMB_BURST_SHOTS = 5;
+const DESKTOP_RMB_RAPID_FIRE_INTERVAL_MS = 95;
+const OVERHEAT_ALERT_THROTTLE_MS = 450;
 
+function fireLaserBeam(options = {}) {
+  if (state.isPaused || state.isGameOver || state.isCountdownActive || !state.hasStarted) return false;
+  if (!scene || !camera) return false;
+
+  const now = performance.now();
   const activeWpn = weaponsSystem.getActiveWeapon();
   if (!weaponsSystem.canFire()) {
     if (activeWpn && activeWpn.isOverheated) {
-      if (audioMgr && audioMgr.playOverheatAlert) audioMgr.playOverheatAlert();
+      if (
+        audioMgr &&
+        audioMgr.playOverheatAlert &&
+        (now - (state.lastOverheatAlertTime || 0)) >= OVERHEAT_ALERT_THROTTLE_MS
+      ) {
+        state.lastOverheatAlertTime = now;
+        audioMgr.playOverheatAlert();
+      }
     }
-    return;
+    return false;
   }
 
-  const now = performance.now();
-  if (now - state.lastLaserShotTime < 110) return; // Shot rate throttling
+  const minShotIntervalMs = (options && options.rapidFire)
+    ? DESKTOP_RMB_RAPID_FIRE_INTERVAL_MS
+    : 110;
+  if (now - state.lastLaserShotTime < minShotIntervalMs) return false; // Shot rate throttling
   state.lastLaserShotTime = now;
 
   // Consume weapon energy (Red laser: 10%, Blue laser: 30%; overheats at 0%)
@@ -8196,8 +8217,12 @@ function fireLaserBeam() {
     crosshairEl.classList.remove('laser-firing', 'laser-firing-blue', 'laser-firing-amber');
     void crosshairEl.offsetWidth; // Reflow
     crosshairEl.classList.add(fireClass);
-    setTimeout(() => {
+    if (fireLaserBeam._flashTimeout) {
+      clearTimeout(fireLaserBeam._flashTimeout);
+    }
+    fireLaserBeam._flashTimeout = setTimeout(() => {
       crosshairEl.classList.remove('laser-firing', 'laser-firing-blue', 'laser-firing-amber');
+      fireLaserBeam._flashTimeout = null;
     }, 180);
   }
 
@@ -8318,6 +8343,7 @@ function fireLaserBeam() {
     spawnTime: now,
     lifetime: activeWpn.bulletLifetime || 2.2 // seconds
   });
+  return true;
 }
 
 function updateLaserBolts(delta) {
@@ -9034,6 +9060,7 @@ function releaseCrosshairCapture(reason = 'manual') {
   }
   state.isLeftMouseDown = false;
   state.isRightMouseDown = false;
+  state.desktopRapidFireBurstRemaining = 0;
   state.isMouseDown = false;
   state.awaitingDesktopPointerCapture = true;
   state.crosshairReleased = true;
@@ -9067,6 +9094,7 @@ document.addEventListener('pointerlockchange', () => {
     state.lastPointerLockExitTime = performance.now();
     state.isLeftMouseDown = false;
     state.isRightMouseDown = false;
+    state.desktopRapidFireBurstRemaining = 0;
     state.isMouseDown = false;
     state.awaitingDesktopPointerCapture = true;
     state.crosshairReleased = true;
@@ -9258,14 +9286,12 @@ window.addEventListener('mousedown', (e) => {
   }
 
   // Desktop crosshair interaction while captured: allow aiming crosshair onto tabs/panels/buttons and left-clicking to open or interact
-  if ((actuallyLocked || state.isPointerLocked) && isDesktopDeviceActive()) {
+  if ((actuallyLocked || state.isPointerLocked) && isDesktopDeviceActive() && e.button === 0) {
     const hit = getCrosshairInteractiveTarget(state.crosshair.x, state.crosshair.y);
     if (hit.clickable) {
-      if (e.button === 0) {
-        e.preventDefault();
-        if (!audioMgr.isInitialized) audioMgr.init();
-        activateElementWithCrosshair(hit.clickable, state.crosshair.x, state.crosshair.y);
-      }
+      e.preventDefault();
+      if (!audioMgr.isInitialized) audioMgr.init();
+      activateElementWithCrosshair(hit.clickable, state.crosshair.x, state.crosshair.y);
       return;
     }
     if (hit.panelContainer) {
@@ -9290,7 +9316,7 @@ window.addEventListener('mousedown', (e) => {
   if (!actuallyLocked) {
     snapCrosshairToClientPoint(e.clientX, e.clientY);
     state.crosshairReleased = false;
-    requestCrosshairCapture(false, { fromUserGesture: true, source: 'mousedown' });
+    requestCrosshairCapture(false, { fromUserGesture: true, source: e.button === 2 ? 'mousedown-rmb' : 'mousedown' });
   }
 
   // When left mouse button is pressed, fire active weapon ONE SHOT at a time
@@ -9302,12 +9328,24 @@ window.addEventListener('mousedown', (e) => {
     fireLaserBeam();
     state.flightLockoutUntil = performance.now() + 2000;
   } else if (e.button === 2) {
-    // When right mouse button is pressed, rapid fire active weapon
+    // Desktop all stages: right-click fires a rapid burst of the currently selected weapon,
+    // and holding right mouse button continues rapid-firing until released.
+    e.preventDefault();
     state.isRightMouseDown = true;
     state.isMouseDown = true;
     state.lastMouseX = e.clientX;
     state.lastMouseY = e.clientY;
-    fireLaserBeam();
+    if (isDesktopDeviceActive()) {
+      state.desktopRapidFireBurstRemaining = DESKTOP_RMB_BURST_SHOTS;
+      const firedNow = fireLaserBeam({ rapidFire: true });
+      if (firedNow) {
+        state.desktopRapidFireBurstRemaining = Math.max(0, state.desktopRapidFireBurstRemaining - 1);
+      } else if (!weaponsSystem.canFire()) {
+        state.desktopRapidFireBurstRemaining = 0;
+      }
+    } else {
+      fireLaserBeam({ rapidFire: true });
+    }
     state.flightLockoutUntil = performance.now() + 2000;
   }
 });
@@ -9339,19 +9377,25 @@ window.addEventListener('mouseup', (e) => {
   if (e.button === 2) {
     state.isRightMouseDown = false;
   }
-  state.isMouseDown = false;
+  state.isMouseDown = state.isLeftMouseDown || state.isRightMouseDown;
 });
 
-// Prevent middle click autoscroll icon in browsers
+// Prevent middle click autoscroll icon and desktop right-click aux actions during gameplay
 window.addEventListener('auxclick', (e) => {
   if (e.button === 1) {
+    e.preventDefault();
+  } else if (e.button === 2 && isDesktopDeviceActive() && !isInteractiveUiElement(e.target, e)) {
     e.preventDefault();
   }
 });
 
 // Prevent context menu on right click during gameplay to allow RMB rapid fire
 window.addEventListener('contextmenu', (e) => {
-  if (!isInteractiveUiElement(e.target)) {
+  const isTextField = e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA');
+  if (!isTextField && (
+    !isInteractiveUiElement(e.target, e) ||
+    (isDesktopDeviceActive() && state.hasStarted && !state.isPaused && !state.isGameOver)
+  )) {
     e.preventDefault();
   }
 });
@@ -9359,6 +9403,7 @@ window.addEventListener('contextmenu', (e) => {
 window.addEventListener('blur', () => {
   state.isLeftMouseDown = false;
   state.isRightMouseDown = false;
+  state.desktopRapidFireBurstRemaining = 0;
   state.isMouseDown = false;
   Object.keys(keys).forEach(k => { keys[k] = false; });
 });
@@ -9532,6 +9577,10 @@ if (leftDrawerTabHandle) {
 }
 
 window.addEventListener('mousemove', (e) => {
+  if (state.isRightMouseDown && typeof e.buttons === 'number' && (e.buttons & 2) === 0) {
+    state.isRightMouseDown = false;
+    state.isMouseDown = state.isLeftMouseDown;
+  }
   const lockedNow = isContainerPointerLocked();
   if (lockedNow !== state.isPointerLocked) {
     syncPointerLockUI(lockedNow);
@@ -16348,9 +16397,34 @@ if (renderer) {
 
   updateFlight(delta);
 
-  // Continuous rapid fire while right mouse button is held down with crosshair captured
-  if (state.isRightMouseDown && state.isPointerLocked) {
-    fireLaserBeam();
+  // Desktop rapid fire across all stages:
+  // - Quick right-click fires a rapid 5-shot burst of the currently selected weapon
+  // - Holding right mouse button continuously rapid-fires the currently selected weapon until released
+  // Works on desktop regardless of whether pointer lock is currently engaged or released
+  if (isDesktopDeviceActive()) {
+    if (state.isRightMouseDown) {
+      const fired = fireLaserBeam({ rapidFire: true });
+      if (fired && state.desktopRapidFireBurstRemaining > 0) {
+        state.desktopRapidFireBurstRemaining = Math.max(0, state.desktopRapidFireBurstRemaining - 1);
+      }
+    } else if (state.desktopRapidFireBurstRemaining > 0) {
+      if (
+        state.isPaused ||
+        state.isGameOver ||
+        state.isCountdownActive ||
+        !state.hasStarted ||
+        !weaponsSystem.canFire()
+      ) {
+        state.desktopRapidFireBurstRemaining = 0;
+      } else {
+        const fired = fireLaserBeam({ rapidFire: true });
+        if (fired) {
+          state.desktopRapidFireBurstRemaining = Math.max(0, state.desktopRapidFireBurstRemaining - 1);
+        }
+      }
+    }
+  } else if (state.isRightMouseDown && state.isPointerLocked) {
+    fireLaserBeam({ rapidFire: true });
   }
 
   updateCrosshairPosition(delta);

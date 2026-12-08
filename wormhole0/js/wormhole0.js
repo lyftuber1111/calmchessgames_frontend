@@ -2229,9 +2229,9 @@ class WeaponsSystem {
       colorHex: 0x10b981,
       cssColor: '#10b981',
       glowColor: 'rgba(16, 185, 129, 0.65)',
-      energyCost: 5,
+      energyCost: 4.9,
       canOverheat: true,
-      cooldownDurationSec: 3,
+      cooldownDurationSec: 2.94,
       damagePerHit: 4,
       bulletSpeed: 950,
       boltLength: 10.0,
@@ -3015,6 +3015,10 @@ function applyGameManagerValues(data, stageLevel = 1, deviceType = null) {
         } else {
           existing.isAvailable = isAvailable;
           existing.acquired = isAcquired;
+          if (wid === 'quantum_phaser') {
+            if (existing.energyCost > 4.9) existing.energyCost = 4.9;
+            if (existing.cooldownDurationSec > 2.94) existing.cooldownDurationSec = 2.94;
+          }
           if (wid === 'quantum_disruptor') {
             if (existing.energyCost > 5) existing.energyCost = 5;
             if (existing.cooldownDurationSec > 3) existing.cooldownDurationSec = 3;

@@ -369,9 +369,9 @@ export const stageConfig = {
         "color": "#10b981",
         "damage": 4,
         "bullet_speed": 950,
-        "energy_drain_pct": 5,
+        "energy_drain_pct": 4.9,
         "can_overheat": 1,
-        "cooldown_seconds": 3,
+        "cooldown_seconds": 2.94,
         "acquire_event": "deep_core_breakthrough",
         "description": "Sub-atomic pulse rifle optimized for deep singularity warfare.",
         "scale": 1,
@@ -425,15 +425,15 @@ export const stageConfig = {
         "color": "#ef476f",
         "hits": 2,
         "hits_to_destroy": 2,
-        "armor": 35,
+        "armor": 34,
         "has_force_field": 1,
         "shield": 2,
         "shield_capacity_hits": 2,
-        "speed": 90,
+        "speed": 88,
         "attack_damage": STAGE4_WEAPON_DAMAGE,
         "weapon_name": "Quantum Rapid-Fire Laser Array",
         "weapon_damage": STAGE4_WEAPON_DAMAGE,
-        "weapon_speed": 650,
+        "weapon_speed": 637,
         "weapon_color": "#ff2b68",
         "weapon_decal_names": [...STAGE4_WEAPON_DECAL_NAMES],
         "weapon_scale": 1,
@@ -447,10 +447,10 @@ export const stageConfig = {
         "weapon_special_fx": "cockpit_overlay_decals",
         "weapon_special_fx_file": "scene_images/screen_decals_spider_web_overlay_4.glb",
         "weapon_special_fx_type": "overlay",
-        "fire_rate": 3.8,
-        "fire_rate_seconds": 3.8,
-        "fire_rate_ms": 3800,
-        "fire_rate_times_per_sec": 0.263,
+        "fire_rate": 3.88,
+        "fire_rate_seconds": 3.88,
+        "fire_rate_ms": 3880,
+        "fire_rate_times_per_sec": 0.258,
         "weapons": [
             {
                 "id": "ew_quantum_dreadnought_0",
@@ -466,11 +466,11 @@ export const stageConfig = {
                 "scale": 1, "scale_x": 1, "scale_y": 1, "scale_z": 1,
                 "size_x": 1, "size_y": 1, "size_z": 1,
                 "dimensions": { "x": 1, "y": 1, "z": 1 },
-                "fire_rate_times_per_sec": 0.263,
-                "fire_interval_ms": 3800,
-                "fire_rate_seconds": 3.8,
+                "fire_rate_times_per_sec": 0.258,
+                "fire_interval_ms": 3880,
+                "fire_rate_seconds": 3.88,
                 "damage": STAGE4_WEAPON_DAMAGE,
-                "speed": 650,
+                "speed": 637,
                 "color": "#ff2b68",
                 "special_fx": "cockpit_overlay_decals",
                 "special_fx_file": "scene_images/screen_decals_spider_web_overlay_4.glb",
@@ -740,12 +740,12 @@ function emitStage4LaserCollisionPulse(enemyObj, cannonIndex, context, weaponOve
   const wName = (w && w.name) || cfg.weapon_name || 'Quantum Rapid-Fire Laser Array';
   const rawColor = (w && w.color) || enemyObj.weaponColor || cfg.weapon_color || '#ff2b68';
   const wDamage = (w && w.damage !== undefined) ? Number(w.damage) : (cfg.weapon_damage || STAGE4_WEAPON_DAMAGE);
-  const wSpeedRaw = (w && w.speed !== undefined) ? parseFloat(w.speed) : (enemyObj.weaponSpeed || cfg.weapon_speed || 650);
-  const boltSpeed = Math.max(55, Math.min(180, (Number.isFinite(wSpeedRaw) ? wSpeedRaw : 650) * 0.24));
+  const wSpeedRaw = (w && w.speed !== undefined) ? parseFloat(w.speed) : (enemyObj.weaponSpeed || cfg.weapon_speed || 637);
+  const boltSpeed = Math.max(55, Math.min(180, (Number.isFinite(wSpeedRaw) ? wSpeedRaw : 637) * 0.24));
 
   const targetPoint = new THREE.Vector3(
-    playerPos.x + (Math.random() - 0.5) * 3.4,
-    playerPos.y + (Math.random() - 0.5) * 3.4,
+    playerPos.x + (Math.random() - 0.5) * 3.47,
+    playerPos.y + (Math.random() - 0.5) * 3.47,
     playerPos.z
   );
   const direction = new THREE.Vector3().subVectors(targetPoint, spawnOrigin).normalize();
@@ -937,6 +937,17 @@ function _enforceStageEnemyMinDistance(pos, playerPos, minDistUnits) {
   }
 }
 
+function _clampStageEnemyMaxDistance(pos, playerPos, maxDistUnits) {
+  const rx = pos.x - playerPos.x;
+  const ry = pos.y - playerPos.y;
+  const rz = pos.z - playerPos.z;
+  const dist = Math.hypot(rx, ry, rz);
+  if (dist > maxDistUnits && dist > 1e-4) {
+    const s = maxDistUnits / dist;
+    pos.set(playerPos.x + rx * s, playerPos.y + ry * s, playerPos.z + rz * s);
+  }
+}
+
 function _applyStageEnemyProximityAvoidance(e, dt, activeEnemies, enemyIndex, playerPos, rushMode, defaultScale) {
   if (!Array.isArray(activeEnemies) || activeEnemies.length <= 1) return;
   const pos = e.mesh.position;
@@ -1058,8 +1069,8 @@ export function updateEnemyMovement(e, delta, context) {
     e.levelPitchProgress = 1.0;
     e.isLevel = true;
     e.hasFiredThisLevel = false;
-    e.nextLevelTime = now + 1500 + Math.random() * 3500;
-    e.nextDive5kTime = now + 2800 + Math.random() * 5200;
+    e.nextLevelTime = now + 1530 + Math.random() * 3570;
+    e.nextDive5kTime = now + 2856 + Math.random() * 5304;
   }
 
   if (e.phase === 'RUSH_OUT' || e.maneuverState === 'RUSH_OUT') {
@@ -1085,8 +1096,8 @@ export function updateEnemyMovement(e, delta, context) {
       e.forwardTiltProgress = 0.0;
       e.levelPitchProgress = 1.0;
       e.isLevel = true;
-      e.nextLevelTime = now + 1500 + Math.random() * 3000;
-      e.nextDive5kTime = now + 2800 + Math.random() * 5200;
+      e.nextLevelTime = now + 1530 + Math.random() * 3060;
+      e.nextDive5kTime = now + 2856 + Math.random() * 5304;
     }
 
     const rushDx = playerPos.x - e.mesh.position.x;
@@ -1154,8 +1165,8 @@ export function updateEnemyMovement(e, delta, context) {
     e.jukeEndTime = now + 350 + Math.random() * 350;
     if (e.jukeVelocity && typeof e.jukeVelocity.set === 'function') {
       e.jukeVelocity.set(
-        (Math.random() - 0.5) * 30,
-        (Math.random() - 0.5) * 22,
+        (Math.random() - 0.5) * 29.4,
+        (Math.random() - 0.5) * 21.6,
         0
       );
     }
@@ -1186,7 +1197,7 @@ export function updateEnemyMovement(e, delta, context) {
       dodgeDir.z = 0;
       if (dodgeDir.lengthSq() > 0.001) {
         dodgeDir.normalize();
-        e.mesh.position.addScaledVector(dodgeDir, 7.0 * safeDt);
+        e.mesh.position.addScaledVector(dodgeDir, 6.86 * safeDt);
       }
       break;
     }
@@ -1201,11 +1212,11 @@ export function updateEnemyMovement(e, delta, context) {
       e.mesh.scale.set(baseScale, baseScale, baseScale);
 
       if (now >= (e.nextDive5kTime || 0)) {
-        if (Math.random() < 0.55) {
+        if (Math.random() < 0.54) {
           e.maneuverState = 'TILTING_FORWARD';
           e.hasFiredThisLevel = false;
         } else {
-          e.nextDive5kTime = now + 2200 + Math.random() * 3500;
+          e.nextDive5kTime = now + 2244 + Math.random() * 3570;
         }
       } else if (now >= (e.nextLevelTime || 0)) {
         e.maneuverState = 'LEVEL_FIRING';
@@ -1227,7 +1238,7 @@ export function updateEnemyMovement(e, delta, context) {
       }
       if (!e._stage4WeaponFiring && now >= (e.levelFireEndTime || 0)) {
         e.maneuverState = 'CRUISE_10K';
-        e.nextLevelTime = now + 2200 + Math.random() * 3500;
+        e.nextLevelTime = now + 2244 + Math.random() * 3570;
       }
       break;
     }
@@ -1312,8 +1323,8 @@ export function updateEnemyMovement(e, delta, context) {
         e.mesh.position.z = shellTargetZ10k;
         e.mesh.scale.set(baseScale, baseScale, baseScale);
         e.maneuverState = 'CRUISE_10K';
-        e.nextDive5kTime = now + 3500 + Math.random() * 6000;
-        e.nextLevelTime = now + 1800 + Math.random() * 3200;
+        e.nextDive5kTime = now + 3570 + Math.random() * 6120;
+        e.nextLevelTime = now + 1836 + Math.random() * 3264;
       }
       break;
     }
@@ -1338,6 +1349,8 @@ export function updateEnemyMovement(e, delta, context) {
     e.maneuverState === 'RETREAT_10K'
   );
   _enforceStageEnemyMinDistance(e.mesh.position, playerPos, isDiveInwardAllowed ? dist5k : dist10k);
+  // Keep post-rush Stage 4 enemies within the 10,000 KM weapon range shell so tangential separation never renders them unhittable
+  _clampStageEnemyMaxDistance(e.mesh.position, playerPos, dist10k);
 
   const dx = playerPos.x - e.mesh.position.x;
   const dy = playerPos.y - e.mesh.position.y;

@@ -7786,7 +7786,15 @@ const worldMountPos = mountOffset.clone().applyQuaternion(enemyObj.mesh.quaterni
             const isSpiderWeb = !isShield && (name.includes('SpiderWeb') || lower.includes('spider') || lower.includes('web'));
             const isBurn = !isShield && (name.startsWith('Decal_LaserBurn_') || lower.includes('laserburn') || lower.includes('burn'));
             const isStrike = !isShield && (name.startsWith('Decal_MissileStrike_') || lower.includes('missilestrike') || lower.includes('strike') || lower.includes('blast'));
-            const isOtherDecal = !isShield && !isSpiderWeb && !isBurn && !isStrike && (lower.includes('decal') || lower.includes('scorch') || lower.includes('soot') || lower.includes('impact'));
+            const isOtherDecal = !isShield && !isSpiderWeb && !isBurn && !isStrike && (
+              (child.userData && child.userData.isDecal === true) ||
+              lower === 'destruct' ||
+              lower.includes('destruct') ||
+              lower.includes('decal') ||
+              lower.includes('scorch') ||
+              lower.includes('soot') ||
+              lower.includes('impact')
+            );
 
             if (isShield || isSpiderWeb || isBurn || isStrike || isOtherDecal) {
               const type = isShield ? 'shield' : (isSpiderWeb ? 'spiderweb' : (isBurn ? 'burn' : (isStrike ? 'strike' : 'other')));

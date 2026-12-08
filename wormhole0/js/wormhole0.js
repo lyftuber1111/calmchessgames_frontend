@@ -10369,7 +10369,7 @@ async function loadDeviceProceduralEnemyBuilders(deviceType = 'desktop') {
     return activeProceduralEnemyBuilders;
   }
 
-  const procVer = '20261207_decimate_v2';
+  const procVer = '20261207_destruct_v1';
   const moduleSpecs = [
     { keys: ['scout_drone', 'default'], rel: `../${dev}/warp_origin_images/scout_drone.js`, exportName: 'createScoutDroneMesh', proxyExport: 'createEnemyProxyPlaceholder' },
     { keys: ['interceptor', 'delta_interceptor'], rel: `../${dev}/warp_origin_images/delta_interceptor.js`, exportName: 'createDeltaInterceptorMesh' },
@@ -10599,6 +10599,33 @@ if (typeof window !== 'undefined') {
       const e = active3DEnemies[i];
       if (!e || !e.mesh) continue;
       if (triggerEnemyShieldDecimation(e.mesh, impactDir, options)) count++;
+    }
+    return count;
+  };
+  window.setEnemyDestructDecalVisible = function setEnemyDestructDecalVisible(visible) {
+    let count = 0;
+    const val = Boolean(visible);
+    for (let i = 0; i < active3DEnemies.length; i++) {
+      const e = active3DEnemies[i];
+      if (!e || !e.mesh || typeof e.mesh.getObjectByName !== 'function') continue;
+      const d = e.mesh.getObjectByName('destruct');
+      if (d) { d.visible = val; count++; }
+    }
+    return count;
+  };
+  window.triggerEnemyDestruct = function triggerEnemyDestructAll(options = { loop: false }) {
+    let count = 0;
+    for (let i = 0; i < active3DEnemies.length; i++) {
+      const e = active3DEnemies[i];
+      if (!e || !e.mesh) continue;
+      const ctrl = e.mesh.userData && (e.mesh.userData.proceduralController || e.mesh.userData.quantumDreadnought);
+      if (ctrl && typeof ctrl.triggerModelDestruct === 'function') {
+        ctrl.triggerModelDestruct(options);
+        count++;
+      } else if (typeof e.mesh.getObjectByName === 'function') {
+        const d = e.mesh.getObjectByName('destruct');
+        if (d) { d.visible = true; count++; }
+      }
     }
     return count;
   };

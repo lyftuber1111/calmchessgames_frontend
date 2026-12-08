@@ -17,7 +17,7 @@ import {
   COCKPIT_CRACKS_GLB_URL,
   STAGE_COCKPIT_CRACKS_ASSET_URL,
   STAGE_COCKPIT_CRACKS_ASSET_TYPE
-} from './final_boss_stage_pool.js?v=20261207_decimate_v2';
+} from './final_boss_stage_pool.js?v=20261207_destruct_v1';
 import {
   createSingularityOverlordTitan,
   createSingularityOverlordMesh,
@@ -28,7 +28,7 @@ import {
   STAGE5_LASER_LOCAL_ORIGINS,
   STAGE5_MISSILE_LOCAL_ORIGINS,
   metadata as SINGULARITY_OVERLORD_METADATA
-} from './final_boss_stage_images/singularity_overlord_00.js?v=20261207_decimate_v2';
+} from './final_boss_stage_images/singularity_overlord_00.js?v=20261207_destruct_v1';
 
 export const STAGE5_LASER_DECAL_NAMES = Array.isArray(STAGE5_LOCAL_LASER_DECAL_NAMES)
   ? [...STAGE5_LOCAL_LASER_DECAL_NAMES]

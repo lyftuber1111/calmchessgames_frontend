@@ -1,17 +1,39 @@
 /**
- * Calm Chess Computers & Games — WebXR Grand Cinema Theater
- * Interactive 3D & WebXR (VR + AR) movie theater supporting dynamic movie
- * selection from the backend PHP movies/ directory (movies_api.php) and
- * frontend movies/ directory (manifest.json + GitHub API), plus videos/luma_short.mp4.
- * Features dynamic aspect-ratio screen masking, real-time screen bounce lighting,
- * motorized velvet curtains, stadium seating, volumetric projector beam,
- * spatial VR laser controls, and an embedded 2D player fallback.
+ * Calm Chess Computers & Games — WebXR Grand Cinema Theater (js/theater_xr.js)
+ *
+ * Modular WebXR (VR + AR + Desktop 3D + 2D fallback) cinema theater architecture:
+ *  - Loads ALL 3D graphics objects (Meshy modular .glb models & procedural .js modules
+ *    in theater/images/) through TheaterObjectPool (js/theater_pool.js)
+ *  - Uses THREE.PMREMGenerator + RoomEnvironment for physically based IBL (`scene.environment`)
+ *  - Renders repeated modular assets via GPU InstancedMesh pools (< 60 total draw calls)
+ *  - Restricts shadow casting strictly to hero landmarks (vintage_35mm_cinema_projector)
+ *  - Grounds every prop via Box3 bounds + exact floor/riser elevation queries
+ *  - Matches THREE.FogExp2 seamlessly to scene.background horizon
+ *  - Discovers movies stored in videos/ (plus optional backend movies_api.php & movies/)
+ *  - Preserves top & bottom sliding pull-tab control drawers with click & drag-to-slide
  */
 
 import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { TheaterObjectPool } from './theater_pool.js';
 
 (function initWebXRTheater() {
   'use strict';
+
+  // ---------------------------------------------------------------------------
+  // Path Resolution (works seamlessly from both theater.html and theater/theater_1.html)
+  // ---------------------------------------------------------------------------
+  const rootDataset = document.documentElement ? document.documentElement.dataset : {};
+  const ASSET_ROOT = typeof rootDataset.assetRoot === 'string' ? rootDataset.assetRoot : '';
+  const IMAGES_BASE =
+    typeof rootDataset.imagesBase === 'string' && rootDataset.imagesBase.length > 0
+      ? rootDataset.imagesBase.replace(/\/?$/, '/')
+      : `${ASSET_ROOT}theater/images/`;
+  const VIDEOS_BASE =
+    typeof rootDataset.videosBase === 'string' && rootDataset.videosBase.length > 0
+      ? rootDataset.videosBase.replace(/\/?$/, '/')
+      : `${ASSET_ROOT}videos/`;
+  const MOVIES_BASE = `${ASSET_ROOT}movies/`;
 
   // ---------------------------------------------------------------------------
   // DOM References
@@ -87,7 +109,7 @@ import * as THREE from 'three';
   if (!canvas || !video) return;
 
   // ---------------------------------------------------------------------------
-  // State
+  // State & Seating Presets
   // ---------------------------------------------------------------------------
   const prefersReducedMotion =
     typeof window.matchMedia === 'function' &&
@@ -109,23 +131,23 @@ import * as THREE from 'three';
     balcony: {
       label: 'VIP Balcony',
       pos: new THREE.Vector3(0, 5.45, 5.85),
-      vrFloorPos: new THREE.Vector3(0, 4.05, 5.85),
+      vrFloorPos: new THREE.Vector3(0, 4.06, 5.85),
       lookAt: new THREE.Vector3(0, 3.65, -9.4)
     },
     booth: {
       label: 'Projection View',
       pos: new THREE.Vector3(0, 6.45, 8.65),
-      vrFloorPos: new THREE.Vector3(0, 5.05, 8.65),
+      vrFloorPos: new THREE.Vector3(0, 4.74, 8.65),
       lookAt: new THREE.Vector3(0, 3.45, -9.4)
     }
   };
   const SEAT_KEYS = Object.keys(SEATS);
 
   const LIGHT_MODES = ['auto', 'dim', 'bright'];
-  let currentLightModeIdx = 0; // 'auto'
+  let currentLightModeIdx = 0;
   let currentSeatKey = 'prime';
-  let curtainsOpenTarget = 0.24; // Partially open pre-show framing
-  let curtainsManualOverride = null; // null = auto with playback
+  let curtainsOpenTarget = 0.24;
+  let curtainsManualOverride = null;
   let curtainsCurrent = 0.24;
   let houseLightsCurrent = 0.78;
   let is2DMode = false;
@@ -136,14 +158,17 @@ import * as THREE from 'three';
   let hudIdleTimer = null;
   let toastTimer = null;
   let isInXR = false;
-  let xrModeType = null; // 'vr' | 'ar' | null
+  let xrModeType = null;
   let activeXrSession = null;
 
-  // Movie Library Catalog State
+  // Movie Library Catalog State (stored primarily in videos/)
   const BACKEND_MOVIES_API_URL = 'https://api.calmchessgames.com/movies_api.php';
+  const GITHUB_VIDEOS_API_URL =
+    'https://api.github.com/repos/lyftuber1111/calmchessgames_frontend/contents/videos';
   const GITHUB_MOVIES_API_URL =
     'https://api.github.com/repos/lyftuber1111/calmchessgames_frontend/contents/movies';
-  const FRONTEND_MANIFEST_URL = 'movies/manifest.json';
+  const VIDEOS_MANIFEST_URL = `${VIDEOS_BASE}manifest.json`;
+  const FRONTEND_MOVIES_MANIFEST_URL = `${MOVIES_BASE}manifest.json`;
 
   const VIDEO_EXT_MIME = {
     mp4: 'video/mp4',
@@ -159,14 +184,14 @@ import * as THREE from 'three';
     slug: 'luma-short',
     title: 'Luma Short',
     filename: 'luma_short.mp4',
-    url: 'videos/luma_short.mp4',
-    poster: 'videos/luma_short_poster.jpg',
+    url: `${VIDEOS_BASE}luma_short.mp4`,
+    poster: `${VIDEOS_BASE}luma_short_poster.jpg`,
     captions: null,
     mime: 'video/mp4',
     format: 'MP4',
     sizeBytes: 0,
-    source: 'featured',
-    sourceLabel: 'Featured'
+    source: 'videos',
+    sourceLabel: 'Videos'
   };
 
   let movieCatalog = [DEFAULT_MOVIE];
@@ -175,17 +200,17 @@ import * as THREE from 'three';
   let isLoadingMovies = false;
   let movieSelectionToken = 0;
 
-  // Hooks assigned once 3D scene initializes (no-op in pure 2D fallback)
   let onMovieChanged3D = null;
   let onVideoAspect3D = null;
 
-  // Video defaults
   video.loop = true;
   video.volume = 0.9;
   video.muted = false;
   video.playsInline = true;
 
-  // Helper: Toast Notification
+  // ---------------------------------------------------------------------------
+  // Formatting & UI Helpers
+  // ---------------------------------------------------------------------------
   function showToast(message) {
     if (!toastEl) return;
     toastEl.textContent = message;
@@ -196,7 +221,6 @@ import * as THREE from 'three';
     }, 2400);
   }
 
-  // Helper: Format MM:SS (or H:MM:SS for long movies)
   function formatTime(sec) {
     if (!Number.isFinite(sec) || sec < 0) return '0:00';
     const total = Math.floor(sec);
@@ -209,7 +233,6 @@ import * as THREE from 'three';
     return `${m}:${s < 10 ? '0' : ''}${s}`;
   }
 
-  // Helper: Format file size in MB/GB
   function formatFileSize(bytes) {
     if (!Number.isFinite(bytes) || bytes <= 0) return '';
     if (bytes >= 1024 * 1024 * 1024) {
@@ -218,7 +241,6 @@ import * as THREE from 'three';
     return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
   }
 
-  // Helper: Format filename stem into readable title
   function formatMovieTitleFromFilename(name) {
     const cleanName = String(name || '').split('/').pop().split('?')[0];
     const stem = cleanName.replace(/\.[^.]+$/, '');
@@ -259,20 +281,20 @@ import * as THREE from 'three';
     return (dot >= 0 ? clean.slice(0, dot) : clean).toLowerCase();
   }
 
-  function normalizeFrontendMovieUrl(rawPath) {
+  function normalizeMediaUrl(rawPath, defaultBase) {
     const trimmed = String(rawPath || '').trim();
     if (!trimmed) return '';
-    if (/^https?:\/\//i.test(trimmed) || trimmed.startsWith('/') || trimmed.startsWith('movies/') || trimmed.startsWith('videos/')) {
-      return trimmed;
-    }
-    return `movies/${trimmed.replace(/^\.?\//, '')}`;
+    if (/^https?:\/\//i.test(trimmed) || trimmed.startsWith('/')) return trimmed;
+    if (trimmed.startsWith('videos/')) return `${ASSET_ROOT}${trimmed}`;
+    if (trimmed.startsWith('movies/')) return `${ASSET_ROOT}${trimmed}`;
+    if (trimmed.startsWith('../')) return trimmed;
+    return `${defaultBase}${trimmed.replace(/^\.?\//, '')}`;
   }
 
   function isAnyModalOpen() {
     return Boolean((helpDialog && helpDialog.open) || (movieLibraryDialog && movieLibraryDialog.open));
   }
 
-  // Helper: Wake HUD & schedule auto-hide during playback
   function wakeHud() {
     document.body.classList.remove('hud-idle');
     clearTimeout(hudIdleTimer);
@@ -288,21 +310,11 @@ import * as THREE from 'three';
   // Sliding Bottom Controls Drawer State
   function setControlsOpen(open, announce = false) {
     isControlsOpen = Boolean(open);
-    if (theaterDockWrap) {
-      theaterDockWrap.classList.toggle('is-open', isControlsOpen);
-    }
-    if (theaterDock) {
-      theaterDock.inert = !isControlsOpen;
-    }
-    if (controlsTabBtn) {
-      controlsTabBtn.setAttribute('aria-expanded', String(isControlsOpen));
-    }
-    if (isControlsOpen) {
-      wakeHud();
-    }
-    if (announce) {
-      showToast(isControlsOpen ? 'Controls Opened' : 'Controls Hidden');
-    }
+    if (theaterDockWrap) theaterDockWrap.classList.toggle('is-open', isControlsOpen);
+    if (theaterDock) theaterDock.inert = !isControlsOpen;
+    if (controlsTabBtn) controlsTabBtn.setAttribute('aria-expanded', String(isControlsOpen));
+    if (isControlsOpen) wakeHud();
+    if (announce) showToast(isControlsOpen ? 'Controls Opened' : 'Controls Hidden');
   }
 
   function toggleControlsDrawer(announce = false) {
@@ -312,154 +324,30 @@ import * as THREE from 'three';
   // Sliding Top Controls Drawer State
   function setTopMenuOpen(open, announce = false) {
     isTopMenuOpen = Boolean(open);
-    if (theaterHeaderWrap) {
-      theaterHeaderWrap.classList.toggle('is-open', isTopMenuOpen);
-    }
-    if (theaterHeader) {
-      theaterHeader.inert = !isTopMenuOpen;
-    }
-    if (topTabBtn) {
-      topTabBtn.setAttribute('aria-expanded', String(isTopMenuOpen));
-    }
-    if (isTopMenuOpen) {
-      wakeHud();
-    }
-    if (announce) {
-      showToast(isTopMenuOpen ? 'Top Menu Opened' : 'Top Menu Hidden');
-    }
+    if (theaterHeaderWrap) theaterHeaderWrap.classList.toggle('is-open', isTopMenuOpen);
+    if (theaterHeader) theaterHeader.inert = !isTopMenuOpen;
+    if (topTabBtn) topTabBtn.setAttribute('aria-expanded', String(isTopMenuOpen));
+    if (isTopMenuOpen) wakeHud();
+    if (announce) showToast(isTopMenuOpen ? 'Top Menu Opened' : 'Top Menu Hidden');
   }
 
   function toggleTopMenu(announce = false) {
     setTopMenuOpen(!isTopMenuOpen, announce);
   }
 
-  // Ensure initial collapsed drawer states match DOM
   setControlsOpen(false, false);
   setTopMenuOpen(false, false);
 
   function fetchWithTimeout(url, options = {}, timeoutMs = 5000) {
-    if (typeof AbortController === 'undefined') {
-      return fetch(url, options);
-    }
+    if (typeof AbortController === 'undefined') return fetch(url, options);
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     return fetch(url, { ...options, signal: controller.signal }).finally(() => clearTimeout(timer));
   }
 
   // ---------------------------------------------------------------------------
-  // Movie Directory Discovery (Backend PHP API + Frontend movies/ + Built-in)
+  // Movie Discovery (Primary: videos/ directory + Secondary: movies/ & backend API)
   // ---------------------------------------------------------------------------
-  async function fetchBackendMovies() {
-    const endpoints = [BACKEND_MOVIES_API_URL];
-    const host = (window.location.hostname || '').toLowerCase();
-    if (
-      host &&
-      host !== 'calmchessgames.com' &&
-      host !== 'www.calmchessgames.com' &&
-      window.location.protocol !== 'file:'
-    ) {
-      endpoints.push('./movies_api.php');
-    }
-
-    const collected = [];
-    const results = await Promise.allSettled(
-      endpoints.map(async (endpoint) => {
-        const res = await fetchWithTimeout(endpoint, {
-          method: 'GET',
-          headers: { Accept: 'application/json' },
-          cache: 'no-store'
-        });
-        if (!res.ok) return [];
-        const ct = (res.headers.get('content-type') || '').toLowerCase();
-        if (!ct.includes('json')) return [];
-        const payload = await res.json();
-        if (!payload || !Array.isArray(payload.movies)) return [];
-        return payload.movies;
-      })
-    );
-
-    for (const r of results) {
-      if (r.status !== 'fulfilled' || !Array.isArray(r.value)) continue;
-      for (const item of r.value) {
-        if (!item || !item.url) continue;
-        collected.push({
-          id: item.id || `backend-${slugifyMovieName(item.filename || item.title)}`,
-          slug: item.slug || slugifyMovieName(item.filename || item.title),
-          title: item.title || formatMovieTitleFromFilename(item.filename || item.url),
-          filename: item.filename || String(item.url).split('/').pop(),
-          url: item.url,
-          poster: item.poster || null,
-          captions: item.captions || null,
-          mime: item.mime || VIDEO_EXT_MIME[getFileExtension(item.filename || item.url)] || 'video/mp4',
-          format: item.format || getFileExtension(item.filename || item.url).toUpperCase() || 'MP4',
-          sizeBytes: Number(item.size_bytes || item.sizeBytes || 0),
-          source: 'backend',
-          sourceLabel: 'Movies Server'
-        });
-      }
-    }
-    return collected;
-  }
-
-  async function fetchFrontendManifestMovies() {
-    try {
-      const res = await fetchWithTimeout(FRONTEND_MANIFEST_URL, {
-        method: 'GET',
-        headers: { Accept: 'application/json' },
-        cache: 'no-store'
-      });
-      if (!res.ok) return [];
-      const data = await res.json();
-      const rawList = Array.isArray(data) ? data : Array.isArray(data && data.movies) ? data.movies : [];
-      const results = [];
-      for (const entry of rawList) {
-        if (typeof entry === 'string') {
-          const url = normalizeFrontendMovieUrl(entry);
-          const ext = getFileExtension(url);
-          if (!VIDEO_EXT_MIME[ext]) continue;
-          const filename = url.split('/').pop();
-          results.push({
-            id: `frontend-${slugifyMovieName(filename)}`,
-            slug: slugifyMovieName(filename),
-            title: formatMovieTitleFromFilename(filename),
-            filename,
-            url,
-            poster: null,
-            captions: null,
-            mime: VIDEO_EXT_MIME[ext],
-            format: ext.toUpperCase(),
-            sizeBytes: 0,
-            source: 'frontend',
-            sourceLabel: 'Movies Folder'
-          });
-        } else if (entry && typeof entry === 'object') {
-          const rawUrl = entry.url || entry.file || entry.src || entry.filename;
-          if (!rawUrl) continue;
-          const url = normalizeFrontendMovieUrl(rawUrl);
-          const ext = getFileExtension(url) || 'mp4';
-          const filename = entry.filename || url.split('/').pop();
-          results.push({
-            id: entry.id || `frontend-${slugifyMovieName(filename || entry.title)}`,
-            slug: entry.slug || slugifyMovieName(filename || entry.title),
-            title: entry.title || formatMovieTitleFromFilename(filename),
-            filename,
-            url,
-            poster: entry.poster ? normalizeFrontendMovieUrl(entry.poster) : null,
-            captions: entry.captions ? normalizeFrontendMovieUrl(entry.captions) : null,
-            mime: entry.mime || VIDEO_EXT_MIME[ext] || 'video/mp4',
-            format: (entry.format || ext).toUpperCase(),
-            sizeBytes: Number(entry.size_bytes || entry.sizeBytes || 0),
-            source: 'frontend',
-            sourceLabel: 'Movies Folder'
-          });
-        }
-      }
-      return results;
-    } catch (_) {
-      return [];
-    }
-  }
-
   function pairDirectoryFilesToMovies(entries, basePrefix, source, sourceLabel) {
     const posters = new Map();
     const captions = new Map();
@@ -470,13 +358,9 @@ import * as THREE from 'three';
       if (!name || name.startsWith('.')) continue;
       const ext = getFileExtension(name);
       const stem = getFileStemLower(name);
-      if (VIDEO_EXT_MIME[ext]) {
-        videos.push(item);
-      } else if (POSTER_EXTS.has(ext)) {
-        posters.set(stem, name);
-      } else if (ext === 'vtt') {
-        captions.set(stem, name);
-      }
+      if (VIDEO_EXT_MIME[ext]) videos.push(item);
+      else if (POSTER_EXTS.has(ext)) posters.set(stem, name);
+      else if (ext === 'vtt') captions.set(stem, name);
     }
 
     return videos.map((vf) => {
@@ -490,7 +374,7 @@ import * as THREE from 'three';
       const captionName = captions.get(stem) || captions.get(`${stem}.en`) || null;
       const encodedName = encodeURIComponent(vf.name);
       return {
-        id: `${source}-${slugifyMovieName(vf.name)}`,
+        id: stem === 'luma_short' ? DEFAULT_MOVIE.id : `${source}-${slugifyMovieName(vf.name)}`,
         slug: slugifyMovieName(vf.name),
         title: formatMovieTitleFromFilename(vf.name),
         filename: vf.name,
@@ -506,9 +390,68 @@ import * as THREE from 'three';
     });
   }
 
-  async function fetchGitHubFrontendMovies() {
+  async function fetchManifestMovies(manifestUrl, defaultBase, source, sourceLabel) {
     try {
-      const res = await fetchWithTimeout(GITHUB_MOVIES_API_URL, {
+      const res = await fetchWithTimeout(manifestUrl, {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+        cache: 'no-store'
+      });
+      if (!res.ok) return [];
+      const data = await res.json();
+      const rawList = Array.isArray(data) ? data : Array.isArray(data && data.movies) ? data.movies : [];
+      const results = [];
+      for (const entry of rawList) {
+        if (typeof entry === 'string') {
+          const url = normalizeMediaUrl(entry, defaultBase);
+          const ext = getFileExtension(url);
+          if (!VIDEO_EXT_MIME[ext]) continue;
+          const filename = url.split('/').pop();
+          results.push({
+            id: `${source}-${slugifyMovieName(filename)}`,
+            slug: slugifyMovieName(filename),
+            title: formatMovieTitleFromFilename(filename),
+            filename,
+            url,
+            poster: null,
+            captions: null,
+            mime: VIDEO_EXT_MIME[ext],
+            format: ext.toUpperCase(),
+            sizeBytes: 0,
+            source,
+            sourceLabel
+          });
+        } else if (entry && typeof entry === 'object') {
+          const rawUrl = entry.url || entry.file || entry.src || entry.filename;
+          if (!rawUrl) continue;
+          const url = normalizeMediaUrl(rawUrl, defaultBase);
+          const ext = getFileExtension(url) || 'mp4';
+          const filename = entry.filename || url.split('/').pop();
+          results.push({
+            id: entry.id || `${source}-${slugifyMovieName(filename || entry.title)}`,
+            slug: entry.slug || slugifyMovieName(filename || entry.title),
+            title: entry.title || formatMovieTitleFromFilename(filename),
+            filename,
+            url,
+            poster: entry.poster ? normalizeMediaUrl(entry.poster, defaultBase) : null,
+            captions: entry.captions ? normalizeMediaUrl(entry.captions, defaultBase) : null,
+            mime: entry.mime || VIDEO_EXT_MIME[ext] || 'video/mp4',
+            format: (entry.format || ext).toUpperCase(),
+            sizeBytes: Number(entry.size_bytes || entry.sizeBytes || 0),
+            source,
+            sourceLabel: entry.sourceLabel || sourceLabel
+          });
+        }
+      }
+      return results;
+    } catch (_) {
+      return [];
+    }
+  }
+
+  async function fetchGitHubDirectoryMovies(apiUrl, basePrefix, source, sourceLabel) {
+    try {
+      const res = await fetchWithTimeout(apiUrl, {
         method: 'GET',
         headers: { Accept: 'application/vnd.github+json' },
         cache: 'no-store'
@@ -519,13 +462,13 @@ import * as THREE from 'three';
       const files = items
         .filter((it) => it && it.type === 'file' && typeof it.name === 'string')
         .map((it) => ({ name: it.name, size: Number(it.size || 0) }));
-      return pairDirectoryFilesToMovies(files, 'movies/', 'frontend', 'Movies Folder');
+      return pairDirectoryFilesToMovies(files, basePrefix, source, sourceLabel);
     } catch (_) {
       return [];
     }
   }
 
-  async function fetchLocalDirectoryMovies() {
+  async function fetchLocalDirectoryMovies(dirUrl, source, sourceLabel) {
     const host = (window.location.hostname || '').toLowerCase();
     const isLocal =
       host === 'localhost' ||
@@ -535,7 +478,7 @@ import * as THREE from 'three';
     if (!isLocal || window.location.protocol === 'file:') return [];
 
     try {
-      const res = await fetch('movies/', { method: 'GET', cache: 'no-store' });
+      const res = await fetch(dirUrl, { method: 'GET', cache: 'no-store' });
       if (!res.ok) return [];
       const ct = (res.headers.get('content-type') || '').toLowerCase();
       if (!ct.includes('html')) return [];
@@ -547,15 +490,47 @@ import * as THREE from 'three';
         const href = (a.getAttribute('href') || '').split('?')[0].split('#')[0];
         if (!href || href.endsWith('/') || href.startsWith('..') || href.startsWith('/')) continue;
         let decoded = href;
-        try {
-          decoded = decodeURIComponent(href);
-        } catch (_) {}
+        try { decoded = decodeURIComponent(href); } catch (_) {}
         files.push({ name: decoded, size: 0 });
       }
-      return pairDirectoryFilesToMovies(files, 'movies/', 'frontend', 'Movies Folder');
+      return pairDirectoryFilesToMovies(files, dirUrl, source, sourceLabel);
     } catch (_) {
       return [];
     }
+  }
+
+  async function fetchBackendMovies() {
+    const collected = [];
+    try {
+      const res = await fetchWithTimeout(BACKEND_MOVIES_API_URL, {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+        cache: 'no-store'
+      });
+      if (!res.ok) return [];
+      const ct = (res.headers.get('content-type') || '').toLowerCase();
+      if (!ct.includes('json')) return [];
+      const payload = await res.json();
+      if (!payload || !Array.isArray(payload.movies)) return [];
+      for (const item of payload.movies) {
+        if (!item || !item.url) continue;
+        collected.push({
+          id: item.id || `backend-${slugifyMovieName(item.filename || item.title)}`,
+          slug: item.slug || slugifyMovieName(item.filename || item.title),
+          title: item.title || formatMovieTitleFromFilename(item.filename || item.url),
+          filename: item.filename || String(item.url).split('/').pop(),
+          url: item.url,
+          poster: item.poster || null,
+          captions: item.captions || null,
+          mime: item.mime || VIDEO_EXT_MIME[getFileExtension(item.filename || item.url)] || 'video/mp4',
+          format: item.format || getFileExtension(item.filename || item.url).toUpperCase() || 'MP4',
+          sizeBytes: Number(item.size_bytes || item.sizeBytes || 0),
+          source: 'backend',
+          sourceLabel: 'Videos Server'
+        });
+      }
+    } catch (_) {}
+    return collected;
   }
 
   function mergeMovieCatalogs(discoveredLists) {
@@ -564,7 +539,7 @@ import * as THREE from 'three';
 
     const addOrMerge = (movie) => {
       if (!movie || !movie.url) return;
-      const key = `${movie.source}|${String(movie.filename || movie.url).toLowerCase()}`;
+      const key = String(movie.filename || movie.url).toLowerCase();
       if (byKey.has(key)) {
         const existing = byKey.get(key);
         if (!existing.poster && movie.poster) existing.poster = movie.poster;
@@ -572,10 +547,6 @@ import * as THREE from 'three';
         if (!existing.sizeBytes && movie.sizeBytes) existing.sizeBytes = movie.sizeBytes;
         return;
       }
-      // Also avoid duplicate URLs across sources
-      const normUrl = String(movie.url).toLowerCase();
-      if (result.some((m) => String(m.url).toLowerCase() === normUrl)) return;
-
       const copy = { ...movie };
       byKey.set(key, copy);
       result.push(copy);
@@ -587,7 +558,6 @@ import * as THREE from 'three';
       for (const m of list) addOrMerge(m);
     }
 
-    // Keep featured default first, then sort discovered movies alphabetically
     const featured = result.filter((m) => m.id === DEFAULT_MOVIE.id);
     const others = result
       .filter((m) => m.id !== DEFAULT_MOVIE.id)
@@ -596,9 +566,7 @@ import * as THREE from 'three';
   }
 
   function updateMovieBadgeAndSelect() {
-    if (movieCountBadge) {
-      movieCountBadge.textContent = String(movieCatalog.length);
-    }
+    if (movieCountBadge) movieCountBadge.textContent = String(movieCatalog.length);
     if (movieSelect) {
       movieSelect.innerHTML = '';
       for (const m of movieCatalog) {
@@ -625,25 +593,24 @@ import * as THREE from 'three';
 
     if (movieLibraryStatus) {
       if (isLoadingMovies) {
-        movieLibraryStatus.textContent = 'Scanning movies directory…';
+        movieLibraryStatus.textContent = 'Scanning videos directory…';
       } else {
         const total = movieCatalog.length;
         const showing = filtered.length;
         movieLibraryStatus.textContent =
           query && showing !== total
             ? `Showing ${showing} of ${total} movie${total === 1 ? '' : 's'}`
-            : `${total} movie${total === 1 ? '' : 's'} available in the theater`;
+            : `${total} movie${total === 1 ? '' : 's'} available in videos/`;
       }
     }
 
     movieLibraryList.innerHTML = '';
-
     if (filtered.length === 0) {
       const li = document.createElement('li');
       li.className = 'movie-empty-state';
       li.textContent = query
         ? `No movies matched "${movieSearchInput.value.trim()}".`
-        : 'No movies found yet. Add video files to the movies/ directory and click Refresh.';
+        : 'No movies found yet. Add video files to the videos/ directory and click Refresh.';
       movieLibraryList.appendChild(li);
       return;
     }
@@ -691,7 +658,7 @@ import * as THREE from 'three';
 
       const srcPill = document.createElement('span');
       srcPill.className = 'movie-pill';
-      srcPill.textContent = m.sourceLabel || 'Movies';
+      srcPill.textContent = m.sourceLabel || 'Videos';
       metaEl.appendChild(srcPill);
 
       const details = [m.format, formatFileSize(m.sizeBytes)].filter(Boolean).join(' • ');
@@ -708,9 +675,7 @@ import * as THREE from 'three';
 
       btn.addEventListener('click', () => {
         selectMovie(m.id, { autoplay: true, announce: true });
-        if (movieLibraryDialog && movieLibraryDialog.open) {
-          movieLibraryDialog.close();
-        }
+        if (movieLibraryDialog && movieLibraryDialog.open) movieLibraryDialog.close();
       });
 
       li.appendChild(btn);
@@ -748,11 +713,8 @@ import * as THREE from 'three';
   function updateUrlMovieParam(movie) {
     try {
       const url = new URL(window.location.href);
-      if (movie.id === DEFAULT_MOVIE.id) {
-        url.searchParams.delete('movie');
-      } else {
-        url.searchParams.set('movie', movie.slug || movie.filename || movie.id);
-      }
+      if (movie.id === DEFAULT_MOVIE.id) url.searchParams.delete('movie');
+      else url.searchParams.set('movie', movie.slug || movie.filename || movie.id);
       window.history.replaceState(null, '', url.toString());
     } catch (_) {}
   }
@@ -776,10 +738,7 @@ import * as THREE from 'three';
       video.crossOrigin = 'anonymous';
       video.poster = movie.poster || '';
 
-      // Clear previous <source> and <track> children and load new media cleanly
-      while (video.firstChild) {
-        video.removeChild(video.firstChild);
-      }
+      while (video.firstChild) video.removeChild(video.firstChild);
       const sourceEl = document.createElement('source');
       sourceEl.src = movie.url;
       sourceEl.type = movie.mime || 'video/mp4';
@@ -794,39 +753,24 @@ import * as THREE from 'three';
         video.appendChild(trackEl);
       }
 
-      const fallbackP = document.createElement('p');
-      fallbackP.textContent = 'Your browser does not support HTML5 playback for this video. ';
-      const dlLink = document.createElement('a');
-      dlLink.href = movie.url;
-      dlLink.textContent = `Download ${movie.title}`;
-      fallbackP.appendChild(dlLink);
-      video.appendChild(fallbackP);
-
       video.src = movie.url;
       video.load();
     }
 
-    if (typeof onMovieChanged3D === 'function') {
-      onMovieChanged3D(movie, token);
-    }
+    if (typeof onMovieChanged3D === 'function') onMovieChanged3D(movie, token);
 
     if (autoplay) {
-      if (typeof playVideo === 'function') {
-        playVideo();
-      } else {
-        video.play().catch(() => {});
-      }
+      if (typeof playVideo === 'function') playVideo();
+      else video.play().catch(() => {});
     }
 
-    if (announce) {
-      showToast(`Now Showing: ${movie.title}`);
-    }
+    if (announce) showToast(`Now Showing: ${movie.title}`);
     return true;
   }
 
   function switchMovieRelative(delta) {
     if (movieCatalog.length <= 1) {
-      showToast('Add more videos to the movies/ directory to switch movies');
+      showToast('Add more videos to the videos/ directory to switch movies');
       return;
     }
     const idx = movieCatalog.findIndex((m) => m.id === currentMovie.id);
@@ -839,10 +783,12 @@ import * as THREE from 'three';
     renderMovieLibraryList();
 
     const settled = await Promise.allSettled([
-      fetchBackendMovies(),
-      fetchFrontendManifestMovies(),
-      fetchGitHubFrontendMovies(),
-      fetchLocalDirectoryMovies()
+      fetchManifestMovies(VIDEOS_MANIFEST_URL, VIDEOS_BASE, 'videos', 'Videos'),
+      fetchGitHubDirectoryMovies(GITHUB_VIDEOS_API_URL, VIDEOS_BASE, 'videos', 'Videos'),
+      fetchLocalDirectoryMovies(VIDEOS_BASE, 'videos', 'Videos'),
+      fetchManifestMovies(FRONTEND_MOVIES_MANIFEST_URL, MOVIES_BASE, 'movies', 'Movies'),
+      fetchGitHubDirectoryMovies(GITHUB_MOVIES_API_URL, MOVIES_BASE, 'movies', 'Movies'),
+      fetchBackendMovies()
     ]);
 
     const discoveredLists = settled
@@ -852,11 +798,8 @@ import * as THREE from 'three';
     movieCatalog = mergeMovieCatalogs(discoveredLists);
     isLoadingMovies = false;
 
-    // Ensure currentMovie still references the latest object from catalog
     const refreshedCurrent = movieCatalog.find((m) => m.id === currentMovie.id);
-    if (refreshedCurrent) {
-      currentMovie = refreshedCurrent;
-    }
+    if (refreshedCurrent) currentMovie = refreshedCurrent;
 
     updateMovieBadgeAndSelect();
     renderMovieLibraryList();
@@ -874,14 +817,12 @@ import * as THREE from 'three';
     }
 
     if (!silent) {
-      showToast(
-        `Movie Library refreshed (${movieCatalog.length} movie${movieCatalog.length === 1 ? '' : 's'})`
-      );
+      showToast(`Movie Library refreshed (${movieCatalog.length} movie${movieCatalog.length === 1 ? '' : 's'})`);
     }
     return movieCatalog;
   }
 
-  // Modern Web Guidance: Safari fallback for <dialog closedby="any"> light-dismiss
+  // Modern Web Guidance: Safari fallback for <dialog closedby="any">
   if (typeof HTMLDialogElement !== 'undefined' && !('closedBy' in HTMLDialogElement.prototype)) {
     const isOutsideDialog = (e, dialog) => {
       const r = dialog.getBoundingClientRect();
@@ -898,8 +839,38 @@ import * as THREE from 'three';
     }
   }
 
+  // Modern Web Guidance: Toolbar roving-tabindex fallback when native focusgroup is unsupported
+  if (!('focusGroup' in HTMLElement.prototype)) {
+    for (const bar of document.querySelectorAll('[role="toolbar"][focusgroup]')) {
+      const items = Array.from(bar.querySelectorAll('button, select, input'));
+      if (items.length === 0) continue;
+      items.forEach((el, i) => { el.tabIndex = i === 0 ? 0 : -1; });
+      bar.addEventListener('focusin', ({ target }) => {
+        if (items.includes(target)) {
+          items.forEach((el) => { el.tabIndex = el === target ? 0 : -1; });
+        }
+      });
+      bar.addEventListener('keydown', (e) => {
+        const idx = items.indexOf(document.activeElement);
+        if (idx < 0) return;
+        const tag = document.activeElement.tagName.toLowerCase();
+        if (tag === 'select' || tag === 'input') return;
+        const rtl = getComputedStyle(bar).direction === 'rtl';
+        let next = -1;
+        if (e.key === 'ArrowRight') next = (idx + (rtl ? -1 : 1) + items.length) % items.length;
+        else if (e.key === 'ArrowLeft') next = (idx + (rtl ? 1 : -1) + items.length) % items.length;
+        else if (e.key === 'Home') next = 0;
+        else if (e.key === 'End') next = items.length - 1;
+        if (next >= 0) {
+          e.preventDefault();
+          items[next].focus();
+        }
+      });
+    }
+  }
+
   // ---------------------------------------------------------------------------
-  // WebGL Renderer Setup (graceful fallback to 2D Theater Player if unavailable)
+  // WebGL Renderer & 2D Fallback
   // ---------------------------------------------------------------------------
   let renderer = null;
   try {
@@ -931,65 +902,39 @@ import * as THREE from 'three';
       }
       wakeHud();
     }
-    if (toggle2dBtn) toggle2dBtn.setAttribute('aria-pressed', String(is2DMode));
-    if (toggle2dBtn) toggle2dBtn.classList.toggle('is-active', is2DMode);
+    if (toggle2dBtn) {
+      toggle2dBtn.setAttribute('aria-pressed', String(is2DMode));
+      toggle2dBtn.classList.toggle('is-active', is2DMode);
+    }
     if (toggle2dLabel) toggle2dLabel.textContent = is2DMode ? '3D Theater' : '2D Player';
     if (announce) {
       showToast(is2DMode ? 'Switched to 2D Cinema Player' : 'Returned to 3D WebXR Theater');
     }
   }
 
-  // Initialize video accessibility attributes for 3D mode
   video.controls = false;
   video.setAttribute('tabindex', '-1');
   video.setAttribute('aria-hidden', 'true');
 
-  // Shared 3D state handles (safe defaults when WebGL fallback is active)
-  let usingLiveVideoTex = false;
-  let screenMat = null;
-  let videoTexture = null;
   let lookYaw = 0;
   let lookPitch = 0;
   let targetLookYaw = 0;
   let targetLookPitch = 0;
 
+  // Shared 3D controller handles populated once TheaterObjectPool resolves
+  let screenController = null;
+  let auditoriumController = null;
+  let beamFxController = null;
+  let vrConsoleController = null;
+  let vrHudRoot = null;
+  let vrInteractiveMeshes = [];
+  let hoveredVrButtonId = null;
+
   if (!renderer) {
     if (xrStatusText) xrStatusText.textContent = '2D Cinema Mode';
     apply2DMode(true, false);
-    bindCommonControls(null);
+    bindCommonControls(false);
     refreshMovieCatalog({ silent: true, applyUrlParam: true });
-    window.CalmChessTheaterXR = {
-      play: playVideo,
-      pause: () => {
-        video.pause();
-        syncPlayUi();
-      },
-      togglePlayPause,
-      set2DMode: apply2DMode,
-      setControlsOpen,
-      toggleControlsDrawer,
-      setTopMenuOpen,
-      toggleTopMenu,
-      getMovies: () => movieCatalog.map((m) => ({ ...m })),
-      refreshMovies: () => refreshMovieCatalog({ silent: false, applyUrlParam: false }),
-      selectMovie: (idOrQuery, opts) => selectMovie(idOrQuery, opts),
-      nextMovie: () => switchMovieRelative(1),
-      prevMovie: () => switchMovieRelative(-1),
-      getState: () => ({
-        currentMovie: { ...currentMovie },
-        movieCount: movieCatalog.length,
-        controlsOpen: isControlsOpen,
-        topMenuOpen: isTopMenuOpen,
-        is2DMode,
-        isInXR: false,
-        paused: video.paused,
-        currentTime: video.currentTime,
-        duration: video.duration,
-        videoWidth: video.videoWidth,
-        videoHeight: video.videoHeight,
-        readyState: video.readyState
-      })
-    };
     return;
   }
 
@@ -998,15 +943,50 @@ import * as THREE from 'three';
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.08;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.xr.enabled = true;
   renderer.xr.setReferenceSpaceType('local-floor');
 
   // ---------------------------------------------------------------------------
-  // Scene, Camera Rig & Auditorium Lighting
+  // Scene, Color-Matched Atmosphere (FogExp2), IBL (PMREM RoomEnvironment) & Camera Rig
   // ---------------------------------------------------------------------------
+  const THEATER_HORIZON_COLOR = 0x06040a;
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x06040a);
-  scene.fog = new THREE.FogExp2(0x07050c, 0.018);
+  scene.background = new THREE.Color(THEATER_HORIZON_COLOR);
+  scene.fog = new THREE.FogExp2(THEATER_HORIZON_COLOR, 0.016);
+
+  // Image-Based Lighting via PMREMGenerator + RoomEnvironment so Meshy PBR materials shine
+  const pmremGenerator = new THREE.PMREMGenerator(renderer);
+  const roomEnv = new RoomEnvironment(renderer);
+  const envRT = pmremGenerator.fromScene(roomEnv, 0.04);
+  scene.environment = envRT.texture;
+  roomEnv.dispose();
+  pmremGenerator.dispose();
+
+  const hasSceneEnvIntensity = 'environmentIntensity' in scene;
+  const pbrEnvMaterials = new Set();
+  function registerEnvMaterials(root) {
+    if (!root || hasSceneEnvIntensity) return;
+    root.traverse((node) => {
+      if (!node.isMesh || !node.material) return;
+      const mats = Array.isArray(node.material) ? node.material : [node.material];
+      for (const m of mats) {
+        if (m && (m.isMeshStandardMaterial || m.isMeshPhysicalMaterial)) {
+          pbrEnvMaterials.add(m);
+        }
+      }
+    });
+  }
+  function setSceneEnvIntensity(val) {
+    if (hasSceneEnvIntensity) {
+      scene.environmentIntensity = val;
+    } else {
+      for (const m of pbrEnvMaterials) {
+        m.envMapIntensity = val;
+      }
+    }
+  }
 
   const camera = new THREE.PerspectiveCamera(
     54,
@@ -1020,13 +1000,11 @@ import * as THREE from 'three';
   cameraRig.add(camera);
   scene.add(cameraRig);
 
-  // Desktop/Mobile smooth look-around orientation offsets
   const currentCamPos = SEATS[currentSeatKey].pos.clone();
   const currentLookTarget = SEATS[currentSeatKey].lookAt.clone();
   function updateResponsiveCameraFov() {
     const aspect = window.innerWidth / Math.max(window.innerHeight, 1);
     camera.aspect = aspect;
-    // Keep the full 2.40:1 CinemaScope screen cleanly framed even on narrow portrait phones
     if (aspect < 1.25) {
       const targetHalfW = 7.4;
       const dist = 10.6;
@@ -1042,7 +1020,7 @@ import * as THREE from 'three';
   camera.position.copy(currentCamPos);
   camera.lookAt(currentLookTarget);
 
-  // Root groups so AR mode can cleanly hide room enclosure while keeping screen
+  // Root groups so AR mode can cleanly toggle the room shell while keeping the curved screen
   const auditoriumShellGroup = new THREE.Group();
   auditoriumShellGroup.name = 'AuditoriumShell';
   scene.add(auditoriumShellGroup);
@@ -1051,871 +1029,26 @@ import * as THREE from 'three';
   screenAssemblyGroup.name = 'ScreenAssembly';
   scene.add(screenAssemblyGroup);
 
-  // ---------------------------------------------------------------------------
-  // Procedural Texture Generators (Velvet, Carpet, Wood, Ceiling Coffer, Marquee)
-  // ---------------------------------------------------------------------------
-  function createVelvetTexture(baseHex, ribHex) {
-    const c = document.createElement('canvas');
-    c.width = 256;
-    c.height = 256;
-    const ctx = c.getContext('2d');
-    ctx.fillStyle = baseHex;
-    ctx.fillRect(0, 0, 256, 256);
-
-    for (let x = 0; x < 256; x += 16) {
-      const grad = ctx.createLinearGradient(x, 0, x + 16, 0);
-      grad.addColorStop(0, 'rgba(0,0,0,0.34)');
-      grad.addColorStop(0.45, ribHex);
-      grad.addColorStop(0.55, 'rgba(255,215,180,0.10)');
-      grad.addColorStop(1, 'rgba(0,0,0,0.38)');
-      ctx.fillStyle = grad;
-      ctx.fillRect(x, 0, 16, 256);
-    }
-
-    // Subtle fabric grain
-    for (let i = 0; i < 1600; i++) {
-      ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.03)' : 'rgba(0,0,0,0.05)';
-      ctx.fillRect(Math.random() * 256, Math.random() * 256, 2, 2);
-    }
-
-    const tex = new THREE.CanvasTexture(c);
-    tex.wrapS = THREE.RepeatWrapping;
-    tex.wrapT = THREE.RepeatWrapping;
-    tex.colorSpace = THREE.SRGBColorSpace;
-    return tex;
-  }
-
-  function createCinemaCarpetTexture() {
-    const c = document.createElement('canvas');
-    c.width = 256;
-    c.height = 256;
-    const ctx = c.getContext('2d');
-    ctx.fillStyle = '#2d0710';
-    ctx.fillRect(0, 0, 256, 256);
-
-    // Classic Art-Deco geometric gold diamond pattern
-    ctx.strokeStyle = 'rgba(218, 168, 56, 0.28)';
-    ctx.lineWidth = 2;
-    const step = 64;
-    for (let y = 0; y <= 256; y += step) {
-      for (let x = 0; x <= 256; x += step) {
-        ctx.beginPath();
-        ctx.moveTo(x, y - 22);
-        ctx.lineTo(x + 22, y);
-        ctx.lineTo(x, y + 22);
-        ctx.lineTo(x - 22, y);
-        ctx.closePath();
-        ctx.stroke();
-
-        ctx.fillStyle = 'rgba(130, 16, 36, 0.45)';
-        ctx.beginPath();
-        ctx.arc(x, y, 6, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    }
-
-    const tex = new THREE.CanvasTexture(c);
-    tex.wrapS = THREE.RepeatWrapping;
-    tex.wrapT = THREE.RepeatWrapping;
-    tex.repeat.set(7, 9);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    return tex;
-  }
-
-  function createAcousticWallTexture() {
-    const c = document.createElement('canvas');
-    c.width = 256;
-    c.height = 256;
-    const ctx = c.getContext('2d');
-    ctx.fillStyle = '#2d1220';
-    ctx.fillRect(0, 0, 256, 256);
-
-    for (let y = 0; y < 256; y += 8) {
-      ctx.fillStyle = y % 16 === 0 ? 'rgba(255,205,150,0.05)' : 'rgba(0,0,0,0.18)';
-      ctx.fillRect(0, y, 256, 4);
-    }
-
-    // Subtle damask vertical sheen
-    const grad = ctx.createLinearGradient(0, 0, 256, 0);
-    grad.addColorStop(0, 'rgba(0,0,0,0.22)');
-    grad.addColorStop(0.5, 'rgba(155, 32, 54, 0.22)');
-    grad.addColorStop(1, 'rgba(0,0,0,0.22)');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, 256, 256);
-
-    const tex = new THREE.CanvasTexture(c);
-    tex.wrapS = THREE.RepeatWrapping;
-    tex.wrapT = THREE.RepeatWrapping;
-    tex.repeat.set(4, 2);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    return tex;
-  }
-
-  // Dynamic Illuminated Marquee Crest above Proscenium (updates when movie changes)
-  const marqueeCanvas = document.createElement('canvas');
-  marqueeCanvas.width = 1024;
-  marqueeCanvas.height = 160;
-  const marqueeCtx = marqueeCanvas.getContext('2d');
-  const marqueeTexture = new THREE.CanvasTexture(marqueeCanvas);
-  marqueeTexture.colorSpace = THREE.SRGBColorSpace;
-
-  function drawMarqueeCrest(titleText, aspectText) {
-    if (!marqueeCtx) return;
-    const ctx = marqueeCtx;
-    ctx.fillStyle = '#18080f';
-    ctx.fillRect(0, 0, 1024, 160);
-
-    // Ornate Art-Deco gold frame
-    ctx.strokeStyle = '#ffd700';
-    ctx.lineWidth = 6;
-    ctx.strokeRect(12, 12, 1000, 136);
-    ctx.strokeStyle = 'rgba(255, 215, 0, 0.45)';
-    ctx.lineWidth = 2;
-    ctx.strokeRect(22, 22, 980, 116);
-
-    // Marquee bulbs along top & bottom
-    for (let x = 44; x <= 980; x += 36) {
-      [22, 138].forEach((y) => {
-        ctx.fillStyle = '#fff2b2';
-        ctx.beginPath();
-        ctx.arc(x, y, 4.5, 0, Math.PI * 2);
-        ctx.fill();
-      });
-    }
-
-    ctx.fillStyle = '#ffd700';
-    ctx.font = '700 44px Georgia, "Times New Roman", serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('CALM CHESS GRAND CINEMA', 512, 66);
-
-    const safeTitle = String(titleText || 'FEATURE PRESENTATION').toUpperCase().slice(0, 34);
-    const safeAspect = String(aspectText || 'CINEMA FEATURE').toUpperCase();
-    ctx.fillStyle = '#f5e6c4';
-    ctx.font = '600 24px "Segoe UI", system-ui, sans-serif';
-    ctx.fillText(`NOW SHOWING  •  ${safeTitle}  •  ${safeAspect}`, 512, 114, 930);
-
-    marqueeTexture.needsUpdate = true;
-  }
-
-  drawMarqueeCrest(currentMovie.title, currentAspectLabel);
-
-  // Procedural fallback cinema title card texture when a movie has no poster image
-  const titleCardCanvas = document.createElement('canvas');
-  titleCardCanvas.width = 1280;
-  titleCardCanvas.height = 534;
-  const titleCardCtx = titleCardCanvas.getContext('2d');
-  const titleCardTexture = new THREE.CanvasTexture(titleCardCanvas);
-  titleCardTexture.colorSpace = THREE.SRGBColorSpace;
-
-  function drawScreenTitleCard(titleText, subtitleText) {
-    if (!titleCardCtx) return;
-    const ctx = titleCardCtx;
-    const W = titleCardCanvas.width;
-    const H = titleCardCanvas.height;
-
-    const bg = ctx.createRadialGradient(W * 0.5, H * 0.42, 40, W * 0.5, H * 0.5, W * 0.6);
-    bg.addColorStop(0, '#3a0b18');
-    bg.addColorStop(0.55, '#120814');
-    bg.addColorStop(1, '#06040a');
-    ctx.fillStyle = bg;
-    ctx.fillRect(0, 0, W, H);
-
-    ctx.strokeStyle = 'rgba(255, 215, 0, 0.45)';
-    ctx.lineWidth = 4;
-    ctx.strokeRect(36, 36, W - 72, H - 72);
-
-    ctx.fillStyle = '#e8b94a';
-    ctx.font = '700 24px "Segoe UI", system-ui, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('CALM CHESS GRAND CINEMA  •  NOW SHOWING', W * 0.5, H * 0.34);
-
-    ctx.fillStyle = '#ffffff';
-    ctx.font = '800 62px Georgia, "Times New Roman", serif';
-    ctx.fillText(String(titleText || 'Feature Presentation'), W * 0.5, H * 0.52, W - 140);
-
-    ctx.fillStyle = '#c8bfb2';
-    ctx.font = '600 24px "Segoe UI", system-ui, sans-serif';
-    ctx.fillText(subtitleText || 'Press Play to start feature presentation', W * 0.5, H * 0.68, W - 160);
-
-    titleCardTexture.needsUpdate = true;
-  }
-
-  function createExitSignTexture() {
-    const c = document.createElement('canvas');
-    c.width = 256;
-    c.height = 112;
-    const ctx = c.getContext('2d');
-    ctx.fillStyle = '#0c1b12';
-    ctx.fillRect(0, 0, 256, 112);
-    ctx.strokeStyle = '#1f5a38';
-    ctx.lineWidth = 6;
-    ctx.strokeRect(4, 4, 248, 104);
-    ctx.fillStyle = '#34d399';
-    ctx.font = '800 58px "Segoe UI", system-ui, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('EXIT', 128, 59);
-    const tex = new THREE.CanvasTexture(c);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    return tex;
-  }
-
-  function createSoftGlowSpriteTexture() {
-    const c = document.createElement('canvas');
-    c.width = 128;
-    c.height = 128;
-    const ctx = c.getContext('2d');
-    const g = ctx.createRadialGradient(64, 64, 0, 64, 64, 64);
-    g.addColorStop(0, 'rgba(255, 240, 200, 1)');
-    g.addColorStop(0.35, 'rgba(255, 200, 110, 0.45)');
-    g.addColorStop(1, 'rgba(0, 0, 0, 0)');
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, 128, 128);
-    const tex = new THREE.CanvasTexture(c);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    return tex;
-  }
-
-  // Shared Theater Materials
-  const velvetTex = createVelvetTexture('#6e0b1b', 'rgba(165, 24, 48, 0.55)');
-  velvetTex.repeat.set(3, 1);
-
-  const curtainMat = new THREE.MeshStandardMaterial({
-    map: velvetTex,
-    color: 0xc21b33,
-    roughness: 0.86,
-    metalness: 0.05,
-    side: THREE.DoubleSide
-  });
-
-  const seatVelvetMat = new THREE.MeshStandardMaterial({
-    color: 0x871024,
-    roughness: 0.88,
-    metalness: 0.04
-  });
-
-  const darkWoodMat = new THREE.MeshStandardMaterial({
-    color: 0x3b1f1a,
-    roughness: 0.48,
-    metalness: 0.14
-  });
-
-  const goldTrimMat = new THREE.MeshStandardMaterial({
-    color: 0xd9a83c,
-    roughness: 0.3,
-    metalness: 0.82
-  });
-
-  const blackMaskMat = new THREE.MeshStandardMaterial({
-    color: 0x070609,
-    roughness: 0.95,
-    metalness: 0.02
-  });
-
-  const wallMat = new THREE.MeshStandardMaterial({
-    map: createAcousticWallTexture(),
-    roughness: 0.9,
-    metalness: 0.05
-  });
-
-  const carpetMat = new THREE.MeshStandardMaterial({
-    map: createCinemaCarpetTexture(),
-    roughness: 0.94,
-    metalness: 0.02
-  });
-
-  const ceilingMat = new THREE.MeshStandardMaterial({
-    color: 0x110a16,
-    roughness: 0.92,
-    metalness: 0.06
-  });
+  const xrUiGroup = new THREE.Group();
+  xrUiGroup.name = 'XRUIGroup';
+  scene.add(xrUiGroup);
 
   // ---------------------------------------------------------------------------
-  // Curved 2.40:1 CinemaScope Projection Screen + VideoTexture
+  // Theater Lighting Rig: IBL + House Sconces + Hero Shadow Spot + Dynamic Screen Bounce
   // ---------------------------------------------------------------------------
-  const SCREEN_WIDTH = 11.76;
-  const SCREEN_HEIGHT = 4.9; // 11.76 / 4.9 = 2.40 (exact 1920x800 aspect!)
-  const SCREEN_CURVE_RADIUS = 19.5;
-  const SCREEN_CENTER_Y = 3.85;
-  const SCREEN_Z = -9.25;
-
-  function buildCurvedScreenGeometry(width, height, radius, segX = 48, segY = 12) {
-    const geo = new THREE.PlaneGeometry(width, height, segX, segY);
-    const pos = geo.attributes.position;
-    for (let i = 0; i < pos.count; i++) {
-      const x = pos.getX(i);
-      const angle = x / radius;
-      const curvedX = Math.sin(angle) * radius;
-      const curvedZ = radius - Math.cos(angle) * radius;
-      pos.setXYZ(i, curvedX, pos.getY(i), curvedZ);
-    }
-    geo.computeVertexNormals();
-    return geo;
-  }
-
-  // VideoTexture + PosterTexture
-  videoTexture = new THREE.VideoTexture(video);
-  videoTexture.colorSpace = THREE.SRGBColorSpace;
-  videoTexture.minFilter = THREE.LinearFilter;
-  videoTexture.magFilter = THREE.LinearFilter;
-  videoTexture.generateMipmaps = false;
-
-  const posterLoader = new THREE.TextureLoader();
-  posterLoader.setCrossOrigin('anonymous');
-
-  const posterTexture = posterLoader.load('videos/luma_short_poster.jpg');
-  posterTexture.colorSpace = THREE.SRGBColorSpace;
-  let activePosterTexture = posterTexture;
-
-  usingLiveVideoTex = false;
-
-  screenMat = new THREE.MeshBasicMaterial({
-    map: posterTexture,
-    toneMapped: false
-  });
-
-  const BASE_SCREEN_ASPECT = SCREEN_WIDTH / SCREEN_HEIGHT; // 2.40
-
-  const screenGeo = buildCurvedScreenGeometry(SCREEN_WIDTH, SCREEN_HEIGHT, SCREEN_CURVE_RADIUS);
-  const screenMesh = new THREE.Mesh(screenGeo, screenMat);
-  screenMesh.position.set(0, SCREEN_CENTER_Y, SCREEN_Z);
-  screenMesh.name = 'CinemaScreen';
-  screenAssemblyGroup.add(screenMesh);
-
-  onVideoAspect3D = (videoW, videoH, aspectLabel) => {
-    if (!videoW || !videoH) return;
-    const ratio = videoW / videoH;
-    if (ratio < BASE_SCREEN_ASPECT) {
-      screenMesh.scale.set(THREE.MathUtils.clamp(ratio / BASE_SCREEN_ASPECT, 0.25, 1.0), 1, 1);
-    } else {
-      screenMesh.scale.set(1, THREE.MathUtils.clamp(BASE_SCREEN_ASPECT / ratio, 0.4, 1.0), 1);
-    }
-    drawMarqueeCrest(currentMovie.title, aspectLabel);
-    if (isInXR) drawVrSpatialConsole();
-  };
-
-  onMovieChanged3D = (movie, token) => {
-    usingLiveVideoTex = false;
-    screenMesh.scale.set(1, 1, 1);
-    drawMarqueeCrest(movie.title, currentAspectLabel);
-
-    if (movie.poster) {
-      drawScreenTitleCard(movie.title, 'Loading movie poster & feature…');
-      screenMat.map = titleCardTexture;
-      screenMat.needsUpdate = true;
-      posterLoader.load(
-        movie.poster,
-        (loadedTex) => {
-          if (token !== movieSelectionToken) {
-            loadedTex.dispose();
-            return;
-          }
-          loadedTex.colorSpace = THREE.SRGBColorSpace;
-          if (activePosterTexture && activePosterTexture !== posterTexture) {
-            activePosterTexture.dispose();
-          }
-          activePosterTexture = loadedTex;
-          if (!usingLiveVideoTex) {
-            screenMat.map = loadedTex;
-            screenMat.needsUpdate = true;
-          }
-        },
-        undefined,
-        () => {}
-      );
-    } else {
-      drawScreenTitleCard(movie.title, `${movie.sourceLabel || 'Movies'} • Ready to play`);
-      screenMat.map = titleCardTexture;
-      screenMat.needsUpdate = true;
-    }
-
-    if (isInXR) drawVrSpatialConsole();
-  };
-
-  // Curved Black Masking Backing Frame slightly behind screen
-  const backingGeo = buildCurvedScreenGeometry(
-    SCREEN_WIDTH + 0.72,
-    SCREEN_HEIGHT + 0.64,
-    SCREEN_CURVE_RADIUS + 0.08,
-    36,
-    4
-  );
-  const backingMesh = new THREE.Mesh(backingGeo, blackMaskMat);
-  backingMesh.position.set(0, SCREEN_CENTER_Y, SCREEN_Z - 0.1);
-  screenAssemblyGroup.add(backingMesh);
-
-  // Ornate Gilded Proscenium Frame around Screen (placed cleanly ahead of screen curve max Z +0.91m)
-  const PROSCENIUM_Z = SCREEN_Z + 1.08;
-  const prosceniumGroup = new THREE.Group();
-  const topArch = new THREE.Mesh(new THREE.BoxGeometry(SCREEN_WIDTH + 2.3, 0.42, 0.52), goldTrimMat);
-  topArch.position.set(0, SCREEN_CENTER_Y + SCREEN_HEIGHT * 0.5 + 0.56, PROSCENIUM_Z);
-  prosceniumGroup.add(topArch);
-
-  const botArch = new THREE.Mesh(new THREE.BoxGeometry(SCREEN_WIDTH + 2.3, 0.24, 0.48), goldTrimMat);
-  botArch.position.set(0, SCREEN_CENTER_Y - SCREEN_HEIGHT * 0.5 - 0.42, PROSCENIUM_Z - 0.04);
-  prosceniumGroup.add(botArch);
-
-  [-1, 1].forEach((side) => {
-    const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.68, 6.85, 0.72), darkWoodMat);
-    pillar.position.set(side * (SCREEN_WIDTH * 0.5 + 0.96), SCREEN_CENTER_Y - 0.14, PROSCENIUM_Z + 0.04);
-    prosceniumGroup.add(pillar);
-
-    const goldRib = new THREE.Mesh(new THREE.BoxGeometry(0.15, 6.65, 0.78), goldTrimMat);
-    goldRib.position.set(side * (SCREEN_WIDTH * 0.5 + 0.64), SCREEN_CENTER_Y - 0.14, PROSCENIUM_Z + 0.08);
-    prosceniumGroup.add(goldRib);
-  });
-
-  // Illuminated Marquee Crest above Proscenium
-  const marqueeMat = new THREE.MeshBasicMaterial({
-    map: marqueeTexture
-  });
-  const marqueeSign = new THREE.Mesh(new THREE.PlaneGeometry(5.6, 0.88), marqueeMat);
-  marqueeSign.position.set(0, SCREEN_CENTER_Y + SCREEN_HEIGHT * 0.5 + 1.26, PROSCENIUM_Z + 0.12);
-  prosceniumGroup.add(marqueeSign);
-
-  const marqueeBacking = new THREE.Mesh(new THREE.BoxGeometry(5.85, 1.06, 0.2), goldTrimMat);
-  marqueeBacking.position.set(0, SCREEN_CENTER_Y + SCREEN_HEIGHT * 0.5 + 1.26, PROSCENIUM_Z);
-  prosceniumGroup.add(marqueeBacking);
-
-  screenAssemblyGroup.add(prosceniumGroup);
-
-  // ---------------------------------------------------------------------------
-  // Motorized Pleated Crimson Velvet Stage Curtains
-  // ---------------------------------------------------------------------------
-  function buildPleatedCurtainGeometry(width, height, pleats = 14) {
-    const geo = new THREE.PlaneGeometry(width, height, pleats * 4, 8);
-    const pos = geo.attributes.position;
-    for (let i = 0; i < pos.count; i++) {
-      const u = (pos.getX(i) + width * 0.5) / width;
-      const zWave = Math.sin(u * pleats * Math.PI * 2) * 0.12;
-      pos.setZ(i, zWave);
-    }
-    geo.computeVertexNormals();
-    return geo;
-  }
-
-  const curtainHalfWidth = SCREEN_WIDTH * 0.55;
-  const curtainHeight = SCREEN_HEIGHT + 0.88;
-  const curtainGeo = buildPleatedCurtainGeometry(curtainHalfWidth, curtainHeight, 12);
-  const CURTAIN_Z = PROSCENIUM_Z + 0.16;
-  const CURTAIN_OUTER_X = SCREEN_WIDTH * 0.5 + 0.62;
-
-  const leftCurtainPivot = new THREE.Group();
-  leftCurtainPivot.position.set(-CURTAIN_OUTER_X, SCREEN_CENTER_Y + 0.04, CURTAIN_Z);
-  const leftCurtainMesh = new THREE.Mesh(curtainGeo, curtainMat);
-  leftCurtainMesh.position.x = curtainHalfWidth * 0.5;
-  leftCurtainPivot.add(leftCurtainMesh);
-  screenAssemblyGroup.add(leftCurtainPivot);
-
-  const rightCurtainPivot = new THREE.Group();
-  rightCurtainPivot.position.set(CURTAIN_OUTER_X, SCREEN_CENTER_Y + 0.04, CURTAIN_Z);
-  const rightCurtainMesh = new THREE.Mesh(curtainGeo, curtainMat);
-  rightCurtainMesh.position.x = -curtainHalfWidth * 0.5;
-  rightCurtainPivot.add(rightCurtainMesh);
-  screenAssemblyGroup.add(rightCurtainPivot);
-
-  // Upper Velvet Valance / Pelmet + Gold Fringe
-  const valanceGeo = buildPleatedCurtainGeometry(SCREEN_WIDTH + 1.9, 0.88, 22);
-  const valanceMesh = new THREE.Mesh(valanceGeo, curtainMat);
-  valanceMesh.position.set(0, SCREEN_CENTER_Y + SCREEN_HEIGHT * 0.5 + 0.34, CURTAIN_Z + 0.16);
-  screenAssemblyGroup.add(valanceMesh);
-
-  const goldFringe = new THREE.Mesh(new THREE.BoxGeometry(SCREEN_WIDTH + 1.92, 0.07, 0.12), goldTrimMat);
-  goldFringe.position.set(0, SCREEN_CENTER_Y + SCREEN_HEIGHT * 0.5 - 0.1, CURTAIN_Z + 0.22);
-  screenAssemblyGroup.add(goldFringe);
-
-  function updateCurtains(openAmount) {
-    // openAmount: 0 = fully closed over screen, 1 = gathered neatly outside the screen borders
-    const scaleX = THREE.MathUtils.lerp(1.02, 0.095, openAmount);
-    leftCurtainPivot.scale.x = scaleX;
-    rightCurtainPivot.scale.x = scaleX;
-  }
-  updateCurtains(curtainsCurrent);
-
-  // ---------------------------------------------------------------------------
-  // Auditorium Shell: Stage Apron, Sloped Floor, Walls, Sconces, Ceiling & Booth
-  // ---------------------------------------------------------------------------
-  const ROOM_W = 18.4;
-  const ROOM_H = 9.6;
-  const ROOM_D = 22.0;
-
-  // Stage Deck Apron under screen
-  const stageDeck = new THREE.Mesh(new THREE.BoxGeometry(15.6, 1.05, 3.8), darkWoodMat);
-  stageDeck.position.set(0, 0.525, -8.35);
-  auditoriumShellGroup.add(stageDeck);
-
-  const stageLipGold = new THREE.Mesh(new THREE.BoxGeometry(15.66, 0.09, 0.12), goldTrimMat);
-  stageLipGold.position.set(0, 1.02, -6.44);
-  auditoriumShellGroup.add(stageLipGold);
-
-  // Stage Footlight Housings
-  const footlightMat = new THREE.MeshBasicMaterial({ color: 0xffd27d });
-  for (let i = -3; i <= 3; i++) {
-    const hood = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.13, 0.18, 10, 1, false, 0, Math.PI), goldTrimMat);
-    hood.rotation.z = Math.PI * 0.5;
-    hood.position.set(i * 1.85, 1.09, -6.72);
-    auditoriumShellGroup.add(hood);
-
-    const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 8), footlightMat);
-    bulb.position.set(i * 1.85, 1.1, -6.78);
-    auditoriumShellGroup.add(bulb);
-  }
-
-  // Front Flat Floor + Sloped Stadium Seating Risers
-  const frontFloor = new THREE.Mesh(new THREE.PlaneGeometry(ROOM_W, 5.4), carpetMat);
-  frontFloor.rotation.x = -Math.PI * 0.5;
-  frontFloor.position.set(0, 0.0, -7.2);
-  auditoriumShellGroup.add(frontFloor);
-
-  // Center Carpet Runner (deep crimson with gold edge trim)
-  const runnerMat = new THREE.MeshStandardMaterial({ color: 0x620c1a, roughness: 0.92 });
-  const centerRunner = new THREE.Mesh(new THREE.PlaneGeometry(2.1, 5.4), runnerMat);
-  centerRunner.rotation.x = -Math.PI * 0.5;
-  centerRunner.position.set(0, 0.008, -7.2);
-  auditoriumShellGroup.add(centerRunner);
-
-  // Auditorium Side & Rear & Front Walls
-  const leftWall = new THREE.Mesh(new THREE.PlaneGeometry(ROOM_D, ROOM_H), wallMat);
-  leftWall.rotation.y = Math.PI * 0.5;
-  leftWall.position.set(-ROOM_W * 0.5, ROOM_H * 0.5, 0.6);
-  auditoriumShellGroup.add(leftWall);
-
-  const rightWall = new THREE.Mesh(new THREE.PlaneGeometry(ROOM_D, ROOM_H), wallMat);
-  rightWall.rotation.y = -Math.PI * 0.5;
-  rightWall.position.set(ROOM_W * 0.5, ROOM_H * 0.5, 0.6);
-  auditoriumShellGroup.add(rightWall);
-
-  const frontWall = new THREE.Mesh(new THREE.PlaneGeometry(ROOM_W, ROOM_H), wallMat);
-  frontWall.position.set(0, ROOM_H * 0.5, -10.35);
-  auditoriumShellGroup.add(frontWall);
-
-  const backWall = new THREE.Mesh(new THREE.PlaneGeometry(ROOM_W, ROOM_H), wallMat);
-  backWall.rotation.y = Math.PI;
-  backWall.position.set(0, ROOM_H * 0.5, 11.4);
-  auditoriumShellGroup.add(backWall);
-
-  // Coffered Ceiling + Gilded Beams
-  const ceiling = new THREE.Mesh(new THREE.PlaneGeometry(ROOM_W, ROOM_D), ceilingMat);
-  ceiling.rotation.x = Math.PI * 0.5;
-  ceiling.position.set(0, ROOM_H, 0.6);
-  auditoriumShellGroup.add(ceiling);
-
-  for (let z = -7.5; z <= 9.0; z += 3.3) {
-    const beam = new THREE.Mesh(new THREE.BoxGeometry(ROOM_W, 0.32, 0.36), darkWoodMat);
-    beam.position.set(0, ROOM_H - 0.16, z);
-    auditoriumShellGroup.add(beam);
-
-    const beamGold = new THREE.Mesh(new THREE.BoxGeometry(ROOM_W - 0.4, 0.06, 0.4), goldTrimMat);
-    beamGold.position.set(0, ROOM_H - 0.33, z);
-    auditoriumShellGroup.add(beamGold);
-  }
-
-  // Subtle Starlight Ceiling Dome Twinkle Points
-  const starCount = 160;
-  const starPos = new Float32Array(starCount * 3);
-  for (let i = 0; i < starCount; i++) {
-    starPos[i * 3] = (Math.random() - 0.5) * (ROOM_W - 2.2);
-    starPos[i * 3 + 1] = ROOM_H - 0.08;
-    starPos[i * 3 + 2] = -8.2 + Math.random() * 17.5;
-  }
-  const starGeo = new THREE.BufferGeometry();
-  starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
-  const starMat = new THREE.PointsMaterial({
-    color: 0xffe9b0,
-    size: 0.11,
-    transparent: true,
-    opacity: 0.55,
-    depthWrite: false
-  });
-  const starCeiling = new THREE.Points(starGeo, starMat);
-  auditoriumShellGroup.add(starCeiling);
-
-  // Side Wall Pilasters & Art-Deco Frosted-Glass Sconces
-  const sconceGlowMats = [];
-  const sconceGlowTex = createSoftGlowSpriteTexture();
-  const sconceSprites = [];
-
-  for (let z = -6.2; z <= 8.2; z += 3.6) {
-    [-1, 1].forEach((side) => {
-      const wx = side * (ROOM_W * 0.5 - 0.18);
-
-      // Mahogany fluted pilaster
-      const pilaster = new THREE.Mesh(new THREE.BoxGeometry(0.36, ROOM_H, 0.64), darkWoodMat);
-      pilaster.position.set(wx, ROOM_H * 0.5, z);
-      auditoriumShellGroup.add(pilaster);
-
-      // Gold capital
-      const cap = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.24, 0.78), goldTrimMat);
-      cap.position.set(wx, ROOM_H - 0.55, z);
-      auditoriumShellGroup.add(cap);
-
-      // Art-Deco Wall Sconce fixture
-      const sx = side * (ROOM_W * 0.5 - 0.42);
-      const sy = 4.65;
-      const sconceBack = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.85, 0.34), goldTrimMat);
-      sconceBack.position.set(sx, sy, z);
-      auditoriumShellGroup.add(sconceBack);
-
-      const shadeMat = new THREE.MeshStandardMaterial({
-        color: 0xfff0c8,
-        emissive: 0xffaa3b,
-        emissiveIntensity: 1.4,
-        roughness: 0.35
-      });
-      sconceGlowMats.push(shadeMat);
-
-      const shade = new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.08, 0.58, 8), shadeMat);
-      shade.position.set(sx - side * 0.12, sy + 0.04, z);
-      auditoriumShellGroup.add(shade);
-
-      const glowSpriteMat = new THREE.SpriteMaterial({
-        map: sconceGlowTex,
-        color: 0xffb347,
-        transparent: true,
-        opacity: 0.48,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false
-      });
-      const glowSprite = new THREE.Sprite(glowSpriteMat);
-      glowSprite.position.set(sx - side * 0.22, sy + 0.14, z);
-      glowSprite.scale.set(1.65, 1.65, 1);
-      auditoriumShellGroup.add(glowSprite);
-      sconceSprites.push(glowSpriteMat);
-    });
-  }
-
-  // Subtle Architectural EXIT Signs near front side exits
-  const exitTex = createExitSignTexture();
-  const exitMat = new THREE.MeshBasicMaterial({ map: exitTex });
-  [-1, 1].forEach((side) => {
-    const exitSign = new THREE.Mesh(new THREE.PlaneGeometry(0.76, 0.34), exitMat);
-    exitSign.rotation.y = -side * Math.PI * 0.5;
-    exitSign.position.set(side * (ROOM_W * 0.5 - 0.08), 3.15, -7.85);
-    auditoriumShellGroup.add(exitSign);
-  });
-
-  // ---------------------------------------------------------------------------
-  // Tiered Stadium Plush Velvet Seating (InstancedMesh for crisp 90fps VR!)
-  // ---------------------------------------------------------------------------
-  const ROW_COUNT = 6;
-  const ROW_START_Z = -3.8;
-  const ROW_STEP_Z = 1.56;
-  const ROW_RISE_Y = 0.28;
-  const SEAT_COLS = [-6.2, -5.0, -3.8, -2.6, -1.45, 1.45, 2.6, 3.8, 5.0, 6.2];
-
-  // Build stepped floor risers & glowing amber aisle step strips
-  const stepStripMat = new THREE.MeshBasicMaterial({ color: 0xffb84d });
-
-  for (let r = 0; r < ROW_COUNT; r++) {
-    const rowY = r * ROW_RISE_Y;
-    const rowZ = ROW_START_Z + r * ROW_STEP_Z;
-
-    const riser = new THREE.Mesh(
-      new THREE.BoxGeometry(ROOM_W - 0.2, rowY + 0.26, ROW_STEP_Z + 0.06),
-      carpetMat
-    );
-    riser.position.set(0, (rowY + 0.26) * 0.5 - 0.26, rowZ + 0.18);
-    auditoriumShellGroup.add(riser);
-
-    // Center crimson aisle carpet segment
-    const aisleSeg = new THREE.Mesh(new THREE.PlaneGeometry(1.9, ROW_STEP_Z), runnerMat);
-    aisleSeg.rotation.x = -Math.PI * 0.5;
-    aisleSeg.position.set(0, rowY + 0.012, rowZ + 0.18);
-    auditoriumShellGroup.add(aisleSeg);
-
-    // Warm LED aisle edge markers
-    [-0.95, 0.95].forEach((ax) => {
-      const strip = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.025, 0.55), stepStripMat);
-      strip.position.set(ax, rowY + 0.015, rowZ - ROW_STEP_Z * 0.34);
-      auditoriumShellGroup.add(strip);
-    });
-  }
-
-  // VIP Balcony Deck & Curved Balustrade
-  const balconyDeck = new THREE.Mesh(new THREE.BoxGeometry(ROOM_W - 0.2, 0.48, 6.4), darkWoodMat);
-  balconyDeck.position.set(0, 3.82, 8.2);
-  auditoriumShellGroup.add(balconyDeck);
-
-  const balconyRailWood = new THREE.Mesh(new THREE.BoxGeometry(ROOM_W - 0.6, 0.72, 0.22), darkWoodMat);
-  balconyRailWood.position.set(0, 4.42, 5.08);
-  auditoriumShellGroup.add(balconyRailWood);
-
-  const balconyRailGold = new THREE.Mesh(new THREE.BoxGeometry(ROOM_W - 0.5, 0.09, 0.28), goldTrimMat);
-  balconyRailGold.position.set(0, 4.82, 5.08);
-  auditoriumShellGroup.add(balconyRailGold);
-
-  // Collect all seat transforms (6 main rows + 2 VIP balcony rows)
-  const seatTransforms = [];
-  for (let r = 0; r < ROW_COUNT; r++) {
-    const y = r * ROW_RISE_Y;
-    const z = ROW_START_Z + r * ROW_STEP_Z;
-    for (const x of SEAT_COLS) {
-      seatTransforms.push({ x, y, z });
-    }
-  }
-  const BALCONY_COLS = [-5.4, -4.1, -2.8, -1.5, 1.5, 2.8, 4.1, 5.4];
-  for (let br = 0; br < 2; br++) {
-    const y = 4.06 + br * 0.34;
-    const z = 5.95 + br * 1.55;
-    for (const x of BALCONY_COLS) {
-      seatTransforms.push({ x, y, z });
-    }
-  }
-
-  // Instanced Plush Theater Chair Parts (cushion, backrest, armrests, base)
-  const seatCount = seatTransforms.length;
-  const seatCushionInst = new THREE.InstancedMesh(new THREE.BoxGeometry(0.74, 0.18, 0.62), seatVelvetMat, seatCount);
-  const seatBackInst = new THREE.InstancedMesh(new THREE.BoxGeometry(0.76, 0.88, 0.16), seatVelvetMat, seatCount);
-  const seatArmLInst = new THREE.InstancedMesh(new THREE.BoxGeometry(0.11, 0.34, 0.62), darkWoodMat, seatCount);
-  const seatArmRInst = new THREE.InstancedMesh(new THREE.BoxGeometry(0.11, 0.34, 0.62), darkWoodMat, seatCount);
-  const seatPedestalInst = new THREE.InstancedMesh(new THREE.BoxGeometry(0.46, 0.34, 0.34), blackMaskMat, seatCount);
-  const seatHeadGoldInst = new THREE.InstancedMesh(new THREE.BoxGeometry(0.72, 0.04, 0.17), goldTrimMat, seatCount);
-
-  const dummy = new THREE.Object3D();
-  seatTransforms.forEach((st, idx) => {
-    const yawToScreen = Math.atan2(-st.x, 12.5) * 0.28;
-
-    dummy.position.set(st.x, st.y + 0.42, st.z);
-    dummy.rotation.set(0, yawToScreen, 0);
-    dummy.updateMatrix();
-    seatCushionInst.setMatrixAt(idx, dummy.matrix);
-
-    dummy.position.set(st.x, st.y + 0.82, st.z + 0.28);
-    dummy.rotation.set(-0.14, yawToScreen, 0);
-    dummy.updateMatrix();
-    seatBackInst.setMatrixAt(idx, dummy.matrix);
-
-    dummy.position.set(st.x, st.y + 1.26, st.z + 0.34);
-    dummy.rotation.set(-0.14, yawToScreen, 0);
-    dummy.updateMatrix();
-    seatHeadGoldInst.setMatrixAt(idx, dummy.matrix);
-
-    dummy.position.set(st.x - 0.41, st.y + 0.56, st.z + 0.02);
-    dummy.rotation.set(0, yawToScreen, 0);
-    dummy.updateMatrix();
-    seatArmLInst.setMatrixAt(idx, dummy.matrix);
-
-    dummy.position.set(st.x + 0.41, st.y + 0.56, st.z + 0.02);
-    dummy.rotation.set(0, yawToScreen, 0);
-    dummy.updateMatrix();
-    seatArmRInst.setMatrixAt(idx, dummy.matrix);
-
-    dummy.position.set(st.x, st.y + 0.17, st.z + 0.04);
-    dummy.rotation.set(0, yawToScreen, 0);
-    dummy.updateMatrix();
-    seatPedestalInst.setMatrixAt(idx, dummy.matrix);
-  });
-
-  auditoriumShellGroup.add(
-    seatCushionInst,
-    seatBackInst,
-    seatArmLInst,
-    seatArmRInst,
-    seatPedestalInst,
-    seatHeadGoldInst
-  );
-
-  // ---------------------------------------------------------------------------
-  // Rear Projection Booth & Volumetric Cinema Light Beam + Dust Motes
-  // ---------------------------------------------------------------------------
-  const boothWindowFrame = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.95, 0.25), goldTrimMat);
-  boothWindowFrame.position.set(0, 7.15, 11.24);
-  auditoriumShellGroup.add(boothWindowFrame);
-
-  const boothGlassMat = new THREE.MeshBasicMaterial({ color: 0xffe9c2 });
-  const boothGlass = new THREE.Mesh(new THREE.PlaneGeometry(2.1, 0.68), boothGlassMat);
-  boothGlass.rotation.y = Math.PI;
-  boothGlass.position.set(0, 7.15, 11.1);
-  auditoriumShellGroup.add(boothGlass);
-
-  // Volumetric Projector Beam Cone from booth (0, 7.15, 10.9) to screen (0, 3.85, -9.2)
-  const beamStart = new THREE.Vector3(0, 7.12, 10.95);
-  const beamEnd = new THREE.Vector3(0, SCREEN_CENTER_Y, SCREEN_Z + 0.15);
-  const beamVec = new THREE.Vector3().subVectors(beamEnd, beamStart);
-  const beamLen = beamVec.length();
-
-  const beamGeo = new THREE.CylinderGeometry(0.28, 3.9, beamLen, 24, 1, true);
-  // Orient cylinder along Z axis from start to end
-  beamGeo.translate(0, -beamLen * 0.5, 0);
-  beamGeo.rotateX(-Math.PI * 0.5);
-
-  const beamMat = new THREE.ShaderMaterial({
-    transparent: true,
-    depthWrite: false,
-    side: THREE.DoubleSide,
-    blending: THREE.AdditiveBlending,
-    uniforms: {
-      uColor: { value: new THREE.Color(0xfff1d6) },
-      uOpacity: { value: 0.065 },
-      uTime: { value: 0 }
-    },
-    vertexShader: `
-      varying vec2 vUv;
-      varying vec3 vNormalView;
-      varying vec3 vViewDir;
-      void main() {
-        vUv = uv;
-        vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-        vNormalView = normalize(normalMatrix * normal);
-        vViewDir = normalize(-mvPos.xyz);
-        gl_Position = projectionMatrix * mvPos;
-      }
-    `,
-    fragmentShader: `
-      uniform vec3 uColor;
-      uniform float uOpacity;
-      uniform float uTime;
-      varying vec2 vUv;
-      varying vec3 vNormalView;
-      varying vec3 vViewDir;
-      void main() {
-        float edgeFade = pow(abs(dot(vNormalView, vViewDir)), 1.6);
-        float lengthFade = smoothstep(0.0, 0.18, vUv.y) * smoothstep(1.0, 0.12, vUv.y);
-        float shimmer = 0.88 + 0.12 * sin(vUv.y * 18.0 - uTime * 2.4 + vUv.x * 6.2831);
-        float alpha = edgeFade * lengthFade * uOpacity * shimmer;
-        gl_FragColor = vec4(uColor, alpha);
-      }
-    `
-  });
-
-  const projectorBeam = new THREE.Mesh(beamGeo, beamMat);
-  projectorBeam.position.copy(beamStart);
-  projectorBeam.lookAt(beamEnd);
-  auditoriumShellGroup.add(projectorBeam);
-
-  // Subtle Dust Motes drifting through the Projector Beam
-  const moteCount = 95;
-  const motePositions = new Float32Array(moteCount * 3);
-  const motePhases = new Float32Array(moteCount);
-  for (let i = 0; i < moteCount; i++) {
-    const t = Math.random();
-    const spread = THREE.MathUtils.lerp(0.35, 3.8, t);
-    motePositions[i * 3] = (Math.random() - 0.5) * spread * 2;
-    motePositions[i * 3 + 1] = THREE.MathUtils.lerp(beamStart.y, beamEnd.y, t) + (Math.random() - 0.5) * spread * 0.7;
-    motePositions[i * 3 + 2] = THREE.MathUtils.lerp(beamStart.z, beamEnd.z, t);
-    motePhases[i] = Math.random() * Math.PI * 2;
-  }
-  const moteGeo = new THREE.BufferGeometry();
-  moteGeo.setAttribute('position', new THREE.BufferAttribute(motePositions, 3));
-  const moteMat = new THREE.PointsMaterial({
-    map: sconceGlowTex,
-    color: 0xffe4b8,
-    size: 0.12,
-    transparent: true,
-    opacity: 0.28,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false
-  });
-  const dustMotes = new THREE.Points(moteGeo, moteMat);
-  auditoriumShellGroup.add(dustMotes);
-
-  // ---------------------------------------------------------------------------
-  // Theater Lighting Rig: House Sconces + Dynamic Real-Time Screen Bounce Lights
-  // ---------------------------------------------------------------------------
-  const ambientLight = new THREE.HemisphereLight(0xffe1b8, 0x1a0b16, 0.62);
+  const ambientLight = new THREE.HemisphereLight(0xffe1b8, 0x1a0b16, 0.48);
   scene.add(ambientLight);
+
+  // Single shadow-casting key spotlight dedicated to the Hero 35mm Projector landmark
+  const heroKeySpot = new THREE.SpotLight(0xffe4b5, 22, 18, Math.PI * 0.28, 0.55, 1.3);
+  heroKeySpot.position.set(1.8, 8.6, 8.1);
+  heroKeySpot.target.position.set(0, 4.8, 9.45);
+  heroKeySpot.castShadow = true;
+  heroKeySpot.shadow.mapSize.set(1024, 1024);
+  heroKeySpot.shadow.camera.near = 1.0;
+  heroKeySpot.shadow.camera.far = 16.0;
+  heroKeySpot.shadow.bias = -0.0005;
+  auditoriumShellGroup.add(heroKeySpot, heroKeySpot.target);
 
   const houseLightLeft = new THREE.PointLight(0xffb562, 16, 20, 1.4);
   houseLightLeft.position.set(-7.6, 5.2, -1.2);
@@ -1933,7 +1066,10 @@ import * as THREE from 'three';
   stageUplight.position.set(0, 1.5, -6.7);
   auditoriumShellGroup.add(stageUplight);
 
-  // Dynamic Screen Bounce Lights (color-sampled live from the playing video!)
+  // Dynamic Screen Bounce Lights (color-sampled live from playing video)
+  const SCREEN_CENTER_Y = 3.85;
+  const SCREEN_Z = -9.25;
+
   const screenBounceCenter = new THREE.PointLight(0x9fc8ff, 12, 26, 1.25);
   screenBounceCenter.position.set(0, SCREEN_CENTER_Y, SCREEN_Z + 2.4);
   screenAssemblyGroup.add(screenBounceCenter);
@@ -1946,7 +1082,7 @@ import * as THREE from 'three';
   screenBounceRight.position.set(4.4, SCREEN_CENTER_Y, SCREEN_Z + 1.8);
   screenAssemblyGroup.add(screenBounceRight);
 
-  // Offscreen tiny 16x8 sampler for real-time screen bounce color
+  // Real-time 16x8 offscreen color sampler for live screen bounce lighting
   const sampleCanvas = document.createElement('canvas');
   sampleCanvas.width = 16;
   sampleCanvas.height = 8;
@@ -1972,16 +1108,10 @@ import * as THREE from 'three';
       for (let y = 0; y < 8; y++) {
         for (let x = 0; x < 16; x++) {
           const i = (y * 16 + x) * 4;
-          const r = data[i];
-          const g = data[i + 1];
-          const b = data[i + 2];
-          if (x < 5) {
-            lr += r; lg += g; lb += b; lc++;
-          } else if (x > 10) {
-            rr += r; rg += g; rb += b; rc++;
-          } else {
-            cr += r; cg += g; cb += b; cc++;
-          }
+          const r = data[i], g = data[i + 1], b = data[i + 2];
+          if (x < 5) { lr += r; lg += g; lb += b; lc++; }
+          else if (x > 10) { rr += r; rg += g; rb += b; rc++; }
+          else { cr += r; cg += g; cb += b; cc++; }
         }
       }
 
@@ -1989,185 +1119,214 @@ import * as THREE from 'three';
       targetBounceCenter.setRGB(cr / (cc * 255), cg / (cc * 255), cb / (cc * 255));
       targetBounceRight.setRGB(rr / (rc * 255), rg / (rc * 255), rb / (rc * 255));
       targetBounceLum =
-        (targetBounceCenter.r * 0.299 + targetBounceCenter.g * 0.587 + targetBounceCenter.b * 0.114);
-    } catch (e) {
-      // Ignore cross-origin canvas tainting if ever run from file://
-    }
+        targetBounceCenter.r * 0.299 + targetBounceCenter.g * 0.587 + targetBounceCenter.b * 0.114;
+    } catch (_) {}
   }
 
   // ---------------------------------------------------------------------------
-  // 3D Spatial Floating VR/AR Control Console (for WebXR Headsets & Lasers)
+  // Universal Theater Object Pool Loading & Grounded Modular Assembly
   // ---------------------------------------------------------------------------
-  const vrHudGroup = new THREE.Group();
-  vrHudGroup.name = 'VRSpatialConsole';
-  vrHudGroup.visible = false;
-  scene.add(vrHudGroup);
+  let sconceAnchorsCache = [];
 
-  const vrInteractiveMeshes = [];
-
-  const vrHudCanvas = document.createElement('canvas');
-  vrHudCanvas.width = 1024;
-  vrHudCanvas.height = 200;
-  const vrHudCtx = vrHudCanvas.getContext('2d');
-  const vrHudTexture = new THREE.CanvasTexture(vrHudCanvas);
-  vrHudTexture.colorSpace = THREE.SRGBColorSpace;
-
-  const vrPanelGeo = new THREE.PlaneGeometry(3.2, 0.625);
-  const vrPanelMat = new THREE.MeshBasicMaterial({
-    map: vrHudTexture,
-    transparent: true,
-    side: THREE.DoubleSide
+  const theaterPool = new TheaterObjectPool(scene, {
+    auditoriumGroup: auditoriumShellGroup,
+    screenGroup: screenAssemblyGroup,
+    uiGroup: xrUiGroup,
+    imagesBasePath: IMAGES_BASE,
+    proceduralOptions: {
+      cinema_screen_assembly: () => ({
+        video,
+        defaultPosterUrl: DEFAULT_MOVIE.poster,
+        initialTitle: currentMovie.title,
+        initialAspectLabel: currentAspectLabel
+      }),
+      projector_beam_fx: () => ({
+        beamStart: new THREE.Vector3(0, 7.12, 10.95),
+        beamEnd: new THREE.Vector3(0, SCREEN_CENTER_Y, SCREEN_Z + 0.15),
+        sconceAnchors: sconceAnchorsCache
+      }),
+      vr_spatial_console: () => ({
+        formatTime
+      })
+    }
   });
-  const vrPanelMesh = new THREE.Mesh(vrPanelGeo, vrPanelMat);
-  vrPanelMesh.name = 'VRControlPanel';
-  vrHudGroup.add(vrPanelMesh);
-  vrInteractiveMeshes.push(vrPanelMesh, screenMesh);
 
-  // Normalized UV regions for the VR Spatial Control Console
-  const VR_BUTTONS = [
-    { id: 'play', label: () => (video.paused ? 'PLAY' : 'PAUSE'), x: 0.03, y: 0.44, w: 0.12, h: 0.42 },
-    { id: 'rew', label: () => '-10s', x: 0.16, y: 0.44, w: 0.09, h: 0.42 },
-    { id: 'fwd', label: () => '+10s', x: 0.26, y: 0.44, w: 0.09, h: 0.42 },
-    { id: 'movie', label: () => 'MOVIE', x: 0.36, y: 0.44, w: 0.13, h: 0.42 },
-    { id: 'mute', label: () => (video.muted ? 'UNMUTE' : 'MUTE'), x: 0.50, y: 0.44, w: 0.11, h: 0.42 },
-    { id: 'seat', label: () => 'SEAT', x: 0.62, y: 0.44, w: 0.11, h: 0.42 },
-    { id: 'lights', label: () => 'LIGHTS', x: 0.74, y: 0.44, w: 0.11, h: 0.42 },
-    { id: 'exit', label: () => 'EXIT XR', x: 0.86, y: 0.44, w: 0.11, h: 0.42 }
-  ];
-  const VR_SEEK_RECT = { x: 0.04, y: 0.14, w: 0.92, h: 0.18 };
-  let hoveredVrButtonId = null;
+  // Expose pool globally just like wormhole0
+  window.TheaterObjectPool = TheaterObjectPool;
+  window.theaterObjectPool = theaterPool;
 
-  function drawVrSpatialConsole() {
-    if (!vrHudCtx) return;
-    const W = vrHudCanvas.width;
-    const H = vrHudCanvas.height;
-    vrHudCtx.clearRect(0, 0, W, H);
+  let poolReady = false;
 
-    // Rounded dark cinema glass background
-    vrHudCtx.fillStyle = 'rgba(15, 10, 20, 0.90)';
-    vrHudCtx.strokeStyle = 'rgba(255, 215, 0, 0.55)';
-    vrHudCtx.lineWidth = 4;
-    vrHudCtx.beginPath();
-    vrHudCtx.roundRect(6, 6, W - 12, H - 12, 26);
-    vrHudCtx.fill();
-    vrHudCtx.stroke();
+  async function assemblePooledTheater() {
+    await theaterPool.loadProceduralPools();
 
-    // Seek Bar
-    const sx = VR_SEEK_RECT.x * W;
-    const sy = VR_SEEK_RECT.y * H;
-    const sw = VR_SEEK_RECT.w * W;
-    const sh = VR_SEEK_RECT.h * H;
-    const dur = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 32;
-    const frac = THREE.MathUtils.clamp(video.currentTime / dur, 0, 1);
+    // 1. Spawn Auditorium Shell first so we can query exact floor/riser/anchor geometry
+    const auditoriumRoot = theaterPool.spawnProcedural('auditorium_shell');
+    auditoriumController = auditoriumRoot && auditoriumRoot.userData.controller;
+    const anchors = auditoriumController ? auditoriumController.getArchitecturalAnchors() : null;
+    const seatLayout = auditoriumController ? auditoriumController.getSeatLayout() : [];
+    sconceAnchorsCache = anchors ? anchors.sconces : [];
 
-    vrHudCtx.fillStyle = 'rgba(255, 255, 255, 0.16)';
-    vrHudCtx.beginPath();
-    vrHudCtx.roundRect(sx, sy + sh * 0.3, sw, sh * 0.4, 10);
-    vrHudCtx.fill();
+    // 2. Spawn Curved Screen, Proscenium & Motorized Velvet Curtains
+    const screenRoot = theaterPool.spawnProcedural('cinema_screen_assembly');
+    screenController = screenRoot && screenRoot.userData.controller;
+    if (screenController) {
+      screenController.updateCurtains(curtainsCurrent);
+    }
 
-    vrHudCtx.fillStyle = '#ffd700';
-    vrHudCtx.beginPath();
-    vrHudCtx.roundRect(sx, sy + sh * 0.3, Math.max(12, sw * frac), sh * 0.4, 10);
-    vrHudCtx.fill();
+    // 3. Spawn Volumetric Projector Beam, Dust Motes & Instanced Sconce Glow Halos
+    const beamRoot = theaterPool.spawnProcedural('projector_beam_fx');
+    beamFxController = beamRoot && beamRoot.userData.controller;
+    if (beamFxController && anchors && typeof beamFxController.setSconceAnchors === 'function') {
+      beamFxController.setSconceAnchors(anchors.sconces);
+    }
 
-    // Time text right above bar
-    vrHudCtx.fillStyle = '#f5e6c4';
-    vrHudCtx.font = '700 22px "Segoe UI", system-ui, sans-serif';
-    vrHudCtx.textAlign = 'left';
+    // 4. Spawn Floating VR Spatial Console
+    vrHudRoot = theaterPool.spawnProcedural('vr_spatial_console');
+    if (vrHudRoot) {
+      vrHudRoot.visible = false;
+      vrConsoleController = vrHudRoot.userData.controller;
+    }
+
+    vrInteractiveMeshes = [];
+    if (vrConsoleController && vrConsoleController.panelMesh) {
+      vrInteractiveMeshes.push(vrConsoleController.panelMesh);
+    }
+    if (screenController && screenController.screenMesh) {
+      vrInteractiveMeshes.push(screenController.screenMesh);
+    }
+
+    // 5. Load & Spawn All Modular Meshy GLB Assets via InstancedAssetPool & Hero MeshPool
+    await theaterPool.loadModularGlbPools();
+
+    // Grounded Plush Cinema Armchairs (InstancedMesh pool — 76 chairs, 1-2 draw calls!)
+    for (const st of seatLayout) {
+      const surfaceY = auditoriumController
+        ? auditoriumController.getFloorElevationAt(st.x, st.z, st.tier)
+        : st.y;
+      theaterPool.spawnInstancedAsset('art_deco_cinema_armchair', st.x, surfaceY, st.z, st.yaw, 1.0);
+    }
+
+    if (anchors) {
+      // Grounded Art-Deco Wall Pilasters (InstancedMesh pool, grounded on exact riser/balcony elevation)
+      for (const p of anchors.pilasters) {
+        const level = p.z >= 5.0 ? 'balcony' : 'main';
+        const baseY = auditoriumController
+          ? auditoriumController.getFloorElevationAt(p.x, p.z, level)
+          : p.y;
+        const availHeight = Math.max(2.0, 9.6 - baseY);
+        const scaleY = Math.min(1.0, availHeight / 8.6);
+        theaterPool.spawnInstancedAsset('art_deco_wall_pilaster', p.x, baseY, p.z, p.yaw, {
+          x: 0.42,
+          y: scaleY,
+          z: 0.24
+        });
+      }
+      // Art-Deco Wall Sconces (InstancedMesh pool, mounted cleanly on pilaster face)
+      for (const s of anchors.sconces) {
+        theaterPool.spawnInstancedAsset('art_deco_wall_sconce', s.x, s.y, s.z, s.yaw, 1.0);
+      }
+      // Velvet Barrier Stanchions (InstancedMesh pool, flush on front floor y = 0)
+      for (const st of anchors.stanchions) {
+        const floorY = auditoriumController
+          ? auditoriumController.getFloorElevationAt(st.x, st.z, 'main')
+          : st.y;
+        theaterPool.spawnInstancedAsset('art_deco_velvet_stanchion', st.x, floorY, st.z, st.yaw, 1.0);
+      }
+      // Art-Deco Stage Speaker Cabinets (InstancedMesh pool, flush on stage deck & floor)
+      for (const sp of anchors.speakers) {
+        const level = sp.y > 0.5 ? 'stage' : 'main';
+        const surfaceY = auditoriumController
+          ? auditoriumController.getFloorElevationAt(sp.x, sp.z, level)
+          : sp.y;
+        theaterPool.spawnInstancedAsset('art_deco_stage_speaker_cabinet', sp.x, surfaceY, sp.z, sp.yaw, 1.0);
+      }
+      // Hero Landmark: Vintage 35mm Cinema Projector (MeshPool with castShadow = true, flush on plinth)
+      if (anchors.projector) {
+        const proj = anchors.projector;
+        theaterPool.spawnHeroAsset(
+          'vintage_35mm_cinema_projector',
+          proj.x,
+          proj.y,
+          proj.z,
+          proj.yaw,
+          1.0
+        );
+      }
+    }
+
+    theaterPool.commitInstancedPools();
+    registerEnvMaterials(scene);
+    setSceneEnvIntensity(0.65);
+    poolReady = true;
+
+    // Sync any already-selected movie or live video metadata
+    if (video.readyState >= 2 && !video.paused && screenController) {
+      screenController.activateLiveVideoTexture();
+    }
+    if (video.videoWidth > 0 && video.videoHeight > 0 && screenController) {
+      screenController.setVideoAspect(video.videoWidth, video.videoHeight, currentMovie.title, currentAspectLabel);
+    }
+  }
+
+  onVideoAspect3D = (videoW, videoH, aspectLabel) => {
+    if (screenController) screenController.setVideoAspect(videoW, videoH, currentMovie.title, aspectLabel);
+    if (isInXR) redrawVrConsole();
+  };
+
+  onMovieChanged3D = (movie, token) => {
+    if (screenController) screenController.setMovie(movie, currentAspectLabel, token);
+    if (isInXR) redrawVrConsole();
+  };
+
+  // ---------------------------------------------------------------------------
+  // VR Spatial Console Helpers & WebXR Laser Controllers
+  // ---------------------------------------------------------------------------
+  function redrawVrConsole() {
+    if (!vrConsoleController) return;
     const movieIdx = Math.max(0, movieCatalog.findIndex((m) => m.id === currentMovie.id));
     const movieCounter = movieCatalog.length > 1 ? ` (${movieIdx + 1}/${movieCatalog.length})` : '';
-    const vrTitle = `${currentMovie.title.toUpperCase().slice(0, 26)}${movieCounter}  •  ${SEATS[currentSeatKey].label}`;
-    vrHudCtx.fillText(vrTitle, sx, sy - 2, sw * 0.72);
-    vrHudCtx.textAlign = 'right';
-    vrHudCtx.fillText(`${formatTime(video.currentTime)} / ${formatTime(dur)}`, sx + sw, sy - 2);
-
-    // Buttons
-    VR_BUTTONS.forEach((btn) => {
-      const bx = btn.x * W;
-      const by = btn.y * H;
-      const bw = btn.w * W;
-      const bh = btn.h * H;
-      const isHovered = hoveredVrButtonId === btn.id;
-      const isPrimary = btn.id === 'play';
-
-      vrHudCtx.fillStyle = isHovered
-        ? '#ffd700'
-        : isPrimary
-          ? 'rgba(255, 215, 0, 0.85)'
-          : 'rgba(92, 16, 30, 0.86)';
-      vrHudCtx.strokeStyle = isHovered ? '#ffffff' : 'rgba(255, 215, 0, 0.45)';
-      vrHudCtx.lineWidth = 3;
-      vrHudCtx.beginPath();
-      vrHudCtx.roundRect(bx, by, bw, bh, 16);
-      vrHudCtx.fill();
-      vrHudCtx.stroke();
-
-      vrHudCtx.fillStyle = isHovered || isPrimary ? '#120b05' : '#fff8dc';
-      vrHudCtx.font = '800 22px "Segoe UI", system-ui, sans-serif';
-      vrHudCtx.textAlign = 'center';
-      vrHudCtx.textBaseline = 'middle';
-      vrHudCtx.fillText(btn.label(), bx + bw * 0.5, by + bh * 0.52);
+    vrConsoleController.draw({
+      paused: video.paused,
+      muted: video.muted,
+      currentTime: video.currentTime,
+      duration: video.duration,
+      hoveredButtonId: hoveredVrButtonId,
+      headerText: `${currentMovie.title.toUpperCase().slice(0, 26)}${movieCounter}  •  ${SEATS[currentSeatKey].label}`
     });
-
-    vrHudTexture.needsUpdate = true;
   }
 
   function handleVrPanelClickAtUv(uv) {
-    // Convert Three.js UV (origin bottom-left) to canvas top-left
-    const u = uv.x;
-    const v = 1 - uv.y;
+    if (!vrConsoleController) return;
+    const hit = vrConsoleController.hitTestUv(uv);
+    if (!hit) return;
 
-    // Check seek bar
-    if (
-      u >= VR_SEEK_RECT.x &&
-      u <= VR_SEEK_RECT.x + VR_SEEK_RECT.w &&
-      v >= VR_SEEK_RECT.y - 0.04 &&
-      v <= VR_SEEK_RECT.y + VR_SEEK_RECT.h + 0.04
-    ) {
-      const frac = THREE.MathUtils.clamp((u - VR_SEEK_RECT.x) / VR_SEEK_RECT.w, 0, 1);
+    if (hit.type === 'seek') {
       const dur = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 32;
-      video.currentTime = frac * dur;
-      drawVrSpatialConsole();
+      video.currentTime = hit.frac * dur;
+      redrawVrConsole();
       return;
     }
 
-    for (const btn of VR_BUTTONS) {
-      if (u >= btn.x && u <= btn.x + btn.w && v >= btn.y && v <= btn.y + btn.h) {
-        switch (btn.id) {
-          case 'play':
-            togglePlayPause();
-            break;
-          case 'rew':
-            seekRelative(-10);
-            break;
-          case 'fwd':
-            seekRelative(10);
-            break;
-          case 'movie':
-            switchMovieRelative(1);
-            break;
-          case 'mute':
-            toggleMute();
-            break;
-          case 'seat': {
-            const nextIdx = (SEAT_KEYS.indexOf(currentSeatKey) + 1) % SEAT_KEYS.length;
-            setSeat(SEAT_KEYS[nextIdx], true);
-            break;
-          }
-          case 'lights':
-            cycleHouseLights();
-            break;
-          case 'exit':
-            if (activeXrSession) activeXrSession.end().catch(() => {});
-            break;
-        }
-        drawVrSpatialConsole();
-        return;
+    switch (hit.id) {
+      case 'play': togglePlayPause(); break;
+      case 'rew': seekRelative(-10); break;
+      case 'fwd': seekRelative(10); break;
+      case 'movie': switchMovieRelative(1); break;
+      case 'mute': toggleMute(); break;
+      case 'seat': {
+        const nextIdx = (SEAT_KEYS.indexOf(currentSeatKey) + 1) % SEAT_KEYS.length;
+        setSeat(SEAT_KEYS[nextIdx], true);
+        break;
       }
+      case 'lights': cycleHouseLights(); break;
+      case 'exit':
+        if (activeXrSession) activeXrSession.end().catch(() => {});
+        break;
     }
+    redrawVrConsole();
   }
 
-  // WebXR Controllers + Golden Laser Pointers
   const xrRaycaster = new THREE.Raycaster();
   const tempMatrix = new THREE.Matrix4();
   const xrControllers = [];
@@ -2178,11 +1337,7 @@ import * as THREE from 'three';
       new THREE.Vector3(0, 0, 0),
       new THREE.Vector3(0, 0, -10)
     ]);
-    const lineMat = new THREE.LineBasicMaterial({
-      color: 0xffd700,
-      transparent: true,
-      opacity: 0.72
-    });
+    const lineMat = new THREE.LineBasicMaterial({ color: 0xffd700, transparent: true, opacity: 0.72 });
     const laser = new THREE.Line(lineGeo, lineMat);
     laser.name = 'XRLaser';
     laser.visible = false;
@@ -2195,24 +1350,23 @@ import * as THREE from 'three';
     reticle.visible = false;
     scene.add(reticle);
 
-    controller.addEventListener('connected', () => {
-      laser.visible = true;
-    });
+    controller.addEventListener('connected', () => { laser.visible = true; });
     controller.addEventListener('disconnected', () => {
       laser.visible = false;
       reticle.visible = false;
     });
 
     controller.addEventListener('selectstart', () => {
+      if (vrInteractiveMeshes.length === 0) return;
       tempMatrix.identity().extractRotation(controller.matrixWorld);
       xrRaycaster.ray.origin.setFromMatrixPosition(controller.matrixWorld);
       xrRaycaster.ray.direction.set(0, 0, -1).applyMatrix4(tempMatrix);
       const hits = xrRaycaster.intersectObjects(vrInteractiveMeshes, false);
       if (hits.length > 0) {
         const hit = hits[0];
-        if (hit.object === vrPanelMesh && hit.uv) {
+        if (vrConsoleController && hit.object === vrConsoleController.panelMesh && hit.uv) {
           handleVrPanelClickAtUv(hit.uv);
-        } else if (hit.object === screenMesh) {
+        } else if (screenController && hit.object === screenController.screenMesh) {
           togglePlayPause();
         }
       }
@@ -2226,15 +1380,10 @@ import * as THREE from 'three';
   buildXrController(1);
 
   // ---------------------------------------------------------------------------
-  // Playback, Seating, Lighting & Curtain Control Functions
+  // Playback, Seating, Lighting & Curtain Controls
   // ---------------------------------------------------------------------------
   function activateLiveVideoTexture() {
-    if (!renderer || !screenMat || !videoTexture || usingLiveVideoTex) return;
-    if (video.readyState >= 2) {
-      screenMat.map = videoTexture;
-      screenMat.needsUpdate = true;
-      usingLiveVideoTex = true;
-    }
+    if (screenController) screenController.activateLiveVideoTexture();
   }
 
   function syncPlayUi() {
@@ -2255,7 +1404,7 @@ import * as THREE from 'three';
       document.body.classList.remove('hud-idle');
       clearTimeout(hudIdleTimer);
     }
-    if (isInXR) drawVrSpatialConsole();
+    if (isInXR) redrawVrConsole();
   }
 
   function syncAudioUi() {
@@ -2299,16 +1448,15 @@ import * as THREE from 'three';
         activateLiveVideoTexture();
         syncPlayUi();
       }).catch((err) => {
-        console.warn('[TheaterXR] Playback start requires user gesture or unmute:', err);
+        console.warn('[TheaterXR] Playback requires user gesture:', err);
         showToast('Click Play again to start audio playback');
       });
     }
   }
 
   function togglePlayPause() {
-    if (video.paused || video.ended) {
-      playVideo();
-    } else {
+    if (video.paused || video.ended) playVideo();
+    else {
       video.pause();
       syncPlayUi();
     }
@@ -2364,20 +1512,21 @@ import * as THREE from 'three';
   }
 
   function positionVrHudForSeat() {
+    if (!vrHudRoot) return;
     if (xrModeType === 'ar') {
-      vrHudGroup.position.set(0, 0.92, -2.55);
-      vrHudGroup.scale.setScalar(0.55);
-      vrHudGroup.rotation.set(-0.22, 0, 0);
+      vrHudRoot.position.set(0, 0.92, -2.55);
+      vrHudRoot.scale.setScalar(0.55);
+      vrHudRoot.rotation.set(-0.22, 0, 0);
     } else {
       const seatFloor = SEATS[currentSeatKey].vrFloorPos;
-      vrHudGroup.position.set(0, seatFloor.y + 0.85, seatFloor.z - 2.95);
-      vrHudGroup.scale.setScalar(0.72);
-      vrHudGroup.rotation.set(-0.26, 0, 0);
+      vrHudRoot.position.set(0, seatFloor.y + 0.85, seatFloor.z - 2.95);
+      vrHudRoot.scale.setScalar(0.72);
+      vrHudRoot.rotation.set(-0.26, 0, 0);
     }
   }
 
   // ---------------------------------------------------------------------------
-  // Native WebXR Session Management (Immersive VR & Immersive AR)
+  // Native WebXR Session Management (Immersive VR & AR)
   // ---------------------------------------------------------------------------
   async function startXRSession(mode) {
     if (!navigator.xr) {
@@ -2389,10 +1538,9 @@ import * as THREE from 'three';
       return;
     }
     try {
-      const sessionInit = {
+      const session = await navigator.xr.requestSession(mode, {
         optionalFeatures: ['local-floor', 'bounded-floor', 'hand-tracking']
-      };
-      const session = await navigator.xr.requestSession(mode, sessionInit);
+      });
       activeXrSession = session;
       isInXR = true;
       xrModeType = mode === 'immersive-ar' ? 'ar' : 'vr';
@@ -2403,32 +1551,31 @@ import * as THREE from 'three';
         scene.background = null;
         scene.fog = null;
         renderer.setClearAlpha(0);
-        // Bring the floating cinema screen to comfortable living-room AR scale
         screenAssemblyGroup.position.set(0, -0.55, 4.9);
         screenAssemblyGroup.scale.setScalar(0.42);
         cameraRig.position.set(0, 0, 0);
       } else {
         auditoriumShellGroup.visible = true;
-        scene.background = new THREE.Color(0x06040a);
-        scene.fog = new THREE.FogExp2(0x07050c, 0.018);
+        scene.background = new THREE.Color(THEATER_HORIZON_COLOR);
+        scene.fog = new THREE.FogExp2(THEATER_HORIZON_COLOR, 0.016);
         renderer.setClearAlpha(1);
         screenAssemblyGroup.position.set(0, 0, 0);
         screenAssemblyGroup.scale.setScalar(1);
         cameraRig.position.copy(SEATS[currentSeatKey].vrFloorPos);
       }
 
-      vrHudGroup.visible = true;
+      if (vrHudRoot) vrHudRoot.visible = true;
       positionVrHudForSeat();
-      drawVrSpatialConsole();
+      redrawVrConsole();
 
       session.addEventListener('end', () => {
         activeXrSession = null;
         isInXR = false;
         xrModeType = null;
-        vrHudGroup.visible = false;
+        if (vrHudRoot) vrHudRoot.visible = false;
         auditoriumShellGroup.visible = true;
-        scene.background = new THREE.Color(0x06040a);
-        scene.fog = new THREE.FogExp2(0x07050c, 0.018);
+        scene.background = new THREE.Color(THEATER_HORIZON_COLOR);
+        scene.fog = new THREE.FogExp2(THEATER_HORIZON_COLOR, 0.016);
         renderer.setClearAlpha(1);
         screenAssemblyGroup.position.set(0, 0, 0);
         screenAssemblyGroup.scale.setScalar(1);
@@ -2439,7 +1586,6 @@ import * as THREE from 'three';
       });
 
       await renderer.xr.setSession(session);
-      // Automatically open curtains & start feature when entering XR
       if (video.paused) playVideo();
     } catch (err) {
       console.warn(`[TheaterXR] Could not start ${mode} session:`, err);
@@ -2506,29 +1652,24 @@ import * as THREE from 'three';
   canvas.addEventListener('pointerup', (e) => {
     if (!isDragging) return;
     isDragging = false;
-    try {
-      canvas.releasePointerCapture(e.pointerId);
-    } catch (err) {}
+    try { canvas.releasePointerCapture(e.pointerId); } catch (_) {}
 
-    // If tap/click without dragging, raycast against Cinema Screen to toggle play/pause
-    if (dragMoved < 7 && !isInXR && !is2DMode) {
+    if (dragMoved < 7 && !isInXR && !is2DMode && screenController && screenController.screenMesh) {
       const rect = canvas.getBoundingClientRect();
       const ndc = new THREE.Vector2(
         ((e.clientX - rect.left) / Math.max(rect.width, 1)) * 2 - 1,
         -((e.clientY - rect.top) / Math.max(rect.height, 1)) * 2 + 1
       );
       pointerRaycaster.setFromCamera(ndc, camera);
-      const hits = pointerRaycaster.intersectObject(screenMesh, false);
-      if (hits.length > 0) {
-        togglePlayPause();
-      }
+      const hits = pointerRaycaster.intersectObject(screenController.screenMesh, false);
+      if (hits.length > 0) togglePlayPause();
     }
   });
 
   // ---------------------------------------------------------------------------
-  // Event Binding (Video Events, UI Buttons, Keyboard Shortcuts)
+  // Event Binding (Video Events, Top/Bottom Pull-Tab Drawers, Keyboard Shortcuts)
   // ---------------------------------------------------------------------------
-  function bindCommonControls(api) {
+  function bindCommonControls(has3D) {
     video.addEventListener('loadedmetadata', () => {
       syncTimelineUi();
       activateLiveVideoTexture();
@@ -2543,9 +1684,7 @@ import * as THREE from 'three';
         }
       }
     });
-    video.addEventListener('error', () => {
-      showToast(`Unable to load "${currentMovie.title}"`);
-    });
+    video.addEventListener('error', () => showToast(`Unable to load "${currentMovie.title}"`));
     video.addEventListener('loadeddata', activateLiveVideoTexture);
     video.addEventListener('canplay', activateLiveVideoTexture);
     video.addEventListener('timeupdate', syncTimelineUi);
@@ -2571,9 +1710,7 @@ import * as THREE from 'three';
     }
 
     if (seekSlider) {
-      seekSlider.addEventListener('pointerdown', () => {
-        isSeeking = true;
-      });
+      seekSlider.addEventListener('pointerdown', () => { isSeeking = true; });
       seekSlider.addEventListener('input', () => {
         const val = Number(seekSlider.value);
         const dur = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 32;
@@ -2624,25 +1761,18 @@ import * as THREE from 'three';
       closeMovieDialogBtn.addEventListener('click', () => movieLibraryDialog.close());
     }
     if (refreshMoviesBtn) {
-      refreshMoviesBtn.addEventListener('click', () => {
-        refreshMovieCatalog({ silent: false, applyUrlParam: false });
-      });
+      refreshMoviesBtn.addEventListener('click', () => refreshMovieCatalog({ silent: false, applyUrlParam: false }));
     }
     if (movieSearchInput) {
       movieSearchInput.addEventListener('input', () => renderMovieLibraryList());
     }
 
-    if (seatSelect) {
-      seatSelect.addEventListener('change', () => setSeat(seatSelect.value, true));
-    }
-
+    if (seatSelect) seatSelect.addEventListener('change', () => setSeat(seatSelect.value, true));
     if (lightsBtn) lightsBtn.addEventListener('click', cycleHouseLights);
     if (curtainsBtn) curtainsBtn.addEventListener('click', toggleCurtains);
     if (recenterBtn) recenterBtn.addEventListener('click', recenterView);
 
-    if (toggle2dBtn) {
-      toggle2dBtn.addEventListener('click', () => apply2DMode(!is2DMode, true));
-    }
+    if (toggle2dBtn) toggle2dBtn.addEventListener('click', () => apply2DMode(!is2DMode, true));
     if (overlay2dBtn) {
       overlay2dBtn.addEventListener('click', () => {
         apply2DMode(true, true);
@@ -2689,13 +1819,9 @@ import * as THREE from 'three';
       let tabDragStartY = 0;
       let tabDragStartOffset = 0;
       let tabDragDockHeight = 140;
-      let tabDragCurrentOffset = 0;
 
       controlsTabBtn.addEventListener('click', () => {
-        if (suppressNextTabClick) {
-          suppressNextTabClick = false;
-          return;
-        }
+        if (suppressNextTabClick) { suppressNextTabClick = false; return; }
         toggleControlsDrawer(false);
       });
 
@@ -2706,10 +1832,7 @@ import * as THREE from 'three';
         tabDragStartY = e.clientY;
         tabDragDockHeight = Math.max(theaterDock.getBoundingClientRect().height || 140, 48);
         tabDragStartOffset = isControlsOpen ? 0 : tabDragDockHeight;
-        tabDragCurrentOffset = tabDragStartOffset;
-        try {
-          controlsTabBtn.setPointerCapture(e.pointerId);
-        } catch (_) {}
+        try { controlsTabBtn.setPointerCapture(e.pointerId); } catch (_) {}
       });
 
       controlsTabBtn.addEventListener('pointermove', (e) => {
@@ -2721,32 +1844,23 @@ import * as THREE from 'three';
           theaterDock.inert = false;
         }
         if (tabDragMoved) {
-          tabDragCurrentOffset = THREE.MathUtils.clamp(tabDragStartOffset + dy, 0, tabDragDockHeight);
-          theaterDockTray.style.transform = `translateY(${tabDragCurrentOffset}px)`;
+          const nextOffset = THREE.MathUtils.clamp(tabDragStartOffset + dy, 0, tabDragDockHeight);
+          theaterDockTray.style.transform = `translateY(${nextOffset}px)`;
         }
       });
 
       const finishTabDrag = (e) => {
         if (!tabDragActive) return;
         tabDragActive = false;
-        try {
-          controlsTabBtn.releasePointerCapture(e.pointerId);
-        } catch (_) {}
+        try { controlsTabBtn.releasePointerCapture(e.pointerId); } catch (_) {}
         theaterDockWrap.classList.remove('is-dragging');
         theaterDockTray.style.transform = '';
-
         if (tabDragMoved) {
           suppressNextTabClick = true;
-          setTimeout(() => {
-            suppressNextTabClick = false;
-          }, 0);
+          setTimeout(() => { suppressNextTabClick = false; }, 0);
           const dy = e.clientY - tabDragStartY;
           const threshold = Math.min(tabDragDockHeight * 0.28, 42);
-          if (isControlsOpen) {
-            setControlsOpen(dy <= threshold, false);
-          } else {
-            setControlsOpen(dy < -threshold, false);
-          }
+          setControlsOpen(isControlsOpen ? dy <= threshold : dy < -threshold, false);
         }
       };
 
@@ -2764,10 +1878,7 @@ import * as THREE from 'three';
       let topDragHeaderHeight = 76;
 
       topTabBtn.addEventListener('click', () => {
-        if (suppressNextTopClick) {
-          suppressNextTopClick = false;
-          return;
-        }
+        if (suppressNextTopClick) { suppressNextTopClick = false; return; }
         toggleTopMenu(false);
       });
 
@@ -2778,9 +1889,7 @@ import * as THREE from 'three';
         topDragStartY = e.clientY;
         topDragHeaderHeight = Math.max(theaterHeader.getBoundingClientRect().height || 76, 48);
         topDragStartOffset = isTopMenuOpen ? 0 : -topDragHeaderHeight;
-        try {
-          topTabBtn.setPointerCapture(e.pointerId);
-        } catch (_) {}
+        try { topTabBtn.setPointerCapture(e.pointerId); } catch (_) {}
       });
 
       topTabBtn.addEventListener('pointermove', (e) => {
@@ -2800,24 +1909,15 @@ import * as THREE from 'three';
       const finishTopDrag = (e) => {
         if (!topDragActive) return;
         topDragActive = false;
-        try {
-          topTabBtn.releasePointerCapture(e.pointerId);
-        } catch (_) {}
+        try { topTabBtn.releasePointerCapture(e.pointerId); } catch (_) {}
         theaterHeaderWrap.classList.remove('is-dragging');
         theaterHeaderTray.style.transform = '';
-
         if (topDragMoved) {
           suppressNextTopClick = true;
-          setTimeout(() => {
-            suppressNextTopClick = false;
-          }, 0);
+          setTimeout(() => { suppressNextTopClick = false; }, 0);
           const dy = e.clientY - topDragStartY;
           const threshold = Math.min(topDragHeaderHeight * 0.28, 36);
-          if (isTopMenuOpen) {
-            setTopMenuOpen(dy >= -threshold, false);
-          } else {
-            setTopMenuOpen(dy > threshold, false);
-          }
+          setTopMenuOpen(isTopMenuOpen ? dy >= -threshold : dy > threshold, false);
         }
       };
 
@@ -2825,7 +1925,6 @@ import * as THREE from 'three';
       topTabBtn.addEventListener('pointercancel', finishTopDrag);
     }
 
-    // Keyboard shortcuts
     document.addEventListener('keydown', (e) => {
       if (isAnyModalOpen()) return;
       const tag = e.target && e.target.tagName ? e.target.tagName.toLowerCase() : '';
@@ -2833,14 +1932,8 @@ import * as THREE from 'three';
 
       wakeHud();
       switch (e.key.toLowerCase()) {
-        case 'u':
-          e.preventDefault();
-          toggleTopMenu(true);
-          break;
-        case 't':
-          e.preventDefault();
-          toggleControlsDrawer(true);
-          break;
+        case 'u': e.preventDefault(); toggleTopMenu(true); break;
+        case 't': e.preventDefault(); toggleControlsDrawer(true); break;
         case 'escape':
           if (isControlsOpen || isTopMenuOpen) {
             e.preventDefault();
@@ -2863,67 +1956,30 @@ import * as THREE from 'three';
             movieLibraryDialog.showModal();
           }
           break;
-        case '[':
-          e.preventDefault();
-          switchMovieRelative(-1);
-          break;
-        case ']':
-          e.preventDefault();
-          switchMovieRelative(1);
-          break;
+        case '[': e.preventDefault(); switchMovieRelative(-1); break;
+        case ']': e.preventDefault(); switchMovieRelative(1); break;
         case ' ':
-        case 'k':
-          e.preventDefault();
-          togglePlayPause();
-          break;
-        case 'arrowleft':
-          e.preventDefault();
-          seekRelative(-5);
-          break;
-        case 'arrowright':
-          e.preventDefault();
-          seekRelative(5);
-          break;
-        case 'j':
-          seekRelative(-10);
-          break;
-        case 'l':
-          seekRelative(10);
-          break;
-        case 'm':
-          toggleMute();
-          break;
-        case 'h':
-          cycleHouseLights();
-          break;
-        case 'c':
-          toggleCurtains();
-          break;
-        case 'f':
-          if (fullscreenBtn) fullscreenBtn.click();
-          break;
-        case 'r':
-          recenterView();
-          break;
-        case '1':
-          setSeat('prime', true);
-          break;
-        case '2':
-          setSeat('front', true);
-          break;
-        case '3':
-          setSeat('balcony', true);
-          break;
-        case '4':
-          setSeat('booth', true);
-          break;
+        case 'k': e.preventDefault(); togglePlayPause(); break;
+        case 'arrowleft': e.preventDefault(); seekRelative(-5); break;
+        case 'arrowright': e.preventDefault(); seekRelative(5); break;
+        case 'j': seekRelative(-10); break;
+        case 'l': seekRelative(10); break;
+        case 'm': toggleMute(); break;
+        case 'h': cycleHouseLights(); break;
+        case 'c': toggleCurtains(); break;
+        case 'f': if (fullscreenBtn) fullscreenBtn.click(); break;
+        case 'r': recenterView(); break;
+        case '1': setSeat('prime', true); break;
+        case '2': setSeat('front', true); break;
+        case '3': setSeat('balcony', true); break;
+        case '4': setSeat('booth', true); break;
       }
     });
 
     window.addEventListener('mousemove', wakeHud, { passive: true });
     window.addEventListener('touchstart', wakeHud, { passive: true });
 
-    if (api) {
+    if (has3D) {
       window.addEventListener('resize', () => {
         updateResponsiveCameraFov();
         renderer.setSize(window.innerWidth, window.innerHeight, false);
@@ -2939,54 +1995,48 @@ import * as THREE from 'three';
   detectWebXRSupport();
   refreshMovieCatalog({ silent: true, applyUrlParam: true });
 
+  assemblePooledTheater().catch((err) => {
+    console.error('[TheaterXR] Error assembling pooled WebXR theater:', err);
+  });
+
   // ---------------------------------------------------------------------------
-  // Main Render Loop (Desktop 3D + WebXR VR/AR)
+  // Main Render Loop (Desktop 3D + WebXR VR/AR — 72–90 FPS Quest Optimized)
   // ---------------------------------------------------------------------------
   const clock = new THREE.Clock();
   const desiredLookPoint = new THREE.Vector3();
   const baseLookDir = new THREE.Vector3();
+  const lookEuler = new THREE.Euler(0, 0, 0, 'YXZ');
   let lastVrHudRedraw = 0;
 
   renderer.setAnimationLoop((timestamp) => {
     const dt = Math.min(clock.getDelta(), 0.05);
     const elapsed = clock.elapsedTime;
 
-    // 1. Live Video Bounce Sampling & Texture Swap
     if (!video.paused && video.readyState >= 2) {
       activateLiveVideoTexture();
       sampleVideoBounceColor(timestamp);
     }
 
-    // 2. Smooth Curtain Animation
+    // Smooth curtain travel
     const curtainLerp = prefersReducedMotion ? 1 : Math.min(1, dt * 2.6);
     curtainsCurrent += (curtainsOpenTarget - curtainsCurrent) * curtainLerp;
-    updateCurtains(curtainsCurrent);
+    if (screenController) screenController.updateCurtains(curtainsCurrent);
 
-    // 3. Smooth House Lighting Dimming (Auto dims gently like a real cinema when playing)
+    // Smooth house lighting + IBL environment dimming
     const lightMode = LIGHT_MODES[currentLightModeIdx];
     const targetHouseLevel =
-      lightMode === 'bright'
-        ? 1.0
-        : lightMode === 'dim'
-          ? 0.22
-          : video.paused
-            ? 0.84
-            : 0.28;
-
+      lightMode === 'bright' ? 1.0 : lightMode === 'dim' ? 0.22 : video.paused ? 0.84 : 0.28;
     houseLightsCurrent += (targetHouseLevel - houseLightsCurrent) * Math.min(1, dt * 2.2);
 
-    ambientLight.intensity = THREE.MathUtils.lerp(0.32, 0.85, houseLightsCurrent);
+    ambientLight.intensity = THREE.MathUtils.lerp(0.24, 0.72, houseLightsCurrent);
+    setSceneEnvIntensity(THREE.MathUtils.lerp(0.32, 0.82, houseLightsCurrent));
+    heroKeySpot.intensity = THREE.MathUtils.lerp(8, 26, houseLightsCurrent);
     houseLightLeft.intensity = houseLightsCurrent * 20;
     houseLightRight.intensity = houseLightsCurrent * 20;
     houseLightRear.intensity = houseLightsCurrent * 16;
     stageUplight.intensity = houseLightsCurrent * 11;
 
-    for (let i = 0; i < sconceGlowMats.length; i++) {
-      sconceGlowMats[i].emissiveIntensity = THREE.MathUtils.lerp(0.28, 1.5, houseLightsCurrent);
-      sconceSprites[i].opacity = THREE.MathUtils.lerp(0.1, 0.5, houseLightsCurrent);
-    }
-
-    // 4. Smooth Screen Bounce Spill Lighting & Volumetric Projector Beam
+    // Live screen bounce lighting
     const playingFactor = video.paused ? 0.55 : 1.0;
     const bounceLerp = Math.min(1, dt * 4.5);
     screenBounceLeft.color.lerp(targetBounceLeft, bounceLerp);
@@ -2998,21 +2048,21 @@ import * as THREE from 'three';
     screenBounceLeft.intensity = 9 * lumScale;
     screenBounceRight.intensity = 9 * lumScale;
 
-    beamMat.uniforms.uTime.value = elapsed;
-    beamMat.uniforms.uColor.value.copy(screenBounceCenter.color).lerp(new THREE.Color(0xfff4dd), 0.45);
-    beamMat.uniforms.uOpacity.value = (video.paused ? 0.025 : 0.068) * (0.5 + targetBounceLum * 0.7) * curtainsCurrent;
-
-    // Gentle drifting dust motes inside projector beam
-    if (!prefersReducedMotion && auditoriumShellGroup.visible) {
-      const mArr = moteGeo.attributes.position.array;
-      for (let i = 0; i < moteCount; i++) {
-        mArr[i * 3 + 1] += Math.sin(elapsed * 0.45 + motePhases[i]) * dt * 0.035;
-      }
-      moteGeo.attributes.position.needsUpdate = true;
-      starMat.opacity = 0.35 + 0.25 * (1 - houseLightsCurrent) + Math.sin(elapsed * 1.4) * 0.08;
+    if (auditoriumController) {
+      auditoriumController.update(elapsed, houseLightsCurrent, prefersReducedMotion);
+    }
+    if (beamFxController) {
+      beamFxController.update(dt, elapsed, {
+        bounceColor: screenBounceCenter.color,
+        targetBounceLum,
+        isPaused: video.paused,
+        curtainsCurrent,
+        houseLightsCurrent,
+        prefersReducedMotion
+      });
     }
 
-    // 5. Desktop/Mobile Camera Seating & Smooth Look-Around
+    // Camera seating / WebXR controller lasers
     if (!isInXR) {
       const seat = SEATS[currentSeatKey];
       const seatLerp = prefersReducedMotion ? 1 : Math.min(1, dt * 4.2);
@@ -3024,15 +2074,14 @@ import * as THREE from 'three';
 
       camera.position.copy(currentCamPos);
       baseLookDir.subVectors(currentLookTarget, currentCamPos).normalize();
-      const euler = new THREE.Euler(lookPitch, lookYaw, 0, 'YXZ');
-      baseLookDir.applyEuler(euler);
+      lookEuler.set(lookPitch, lookYaw, 0, 'YXZ');
+      baseLookDir.applyEuler(lookEuler);
       desiredLookPoint.copy(currentCamPos).add(baseLookDir);
       camera.lookAt(desiredLookPoint);
     } else {
-      // 6. WebXR Controller Laser Hover + Spatial Console Updates
       let nextHovered = null;
       for (const item of xrControllers) {
-        if (!item.laser.visible) continue;
+        if (!item.laser.visible || vrInteractiveMeshes.length === 0) continue;
         tempMatrix.identity().extractRotation(item.controller.matrixWorld);
         xrRaycaster.ray.origin.setFromMatrixPosition(item.controller.matrixWorld);
         xrRaycaster.ray.direction.set(0, 0, -1).applyMatrix4(tempMatrix);
@@ -3042,15 +2091,9 @@ import * as THREE from 'three';
           item.reticle.visible = true;
           item.reticle.position.copy(hit.point);
           item.reticle.lookAt(camera.position);
-          if (hit.object === vrPanelMesh && hit.uv) {
-            const u = hit.uv.x;
-            const v = 1 - hit.uv.y;
-            for (const btn of VR_BUTTONS) {
-              if (u >= btn.x && u <= btn.x + btn.w && v >= btn.y && v <= btn.y + btn.h) {
-                nextHovered = btn.id;
-                break;
-              }
-            }
+          if (vrConsoleController && hit.object === vrConsoleController.panelMesh && hit.uv) {
+            const res = vrConsoleController.hitTestUv(hit.uv);
+            if (res && res.type === 'button') nextHovered = res.id;
           }
         } else {
           item.reticle.visible = false;
@@ -3060,20 +2103,17 @@ import * as THREE from 'three';
       if (nextHovered !== hoveredVrButtonId || timestamp - lastVrHudRedraw > 250) {
         hoveredVrButtonId = nextHovered;
         lastVrHudRedraw = timestamp;
-        drawVrSpatialConsole();
+        redrawVrConsole();
       }
     }
 
     renderer.render(scene, camera);
   });
 
-  // Expose clean diagnostic/control handle
+  // Diagnostic & Control API
   window.CalmChessTheaterXR = {
     play: playVideo,
-    pause: () => {
-      video.pause();
-      syncPlayUi();
-    },
+    pause: () => { video.pause(); syncPlayUi(); },
     togglePlayPause,
     setSeat,
     set2DMode: apply2DMode,
@@ -3089,6 +2129,15 @@ import * as THREE from 'three';
     selectMovie: (idOrQuery, opts) => selectMovie(idOrQuery, opts),
     nextMovie: () => switchMovieRelative(1),
     prevMovie: () => switchMovieRelative(-1),
+    getPool: () => theaterPool,
+    getPoolStats: () => theaterPool.getStats(),
+    getRenderStats: () => ({
+      calls: renderer.info.render.calls,
+      triangles: renderer.info.render.triangles,
+      geometries: renderer.info.memory.geometries,
+      textures: renderer.info.memory.textures,
+      poolReady
+    }),
     getState: () => ({
       currentMovie: { ...currentMovie },
       movieCount: movieCatalog.length,
@@ -3100,7 +2149,8 @@ import * as THREE from 'three';
       is2DMode,
       isInXR,
       xrModeType,
-      usingLiveVideoTex,
+      poolReady,
+      usingLiveVideoTex: screenController ? screenController.isUsingLiveVideoTexture() : false,
       paused: video.paused,
       currentTime: video.currentTime,
       duration: video.duration,

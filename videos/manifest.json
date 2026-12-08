@@ -1,0 +1,16 @@
+{
+  "note": "Movie videos for the Calm Chess WebXR Grand Theater are stored in videos/. Add .mp4, .webm, .m4v, .mov, or .ogv files here (with optional <name>_poster.jpg and <name>.vtt captions) and list them below or refresh via GitHub/local directory scan.",
+  "movies": [
+    {
+      "id": "builtin-luma-short",
+      "slug": "luma-short",
+      "title": "Luma Short",
+      "filename": "luma_short.mp4",
+      "url": "videos/luma_short.mp4",
+      "poster": "videos/luma_short_poster.jpg",
+      "format": "MP4",
+      "mime": "video/mp4",
+      "sourceLabel": "Videos"
+    }
+  ]
+}

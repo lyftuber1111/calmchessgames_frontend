@@ -2042,6 +2042,12 @@
       color: #fff;
       box-shadow: 0 0 10px rgba(0, 240, 255, 0.35);
     }
+    .decal-mesh-btn.destruct.active {
+      background: rgba(255, 51, 170, 0.22);
+      border-color: #ff33aa;
+      color: #fff;
+      box-shadow: 0 0 10px rgba(255, 51, 170, 0.42);
+    }
     .decal-indicator-dot {
       width: 7px;
       height: 7px;
@@ -2069,6 +2075,10 @@
     .decal-mesh-btn.shield.active .decal-indicator-dot {
       background: #00f0ff;
       box-shadow: 0 0 6px #00f0ff;
+    }
+    .decal-mesh-btn.destruct.active .decal-indicator-dot {
+      background: #ff33aa;
+      box-shadow: 0 0 6px #ff33aa;
     }
 
     /* Procedural JS Graphic & Animation Runner Styles */
@@ -3003,6 +3013,9 @@
               <button id="btn-quick-decal-shields" class="btn active" type="button" style="border-color: #00f0ff;" title="Toggle surrounding energy shield decals">
                 <span>🛡️</span> <span id="label-quick-shields">Shields: ON</span>
               </button>
+              <button id="btn-quick-decal-destruct" class="btn" type="button" style="border-color: #ff33aa;" title="Toggle main model hexagon destruct implosion/decimation decal">
+                <span>💥</span> <span id="label-quick-destruct">Destruct: OFF</span>
+              </button>
               <button id="btn-quick-decal-burns" class="btn active" type="button" title="Toggle laser burn decals">
                 <span>🔥</span> <span id="label-quick-burns">Burns: ON</span>
               </button>
@@ -3328,6 +3341,9 @@
               <button id="btn-decal-toggle-shields" class="btn active" type="button" style="border-color: #00f0ff;">
                 <span>🛡️</span> <span id="label-decal-shields">Energy Shields (0): ON</span>
               </button>
+              <button id="btn-decal-toggle-destruct" class="btn" type="button" style="border-color: #ff33aa;">
+                <span>💥</span> <span id="label-decal-destruct">Model Destruct (0): OFF</span>
+              </button>
               <button id="btn-decal-toggle-spiderweb" class="btn active" type="button" style="border-color: #7bc5fe;">
                 <span>🕸️</span> <span id="label-decal-spiderweb">Spider Web: ON</span>
               </button>
@@ -3373,6 +3389,11 @@
             
             <div style="font-size: 0.74rem; font-weight: 600; color: #00f0ff; margin-bottom: 0.25rem;">🛡️ ENERGY SHIELDS (FORCE-FIELD BARRIERS)</div>
             <div class="decal-toggle-grid" id="decal-shields-grid">
+              <!-- Dynamically populated -->
+            </div>
+
+            <div style="font-size: 0.74rem; font-weight: 600; color: #ff55bb; margin-top: 0.6rem; margin-bottom: 0.25rem;">💥 MODEL DESTRUCT (HEX IMPLODE &amp; DECIMATE)</div>
+            <div class="decal-toggle-grid" id="decal-destruct-grid">
               <!-- Dynamically populated -->
             </div>
 
@@ -7760,6 +7781,7 @@ const worldMountPos = mountOffset.clone().applyQuaternion(enemyObj.mesh.quaterni
     const DECAL_CONFIG = {
       allEnabled: true,
       shieldsEnabled: true,
+      destructEnabled: true,
       spiderWebEnabled: true,
       burnsEnabled: true,
       strikesEnabled: true,
@@ -7780,24 +7802,25 @@ const worldMountPos = mountOffset.clone().applyQuaternion(enemyObj.mesh.quaterni
           if (child.isMesh) {
             const name = child.name || '';
             const lower = name.toLowerCase();
-            const isShield = (child.userData && child.userData.decalType === 'shield') ||
-              name.startsWith('Decal_QuantumShield_') ||
-              (lower.includes('decal') && (lower.includes('shield') || lower.includes('barrier') || lower.includes('forcefield')));
-            const isSpiderWeb = !isShield && (name.includes('SpiderWeb') || lower.includes('spider') || lower.includes('web'));
-            const isBurn = !isShield && (name.startsWith('Decal_LaserBurn_') || lower.includes('laserburn') || lower.includes('burn'));
-            const isStrike = !isShield && (name.startsWith('Decal_MissileStrike_') || lower.includes('missilestrike') || lower.includes('strike') || lower.includes('blast'));
-            const isOtherDecal = !isShield && !isSpiderWeb && !isBurn && !isStrike && (
-              (child.userData && child.userData.isDecal === true) ||
+            const isDestruct = (child.userData && (child.userData.isDestructDecal || child.userData.decalType === 'destruct')) ||
               lower === 'destruct' ||
-              lower.includes('destruct') ||
+              lower.includes('destruct');
+            const isShield = !isDestruct && ((child.userData && child.userData.decalType === 'shield') ||
+              name.startsWith('Decal_QuantumShield_') ||
+              (lower.includes('decal') && (lower.includes('shield') || lower.includes('barrier') || lower.includes('forcefield'))));
+            const isSpiderWeb = !isDestruct && !isShield && (name.includes('SpiderWeb') || lower.includes('spider') || lower.includes('web'));
+            const isBurn = !isDestruct && !isShield && (name.startsWith('Decal_LaserBurn_') || lower.includes('laserburn') || lower.includes('burn'));
+            const isStrike = !isDestruct && !isShield && (name.startsWith('Decal_MissileStrike_') || lower.includes('missilestrike') || lower.includes('strike') || lower.includes('blast'));
+            const isOtherDecal = !isDestruct && !isShield && !isSpiderWeb && !isBurn && !isStrike && (
+              (child.userData && child.userData.isDecal === true) ||
               lower.includes('decal') ||
               lower.includes('scorch') ||
               lower.includes('soot') ||
               lower.includes('impact')
             );
 
-            if (isShield || isSpiderWeb || isBurn || isStrike || isOtherDecal) {
-              const type = isShield ? 'shield' : (isSpiderWeb ? 'spiderweb' : (isBurn ? 'burn' : (isStrike ? 'strike' : 'other')));
+            if (isDestruct || isShield || isSpiderWeb || isBurn || isStrike || isOtherDecal) {
+              const type = isDestruct ? 'destruct' : (isShield ? 'shield' : (isSpiderWeb ? 'spiderweb' : (isBurn ? 'burn' : (isStrike ? 'strike' : 'other'))));
               const key = name || `Decal_Mesh_${child.id}`;
               individualDecalMap.set(key, child.visible !== false);
 
@@ -7839,6 +7862,7 @@ const worldMountPos = mountOffset.clone().applyQuaternion(enemyObj.mesh.quaterni
         let visible = DECAL_CONFIG.allEnabled;
         if (visible) {
           if (type === 'shield' && !DECAL_CONFIG.shieldsEnabled) visible = false;
+          if (type === 'destruct' && !DECAL_CONFIG.destructEnabled) visible = false;
           if (type === 'spiderweb' && !DECAL_CONFIG.spiderWebEnabled) visible = false;
           if (type === 'burn' && !DECAL_CONFIG.burnsEnabled) visible = false;
           if (type === 'strike' && !DECAL_CONFIG.strikesEnabled) visible = false;
@@ -7949,6 +7973,20 @@ const worldMountPos = mountOffset.clone().applyQuaternion(enemyObj.mesh.quaterni
       if (btnQuickShields) btnQuickShields.classList.toggle('active', DECAL_CONFIG.shieldsEnabled && shieldCount > 0);
       if (labelQuickShields) labelQuickShields.textContent = `Shields: ${DECAL_CONFIG.shieldsEnabled ? 'ON' : 'OFF'}`;
 
+      // Model Destruct button
+      const destructItems = loadedDecalMeshes.filter(m => m.type === 'destruct');
+      const destructCount = destructItems.length;
+      const destructActive = DECAL_CONFIG.allEnabled && DECAL_CONFIG.destructEnabled && destructItems.some(m => individualDecalMap.get(m.name) === true);
+      const btnDestruct = document.getElementById('btn-decal-toggle-destruct');
+      const labelDestruct = document.getElementById('label-decal-destruct');
+      if (btnDestruct) btnDestruct.classList.toggle('active', destructActive);
+      if (labelDestruct) labelDestruct.textContent = `Model Destruct (${destructCount}): ${destructActive ? 'ON' : 'OFF'}`;
+
+      const btnQuickDestruct = document.getElementById('btn-quick-decal-destruct');
+      const labelQuickDestruct = document.getElementById('label-quick-destruct');
+      if (btnQuickDestruct) btnQuickDestruct.classList.toggle('active', destructActive);
+      if (labelQuickDestruct) labelQuickDestruct.textContent = `Destruct: ${destructActive ? 'ON' : 'OFF'}`;
+
       // Spider Web button
       const webCount = loadedDecalMeshes.filter(m => m.type === 'spiderweb').length;
       const btnWeb = document.getElementById('btn-decal-toggle-spiderweb');
@@ -7988,6 +8026,7 @@ const worldMountPos = mountOffset.clone().applyQuaternion(enemyObj.mesh.quaterni
           const type = item ? item.type : 'other';
           const effectiveVisible = DECAL_CONFIG.allEnabled && isVisible &&
             ((type === 'shield' ? DECAL_CONFIG.shieldsEnabled : true) &&
+             (type === 'destruct' ? DECAL_CONFIG.destructEnabled : true) &&
              (type === 'spiderweb' ? DECAL_CONFIG.spiderWebEnabled : true) &&
              (type === 'burn' ? DECAL_CONFIG.burnsEnabled : true) &&
              (type === 'strike' ? DECAL_CONFIG.strikesEnabled : true));
@@ -7999,10 +8038,12 @@ const worldMountPos = mountOffset.clone().applyQuaternion(enemyObj.mesh.quaterni
     // Build Individual Decals Buttons in Grid dynamically for the loaded model
     function populateDecalsGrid(displayName = '') {
       const shieldsGrid = document.getElementById('decal-shields-grid');
+      const destructGrid = document.getElementById('decal-destruct-grid');
       const spiderwebGrid = document.getElementById('decal-spiderweb-grid');
       const burnsGrid = document.getElementById('decal-burns-grid');
       const strikesGrid = document.getElementById('decal-strikes-grid');
       if (shieldsGrid) shieldsGrid.innerHTML = '';
+      if (destructGrid) destructGrid.innerHTML = '';
       if (spiderwebGrid) spiderwebGrid.innerHTML = '';
       if (burnsGrid) burnsGrid.innerHTML = '';
       if (strikesGrid) strikesGrid.innerHTML = '';
@@ -8010,6 +8051,7 @@ const worldMountPos = mountOffset.clone().applyQuaternion(enemyObj.mesh.quaterni
       if (loadedDecalMeshes.length === 0) {
         const emptyMsg = `<div style="grid-column: 1/-1; padding: 12px; text-align: center; color: var(--text-muted); font-size: 0.74rem;">${displayName ? 'No decal meshes found in ' + displayName : 'No 3D model loaded.'}</div>`;
         if (shieldsGrid) shieldsGrid.innerHTML = emptyMsg;
+        if (destructGrid) destructGrid.innerHTML = emptyMsg;
         if (spiderwebGrid) spiderwebGrid.innerHTML = emptyMsg;
         if (burnsGrid) burnsGrid.innerHTML = emptyMsg;
         if (strikesGrid) strikesGrid.innerHTML = emptyMsg;
@@ -8017,6 +8059,7 @@ const worldMountPos = mountOffset.clone().applyQuaternion(enemyObj.mesh.quaterni
       }
 
       const shields = loadedDecalMeshes.filter(m => m.type === 'shield');
+      const destructs = loadedDecalMeshes.filter(m => m.type === 'destruct');
       const spiderwebs = loadedDecalMeshes.filter(m => m.type === 'spiderweb');
       const burns = loadedDecalMeshes.filter(m => m.type === 'burn' || (m.type === 'other' && !m.name.includes('SpiderWeb')));
       const strikes = loadedDecalMeshes.filter(m => m.type === 'strike');
@@ -8039,6 +8082,29 @@ const worldMountPos = mountOffset.clone().applyQuaternion(enemyObj.mesh.quaterni
               applyDecalsVisibility();
             };
             shieldsGrid.appendChild(btn);
+          });
+        }
+      }
+
+      if (destructGrid) {
+        if (destructs.length === 0) {
+          destructGrid.innerHTML = `<div style="grid-column: 1/-1; padding: 8px; text-align: center; color: var(--text-muted); font-size: 0.74rem;">No model destruct decals in loaded model</div>`;
+        } else {
+          destructs.forEach((item, idx) => {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.id = `btn-mesh-${item.name}`;
+            btn.dataset.decalName = item.name;
+            btn.className = 'decal-mesh-btn destruct';
+            const shortName = item.name.replace(/^Decal_/, '').replace(/_/g, ' ');
+            btn.innerHTML = `<span title="${item.name}">💥 ${shortName || ('Destruct ' + (idx + 1))}</span><span class="decal-indicator-dot"></span>`;
+            btn.onclick = () => {
+              const current = individualDecalMap.get(item.name) === true;
+              DECAL_CONFIG.destructEnabled = true;
+              individualDecalMap.set(item.name, !current);
+              applyDecalsVisibility();
+            };
+            destructGrid.appendChild(btn);
           });
         }
       }
@@ -8183,6 +8249,25 @@ const worldMountPos = mountOffset.clone().applyQuaternion(enemyObj.mesh.quaterni
       };
       document.getElementById('btn-decal-toggle-shields')?.addEventListener('click', toggleShields);
       document.getElementById('btn-quick-decal-shields')?.addEventListener('click', toggleShields);
+
+      // Model Destruct one-click toggle
+      const toggleDestruct = () => {
+        const destructItems = loadedDecalMeshes.filter(m => m.type === 'destruct');
+        if (destructItems.length === 0) {
+          showToast('No destruct decal in loaded model.');
+          return;
+        }
+        const anyOn = DECAL_CONFIG.allEnabled && DECAL_CONFIG.destructEnabled && destructItems.some(m => individualDecalMap.get(m.name) === true);
+        const nextVal = !anyOn;
+        if (nextVal) {
+          DECAL_CONFIG.allEnabled = true;
+          DECAL_CONFIG.destructEnabled = true;
+        }
+        destructItems.forEach(m => individualDecalMap.set(m.name, nextVal));
+        applyDecalsVisibility();
+      };
+      document.getElementById('btn-decal-toggle-destruct')?.addEventListener('click', toggleDestruct);
+      document.getElementById('btn-quick-decal-destruct')?.addEventListener('click', toggleDestruct);
 
       // Spider Web toggle
       const toggleSpiderWeb = () => {

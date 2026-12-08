@@ -558,7 +558,7 @@ export function isEnemyWithinWeaponRange(enemyOrPos, playerPos) {
   if (!enemyOrPos || !playerPos) return false;
   const pos = enemyOrPos.mesh ? enemyOrPos.mesh.position : (enemyOrPos.position || enemyOrPos);
   if (!pos || typeof pos.distanceTo !== 'function') return false;
-  return pos.distanceTo(playerPos) <= WEAPON_MAX_RANGE_UNITS;
+  return pos.distanceTo(playerPos) <= (WEAPON_MAX_RANGE_UNITS + 0.35);
 }
 
 export function canEnemyHitPlayer(enemyOrBolt, playerPos) {
@@ -843,9 +843,113 @@ export function fireEnemyWeapon(enemyObj, context, weaponOverride = null) {
   return true;
 }
 
+function _enforceStageEnemyMinDistance(pos, playerPos, minDistUnits) {
+  const rx = pos.x - playerPos.x;
+  const ry = pos.y - playerPos.y;
+  let rz = pos.z - playerPos.z;
+  if (rz > -2.0) {
+    rz = -2.0;
+    pos.z = playerPos.z + rz;
+  }
+  const dist = Math.hypot(rx, ry, rz);
+  if (dist < minDistUnits) {
+    if (dist > 1e-4) {
+      const s = minDistUnits / dist;
+      pos.set(playerPos.x + rx * s, playerPos.y + ry * s, playerPos.z + rz * s);
+    } else {
+      pos.set(playerPos.x, playerPos.y, playerPos.z - minDistUnits);
+    }
+  }
+}
+
+function _applyStageEnemyProximityAvoidance(e, dt, activeEnemies, enemyIndex, playerPos, rushMode, defaultScale) {
+  if (!Array.isArray(activeEnemies) || activeEnemies.length <= 1) return;
+  const pos = e.mesh.position;
+  const curScaleX = (e.mesh.scale && typeof e.mesh.scale.x === 'number') ? e.mesh.scale.x : defaultScale;
+  const rx = pos.x - playerPos.x;
+  const ry = pos.y - playerPos.y;
+  const rz = pos.z - playerPos.z;
+  const rLen = Math.hypot(rx, ry, rz) || 1.0;
+  const rhx = rx / rLen;
+  const rhy = ry / rLen;
+  const rhz = rz / rLen;
+
+  for (let j = 0; j < activeEnemies.length; j++) {
+    if (j === enemyIndex) continue;
+    const other = activeEnemies[j];
+    if (!other || other === e || !other.mesh || other.isActive === false) continue;
+    const oud = other.mesh.userData;
+    if (oud && (oud.inPool || oud.isActive === false)) continue;
+
+    const op = other.mesh.position;
+    const sdx = pos.x - op.x;
+    const sdy = pos.y - op.y;
+    const sdz = pos.z - op.z;
+    const otherScale = (other.mesh.scale && typeof other.mesh.scale.x === 'number') ? other.mesh.scale.x : defaultScale;
+    const minSafeSep = Math.max(7.8, (curScaleX + otherScale) * 4.2);
+    const detectRadius = minSafeSep * 1.65;
+    const sepDistSq = sdx * sdx + sdy * sdy + sdz * sdz;
+    if (sepDistSq >= detectRadius * detectRadius) continue;
+
+    let nx, ny, nz, sepDist;
+    if (sepDistSq > 1e-8) {
+      sepDist = Math.sqrt(sepDistSq);
+      nx = sdx / sepDist;
+      ny = sdy / sepDist;
+      nz = sdz / sepDist;
+    } else {
+      sepDist = 0;
+      const tieAngle = ((enemyIndex >= 0 ? enemyIndex : j) + 1) * 2.3999632;
+      nx = Math.cos(tieAngle);
+      ny = Math.sin(tieAngle);
+      nz = 0;
+    }
+
+    let pushMag = 0;
+    if (sepDist < minSafeSep) {
+      const overlap = minSafeSep - sepDist;
+      pushMag = Math.max(overlap * 0.72, 36.0 * dt);
+    } else {
+      const proxT = (detectRadius - sepDist) / Math.max(1e-4, detectRadius - minSafeSep);
+      pushMag = proxT * proxT * 26.0 * dt;
+    }
+
+    if (rushMode) {
+      const xyLen = Math.hypot(nx, ny);
+      if (xyLen > 0.15) {
+        pos.x += (nx / xyLen) * pushMag;
+        pos.y += (ny / xyLen) * pushMag;
+      } else {
+        const veerAngle = ((enemyIndex >= 0 ? enemyIndex : j) + 1) * 2.3999632;
+        pos.x += Math.cos(veerAngle) * pushMag;
+        pos.y += Math.sin(veerAngle) * pushMag;
+      }
+    } else {
+      const radialDot = nx * rhx + ny * rhy + nz * rhz;
+      let tx = nx - rhx * radialDot;
+      let ty = ny - rhy * radialDot;
+      let tz = nz - rhz * radialDot;
+      let tLen = Math.hypot(tx, ty, tz);
+      if (tLen < 0.15) {
+        const veerAngle = ((enemyIndex >= 0 ? enemyIndex : j) + 1) * 2.3999632;
+        tx = Math.cos(veerAngle);
+        ty = Math.sin(veerAngle);
+        tz = 0;
+        tLen = 1.0;
+      }
+      const invT = pushMag / tLen;
+      pos.x += tx * invT;
+      pos.y += ty * invT;
+      pos.z += tz * invT;
+    }
+  }
+}
+
 export function updateEnemyMovement(e, delta, context) {
   if (!e || !e.mesh || e.mesh.userData.inPool || e.mesh.userData.isActive === false || e.isActive === false || e.mesh.userData.movementActive === false) {
-    if (e && e.mesh) resetStage4ProceduralWeaponState(e);
+    if (e && e.mesh) {
+      resetStage4ProceduralWeaponState(e);
+    }
     return false;
   }
   const safeDt = (Number.isFinite(delta) && delta > 0) ? Math.min(delta, 0.1) : 0;
@@ -865,24 +969,28 @@ export function updateEnemyMovement(e, delta, context) {
   // Exact distance definitions: at 420 KM per Three.js unit
   const dist10k = WEAPON_MAX_RANGE_UNITS; // 10,000 KM (~23.8095 units)
   const dist5k = 5000 / KM_PER_WORLD_UNIT; // 5,000 KM (~11.9048 units)
+  const weaponRangeEps = 0.35;
+  const forwardTilt10Deg = 10 * (Math.PI / 180); // Exact 10-degree forward dive tilt
+  const hold5kDurationMs = 1000; // Hold 1 second after leveling off at 5,000 KM
   const targetZ10k = playerPos.z - dist10k;
   const spawnZ = (e.spawnPos && typeof e.spawnPos.z === 'number') ? e.spawnPos.z : -6.5;
   const baseScale = QUANTUM_DREADNOUGHT_ENEMY_SCALE;
   e.baseScale = baseScale;
-  const basePitchDown = 0.22;
 
   if (!e.maneuverState) {
     e.maneuverState = (e.phase === 'RUSH_OUT') ? 'RUSH_OUT' : 'CRUISE_10K';
-    e.levelPitchProgress = 0.0;
-    e.isLevel = false;
+    e.forwardTiltProgress = 0.0;
+    e.levelPitchProgress = 1.0;
+    e.isLevel = true;
     e.hasFiredThisLevel = false;
     e.nextLevelTime = now + 1500 + Math.random() * 3500;
+    e.nextDive5kTime = now + 2800 + Math.random() * 5200;
   }
 
   if (e.phase === 'RUSH_OUT' || e.maneuverState === 'RUSH_OUT') {
-    e.mesh.position.z += (e.speed || 45) * delta;
-    e.mesh.position.x += (playerPos.x + (e.targetScatterX || 0) * 0.25 - e.mesh.position.x) * delta * 0.55;
-    e.mesh.position.y += (playerPos.y + (e.targetScatterY || 0) * 0.25 - e.mesh.position.y) * delta * 0.55;
+    e.mesh.position.z += (e.speed || 45) * safeDt;
+    e.mesh.position.x += (playerPos.x + (e.targetScatterX || 0) * 0.25 - e.mesh.position.x) * safeDt * 0.55;
+    e.mesh.position.y += (playerPos.y + (e.targetScatterY || 0) * 0.25 - e.mesh.position.y) * safeDt * 0.55;
 
     const totalDist = Math.max(10, targetZ10k - spawnZ);
     const distTraveled = e.mesh.position.z - spawnZ;
@@ -890,21 +998,20 @@ export function updateEnemyMovement(e, delta, context) {
     const curScale = THREE.MathUtils.lerp(0.12, baseScale, rushProgress);
     e.mesh.scale.set(curScale, curScale, curScale);
 
-    // Inter-enemy proximity separation during wormhole rush-out
-    for (let j = 0; j < activeEnemies.length; j++) {
-      if (j === enemyIndex) continue;
-      const other = activeEnemies[j];
-      if (!other || !other.mesh || other.isActive === false) continue;
-      const sepVec = new THREE.Vector3().subVectors(e.mesh.position, other.mesh.position);
-      const sepDist = sepVec.length();
-      const minRushSep = Math.max(5.5, (curScale + ((other.mesh.scale && other.mesh.scale.x) || 1.0)) * 3.4);
-      if (sepDist < minRushSep && sepDist > 0.001) {
-        const overlapFactor = (minRushSep - sepDist) / minRushSep;
-        sepVec.z *= 0.25;
-        if (sepVec.lengthSq() > 1e-5) {
-          e.mesh.position.add(sepVec.normalize().multiplyScalar(overlapFactor * 16.0 * delta));
-        }
-      }
+    // Inter-enemy proximity detection during wormhole rush-out so enemies never collide
+    _applyStageEnemyProximityAvoidance(e, safeDt, activeEnemies, enemyIndex, playerPos, true, baseScale);
+
+    const preClampRushDist = e.mesh.position.distanceTo(playerPos);
+    if (preClampRushDist <= dist10k || e.mesh.position.z >= playerPos.z - 2.0) {
+      _enforceStageEnemyMinDistance(e.mesh.position, playerPos, dist10k);
+      e.phase = 'SCATTER_AND_EVADE';
+      e.maneuverState = 'CRUISE_10K';
+      e.stoppedTime = now;
+      e.forwardTiltProgress = 0.0;
+      e.levelPitchProgress = 1.0;
+      e.isLevel = true;
+      e.nextLevelTime = now + 1500 + Math.random() * 3000;
+      e.nextDive5kTime = now + 2800 + Math.random() * 5200;
     }
 
     const rushDx = playerPos.x - e.mesh.position.x;
@@ -912,21 +1019,13 @@ export function updateEnemyMovement(e, delta, context) {
     const rushDz = Math.max(5.0, playerPos.z - e.mesh.position.z);
     const rushLookYaw = THREE.MathUtils.clamp(Math.atan2(rushDx, rushDz), -0.35, 0.35);
     const rushLookPitch = THREE.MathUtils.clamp(-Math.atan2(rushDy, rushDz), -0.20, 0.20);
-    e.levelPitchProgress = 0.0;
-    e.isLevel = false;
-    e.mesh.rotation.set(basePitchDown + rushLookPitch, rushLookYaw, 0, 'YXZ');
+    e.mesh.rotation.set(rushLookPitch, rushLookYaw, 0, 'YXZ');
 
     const postRushDist = e.mesh.position.distanceTo(playerPos);
     e.distanceToPlayerUnits = postRushDist;
     e.distanceToPlayerKm = postRushDist * KM_PER_WORLD_UNIT;
-    e.inWeaponRange = postRushDist <= dist10k;
+    e.inWeaponRange = postRushDist <= (dist10k + weaponRangeEps);
 
-    if (postRushDist <= dist10k || e.mesh.position.z >= playerPos.z - 2.0) {
-      e.phase = 'SCATTER_AND_EVADE';
-      e.maneuverState = 'CRUISE_10K';
-      e.stoppedTime = now;
-      e.nextLevelTime = now + 1500 + Math.random() * 3500;
-    }
     advanceStage4ProceduralAnimation(e, safeDt);
     return true;
   }
@@ -938,7 +1037,7 @@ export function updateEnemyMovement(e, delta, context) {
   const cellH = 27.5 / rows;
 
   if (now > (e.scatterRetargetTime || 0)) {
-    e.scatterRetargetTime = now + 4000 + Math.random() * 4000;
+    e.scatterRetargetTime = now + 3500 + Math.random() * 4000;
     const maxCol = Math.max(2, Math.floor(cols / 2) - 1);
     const maxRow = Math.max(1, Math.floor(rows / 2) - 1);
     const signX = Math.random() > 0.5 ? 1 : -1;
@@ -948,51 +1047,50 @@ export function updateEnemyMovement(e, delta, context) {
     e.targetScatterY = rowSlot * cellH;
   }
 
-  // Project lateral scatter onto spherical shell <= 10,000 KM so enemies maintain
-  // full on-screen spread while staying genuinely within 10,000 KM 3D weapon range
+  // Project lateral scatter onto exact 10,000 KM / 5,000 KM combat shells
   const rawScatterX = e.targetScatterX || 0;
   const rawScatterY = e.targetScatterY || 0;
   const scatterDirLen = Math.hypot(rawScatterX, rawScatterY, dist10k) || dist10k;
-  const shellRadius10k = dist10k * 0.94;
+  const shellRadius10k = dist10k;
   const isAt5kPhase = (
     e.maneuverState === 'ADVANCE_5K' ||
     e.maneuverState === 'LEVELING_OFF_5K' ||
     e.maneuverState === 'LEVEL_FIRING_5K' ||
-    e.maneuverState === 'HOLD_5K' ||
-    e.maneuverState === 'TILTING_FORWARD_5K'
+    e.maneuverState === 'HOLD_5K'
   );
   const activeShellRadius = isAt5kPhase ? dist5k : shellRadius10k;
   const screenTargetX = playerPos.x + (rawScatterX / scatterDirLen) * activeShellRadius;
   const screenTargetY = playerPos.y + (rawScatterY / scatterDirLen) * activeShellRadius;
   const shellTargetZ10k = playerPos.z - (dist10k / scatterDirLen) * shellRadius10k;
   const shellTargetZ5k = playerPos.z - (dist10k / scatterDirLen) * dist5k;
-  e.mesh.position.x += (screenTargetX - e.mesh.position.x) * delta * 2.2;
-  e.mesh.position.y += (screenTargetY - e.mesh.position.y) * delta * 2.2;
+
+  const firingDamp = e._stage4WeaponFiring ? 0.35 : 1.0;
+  e.mesh.position.x += (screenTargetX - e.mesh.position.x) * safeDt * (2.2 * firingDamp);
+  e.mesh.position.y += (screenTargetY - e.mesh.position.y) * safeDt * (2.2 * firingDamp);
 
   const t = (now - (e.stoppedTime || now)) * 0.001;
-  const evaVx = Math.sin(t * (e.evaFreqX || 1.8) + (e.evaPhaseX || 0)) * (e.evaAmpX || 3.0);
-  const evaVy = Math.cos(t * (e.evaFreqY || 1.6) + (e.evaPhaseY || 0)) * (e.evaAmpY || 2.4);
-  const evaVz = Math.sin(t * (e.evaFreqZ || 1.2) + (e.evaPhaseZ || 0)) * (e.evaAmpZ || 1.6);
-  e.mesh.position.x += evaVx * delta;
-  e.mesh.position.y += evaVy * delta;
-  e.mesh.position.z += evaVz * delta;
+  const evaVx = Math.sin(t * (e.evaFreqX || 1.8) + (e.evaPhaseX || 0)) * (e.evaAmpX || 3.0) * firingDamp;
+  const evaVy = Math.cos(t * (e.evaFreqY || 1.6) + (e.evaPhaseY || 0)) * (e.evaAmpY || 2.4) * firingDamp;
+  e.mesh.position.x += evaVx * safeDt;
+  e.mesh.position.y += evaVy * safeDt;
 
-  if (now >= (e.nextJukeTime || 0)) {
+  if (!e._stage4WeaponFiring && now >= (e.nextJukeTime || 0)) {
     e.nextJukeTime = now + 1400 + Math.random() * 2000;
     e.jukeEndTime = now + 350 + Math.random() * 350;
     if (e.jukeVelocity && typeof e.jukeVelocity.set === 'function') {
       e.jukeVelocity.set(
         (Math.random() - 0.5) * 30,
         (Math.random() - 0.5) * 22,
-        (Math.random() - 0.5) * 6
+        0
       );
     }
   }
   if (e.jukeVelocity) {
-    if (now < e.jukeEndTime) {
-      e.mesh.position.addScaledVector(e.jukeVelocity, delta);
+    if (!e._stage4WeaponFiring && now < e.jukeEndTime) {
+      e.mesh.position.x += e.jukeVelocity.x * safeDt;
+      e.mesh.position.y += e.jukeVelocity.y * safeDt;
     } else {
-      e.jukeVelocity.multiplyScalar(Math.max(0, 1.0 - delta * 4.5));
+      e.jukeVelocity.multiplyScalar(Math.max(0, 1.0 - safeDt * (e._stage4WeaponFiring ? 8.5 : 4.5)));
     }
   }
 
@@ -1013,7 +1111,7 @@ export function updateEnemyMovement(e, delta, context) {
       dodgeDir.z = 0;
       if (dodgeDir.lengthSq() > 0.001) {
         dodgeDir.normalize();
-        e.mesh.position.addScaledVector(dodgeDir, 7.0 * delta);
+        e.mesh.position.addScaledVector(dodgeDir, 7.0 * safeDt);
       }
       break;
     }
@@ -1021,63 +1119,69 @@ export function updateEnemyMovement(e, delta, context) {
 
   switch (e.maneuverState) {
     case 'CRUISE_10K': {
-      e.mesh.position.z += (shellTargetZ10k - e.mesh.position.z) * delta * 3.2;
-      e.levelPitchProgress = Math.max(0.0, (e.levelPitchProgress || 0) - delta * 3.0);
-      e.isLevel = false;
+      e.mesh.position.z += (shellTargetZ10k - e.mesh.position.z) * safeDt * 3.4;
+      e.forwardTiltProgress = Math.max(0.0, (e.forwardTiltProgress || 0.0) - safeDt * 3.5);
+      e.levelPitchProgress = 1.0 - e.forwardTiltProgress;
+      e.isLevel = e.forwardTiltProgress <= 0.05;
       e.mesh.scale.set(baseScale, baseScale, baseScale);
-      if (now >= (e.nextLevelTime || 0)) {
-        e.maneuverState = 'LEVELING_OFF';
+
+      if (now >= (e.nextDive5kTime || 0)) {
+        if (Math.random() < 0.55) {
+          e.maneuverState = 'TILTING_FORWARD';
+          e.hasFiredThisLevel = false;
+        } else {
+          e.nextDive5kTime = now + 2200 + Math.random() * 3500;
+        }
+      } else if (now >= (e.nextLevelTime || 0)) {
+        e.maneuverState = 'LEVEL_FIRING';
+        e.levelFireEndTime = now + (1800);
         e.hasFiredThisLevel = false;
       }
       break;
     }
-    case 'LEVELING_OFF': {
-      e.mesh.position.z += (shellTargetZ10k - e.mesh.position.z) * delta * 3.2;
-      e.levelPitchProgress = Math.min(1.0, (e.levelPitchProgress || 0) + delta * 2.8);
-      e.mesh.scale.set(baseScale, baseScale, baseScale);
-      if (e.levelPitchProgress >= 0.96) {
-        e.levelPitchProgress = 1.0;
-        e.isLevel = true;
-        e.maneuverState = 'LEVEL_FIRING';
-        e.levelFireEndTime = now + 1800;
-        if (!e.hasFiredThisLevel) {
-          e.hasFiredThisLevel = true;
-          fireEnemyWeapon(e, context);
-        }
-      }
-      break;
-    }
+    case 'LEVELING_OFF':
     case 'LEVEL_FIRING': {
-      e.mesh.position.z += (shellTargetZ10k - e.mesh.position.z) * delta * 3.2;
+      e.mesh.position.z += (shellTargetZ10k - e.mesh.position.z) * safeDt * 3.4;
+      e.forwardTiltProgress = 0.0;
       e.levelPitchProgress = 1.0;
       e.isLevel = true;
       e.mesh.scale.set(baseScale, baseScale, baseScale);
+      if (!e.hasFiredThisLevel) {
+        e.hasFiredThisLevel = true;
+        fireEnemyWeapon(e, context);
+      }
       if (!e._stage4WeaponFiring && now >= (e.levelFireEndTime || 0)) {
-        e.isLevel = false;
-        e.maneuverState = 'TILTING_FORWARD';
+        e.maneuverState = 'CRUISE_10K';
+        e.nextLevelTime = now + 2200 + Math.random() * 3500;
       }
       break;
     }
     case 'TILTING_FORWARD': {
-      e.mesh.position.z += (shellTargetZ10k - e.mesh.position.z) * delta * 3.2;
-      e.levelPitchProgress = Math.max(0.0, (e.levelPitchProgress || 1.0) - delta * 2.8);
+      // Randomly triggered: tilt 10 degrees forward before flying inward to 5,000 KM
+      e.mesh.position.z += (shellTargetZ10k - e.mesh.position.z) * safeDt * 3.4;
+      e.forwardTiltProgress = Math.min(1.0, (e.forwardTiltProgress || 0.0) + safeDt * 3.5);
+      e.levelPitchProgress = 1.0 - e.forwardTiltProgress;
       e.isLevel = false;
       e.mesh.scale.set(baseScale, baseScale, baseScale);
-      if (e.levelPitchProgress <= 0.04) {
+      if (e.forwardTiltProgress >= 0.98) {
+        e.forwardTiltProgress = 1.0;
         e.levelPitchProgress = 0.0;
         e.maneuverState = 'ADVANCE_5K';
       }
       break;
     }
     case 'ADVANCE_5K': {
+      // Fly forward to within 5,000 KM while tilted 10 degrees forward
+      e.forwardTiltProgress = 1.0;
       e.levelPitchProgress = 0.0;
       e.isLevel = false;
-      e.mesh.position.z += (shellTargetZ5k - e.mesh.position.z) * delta * 3.5;
+      e.mesh.position.z += (shellTargetZ5k - e.mesh.position.z) * safeDt * 3.6;
       const zSpan5k = Math.max(0.5, shellTargetZ5k - shellTargetZ10k);
       const advanceProgress = THREE.MathUtils.clamp((e.mesh.position.z - shellTargetZ10k) / zSpan5k, 0.0, 1.0);
       const curScale = baseScale * (1.0 + 0.02 * advanceProgress);
       e.mesh.scale.set(curScale, curScale, curScale);
-      if (advanceProgress >= 0.98 || Math.abs(shellTargetZ5k - e.mesh.position.z) < 0.2) {
+      const curDist5kCheck = e.mesh.position.distanceTo(playerPos);
+      if (curDist5kCheck <= dist5k + 0.08 || Math.abs(shellTargetZ5k - e.mesh.position.z) < 0.08) {
         e.mesh.position.z = shellTargetZ5k;
         e.maneuverState = 'LEVELING_OFF_5K';
         e.hasFiredThisLevel = false;
@@ -1085,15 +1189,18 @@ export function updateEnemyMovement(e, delta, context) {
       break;
     }
     case 'LEVELING_OFF_5K': {
-      e.mesh.position.z += (shellTargetZ5k - e.mesh.position.z) * delta * 3.5;
-      e.levelPitchProgress = Math.min(1.0, (e.levelPitchProgress || 0) + delta * 3.0);
+      // Level off from 10 degrees forward tilt to 0 degrees upon reaching 5,000 KM
+      e.mesh.position.z += (shellTargetZ5k - e.mesh.position.z) * safeDt * 3.6;
+      e.forwardTiltProgress = Math.max(0.0, (e.forwardTiltProgress || 1.0) - safeDt * 4.0);
+      e.levelPitchProgress = 1.0 - e.forwardTiltProgress;
       const curScale = baseScale * 1.02;
       e.mesh.scale.set(curScale, curScale, curScale);
-      if (e.levelPitchProgress >= 0.96) {
+      if (e.forwardTiltProgress <= 0.02) {
+        e.forwardTiltProgress = 0.0;
         e.levelPitchProgress = 1.0;
         e.isLevel = true;
-        e.maneuverState = 'LEVEL_FIRING_5K';
-        e.hold5kEndTime = now + 2400;
+        e.maneuverState = 'HOLD_5K';
+        e.hold5kEndTime = now + hold5kDurationMs;
         if (!e.hasFiredThisLevel) {
           e.hasFiredThisLevel = true;
           fireEnemyWeapon(e, context);
@@ -1103,50 +1210,59 @@ export function updateEnemyMovement(e, delta, context) {
     }
     case 'LEVEL_FIRING_5K':
     case 'HOLD_5K': {
+      // Hold level at 5,000 KM for 1 second, then fly back to 10,000 KM
+      e.forwardTiltProgress = 0.0;
       e.levelPitchProgress = 1.0;
       e.isLevel = true;
-      e.mesh.position.z += (shellTargetZ5k - e.mesh.position.z) * delta * 3.5;
+      e.mesh.position.z += (shellTargetZ5k - e.mesh.position.z) * safeDt * 3.6;
       const curScale = baseScale * 1.02;
       e.mesh.scale.set(curScale, curScale, curScale);
-      if (!e._stage4WeaponFiring && now >= (e.hold5kEndTime || 0)) {
-        e.isLevel = false;
-        e.maneuverState = 'TILTING_FORWARD_5K';
-      }
-      break;
-    }
-    case 'TILTING_FORWARD_5K': {
-      e.mesh.position.z += (shellTargetZ5k - e.mesh.position.z) * delta * 3.5;
-      e.levelPitchProgress = Math.max(0.0, (e.levelPitchProgress || 1.0) - delta * 3.0);
-      e.isLevel = false;
-      const curScale = baseScale * 1.02;
-      e.mesh.scale.set(curScale, curScale, curScale);
-      if (e.levelPitchProgress <= 0.04) {
-        e.levelPitchProgress = 0.0;
+      if (now >= (e.hold5kEndTime || 0)) {
         e.maneuverState = 'RETREAT_10K';
       }
       break;
     }
     case 'RETREAT_10K': {
-      e.levelPitchProgress = 0.0;
-      e.isLevel = false;
-      e.mesh.position.z += (shellTargetZ10k - e.mesh.position.z) * delta * 2.8;
+      // Fly level back to 10,000 KM standoff
+      e.forwardTiltProgress = 0.0;
+      e.levelPitchProgress = 1.0;
+      e.isLevel = true;
+      e.mesh.position.z += (shellTargetZ10k - e.mesh.position.z) * safeDt * 3.0;
       const zSpanRetreat = Math.max(0.5, shellTargetZ5k - shellTargetZ10k);
       const retreatProgress = THREE.MathUtils.clamp((shellTargetZ5k - e.mesh.position.z) / zSpanRetreat, 0.0, 1.0);
       const curScale = baseScale * (1.02 - 0.02 * retreatProgress);
       e.mesh.scale.set(curScale, curScale, curScale);
-      if (retreatProgress >= 0.98 || Math.abs(shellTargetZ10k - e.mesh.position.z) < 0.2) {
+      const curRetreatDist = e.mesh.position.distanceTo(playerPos);
+      if (curRetreatDist >= dist10k - 0.08 || Math.abs(shellTargetZ10k - e.mesh.position.z) < 0.08) {
         e.mesh.position.z = shellTargetZ10k;
         e.mesh.scale.set(baseScale, baseScale, baseScale);
         e.maneuverState = 'CRUISE_10K';
-        e.nextLevelTime = now + 2500 + Math.random() * 4500;
+        e.nextDive5kTime = now + 3500 + Math.random() * 6000;
+        e.nextLevelTime = now + 1800 + Math.random() * 3200;
       }
       break;
     }
     default: {
       e.maneuverState = 'CRUISE_10K';
+      e.forwardTiltProgress = 0.0;
+      e.levelPitchProgress = 1.0;
+      e.isLevel = true;
       break;
     }
   }
+
+  // Inter-enemy proximity detection & tangential avoidance (never run into each other)
+  _applyStageEnemyProximityAvoidance(e, safeDt, activeEnemies, enemyIndex, playerPos, false, baseScale);
+
+  // Strict minimum distance enforcement: 10,000 KM normal, 5,000 KM during random dive
+  const isDiveInwardAllowed = (
+    e.maneuverState === 'ADVANCE_5K' ||
+    e.maneuverState === 'LEVELING_OFF_5K' ||
+    e.maneuverState === 'LEVEL_FIRING_5K' ||
+    e.maneuverState === 'HOLD_5K' ||
+    e.maneuverState === 'RETREAT_10K'
+  );
+  _enforceStageEnemyMinDistance(e.mesh.position, playerPos, isDiveInwardAllowed ? dist5k : dist10k);
 
   const dx = playerPos.x - e.mesh.position.x;
   const dy = playerPos.y - e.mesh.position.y;
@@ -1157,40 +1273,26 @@ export function updateEnemyMovement(e, delta, context) {
   const gridPitchStep = cellH / dist10k;
   const snappedYaw = Math.round(rawLookYaw / gridYawStep) * gridYawStep;
   const snappedPitch = Math.round(rawLookPitch / gridPitchStep) * gridPitchStep;
-  const lookYaw = THREE.MathUtils.clamp(THREE.MathUtils.lerp(rawLookYaw, snappedYaw, 0.45), -0.45, 0.45);
-  const lookPitch = THREE.MathUtils.clamp(THREE.MathUtils.lerp(rawLookPitch, snappedPitch, 0.45), -0.28, 0.28);
+  const snapWeight = e._stage4WeaponFiring ? 0.0 : 0.45;
+  const lookYaw = THREE.MathUtils.clamp(THREE.MathUtils.lerp(rawLookYaw, snappedYaw, snapWeight), -0.45, 0.45);
+  const lookPitch = THREE.MathUtils.clamp(THREE.MathUtils.lerp(rawLookPitch, snappedPitch, snapWeight), -0.28, 0.28);
 
   const jukeVx = e.jukeVelocity ? e.jukeVelocity.x : 0;
   const jukeVy = e.jukeVelocity ? e.jukeVelocity.y : 0;
   const netVx = (screenTargetX - e.mesh.position.x) * 1.1 + jukeVx + evaVx;
   const netVy = (screenTargetY - e.mesh.position.y) * 1.1 + jukeVy + evaVy;
-  const roll = -THREE.MathUtils.clamp(netVx * 0.045, -0.65, 0.65);
-  const yaw = lookYaw + THREE.MathUtils.clamp(-netVx * 0.02, -0.22, 0.22);
-  const effectiveBasePitch = basePitchDown * (1.0 - (e.levelPitchProgress || 0));
-  const pitch = effectiveBasePitch + lookPitch + THREE.MathUtils.clamp(netVy * 0.035, -0.18, 0.18);
+  const isLeveledAt5k = (e.maneuverState === 'HOLD_5K' || e.maneuverState === 'LEVEL_FIRING_5K');
+  const dynWeight = ((e._stage4WeaponFiring || isLeveledAt5k) ? 0.18 : 1.0);
+  const roll = -THREE.MathUtils.clamp(netVx * 0.045, -0.65, 0.65) * dynWeight;
+  const yaw = lookYaw + THREE.MathUtils.clamp(-netVx * 0.02, -0.22, 0.22) * dynWeight;
+  const effectiveForwardTilt = forwardTilt10Deg * (e.forwardTiltProgress || 0.0);
+  const pitch = effectiveForwardTilt + (isLeveledAt5k ? 0.0 : (lookPitch + THREE.MathUtils.clamp(netVy * 0.035, -0.18, 0.18) * dynWeight));
   e.mesh.rotation.set(pitch, yaw, roll, 'YXZ');
-
-  // Inter-enemy proximity detection & separation so Dreadnoughts never run into each other
-  for (let j = 0; j < activeEnemies.length; j++) {
-    if (j === enemyIndex) continue;
-    const other = activeEnemies[j];
-    if (!other || !other.mesh) continue;
-    const sepVec = new THREE.Vector3().subVectors(e.mesh.position, other.mesh.position);
-    const sepDist = sepVec.length();
-    const otherScale = (other.mesh.scale && typeof other.mesh.scale.x === 'number') ? other.mesh.scale.x : 1.0;
-    const curScaleX = (e.mesh.scale && typeof e.mesh.scale.x === 'number') ? e.mesh.scale.x : 1.0;
-    const minSafeSep = Math.max(7.8, (curScaleX + otherScale) * 4.2);
-    if (sepDist < minSafeSep && sepDist > 0.001) {
-      const overlapFactor = (minSafeSep - sepDist) / minSafeSep;
-      const repulse = sepVec.normalize().multiplyScalar(overlapFactor * 24.0 * delta);
-      e.mesh.position.add(repulse);
-    }
-  }
 
   const finalDistToPlayer = e.mesh.position.distanceTo(playerPos);
   e.distanceToPlayerUnits = finalDistToPlayer;
   e.distanceToPlayerKm = finalDistToPlayer * KM_PER_WORLD_UNIT;
-  e.inWeaponRange = finalDistToPlayer <= dist10k;
+  e.inWeaponRange = finalDistToPlayer <= (dist10k + weaponRangeEps);
 
   advanceStage4ProceduralAnimation(e, safeDt);
   return true;

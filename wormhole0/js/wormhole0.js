@@ -540,6 +540,9 @@ const CONFIG = {
 const WEAPON_MAX_RANGE_KM = 10000;
 const KM_PER_WORLD_UNIT = 420;
 const WEAPON_MAX_RANGE_UNITS = WEAPON_MAX_RANGE_KM / KM_PER_WORLD_UNIT; // ~23.8095238 units
+const WEAPON_RANGE_EPSILON_UNITS = 0.35; // Float/shell tolerance so enemies at exact 10,000 KM are always in range
+const ENEMY_FORWARD_TILT_10DEG_RAD = 10 * (Math.PI / 180); // Exact 10-degree forward dive tilt
+const ENEMY_HOLD_5K_DURATION_MS = 1000; // 1 second hold after leveling off at 5,000 KM
 
 function getActivePlayerPosition() {
   if (typeof state !== 'undefined' && state && state.isXR && typeof cameraRig !== 'undefined' && cameraRig) {
@@ -559,7 +562,7 @@ function isEnemyWithinWeaponRange(enemyOrPos, playerPos = null) {
   if (!enemyOrPos || !pPos) return false;
   const pos = enemyOrPos.mesh ? enemyOrPos.mesh.position : (enemyOrPos.position || enemyOrPos);
   if (!pos || typeof pos.distanceTo !== 'function') return false;
-  return pos.distanceTo(pPos) <= WEAPON_MAX_RANGE_UNITS;
+  return pos.distanceTo(pPos) <= (WEAPON_MAX_RANGE_UNITS + WEAPON_RANGE_EPSILON_UNITS);
 }
 
 function canEnemyHitPlayer(enemyOrBolt, playerPos = null) {
@@ -625,6 +628,10 @@ const state = {
   isPointerLocked: false,
   desktopPointerLockEnabled: true,
   awaitingDesktopPointerCapture: false,
+  crosshairReleased: false,
+  lastPointerLockEnterTime: 0,
+  lastCrosshairUiClickAt: 0,
+  crosshairHoverEl: null,
   isMouseDown: false,
   isLeftMouseDown: false,
   isRightMouseDown: false,
@@ -4713,9 +4720,10 @@ document.querySelectorAll('.chk-auto-close').forEach(chk => {
 // Keyboard shortcuts for toggling panels & pause
 window.addEventListener('keydown', (e) => {
   if (e.code === 'Escape' || e.key === 'Escape') {
-    // 1. If crosshair is captured or was just released by Esc via browser native pointerlock exit, release capture and do NOT toggle pause
+    // 1. If crosshair is captured (or active on desktop before released, or just released via browser native pointerlock exit), release capture back to OS mouse pointer and do NOT toggle pause
     const lockedNow = typeof isContainerPointerLocked === 'function' ? isContainerPointerLocked() : !!document.pointerLockElement;
-    if (state.isPointerLocked || lockedNow || document.pointerLockElement || (performance.now() - state.lastPointerLockExitTime < 450)) {
+    const desktopCrosshairActive = (typeof isDesktopDeviceActive === 'function' && isDesktopDeviceActive() && state.hasStarted && !state.isPaused && !state.isGameOver && !state.crosshairReleased);
+    if (state.isPointerLocked || lockedNow || document.pointerLockElement || desktopCrosshairActive || (performance.now() - state.lastPointerLockExitTime < 450)) {
       e.preventDefault();
       e.stopPropagation();
       if (typeof releaseCrosshairCapture === 'function') {
@@ -4725,6 +4733,7 @@ window.addEventListener('keydown', (e) => {
           try { document.exitPointerLock(); } catch(err) {}
         }
         state.isPointerLocked = false;
+        state.crosshairReleased = true;
         state.isLeftMouseDown = false;
         state.isRightMouseDown = false;
         state.isMouseDown = false;
@@ -8735,20 +8744,194 @@ function isContainerPointerLocked() {
   return document.pointerLockElement === container || container.contains(document.pointerLockElement);
 }
 
+function clearCrosshairUiHover() {
+  if (state.crosshairHoverEl && state.crosshairHoverEl.classList) {
+    state.crosshairHoverEl.classList.remove('crosshair-hover');
+  }
+  state.crosshairHoverEl = null;
+  const crosshairEl = document.getElementById('center-crosshair');
+  if (crosshairEl) {
+    crosshairEl.classList.remove('crosshair-over-ui');
+  }
+}
+
+function getCrosshairInteractiveTarget(x, y) {
+  if (typeof document === 'undefined') return { clickable: null, panelContainer: null };
+  const clampedX = Math.max(0, Math.min(window.innerWidth - 1, x));
+  const clampedY = Math.max(0, Math.min(window.innerHeight - 1, y));
+  let stack = [];
+  if (typeof document.elementsFromPoint === 'function') {
+    stack = document.elementsFromPoint(clampedX, clampedY) || [];
+  } else if (typeof document.elementFromPoint === 'function') {
+    const topEl = document.elementFromPoint(clampedX, clampedY);
+    if (topEl) stack = [topEl];
+  }
+
+  const clickableSelector =
+    '#drawer-tab, #top-drawer-tab, #bottom-drawer-tab, ' +
+    '.drawer-strip-handle, .top-strip-handle, .bottom-strip-handle, ' +
+    '.drawer-tab-btn, [role="tab"], #wormhole-distance-badge, ' +
+    '.hud-weapon-pill, .hud-btn, .drawer-pause-btn, .hud-pause-icon-btn, .hud-exit-icon-btn, ' +
+    '.objective-item, .weapon-wheel-close-btn, .weapon-wheel-backdrop, .weapon-segment, ' +
+    'button, a, input, select, textarea, label, [role="button"]';
+  const panelContainerSelector =
+    '.drawer-content, .hud-header, .hud-footer, .weapon-wheel-container, ' +
+    '#game-over-modal, #unsupported-device-modal, .device-modal-overlay';
+
+  let clickable = null;
+  let panelContainer = null;
+
+  for (let i = 0; i < stack.length; i++) {
+    const el = stack[i];
+    if (!el || el === document.documentElement || el === document.body) continue;
+    if (
+      el.id === 'center-crosshair' ||
+      el.id === 'vector-alignment-ring' ||
+      el.id === 'crosshair-overlay' ||
+      el.id === 'cockpit-overlay-3d-container' ||
+      el.id === 'cockpit-overlay-3d-canvas' ||
+      el.id === 'cockpit-fx-container' ||
+      el.id === 'cockpit-cracks-overlay' ||
+      el.id === 'cockpit-edges-red' ||
+      el.id === 'cockpit-fx-canvas' ||
+      el.id === 'damage-vignette' ||
+      el.id === 'hud-layer' ||
+      el.id === 'mobile-fullscreen-grid' ||
+      el.id === 'webgl-container' ||
+      el.tagName === 'CANVAS'
+    ) {
+      continue;
+    }
+    if (el.closest && el.closest('#center-crosshair, #crosshair-overlay, #cockpit-overlay-3d-container, #cockpit-fx-container')) {
+      continue;
+    }
+    const style = window.getComputedStyle ? window.getComputedStyle(el) : null;
+    if (style && (style.pointerEvents === 'none' || style.visibility === 'hidden' || style.display === 'none' || style.opacity === '0')) {
+      continue;
+    }
+
+    if (!clickable && el.closest) {
+      const matchedClickable = el.closest(clickableSelector);
+      if (matchedClickable) {
+        clickable = matchedClickable;
+      }
+    }
+    if (!panelContainer && el.closest) {
+      const matchedPanel = el.closest(panelContainerSelector);
+      if (matchedPanel) {
+        panelContainer = matchedPanel;
+      }
+    }
+    if (clickable) break;
+  }
+
+  return { clickable, panelContainer };
+}
+
+function updateCrosshairUiHover(x, y) {
+  if (!state.isPointerLocked || !isDesktopDeviceActive()) {
+    clearCrosshairUiHover();
+    return;
+  }
+  const { clickable } = getCrosshairInteractiveTarget(x, y);
+  if (state.crosshairHoverEl !== clickable) {
+    if (state.crosshairHoverEl && state.crosshairHoverEl.classList) {
+      state.crosshairHoverEl.classList.remove('crosshair-hover');
+    }
+    state.crosshairHoverEl = clickable || null;
+    if (state.crosshairHoverEl && state.crosshairHoverEl.classList) {
+      state.crosshairHoverEl.classList.add('crosshair-hover');
+    }
+  }
+  const crosshairEl = document.getElementById('center-crosshair');
+  if (crosshairEl) {
+    crosshairEl.classList.toggle('crosshair-over-ui', Boolean(clickable));
+  }
+}
+
+function activateElementWithCrosshair(clickable, x, y) {
+  if (!clickable) return false;
+  state.lastCrosshairUiClickAt = performance.now();
+  const tag = (clickable.tagName || '').toUpperCase();
+  const inputType = tag === 'INPUT' ? (clickable.type || '').toLowerCase() : '';
+
+  // Range sliders: update proportionally to crosshair X inside the slider track
+  if (tag === 'INPUT' && inputType === 'range') {
+    const rect = clickable.getBoundingClientRect();
+    if (rect.width > 0) {
+      const ratio = Math.max(0, Math.min(1, (x - rect.left) / rect.width));
+      const min = Number.isFinite(parseFloat(clickable.min)) ? parseFloat(clickable.min) : 0;
+      const max = Number.isFinite(parseFloat(clickable.max)) ? parseFloat(clickable.max) : 100;
+      const step = Number.isFinite(parseFloat(clickable.step)) && parseFloat(clickable.step) > 0 ? parseFloat(clickable.step) : 0;
+      let val = min + ratio * (max - min);
+      if (step > 0) {
+        val = Math.round((val - min) / step) * step + min;
+      }
+      val = Math.max(min, Math.min(max, val));
+      clickable.value = String(val);
+      clickable.dispatchEvent(new Event('input', { bubbles: true }));
+      clickable.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+    return true;
+  }
+
+  // Native select dropdowns / text inputs need OS pointer so the browser menu can be selected
+  if (tag === 'SELECT' || tag === 'TEXTAREA' || (tag === 'INPUT' && inputType !== 'checkbox' && inputType !== 'radio' && inputType !== 'button' && inputType !== 'submit')) {
+    releaseCrosshairCapture('native-ui-control');
+    try {
+      clickable.focus();
+      clickable.click();
+    } catch (err) {}
+    return true;
+  }
+
+  // Tabs, panel pull handles, buttons, badges, checkboxes, labels, links: click directly via crosshair
+  try {
+    clickable.click();
+  } catch (err) {
+    try {
+      clickable.dispatchEvent(new MouseEvent('click', {
+        bubbles: true,
+        cancelable: true,
+        clientX: x,
+        clientY: y,
+        button: 0
+      }));
+    } catch (err2) {}
+  }
+  // Refresh hover state after panel open/close or tab change
+  requestAnimationFrame(() => updateCrosshairUiHover(state.crosshair.x, state.crosshair.y));
+  return true;
+}
+
 function syncPointerLockUI(locked) {
   const isLocked = !!locked;
+  const wasLocked = state.isPointerLocked;
   state.isPointerLocked = isLocked;
   if (isLocked) {
     state.awaitingDesktopPointerCapture = false;
+    state.crosshairReleased = false;
+    if (!wasLocked) {
+      state.lastPointerLockEnterTime = performance.now();
+    }
+  } else {
+    clearCrosshairUiHover();
   }
   if (document.body) {
     document.body.classList.toggle('crosshair-captured', isLocked);
+    if (!isLocked) {
+      document.body.style.cursor = '';
+    }
   }
   if (container) {
-    container.style.cursor = isLocked ? 'none' : 'crosshair';
+    container.style.cursor = isLocked ? 'none' : 'default';
   }
   if (typeof renderer !== 'undefined' && renderer && renderer.domElement) {
-    renderer.domElement.style.cursor = isLocked ? 'none' : 'crosshair';
+    renderer.domElement.style.cursor = isLocked ? 'none' : 'default';
+  }
+  const crosshairEl = document.getElementById('center-crosshair');
+  if (crosshairEl) {
+    crosshairEl.classList.toggle('crosshair-released', !isLocked && isDesktopDeviceActive());
   }
   const btn = document.getElementById('btn-mouse-lock');
   if (btn) {
@@ -8785,13 +8968,15 @@ function releaseCrosshairCapture(reason = 'manual') {
       document.exitPointerLock();
     } catch (e) {}
   }
-  if (wasLocked || reason === 'escape') {
+  if (wasLocked || reason === 'escape' || reason === 'screen-edge') {
     state.lastPointerLockExitTime = performance.now();
   }
   state.isLeftMouseDown = false;
   state.isRightMouseDown = false;
   state.isMouseDown = false;
   state.awaitingDesktopPointerCapture = true;
+  state.crosshairReleased = true;
+  clearCrosshairUiHover();
   syncPointerLockUI(false);
 }
 
@@ -8823,6 +9008,8 @@ document.addEventListener('pointerlockchange', () => {
     state.isRightMouseDown = false;
     state.isMouseDown = false;
     state.awaitingDesktopPointerCapture = true;
+    state.crosshairReleased = true;
+    clearCrosshairUiHover();
   }
 });
 
@@ -8839,10 +9026,13 @@ function isInteractiveUiElement(target, event = null) {
   const selector =
     '#game-over-modal, #game-countdown-overlay, .device-modal-overlay, ' +
     '#left-drawer-container, #top-drawer-container, #bottom-drawer-container, ' +
+    '#drawer-tab, #top-drawer-tab, #bottom-drawer-tab, ' +
+    '.drawer-strip-handle, .top-strip-handle, .bottom-strip-handle, ' +
+    '.drawer-tab-btn, #wormhole-distance-badge, ' +
     '#mobile-touch-controls, #unsupported-device-modal, .weapon-wheel-overlay, ' +
     '#wormhole-splash-screen, ' +
     '.hud-weapon-pill, .hud-btn, .drawer-pause-btn, .hud-pause-icon-btn, .hud-exit-icon-btn, ' +
-    'button, input, select, textarea, a, [role="button"], [role="tab"]';
+    'button, input, select, textarea, label, a, [role="button"], [role="tab"]';
 
   if (event && typeof event.composedPath === 'function') {
     const path = event.composedPath();
@@ -8933,20 +9123,30 @@ function armDesktopPointerCaptureForStage(reason = 'stage-enter') {
   return true;
 }
 
-// Window focus event synchronizes pointer lock state and captures crosshair when returning to active desktop gameplay
+// Window focus event synchronizes pointer lock state without forcefully recapturing if user explicitly released crosshair
 window.addEventListener('focus', () => {
   const lockedNow = isContainerPointerLocked();
   if (lockedNow !== state.isPointerLocked) {
     syncPointerLockUI(lockedNow);
   }
-  if (state.hasStarted && !isMobileInUse() && !state.isXR && !state.isGameOver && !state.isPaused && !state.isCountdownActive && !lockedNow) {
+  if (
+    state.hasStarted &&
+    !state.crosshairReleased &&
+    !isMobileInUse() &&
+    !state.isXR &&
+    !state.isGameOver &&
+    !state.isPaused &&
+    !state.isCountdownActive &&
+    !lockedNow
+  ) {
     requestCrosshairCapture(false, { source: 'window-focus' });
   }
 });
 
 function snapCrosshairToClientPoint(clientX, clientY) {
-  state.crosshair.x = Math.max(10, Math.min(window.innerWidth - 10, clientX));
-  state.crosshair.y = Math.max(10, Math.min(window.innerHeight - 10, clientY));
+  const safeMargin = 16;
+  state.crosshair.x = Math.max(safeMargin, Math.min(window.innerWidth - safeMargin, clientX));
+  state.crosshair.y = Math.max(safeMargin, Math.min(window.innerHeight - safeMargin, clientY));
   if (typeof snapGrid !== 'undefined' && snapGrid.cellWidth > 0 && snapGrid.cellHeight > 0) {
     snapGrid.virtualX = state.crosshair.x;
     snapGrid.virtualY = state.crosshair.y;
@@ -8966,7 +9166,7 @@ function snapCrosshairToClientPoint(clientX, clientY) {
   }
 }
 
-// Window mouse interaction: captures crosshair and fires active weapon on left click
+// Window mouse interaction: crosshair can click tabs/panels on desktop; otherwise captures crosshair & fires active weapon
 window.addEventListener('mousedown', (e) => {
   if (state.isGameOver) return;
   if (e.pointerType === 'touch' || (e.sourceCapabilities && e.sourceCapabilities.firesTouchEvents)) return;
@@ -8990,7 +9190,31 @@ window.addEventListener('mousedown', (e) => {
     return;
   }
 
-  // If clicking on an interactive UI element (including Immersive Web Emulator Shadow DOM controls), let it handle the event
+  // Keep state synced with actual browser pointer lock element before deciding to interact or fire
+  const actuallyLocked = isContainerPointerLocked();
+  if (actuallyLocked && !state.isPointerLocked) {
+    syncPointerLockUI(true);
+  }
+
+  // Desktop crosshair interaction while captured: allow aiming crosshair onto tabs/panels/buttons and left-clicking to open or interact
+  if ((actuallyLocked || state.isPointerLocked) && isDesktopDeviceActive()) {
+    const hit = getCrosshairInteractiveTarget(state.crosshair.x, state.crosshair.y);
+    if (hit.clickable) {
+      if (e.button === 0) {
+        e.preventDefault();
+        if (!audioMgr.isInitialized) audioMgr.init();
+        activateElementWithCrosshair(hit.clickable, state.crosshair.x, state.crosshair.y);
+      }
+      return;
+    }
+    if (hit.panelContainer) {
+      // Clicking non-button background inside an open panel should not fire lasers through the panel
+      state.lastCrosshairUiClickAt = performance.now();
+      return;
+    }
+  }
+
+  // If clicking on an interactive UI element with the normal OS mouse pointer, let it handle the event natively
   if (isInteractiveUiElement(e.target, e)) return;
 
   // Do not capture or fire while paused or during mission countdown
@@ -9001,15 +9225,10 @@ window.addEventListener('mousedown', (e) => {
 
   if (!audioMgr.isInitialized) audioMgr.init();
 
-  // Keep state synced with actual browser pointer lock element before deciding to capture
-  const actuallyLocked = isContainerPointerLocked();
-  if (actuallyLocked && !state.isPointerLocked) {
-    syncPointerLockUI(true);
-  }
-
-  // If crosshair is not currently captured, capture it on click and snap crosshair to click
+  // If crosshair is not currently captured, capture it on canvas click and snap crosshair to click
   if (!actuallyLocked) {
     snapCrosshairToClientPoint(e.clientX, e.clientY);
+    state.crosshairReleased = false;
     requestCrosshairCapture(false, { fromUserGesture: true, source: 'mousedown' });
   }
 
@@ -9036,6 +9255,7 @@ window.addEventListener('mousedown', (e) => {
 window.addEventListener('click', (e) => {
   if (e.button !== 0) return;
   if (e.pointerType === 'touch' || (e.sourceCapabilities && e.sourceCapabilities.firesTouchEvents)) return;
+  if (performance.now() - (state.lastCrosshairUiClickAt || 0) < 400) return;
   if (isInteractiveUiElement(e.target, e)) return;
   if (!isDesktopPointerCaptureAllowed(false)) return;
   const actuallyLocked = isContainerPointerLocked();
@@ -9044,6 +9264,7 @@ window.addEventListener('click', (e) => {
     return;
   }
   snapCrosshairToClientPoint(e.clientX, e.clientY);
+  state.crosshairReleased = false;
   requestCrosshairCapture(false, { fromUserGesture: true, source: 'click' });
 });
 
@@ -9256,8 +9477,8 @@ window.addEventListener('mousemove', (e) => {
   }
   if (state.isPointerLocked) {
     const speedScale = (state.crosshairSpeedMultiplier || 4.00) / 4.00;
-    state.crosshair.x += e.movementX * speedScale;
-    state.crosshair.y += e.movementY * speedScale;
+    const rawX = state.crosshair.x + e.movementX * speedScale;
+    const rawY = state.crosshair.y + e.movementY * speedScale;
 
     // Smoothly turn/aim ship when crosshair is captured
     // On desktop devices (all stages), only pan camera left/right/up/down when moving forward/backward or during 180°/360° turn
@@ -9270,10 +9491,38 @@ window.addEventListener('mousemove', (e) => {
       state.pitch = Math.max(-Math.PI * 0.48, Math.min(Math.PI * 0.48, state.pitch));
     }
 
-    // Clamp crosshair to viewport bounds
-    const margin = 10;
-    state.crosshair.x = Math.max(margin, Math.min(window.innerWidth - margin, state.crosshair.x));
-    state.crosshair.y = Math.max(margin, Math.min(window.innerHeight - margin, state.crosshair.y));
+    // Release desktop crosshair capture when mouse reaches the very edge of the screen
+    const edgeThreshold = 1;
+    const hitScreenEdge = (
+      rawX <= edgeThreshold ||
+      rawX >= window.innerWidth - edgeThreshold ||
+      rawY <= edgeThreshold ||
+      rawY >= window.innerHeight - edgeThreshold
+    );
+    if (
+      isDesktopDeviceActive() &&
+      hitScreenEdge &&
+      (performance.now() - (state.lastPointerLockEnterTime || 0)) > 160
+    ) {
+      state.crosshair.x = Math.max(0, Math.min(window.innerWidth, rawX));
+      state.crosshair.y = Math.max(0, Math.min(window.innerHeight, rawY));
+      const crosshairElEdge = document.getElementById('center-crosshair');
+      if (crosshairElEdge) {
+        crosshairElEdge.style.left = `${state.crosshair.x}px`;
+        crosshairElEdge.style.top = `${state.crosshair.y}px`;
+      }
+      const vectorRingEdge = document.getElementById('vector-alignment-ring');
+      if (vectorRingEdge) {
+        vectorRingEdge.style.left = `${state.crosshair.x}px`;
+        vectorRingEdge.style.top = `${state.crosshair.y}px`;
+      }
+      releaseCrosshairCapture('screen-edge');
+      return;
+    }
+
+    // Clamp crosshair cleanly inside full viewport bounds (so crosshair reaches 28px/36px edge tabs smoothly)
+    state.crosshair.x = Math.max(0, Math.min(window.innerWidth, rawX));
+    state.crosshair.y = Math.max(0, Math.min(window.innerHeight, rawY));
 
     // Update snap grid position and active box
     if (typeof snapGrid !== 'undefined' && snapGrid.cellWidth > 0 && snapGrid.cellHeight > 0) {
@@ -9299,8 +9548,28 @@ window.addEventListener('mousemove', (e) => {
       vectorRing.style.left = `${state.crosshair.x}px`;
       vectorRing.style.top = `${state.crosshair.y}px`;
     }
+
+    // Provide hover feedback when desktop crosshair is over clickable tabs/panels/buttons
+    updateCrosshairUiHover(state.crosshair.x, state.crosshair.y);
   } else {
-    // When pointer lock is not active, allow mouse cursor to drive crosshair so reticle is NEVER frozen
+    // When crosshair is released on desktop, keep OS mouse pointer free without dragging the crosshair
+    if (isDesktopDeviceActive()) {
+      const edgeThreshold = 1;
+      const atEdge = (
+        e.clientX <= edgeThreshold ||
+        e.clientX >= window.innerWidth - edgeThreshold ||
+        e.clientY <= edgeThreshold ||
+        e.clientY >= window.innerHeight - edgeThreshold
+      );
+      if (atEdge && !state.crosshairReleased) {
+        releaseCrosshairCapture('screen-edge');
+      }
+      if (state.crosshairReleased || state.awaitingDesktopPointerCapture) {
+        return;
+      }
+    }
+
+    // Non-desktop / active non-locked fallback: allow mouse cursor to drive crosshair so reticle is never frozen
     if (!state.isGameOver && !isMouseAim) {
       const margin = 10;
       state.crosshair.x = Math.max(margin, Math.min(window.innerWidth - margin, e.clientX));
@@ -9347,6 +9616,14 @@ window.addEventListener('mousemove', (e) => {
     }
   }
 });
+
+if (document.documentElement) {
+  document.documentElement.addEventListener('mouseleave', () => {
+    if (isDesktopDeviceActive() && (state.isPointerLocked || !state.crosshairReleased)) {
+      releaseCrosshairCapture('screen-edge');
+    }
+  });
+}
 
 // =============================================================================
 // MISSION OBJECTIVES & INTERACTIVE CALIBRATION SYSTEM
@@ -11120,15 +11397,119 @@ function spawnEnemyFromWormhole() {
   spawnEnemySwarmFromWormhole();
 }
 
+function enforceEnemyMinDistanceToPlayer(pos, playerPos, minDistUnits) {
+  const rx = pos.x - playerPos.x;
+  const ry = pos.y - playerPos.y;
+  let rz = pos.z - playerPos.z;
+  // Keep enemy in front of player (negative Z relative to player)
+  if (rz > -2.0) {
+    rz = -2.0;
+    pos.z = playerPos.z + rz;
+  }
+  const dist = Math.hypot(rx, ry, rz);
+  if (dist < minDistUnits) {
+    if (dist > 1e-4) {
+      const scale = minDistUnits / dist;
+      pos.set(playerPos.x + rx * scale, playerPos.y + ry * scale, playerPos.z + rz * scale);
+    } else {
+      pos.set(playerPos.x, playerPos.y, playerPos.z - minDistUnits);
+    }
+  }
+}
+
+function applyDefaultEnemyProximityAvoidance(e, delta, activeEnemies, enemyIndex, playerPos, rushMode, baseMinSep = 6.0, scaleMult = 3.2) {
+  if (!Array.isArray(activeEnemies) || activeEnemies.length <= 1) return;
+  const pos = e.mesh.position;
+  const curScaleX = (e.mesh.scale && typeof e.mesh.scale.x === 'number') ? e.mesh.scale.x : 1.0;
+  const rx = pos.x - playerPos.x;
+  const ry = pos.y - playerPos.y;
+  const rz = pos.z - playerPos.z;
+  const rLen = Math.hypot(rx, ry, rz) || 1.0;
+  const rhx = rx / rLen;
+  const rhy = ry / rLen;
+  const rhz = rz / rLen;
+
+  for (let j = 0; j < activeEnemies.length; j++) {
+    if (j === enemyIndex) continue;
+    const other = activeEnemies[j];
+    if (!other || other === e || !other.mesh || other.isActive === false) continue;
+    const oud = other.mesh.userData;
+    if (oud && (oud.inPool || oud.isActive === false)) continue;
+
+    const op = other.mesh.position;
+    const sdx = pos.x - op.x;
+    const sdy = pos.y - op.y;
+    const sdz = pos.z - op.z;
+    const otherScale = (other.mesh.scale && typeof other.mesh.scale.x === 'number') ? other.mesh.scale.x : 1.0;
+    const minSafeSep = Math.max(baseMinSep, (curScaleX + otherScale) * scaleMult);
+    const detectRadius = minSafeSep * 1.65;
+    const sepDistSq = sdx * sdx + sdy * sdy + sdz * sdz;
+    if (sepDistSq >= detectRadius * detectRadius) continue;
+
+    let nx, ny, nz, sepDist;
+    if (sepDistSq > 1e-8) {
+      sepDist = Math.sqrt(sepDistSq);
+      nx = sdx / sepDist;
+      ny = sdy / sepDist;
+      nz = sdz / sepDist;
+    } else {
+      sepDist = 0;
+      const tieAngle = ((enemyIndex >= 0 ? enemyIndex : j) + 1) * 2.3999632;
+      nx = Math.cos(tieAngle);
+      ny = Math.sin(tieAngle);
+      nz = 0;
+    }
+
+    let pushMag = 0;
+    if (sepDist < minSafeSep) {
+      const overlap = minSafeSep - sepDist;
+      pushMag = Math.max(overlap * 0.72, 36.0 * delta);
+    } else {
+      const proxT = (detectRadius - sepDist) / Math.max(1e-4, detectRadius - minSafeSep);
+      pushMag = proxT * proxT * 26.0 * delta;
+    }
+
+    if (rushMode) {
+      const xyLen = Math.hypot(nx, ny);
+      if (xyLen > 0.15) {
+        pos.x += (nx / xyLen) * pushMag;
+        pos.y += (ny / xyLen) * pushMag;
+      } else {
+        const veerAngle = ((enemyIndex >= 0 ? enemyIndex : j) + 1) * 2.3999632;
+        pos.x += Math.cos(veerAngle) * pushMag;
+        pos.y += Math.sin(veerAngle) * pushMag;
+      }
+    } else {
+      // Project separation push tangentially along the combat shell around player so avoidance never pushes enemies closer to player
+      const radialDot = nx * rhx + ny * rhy + nz * rhz;
+      let tx = nx - rhx * radialDot;
+      let ty = ny - rhy * radialDot;
+      let tz = nz - rhz * radialDot;
+      let tLen = Math.hypot(tx, ty, tz);
+      if (tLen < 0.15) {
+        const veerAngle = ((enemyIndex >= 0 ? enemyIndex : j) + 1) * 2.3999632;
+        tx = Math.cos(veerAngle);
+        ty = Math.sin(veerAngle);
+        tz = 0;
+        tLen = 1.0;
+      }
+      const invT = pushMag / tLen;
+      pos.x += tx * invT;
+      pos.y += ty * invT;
+      pos.z += tz * invT;
+    }
+  }
+}
+
 function defaultEnemyMovement(e, delta, context) {
   // Movement logic inactive if in pool or flagged inactive
   if (!e || !e.mesh || e.mesh.userData.inPool || e.mesh.userData.isActive === false || e.isActive === false || e.mesh.userData.movementActive === false) return false;
+  const safeDt = (Number.isFinite(delta) && delta > 0) ? Math.min(delta, 0.1) : 0;
   const now = (context && context.now) || performance.now();
   const playerPos = (context && context.playerPos) || { x: 0, y: 0, z: 0 };
   const laserBolts = (context && context.laserBolts) || [];
   const activeEnemies = (context && context.activeEnemies) || [];
   const enemyIndex = (context && context.enemyIndex !== undefined) ? context.enemyIndex : -1;
-  const distToPlayer = e.mesh.position.distanceTo(playerPos);
 
   // Exact distance definitions: at 420 KM per Three.js unit
   const dist10k = WEAPON_MAX_RANGE_UNITS; // 10,000 KM (~23.8095 units)
@@ -11136,9 +11517,7 @@ function defaultEnemyMovement(e, delta, context) {
   const targetZ10k = playerPos.z - dist10k;
   const spawnZ = (e.spawnPos && typeof e.spawnPos.z === 'number') ? e.spawnPos.z : -6.5;
   const baseScale = e.baseScale || 1.3;
-
-  // Baseline forward posture: nose tilted down (~0.22 rad / 12.6 deg) so top of 3D model is clearly visible
-  const basePitchDown = 0.22;
+  const forwardTilt10Deg = ENEMY_FORWARD_TILT_10DEG_RAD; // Exact 10 deg forward dive tilt
 
   // Requirement: Ensure custom 3D model asset maintains its front-facing orientation:
   // recon_drone_2.8m.glb: 0 rad (rotated 90 deg CCW)
@@ -11156,46 +11535,53 @@ function defaultEnemyMovement(e, delta, context) {
   // Initialize tactical maneuver state machine
   if (!e.maneuverState) {
     e.maneuverState = (e.phase === 'RUSH_OUT') ? 'RUSH_OUT' : 'CRUISE_10K';
-    e.levelPitchProgress = 0.0; // 0.0 = full forward tilt (0.22 rad), 1.0 = level (0.0 rad)
-    e.isLevel = false;
+    e.forwardTiltProgress = 0.0; // 0.0 = level (0 deg), 1.0 = tilted 10 deg forward
+    e.levelPitchProgress = 1.0;
+    e.isLevel = true;
     e.hasFiredThisLevel = false;
     e.nextLevelTime = now + 1500 + Math.random() * 3500;
+    e.nextDive5kTime = now + 2800 + Math.random() * 5200;
   }
 
   if (e.phase === 'RUSH_OUT' || e.maneuverState === 'RUSH_OUT') {
-    // Fly out of the black hole mouth towards player stopping at 10,000 KM
-    e.mesh.position.z += (e.speed || 45) * delta;
-    e.mesh.position.x += (playerPos.x + (e.targetScatterX || 0) * 0.25 - e.mesh.position.x) * delta * 0.55;
-    e.mesh.position.y += (playerPos.y + (e.targetScatterY || 0) * 0.25 - e.mesh.position.y) * delta * 0.55;
+    // Fly out of the wormhole towards player, stopping strictly at 10,000 KM
+    e.mesh.position.z += (e.speed || 45) * safeDt;
+    e.mesh.position.x += (playerPos.x + (e.targetScatterX || 0) * 0.25 - e.mesh.position.x) * safeDt * 0.55;
+    e.mesh.position.y += (playerPos.y + (e.targetScatterY || 0) * 0.25 - e.mesh.position.y) * safeDt * 0.55;
 
-    // Scale up as approaching 10,000 KM
     const totalDist = Math.max(10, targetZ10k - spawnZ);
     const distTraveled = e.mesh.position.z - spawnZ;
     const rushProgress = THREE.MathUtils.clamp(distTraveled / totalDist, 0.0, 1.0);
     const curScale = THREE.MathUtils.lerp(0.12, baseScale, rushProgress);
     e.mesh.scale.set(curScale, curScale, curScale);
 
-    // Tilted forward posture oriented towards player
+    // Inter-enemy proximity detection during rush-out so enemies never collide
+    applyDefaultEnemyProximityAvoidance(e, safeDt, activeEnemies, enemyIndex, playerPos, true, 6.0, 3.2);
+
+    const preClampRushDist = e.mesh.position.distanceTo(playerPos);
+    if (preClampRushDist <= dist10k || e.mesh.position.z >= playerPos.z - 2.0) {
+      enforceEnemyMinDistanceToPlayer(e.mesh.position, playerPos, dist10k);
+      e.phase = 'SCATTER_AND_EVADE';
+      e.maneuverState = 'CRUISE_10K';
+      e.stoppedTime = now;
+      e.forwardTiltProgress = 0.0;
+      e.levelPitchProgress = 1.0;
+      e.isLevel = true;
+      e.nextLevelTime = now + 1500 + Math.random() * 3000;
+      e.nextDive5kTime = now + 2800 + Math.random() * 5200;
+    }
+
     const rushDx = playerPos.x - e.mesh.position.x;
     const rushDy = playerPos.y - e.mesh.position.y;
     const rushDz = Math.max(5.0, playerPos.z - e.mesh.position.z);
     const rushLookYaw = THREE.MathUtils.clamp(Math.atan2(rushDx, rushDz), -0.35, 0.35);
     const rushLookPitch = THREE.MathUtils.clamp(-Math.atan2(rushDy, rushDz), -0.20, 0.20);
-    e.levelPitchProgress = 0.0;
-    e.isLevel = false;
-    e.mesh.rotation.set(basePitchDown + rushLookPitch, rushLookYaw, 0, 'YXZ');
+    e.mesh.rotation.set(rushLookPitch, rushLookYaw, 0, 'YXZ');
 
     const postRushDist = e.mesh.position.distanceTo(playerPos);
     e.distanceToPlayerUnits = postRushDist;
     e.distanceToPlayerKm = postRushDist * KM_PER_WORLD_UNIT;
-    e.inWeaponRange = postRushDist <= dist10k;
-
-    if (postRushDist <= dist10k || e.mesh.position.z >= playerPos.z - 2.0) {
-      e.phase = 'SCATTER_AND_EVADE';
-      e.maneuverState = 'CRUISE_10K';
-      e.stoppedTime = now;
-      e.nextLevelTime = now + 1500 + Math.random() * 3500;
-    }
+    e.inWeaponRange = postRushDist <= (dist10k + WEAPON_RANGE_EPSILON_UNITS);
     return true;
   }
 
@@ -11207,47 +11593,43 @@ function defaultEnemyMovement(e, delta, context) {
   const cellH = 27.5 / rows;
 
   if (now > (e.scatterRetargetTime || 0)) {
-    e.scatterRetargetTime = now + 4000 + Math.random() * 4000;
+    e.scatterRetargetTime = now + 3500 + Math.random() * 4000;
     const maxCol = Math.max(2, Math.floor(cols / 2) - 1);
     const maxRow = Math.max(1, Math.floor(rows / 2) - 1);
     const signX = Math.random() > 0.5 ? 1 : -1;
-    // Align scatter targets to snap grid columns and rows across viewport
     const colSlot = signX * (1 + Math.floor(Math.random() * maxCol));
     const rowSlot = Math.floor((Math.random() * 2 - 1) * maxRow);
     e.targetScatterX = colSlot * cellW;
     e.targetScatterY = rowSlot * cellH;
   }
 
-  // Project lateral scatter onto spherical shell <= 10,000 KM so enemies stay genuinely within 10,000 KM weapon range
+  // Project lateral scatter onto exact 10,000 KM / 5,000 KM spherical combat shells
   const rawScatterX = e.targetScatterX || 0;
   const rawScatterY = e.targetScatterY || 0;
   const scatterDirLen = Math.hypot(rawScatterX, rawScatterY, dist10k) || dist10k;
-  const shellRadius10k = dist10k * 0.94;
+  const shellRadius10k = dist10k;
   const isAt5kPhase = (
     e.maneuverState === 'ADVANCE_5K' ||
     e.maneuverState === 'LEVELING_OFF_5K' ||
     e.maneuverState === 'LEVEL_FIRING_5K' ||
-    e.maneuverState === 'HOLD_5K' ||
-    e.maneuverState === 'TILTING_FORWARD_5K'
+    e.maneuverState === 'HOLD_5K'
   );
   const activeShellRadius = isAt5kPhase ? dist5k : shellRadius10k;
   const screenTargetX = playerPos.x + (rawScatterX / scatterDirLen) * activeShellRadius;
   const screenTargetY = playerPos.y + (rawScatterY / scatterDirLen) * activeShellRadius;
   const shellTargetZ10k = playerPos.z - (dist10k / scatterDirLen) * shellRadius10k;
   const shellTargetZ5k = playerPos.z - (dist10k / scatterDirLen) * dist5k;
-  e.mesh.position.x += (screenTargetX - e.mesh.position.x) * delta * 2.2;
-  e.mesh.position.y += (screenTargetY - e.mesh.position.y) * delta * 2.2;
+  e.mesh.position.x += (screenTargetX - e.mesh.position.x) * safeDt * 2.2;
+  e.mesh.position.y += (screenTargetY - e.mesh.position.y) * safeDt * 2.2;
 
   // Multi-frequency sinusoidal evasive weaves
   const t = (now - (e.stoppedTime || now)) * 0.001;
   const evaVx = Math.sin(t * (e.evaFreqX || 1.8) + (e.evaPhaseX || 0)) * (e.evaAmpX || 3.0);
   const evaVy = Math.cos(t * (e.evaFreqY || 1.6) + (e.evaPhaseY || 0)) * (e.evaAmpY || 2.4);
-  const evaVz = Math.sin(t * (e.evaFreqZ || 1.2) + (e.evaPhaseZ || 0)) * (e.evaAmpZ || 1.6);
-  e.mesh.position.x += evaVx * delta;
-  e.mesh.position.y += evaVy * delta;
-  e.mesh.position.z += evaVz * delta;
+  e.mesh.position.x += evaVx * safeDt;
+  e.mesh.position.y += evaVy * safeDt;
 
-  // Tactical thruster bursts / jukes
+  // Tactical thruster bursts / jukes (lateral evasion so radial floor stays clean)
   if (now >= (e.nextJukeTime || 0)) {
     e.nextJukeTime = now + 1400 + Math.random() * 2000;
     e.jukeEndTime = now + 350 + Math.random() * 350;
@@ -11255,15 +11637,16 @@ function defaultEnemyMovement(e, delta, context) {
       e.jukeVelocity.set(
         (Math.random() - 0.5) * 30,
         (Math.random() - 0.5) * 22,
-        (Math.random() - 0.5) * 6
+        0
       );
     }
   }
   if (e.jukeVelocity) {
     if (now < e.jukeEndTime) {
-      e.mesh.position.addScaledVector(e.jukeVelocity, delta);
+      e.mesh.position.x += e.jukeVelocity.x * safeDt;
+      e.mesh.position.y += e.jukeVelocity.y * safeDt;
     } else {
-      e.jukeVelocity.multiplyScalar(Math.max(0, 1.0 - delta * 4.5));
+      e.jukeVelocity.multiplyScalar(Math.max(0, 1.0 - safeDt * 4.5));
     }
   }
 
@@ -11277,78 +11660,69 @@ function defaultEnemyMovement(e, delta, context) {
       dodgeDir.z = 0;
       if (dodgeDir.lengthSq() > 0.001) {
         dodgeDir.normalize();
-        e.mesh.position.addScaledVector(dodgeDir, 20.0 * delta);
+        e.mesh.position.addScaledVector(dodgeDir, 20.0 * safeDt);
       }
       break;
     }
   }
 
-  // --- Tactical State Machine: Level Off, Fire Weapon, Tilt Forward, Fly to 5000 KM (+2% Scale), Hold 3s, Return to 10000 KM (-2% Scale) ---
+  // --- Tactical State Machine: Cruise & Evade at 10,000 KM, Randomly Tilt 10 deg Forward -> Fly to 5,000 KM -> Level Off -> Hold 1s -> Fly Back to 10,000 KM ---
   switch (e.maneuverState) {
     case 'CRUISE_10K': {
-      // Locking Z proximity around 10,000 KM sphere
-      e.mesh.position.z += (shellTargetZ10k - e.mesh.position.z) * delta * 3.2;
-      e.levelPitchProgress = Math.max(0.0, (e.levelPitchProgress || 0) - delta * 3.0);
-      e.isLevel = false;
-
-      // Base scale at 10,000 KM
+      e.mesh.position.z += (shellTargetZ10k - e.mesh.position.z) * safeDt * 3.4;
+      e.forwardTiltProgress = Math.max(0.0, (e.forwardTiltProgress || 0.0) - safeDt * 3.5);
+      e.levelPitchProgress = 1.0 - e.forwardTiltProgress;
+      e.isLevel = e.forwardTiltProgress <= 0.05;
       e.mesh.scale.set(baseScale, baseScale, baseScale);
 
-      // Random trigger to level off
-      if (now >= (e.nextLevelTime || 0)) {
-        e.maneuverState = 'LEVELING_OFF';
+      if (now >= (e.nextDive5kTime || 0)) {
+        if (Math.random() < 0.55) {
+          e.maneuverState = 'TILTING_FORWARD';
+          e.hasFiredThisLevel = false;
+        } else {
+          e.nextDive5kTime = now + 2200 + Math.random() * 3500;
+        }
+      } else if (now >= (e.nextLevelTime || 0)) {
+        e.maneuverState = 'LEVEL_FIRING';
+        e.levelFireEndTime = now + 600;
         e.hasFiredThisLevel = false;
       }
       break;
     }
 
-    case 'LEVELING_OFF': {
-      // Smoothly transition pitch to level (levelPitchProgress -> 1.0)
-      e.mesh.position.z += (shellTargetZ10k - e.mesh.position.z) * delta * 3.2;
-      e.levelPitchProgress = Math.min(1.0, (e.levelPitchProgress || 0) + delta * 2.8);
-      e.mesh.scale.set(baseScale, baseScale, baseScale);
-
-      if (e.levelPitchProgress >= 0.96) {
-        e.levelPitchProgress = 1.0;
-        e.isLevel = true;
-        e.maneuverState = 'LEVEL_FIRING';
-        e.levelFireEndTime = now + 600; // ~600ms firing window while level
-
-        // Only fire weapon when level
-        if (!e.hasFiredThisLevel) {
-          e.hasFiredThisLevel = true;
-          if (typeof activeEnemyWeaponHandler === 'function') {
-            try { activeEnemyWeaponHandler(e, context); } catch (err) {}
-          } else {
-            fireEnemyWeaponBolt(e);
-          }
-        }
-      }
-      break;
-    }
-
+    case 'LEVELING_OFF':
     case 'LEVEL_FIRING': {
-      // Maintain level orientation and allow weapon fire
-      e.mesh.position.z += (shellTargetZ10k - e.mesh.position.z) * delta * 3.2;
+      e.mesh.position.z += (shellTargetZ10k - e.mesh.position.z) * safeDt * 3.4;
+      e.forwardTiltProgress = 0.0;
       e.levelPitchProgress = 1.0;
       e.isLevel = true;
       e.mesh.scale.set(baseScale, baseScale, baseScale);
 
+      if (!e.hasFiredThisLevel) {
+        e.hasFiredThisLevel = true;
+        if (typeof activeEnemyWeaponHandler === 'function') {
+          try { activeEnemyWeaponHandler(e, context); } catch (err) {}
+        } else {
+          fireEnemyWeaponBolt(e);
+        }
+      }
       if (now >= (e.levelFireEndTime || 0)) {
-        e.isLevel = false;
-        e.maneuverState = 'TILTING_FORWARD';
+        e.maneuverState = 'CRUISE_10K';
+        e.nextLevelTime = now + 2200 + Math.random() * 3500;
       }
       break;
     }
 
     case 'TILTING_FORWARD': {
-      // Smoothly tilt back forward (levelPitchProgress -> 0.0)
-      e.mesh.position.z += (shellTargetZ10k - e.mesh.position.z) * delta * 3.2;
-      e.levelPitchProgress = Math.max(0.0, (e.levelPitchProgress || 1.0) - delta * 2.8);
+      // Smoothly tilt 10 degrees forward before flying to 5,000 KM
+      e.mesh.position.z += (shellTargetZ10k - e.mesh.position.z) * safeDt * 3.4;
+      e.forwardTiltProgress = Math.min(1.0, (e.forwardTiltProgress || 0.0) + safeDt * 3.5);
+      e.levelPitchProgress = 1.0 - e.forwardTiltProgress;
       e.isLevel = false;
       e.mesh.scale.set(baseScale, baseScale, baseScale);
 
-      if (e.levelPitchProgress <= 0.04) {
+      if (e.forwardTiltProgress >= 0.98) {
+        e.forwardTiltProgress = 1.0;
         e.levelPitchProgress = 0.0;
         e.maneuverState = 'ADVANCE_5K';
       }
@@ -11356,34 +11730,52 @@ function defaultEnemyMovement(e, delta, context) {
     }
 
     case 'ADVANCE_5K': {
-      // Fly forward to 5,000 KM from player, scaling 2% bigger as it gets closer
+      // Fly forward while tilted 10 degrees forward to within 5,000 KM of the player
+      e.forwardTiltProgress = 1.0;
       e.levelPitchProgress = 0.0;
       e.isLevel = false;
-
-      // Smooth flight forward towards shellTargetZ5k
-      e.mesh.position.z += (shellTargetZ5k - e.mesh.position.z) * delta * 3.5;
+      e.mesh.position.z += (shellTargetZ5k - e.mesh.position.z) * safeDt * 3.6;
 
       const zSpan5k = Math.max(0.5, shellTargetZ5k - shellTargetZ10k);
       const advanceProgress = THREE.MathUtils.clamp((e.mesh.position.z - shellTargetZ10k) / zSpan5k, 0.0, 1.0);
-      const scaleFactor = 1.0 + 0.02 * advanceProgress; // 2% bigger as it gets closer
-      const curScale = baseScale * scaleFactor;
+      const curScale = baseScale * (1.0 + 0.02 * advanceProgress);
       e.mesh.scale.set(curScale, curScale, curScale);
 
-      if (advanceProgress >= 0.98 || Math.abs(shellTargetZ5k - e.mesh.position.z) < 0.2) {
+      const curDist5kCheck = e.mesh.position.distanceTo(playerPos);
+      if (curDist5kCheck <= dist5k + 0.08 || Math.abs(shellTargetZ5k - e.mesh.position.z) < 0.08) {
         e.mesh.position.z = shellTargetZ5k;
-        e.maneuverState = 'HOLD_5K';
-        e.hold5kEndTime = now + 3000; // Hold for 3 seconds
+        e.maneuverState = 'LEVELING_OFF_5K';
+        e.hasFiredThisLevel = false;
       }
       break;
     }
 
-    case 'HOLD_5K': {
-      // Maintain position at 5,000 KM for 3 seconds, staying 2% bigger and tilted forward
-      e.levelPitchProgress = 0.0;
-      e.isLevel = false;
-      e.mesh.position.z += (shellTargetZ5k - e.mesh.position.z) * delta * 3.5;
+    case 'LEVELING_OFF_5K': {
+      // Level off from 10-degree forward tilt to 0 degrees at 5,000 KM
+      e.mesh.position.z += (shellTargetZ5k - e.mesh.position.z) * safeDt * 3.6;
+      e.forwardTiltProgress = Math.max(0.0, (e.forwardTiltProgress || 1.0) - safeDt * 4.0);
+      e.levelPitchProgress = 1.0 - e.forwardTiltProgress;
+      const curScale = baseScale * 1.02;
+      e.mesh.scale.set(curScale, curScale, curScale);
 
-      const curScale = baseScale * 1.02; // Stays 2% bigger
+      if (e.forwardTiltProgress <= 0.02) {
+        e.forwardTiltProgress = 0.0;
+        e.levelPitchProgress = 1.0;
+        e.isLevel = true;
+        e.maneuverState = 'HOLD_5K';
+        e.hold5kEndTime = now + ENEMY_HOLD_5K_DURATION_MS; // Hold 1 second after leveling off
+      }
+      break;
+    }
+
+    case 'LEVEL_FIRING_5K':
+    case 'HOLD_5K': {
+      // Hold level at 5,000 KM for 1 second, then fly back to 10,000 KM
+      e.forwardTiltProgress = 0.0;
+      e.levelPitchProgress = 1.0;
+      e.isLevel = true;
+      e.mesh.position.z += (shellTargetZ5k - e.mesh.position.z) * safeDt * 3.6;
+      const curScale = baseScale * 1.02;
       e.mesh.scale.set(curScale, curScale, curScale);
 
       if (now >= (e.hold5kEndTime || 0)) {
@@ -11393,98 +11785,85 @@ function defaultEnemyMovement(e, delta, context) {
     }
 
     case 'RETREAT_10K': {
-      // Fly back to 10,000 KM from player, scaling back down by 2% as it gets farther away
-      e.levelPitchProgress = 0.0;
-      e.isLevel = false;
-
-      e.mesh.position.z += (shellTargetZ10k - e.mesh.position.z) * delta * 2.8;
+      // Fly level back to 10,000 KM from player
+      e.forwardTiltProgress = 0.0;
+      e.levelPitchProgress = 1.0;
+      e.isLevel = true;
+      e.mesh.position.z += (shellTargetZ10k - e.mesh.position.z) * safeDt * 3.0;
 
       const zSpanRetreat = Math.max(0.5, shellTargetZ5k - shellTargetZ10k);
       const retreatProgress = THREE.MathUtils.clamp((shellTargetZ5k - e.mesh.position.z) / zSpanRetreat, 0.0, 1.0);
-      const scaleFactor = 1.02 - 0.02 * retreatProgress; // Scales back down by 2%
-      const curScale = baseScale * scaleFactor;
+      const curScale = baseScale * (1.02 - 0.02 * retreatProgress);
       e.mesh.scale.set(curScale, curScale, curScale);
 
-      if (retreatProgress >= 0.98 || Math.abs(shellTargetZ10k - e.mesh.position.z) < 0.2) {
+      const curRetreatDist = e.mesh.position.distanceTo(playerPos);
+      if (curRetreatDist >= dist10k - 0.08 || Math.abs(shellTargetZ10k - e.mesh.position.z) < 0.08) {
         e.mesh.position.z = shellTargetZ10k;
         e.mesh.scale.set(baseScale, baseScale, baseScale);
         e.maneuverState = 'CRUISE_10K';
-        e.nextLevelTime = now + 2500 + Math.random() * 4500; // Random next cycle
+        e.nextDive5kTime = now + 3500 + Math.random() * 6000;
+        e.nextLevelTime = now + 1800 + Math.random() * 3200;
       }
       break;
     }
 
     default: {
       e.maneuverState = 'CRUISE_10K';
+      e.forwardTiltProgress = 0.0;
+      e.levelPitchProgress = 1.0;
+      e.isLevel = true;
       break;
     }
   }
 
-  // --- Look-At Player Orientation & Snap Grid Alignment ---
-  // Vector from enemy to player position
+  // --- Inter-Enemy Proximity Detection & Tangential Separation ---
+  applyDefaultEnemyProximityAvoidance(e, safeDt, activeEnemies, enemyIndex, playerPos, false, 6.0, 3.2);
+
+  // --- Strict Minimum Distance Enforcement (10,000 KM normal, 5,000 KM during random dive) ---
+  const isDiveInwardAllowed = (
+    e.maneuverState === 'ADVANCE_5K' ||
+    e.maneuverState === 'LEVELING_OFF_5K' ||
+    e.maneuverState === 'LEVEL_FIRING_5K' ||
+    e.maneuverState === 'HOLD_5K' ||
+    e.maneuverState === 'RETREAT_10K'
+  );
+  enforceEnemyMinDistanceToPlayer(e.mesh.position, playerPos, isDiveInwardAllowed ? dist5k : dist10k);
+
+  // --- Look-At Player Orientation & 10-Degree Forward Dive Tilt ---
   const dx = playerPos.x - e.mesh.position.x;
   const dy = playerPos.y - e.mesh.position.y;
   const dz = Math.max(5.0, playerPos.z - e.mesh.position.z);
-
-  // Exact bearing angles towards player
   const rawLookYaw = Math.atan2(dx, dz);
   const rawLookPitch = -Math.atan2(dy, dz);
 
-  // Angular resolution of each snap grid cell at stop distance
-  const gridYawStep = cellW / dist10k;   // ~0.136 rad (~7.8 deg)
-  const gridPitchStep = cellH / dist10k; // ~0.165 rad (~9.4 deg)
+  const gridYawStep = cellW / dist10k;
+  const gridPitchStep = cellH / dist10k;
   const snappedYaw = Math.round(rawLookYaw / gridYawStep) * gridYawStep;
   const snappedPitch = Math.round(rawLookPitch / gridPitchStep) * gridPitchStep;
+  const lookYaw = THREE.MathUtils.clamp(THREE.MathUtils.lerp(rawLookYaw, snappedYaw, 0.45), -0.45, 0.45);
+  const lookPitch = THREE.MathUtils.clamp(THREE.MathUtils.lerp(rawLookPitch, snappedPitch, 0.45), -0.28, 0.28);
 
-  // Rotate smoothly so models always look at player, softly aligned to snap grid cells
-  const lookYaw = THREE.MathUtils.clamp(
-    THREE.MathUtils.lerp(rawLookYaw, snappedYaw, 0.45),
-    -0.45, 0.45
-  );
-  const lookPitch = THREE.MathUtils.clamp(
-    THREE.MathUtils.lerp(rawLookPitch, snappedPitch, 0.45),
-    -0.28, 0.28
-  );
-
-  // --- Banking, Pitch, and Orientation ---
   const jukeVx = e.jukeVelocity ? e.jukeVelocity.x : 0;
   const jukeVy = e.jukeVelocity ? e.jukeVelocity.y : 0;
   const netVx = (screenTargetX - e.mesh.position.x) * 1.1 + jukeVx + evaVx;
   const netVy = (screenTargetY - e.mesh.position.y) * 1.1 + jukeVy + evaVy;
 
-  const roll = -THREE.MathUtils.clamp(netVx * 0.045, -0.65, 0.65);
-  const yaw = lookYaw + THREE.MathUtils.clamp(-netVx * 0.02, -0.22, 0.22);
-
-  // Transition between forward tilt (~0.22 rad) and level (0.0 rad), plus look-at pitch to player
-  const effectiveBasePitch = basePitchDown * (1.0 - (e.levelPitchProgress || 0));
-  const pitch = effectiveBasePitch + lookPitch + THREE.MathUtils.clamp(netVy * 0.035, -0.18, 0.18);
+  const isLeveledAt5k = (e.maneuverState === 'HOLD_5K' || e.maneuverState === 'LEVEL_FIRING_5K');
+  const dynWeight = isLeveledAt5k ? 0.15 : 1.0;
+  const roll = -THREE.MathUtils.clamp(netVx * 0.045, -0.65, 0.65) * dynWeight;
+  const yaw = lookYaw + THREE.MathUtils.clamp(-netVx * 0.02, -0.22, 0.22) * dynWeight;
+  const effectiveForwardTilt = forwardTilt10Deg * (e.forwardTiltProgress || 0.0);
+  const pitch = effectiveForwardTilt + (isLeveledAt5k ? 0.0 : (lookPitch + THREE.MathUtils.clamp(netVy * 0.035, -0.18, 0.18)));
   e.mesh.rotation.set(pitch, yaw, roll, 'YXZ');
 
   if (e.mesh.userData && e.mesh.userData.spinRing) {
-    e.mesh.userData.spinRing.rotation.z += 6.0 * delta;
-  }
-
-  // --- Proximity Detection & Repulsion: Smoothly prevent collisions between enemies ---
-  for (let j = 0; j < activeEnemies.length; j++) {
-    if (j === enemyIndex) continue;
-    const other = activeEnemies[j];
-    if (!other || !other.mesh) continue;
-    const sepVec = new THREE.Vector3().subVectors(e.mesh.position, other.mesh.position);
-    const sepDist = sepVec.length();
-    const otherScale = (other.mesh.scale && typeof other.mesh.scale.x === 'number') ? other.mesh.scale.x : 1.0;
-    const curScaleX = (e.mesh.scale && typeof e.mesh.scale.x === 'number') ? e.mesh.scale.x : 1.0;
-    const minSafeSep = Math.max(5.5, (curScaleX + otherScale) * 2.8);
-    if (sepDist < minSafeSep && sepDist > 0.001) {
-      const overlapFactor = (minSafeSep - sepDist) / minSafeSep;
-      const repulse = sepVec.normalize().multiplyScalar(overlapFactor * 20.0 * delta);
-      e.mesh.position.add(repulse);
-    }
+    e.mesh.userData.spinRing.rotation.z += 6.0 * safeDt;
   }
 
   const finalDistToPlayer = e.mesh.position.distanceTo(playerPos);
   e.distanceToPlayerUnits = finalDistToPlayer;
   e.distanceToPlayerKm = finalDistToPlayer * KM_PER_WORLD_UNIT;
-  e.inWeaponRange = finalDistToPlayer <= dist10k;
+  e.inWeaponRange = finalDistToPlayer <= (dist10k + WEAPON_RANGE_EPSILON_UNITS);
 
   return true;
 }
@@ -11617,7 +11996,7 @@ function updateEnemiesCombat(delta) {
     const postMoveDist = e.mesh.position.distanceTo(playerPos);
     e.distanceToPlayerUnits = postMoveDist;
     e.distanceToPlayerKm = postMoveDist * KM_PER_WORLD_UNIT;
-    e.inWeaponRange = postMoveDist <= WEAPON_MAX_RANGE_UNITS;
+    e.inWeaponRange = postMoveDist <= (WEAPON_MAX_RANGE_UNITS + WEAPON_RANGE_EPSILON_UNITS);
     updateEnemyShieldDecals(e.mesh, delta, now * 0.001);
 
     // Decoupled Enemy Multi-Weapon Firing: each weapon checks its own millisecond cadence timer
@@ -15118,11 +15497,13 @@ if (toggleAudioBtn) {
 
 const toggleHudBtn = document.getElementById('btn-toggle-hud');
 const flightPanel = document.getElementById('flight-panel');
-if (toggleHudBtn) {
+  if (toggleHudBtn) {
   toggleHudBtn.addEventListener('click', () => {
     state.hudVisible = !state.hudVisible;
     const hudLayer = document.getElementById('hud-layer');
     if (hudLayer) hudLayer.style.display = state.hudVisible ? 'block' : 'none';
+    const crosshairOverlay = document.getElementById('crosshair-overlay');
+    if (crosshairOverlay) crosshairOverlay.style.display = state.hudVisible ? 'block' : 'none';
     if (!state.hudVisible) {
       closeAllPanels();
     }

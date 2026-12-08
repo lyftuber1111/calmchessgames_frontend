@@ -1,8 +1,8 @@
-import * as BasePool from '../js/warp_origin_pool.js';
-import { createDronePhaseInterceptor3Mesh } from './warp_origin_images/drone_phase_interceptor_3.js';
-import { createReconDroneMesh } from './warp_origin_images/recon_drone_2.8m.js';
+import * as BasePool from '../js/warp_origin_pool.js?v=20261207_destruct_pool_v2';
+import { createDronePhaseInterceptor3Mesh } from './warp_origin_images/drone_phase_interceptor_3.js?v=20261207_destruct_pool_v2';
+import { createReconDroneMesh } from './warp_origin_images/recon_drone_2.8m.js?v=20261207_destruct_pool_v2';
 
-export * from '../js/warp_origin_pool.js';
+export * from '../js/warp_origin_pool.js?v=20261207_destruct_pool_v2';
 
 function withDeviceFactories(stageConfig = {}, options = {}) {
   return {

@@ -2,6 +2,12 @@ import * as THREE from 'three';
 import { createSunGraphic, installStageSun, enhanceEnemySunlightReflectance } from '../js/sun_0.js';
 import { createWormholeGraphic, installStageWormhole } from '../js/wormhole_graphic_0.js';
 import {
+  DESTRUCT_DECAL_NAME as STAGE_DESTRUCT_DECAL_NAME,
+  DECIMATE_DECAL_NAME as STAGE_SHIELD_DECIMATE_DECAL_NAME,
+  getOrCreateSceneDecalPoolsManager
+} from '../js/enemy_decal_pools_0.js';
+import { syncEnemyShieldDecals } from '../js/enemy_shield_decals_0.js';
+import {
   createStagePool,
   SingularityCoreObjectPool,
   SingularityProceduralEnemyPool,
@@ -15,13 +21,13 @@ import {
   COCKPIT_CRACKS_GLB_URL,
   STAGE_COCKPIT_CRACKS_ASSET_URL,
   STAGE_COCKPIT_CRACKS_ASSET_TYPE
-} from './singularity_core_pool.js';
+} from './singularity_core_pool.js?v=20261207_destruct_pool_v2';
 import {
   createSingularityGuardian,
   createSingularityGuardianMesh,
   weaponDecalName as SINGULARITY_WEAPON_DECAL_NAME,
   metadata as SINGULARITY_GUARDIAN_METADATA
-} from './singularity_core_images/singularity_guardian.js';
+} from './singularity_core_images/singularity_guardian.js?v=20261207_destruct_pool_v2';
 
 export const SINGULARITY_GUARDIAN_WEAPON_DECAL_NAME = SINGULARITY_WEAPON_DECAL_NAME || 'Decal_LaserBurn_Central_Weapon';
 export const SINGULARITY_WEAPON_FIRE_DURATION_MS = 1000;
@@ -411,7 +417,9 @@ export const stageConfig = {
         "quick_effect_color": "#a855f7",
         "quick_effect_intensity": 1,
         "quick_effect_speed": 1,
-        "destruction_particle_type": "procedural_quantum_implosion",
+        "destruction_particle_type": "destruct_decal",
+        "destruction_decal": "destruct",
+        "shield_decimate_decal": "decimate_decal",
         "destruction_particle_url": "",
         "destruction_particle_count": 80,
         "destruction_particle_color": "#a855f7",
@@ -3684,6 +3692,73 @@ export function applyStage(engineApi) {
   return stageConfig;
 }
 
+
+// =============================================================================
+// POOLED ENEMY DESTRUCT & SHIELD DECIMATE DECAL CONTROLLERS
+// Replaces legacy destruct particles with pooled `destruct` decal for all enemies
+// and pooled `decimate_decal` whenever an enemy shield is deployed.
+// =============================================================================
+export { STAGE_DESTRUCT_DECAL_NAME, STAGE_SHIELD_DECIMATE_DECAL_NAME };
+
+function _resolveStageDecalPool(stagePool = null) {
+  if (stagePool && typeof stagePool.spawnDestructDecal === 'function') return stagePool;
+  if (typeof window !== 'undefined' && window.stageObjectPool && typeof window.stageObjectPool.spawnDestructDecal === 'function') {
+    return window.stageObjectPool;
+  }
+  return null;
+}
+
+function _hasEnemyShieldDeployed(enemyOrMesh) {
+  if (!enemyOrMesh) return false;
+  if (typeof enemyOrMesh.currentShieldHits === 'number' && enemyOrMesh.currentShieldHits > 0) return true;
+  const mesh = enemyOrMesh.mesh ? enemyOrMesh.mesh : enemyOrMesh;
+  if (!mesh) return false;
+  if (mesh.userData && typeof mesh.userData.currentShieldHits === 'number' && mesh.userData.currentShieldHits > 0) return true;
+  const ctrl = mesh.userData && mesh.userData.shieldDecalsController;
+  if (ctrl && ctrl.meshes) {
+    if ((ctrl.meshes.barrier && ctrl.meshes.barrier.visible) || (ctrl.meshes.emitterRing && ctrl.meshes.emitterRing.visible)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function triggerStageEnemyShieldDecimateDecal(enemyOrMesh, impactDir = null, options = { loop: false }, stagePool = null) {
+  const mesh = enemyOrMesh && enemyOrMesh.mesh ? enemyOrMesh.mesh : enemyOrMesh;
+  if (!mesh) return null;
+  const pool = _resolveStageDecalPool(stagePool);
+  if (pool && typeof pool.spawnDecimateDecal === 'function') {
+    return pool.spawnDecimateDecal(mesh, impactDir, options);
+  }
+  const sc = (mesh.parent && mesh.parent.isScene) ? mesh.parent : (typeof window !== 'undefined' && window.scene ? window.scene : null);
+  if (sc) {
+    const mgr = getOrCreateSceneDecalPoolsManager(sc);
+    if (mgr) return mgr.spawnDecimate(mesh, impactDir, options);
+  }
+  return null;
+}
+
+export function triggerStageEnemyDestructDecal(enemyOrMesh, config = null, stagePool = null, options = { loop: false }) {
+  const mesh = enemyOrMesh && enemyOrMesh.mesh ? enemyOrMesh.mesh : enemyOrMesh;
+  const cfg = config || (enemyOrMesh && enemyOrMesh.config) || (mesh && mesh.userData && mesh.userData.config) || {};
+  if (mesh && _hasEnemyShieldDeployed(enemyOrMesh)) {
+    if (mesh.userData && mesh.userData.shieldDecalsController) {
+      syncEnemyShieldDecals(mesh, 0, 0);
+    }
+    triggerStageEnemyShieldDecimateDecal(enemyOrMesh, null, { loop: false, followEnemy: false }, stagePool);
+  }
+  const pool = _resolveStageDecalPool(stagePool);
+  if (pool && typeof pool.spawnDestructDecal === 'function') {
+    return pool.spawnDestructDecal(mesh, cfg, options);
+  }
+  const sc = (mesh && mesh.parent && mesh.parent.isScene) ? mesh.parent : (typeof window !== 'undefined' && window.scene ? window.scene : null);
+  if (sc) {
+    const mgr = getOrCreateSceneDecalPoolsManager(sc);
+    if (mgr) return mgr.spawnDestruct(mesh, cfg, options);
+  }
+  return null;
+}
+
 export default {
   stageConfig,
   createStagePool,
@@ -3757,7 +3832,11 @@ export default {
   installStageSun,
   enhanceEnemySunlightReflectance,
   createWormholeGraphic,
-  installStageWormhole
+  installStageWormhole,
+  STAGE_DESTRUCT_DECAL_NAME,
+  STAGE_SHIELD_DECIMATE_DECAL_NAME,
+  triggerStageEnemyShieldDecimateDecal,
+  triggerStageEnemyDestructDecal
 };
 
 export {

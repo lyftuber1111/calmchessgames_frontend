@@ -1,8 +1,8 @@
-import * as BasePool from '../js/nebula_outpost_pool.js?v=20261207_destruct_v1';
-import { createSector6InterceptorMesh } from './nebula_outpost_images/sector6_interceptor.js?v=20261207_destruct_v1';
-import { createSector6ReconDroneMesh } from './nebula_outpost_images/sector6_recon_drone.js?v=20261207_destruct_v1';
+import * as BasePool from '../js/nebula_outpost_pool.js?v=20261207_destruct_pool_v2';
+import { createSector6InterceptorMesh } from './nebula_outpost_images/sector6_interceptor.js?v=20261207_destruct_pool_v2';
+import { createSector6ReconDroneMesh } from './nebula_outpost_images/sector6_recon_drone.js?v=20261207_destruct_pool_v2';
 
-export * from '../js/nebula_outpost_pool.js?v=20261207_destruct_v1';
+export * from '../js/nebula_outpost_pool.js?v=20261207_destruct_pool_v2';
 
 function withDeviceFactories(stageConfig = {}, options = {}) {
   return {

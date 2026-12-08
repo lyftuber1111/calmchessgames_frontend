@@ -1,4 +1,23 @@
 import * as THREE from 'three';
+import {
+  DESTRUCT_DECAL_NAME,
+  DECIMATE_DECAL_NAME,
+  EnemyDestructDecalPool,
+  EnemyDecimateDecalPool,
+  EnemyDecalPoolsManager,
+  prewarmEnemyDestructTemplate,
+  resolveEnemyDecalTemplateKey
+} from './enemy_decal_pools_0.js';
+
+export {
+  DESTRUCT_DECAL_NAME,
+  DECIMATE_DECAL_NAME,
+  EnemyDestructDecalPool,
+  EnemyDecimateDecalPool,
+  EnemyDecalPoolsManager,
+  prewarmEnemyDestructTemplate,
+  resolveEnemyDecalTemplateKey
+};
 
 /**
  * Wormhole XR - Universal Three.js Object Pool
@@ -703,6 +722,17 @@ export class StageObjectPool {
     this.playerWeaponPools = new Map();
     this.enemyWeaponPools = new Map();
 
+    // Dedicated separate decal pools (`destruct` & `decimate_decal`) loaded once per stage
+    // for zero-allocation combat destruction and shield decimation across all devices
+    this.hasSeparateDecalPools = true;
+    this.decalPoolsManager = new EnemyDecalPoolsManager(scene, {
+      THREE,
+      destructPoolSize: (options && options.destructPoolSize) || (stageConfig && stageConfig.destruct_decal_pool_size) || 10,
+      decimatePoolSize: (options && options.decimatePoolSize) || (stageConfig && stageConfig.decimate_decal_pool_size) || 10
+    });
+    this.destructDecalPool = this.decalPoolsManager.destructDecalPool;
+    this.decimateDecalPool = this.decalPoolsManager.decimateDecalPool;
+
     this.initPools();
 
     this.cockpitCracksOverlayPool = null;
@@ -985,6 +1015,7 @@ export class StageObjectPool {
       if (this.enemyPools.has(primaryKey)) continue;
 
       const poolSize = Math.max(12, Math.min(enemyCfg.pool_size || 16, 20));
+      let prewarmedDestruct = false;
       const pool = new MeshPool(
         this.scene,
         null,
@@ -993,7 +1024,7 @@ export class StageObjectPool {
         () => {
           let mesh = null;
           if (enemyBuilderFn) {
-            mesh = enemyBuilderFn(enemyCfg);
+            mesh = enemyBuilderFn({ ...enemyCfg, pooledDecals: true });
           }
           if (!mesh) {
             mesh = new THREE.Group();
@@ -1002,6 +1033,14 @@ export class StageObjectPool {
           mesh.userData = mesh.userData || {};
           mesh.userData.pooledEnemyKey = primaryKey;
           mesh.userData.isEnemyGraphic = true;
+          mesh.userData.usesPooledDecals = true;
+          if (!prewarmedDestruct && this.decalPoolsManager) {
+            prewarmedDestruct = true;
+            try {
+              const tplKey = resolveEnemyDecalTemplateKey(mesh, enemyCfg);
+              this.decalPoolsManager.prewarmEnemyTemplate(tplKey, mesh);
+            } catch (_) {}
+          }
           return mesh;
         },
         lifecycleHooks
@@ -1245,6 +1284,50 @@ export class StageObjectPool {
     mesh.userData.weaponsActive = false;
   }
 
+  // --- SEPARATE POOLED DECALS (`destruct` & `decimate_decal`) ---
+
+  prewarmEnemyDestructTemplate(enemyKey, enemyMesh, options = {}) {
+    if (!this.decalPoolsManager || this._disposed) return null;
+    return this.decalPoolsManager.prewarmEnemyTemplate(enemyKey, enemyMesh, options);
+  }
+
+  spawnDestructDecal(enemyMesh, enemyConfig = null, options = {}) {
+    if (!this.decalPoolsManager || this._disposed) return null;
+    return this.decalPoolsManager.spawnDestruct(enemyMesh, enemyConfig, options);
+  }
+
+  spawnDecimateDecal(enemyMesh, worldImpactDir = null, options = {}) {
+    if (!this.decalPoolsManager || this._disposed) return null;
+    return this.decalPoolsManager.spawnDecimate(enemyMesh, worldImpactDir, options);
+  }
+
+  updateDecalPools(dt = 0.016, elapsedSec = null) {
+    if (!this.decalPoolsManager || this._disposed) return;
+    this.decalPoolsManager.update(dt, elapsedSec);
+  }
+
+  setDestructDecalsEnabled(enabled) {
+    if (this.decalPoolsManager) this.decalPoolsManager.setDestructEnabled(enabled);
+  }
+
+  setDecimateDecalsEnabled(enabled) {
+    if (this.decalPoolsManager) this.decalPoolsManager.setDecimateEnabled(enabled);
+  }
+
+  setDecalPoolsOpacity(opacity) {
+    if (this.decalPoolsManager) this.decalPoolsManager.setOpacity(opacity);
+  }
+
+  despawnAllDecals() {
+    if (this.decalPoolsManager) {
+      this.decalPoolsManager.despawnAll();
+    }
+  }
+
+  getDecalPoolStats() {
+    return this.decalPoolsManager ? this.decalPoolsManager.getStats() : null;
+  }
+
   // --- CLEANUP METHODS ---
 
   despawnAllEnemies() {
@@ -1265,10 +1348,17 @@ export class StageObjectPool {
   despawnAll() {
     this.despawnAllEnemies();
     this.despawnAllWeapons();
+    this.despawnAllDecals();
   }
 
   dispose() {
     this._disposed = true;
+    if (this.decalPoolsManager && typeof this.decalPoolsManager.dispose === 'function') {
+      this.decalPoolsManager.dispose();
+    }
+    this.decalPoolsManager = null;
+    this.destructDecalPool = null;
+    this.decimateDecalPool = null;
     const uniqueEnemyPools = new Set(this.enemyPools.values());
     for (const pool of uniqueEnemyPools) {
       if (pool && typeof pool.dispose === 'function') pool.dispose();

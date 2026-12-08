@@ -1,7 +1,7 @@
-import * as BasePool from '../js/final_boss_stage_pool.js?v=20261207_destruct_v1';
-import { createSingularityOverlordMesh } from './final_boss_stage_images/singularity_overlord_00.js?v=20261207_destruct_v1';
+import * as BasePool from '../js/final_boss_stage_pool.js?v=20261207_destruct_pool_v2';
+import { createSingularityOverlordMesh } from './final_boss_stage_images/singularity_overlord_00.js?v=20261207_destruct_pool_v2';
 
-export * from '../js/final_boss_stage_pool.js?v=20261207_destruct_v1';
+export * from '../js/final_boss_stage_pool.js?v=20261207_destruct_pool_v2';
 
 function withDeviceFactories(stageConfig = {}, options = {}) {
   return {

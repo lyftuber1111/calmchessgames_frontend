@@ -1,7 +1,7 @@
-import * as BasePool from '../js/singularity_core_pool.js';
-import { createSingularityGuardianMesh } from './singularity_core_images/singularity_guardian.js';
+import * as BasePool from '../js/singularity_core_pool.js?v=20261207_destruct_pool_v2';
+import { createSingularityGuardianMesh } from './singularity_core_images/singularity_guardian.js?v=20261207_destruct_pool_v2';
 
-export * from '../js/singularity_core_pool.js';
+export * from '../js/singularity_core_pool.js?v=20261207_destruct_pool_v2';
 
 function withDeviceFactories(stageConfig = {}, options = {}) {
   return {

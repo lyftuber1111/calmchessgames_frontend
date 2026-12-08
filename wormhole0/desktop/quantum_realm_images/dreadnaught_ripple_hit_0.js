@@ -22,6 +22,31 @@ import * as THREE from 'three';
 export const destructDecalName = 'destruct';
 
 function createHullDestructDecal(T, parentGroup, opts = {}) {
+  if (opts && opts.pooledDecals) {
+    let _stubOpacity = 1.0;
+    const triggerPooled = (triggerOpts = {}) => {
+      const sp = (typeof window !== 'undefined' && window.stageObjectPool) ? window.stageObjectPool : null;
+      if (sp && typeof sp.spawnDestructDecal === 'function') {
+        const host = (parentGroup && parentGroup.parent && parentGroup.parent.userData && parentGroup.parent.userData.isEnemyGraphic)
+          ? parentGroup.parent
+          : parentGroup;
+        sp.spawnDestructDecal(host, null, triggerOpts);
+      }
+    };
+    return {
+      name: destructDecalName,
+      mesh: null,
+      material: null,
+      uniforms: null,
+      isPooledStub: true,
+      update() {},
+      setEnabled(enabled) { if (enabled) triggerPooled({ loop: false }); },
+      trigger: triggerPooled,
+      rebuild() {},
+      setOpacity(op) { _stubOpacity = Math.max(0, Math.min(1, Number.isFinite(op) ? op : 1.0)); },
+      getOpacity: () => _stubOpacity
+    };
+  }
   const targetHexCount = Math.max(96, Math.floor(opts.hexCount || 360));
   const radialMeters = Number.isFinite(opts.radialMeters) ? opts.radialMeters : 1.0;
   const breakDuration = 0.28;
@@ -1086,7 +1111,7 @@ export function createQuantumOmegaDreadnought(api = {}) {
   bodyGroup.position.set(0, BASE_CENTER_Y, 0);
   rootGroup.add(bodyGroup);
 
-  const destructCtrl = createHullDestructDecal(T, bodyGroup, { hexCount: 380, radialMeters: 1.0, decimateDuration: 1.0 });
+  const destructCtrl = createHullDestructDecal(T, bodyGroup, { hexCount: 380, radialMeters: 1.0, decimateDuration: 1.0, pooledDecals: Boolean(api && api.pooledDecals) });
   const setDestructDecalEnabled = (enabled) => destructCtrl.setEnabled(enabled);
   const triggerModelDestruct = (opts = {}) => destructCtrl.trigger(opts);
 
@@ -2196,7 +2221,8 @@ export function createQuantumOmegaDreadnought(api = {}) {
     }
   });
 
-  const decimateDecalGeo = buildGoldbergHexDecimateGeo(2.89, 1.07, 4.13, 6);
+  const _usePooledDecimateDecal = Boolean(api && api.pooledDecals);
+  const decimateDecalGeo = _usePooledDecimateDecal ? new T.BufferGeometry() : buildGoldbergHexDecimateGeo(2.89, 1.07, 4.13, 6);
   const decimateDecalMesh = new T.Mesh(decimateDecalGeo, decimateDecalMat);
   decimateDecalMesh.name = decimateDecalName;
   decimateDecalMesh.visible = false;
@@ -2204,7 +2230,7 @@ export function createQuantumOmegaDreadnought(api = {}) {
   decimateDecalMesh.userData.isDecal = true;
   decimateDecalMesh.userData.decalType = 'shield';
   decimateDecalMesh.userData.isDecimateDecal = true;
-  shieldGroup.add(decimateDecalMesh);
+  if (!_usePooledDecimateDecal) shieldGroup.add(decimateDecalMesh);
 
   const _origDecimateVisDesc = Object.getOwnPropertyDescriptor(T.Object3D.prototype, 'visible');
   Object.defineProperty(decimateDecalMesh, 'visible', {
@@ -2914,6 +2940,14 @@ export function createQuantumOmegaDreadnought(api = {}) {
   }
 
   function triggerShieldDecimation(directionVec = null, options = {}) {
+    if (_usePooledDecimateDecal) {
+      const sp = (typeof window !== 'undefined' && window.stageObjectPool) ? window.stageObjectPool : null;
+      if (sp && typeof sp.spawnDecimateDecal === 'function') {
+        const host = (rootGroup.parent && rootGroup.parent.userData && rootGroup.parent.userData.isEnemyGraphic) ? rootGroup.parent : rootGroup;
+        sp.spawnDecimateDecal(host, directionVec, options);
+        return;
+      }
+    }
     if (directionVec && typeof directionVec.x === 'number') {
       _decimateBreachDir.set(directionVec.x, directionVec.y || 0, directionVec.z || 1);
       if (_decimateBreachDir.lengthSq() < 0.0001) _decimateBreachDir.set(0.32, 0.28, 0.90);
@@ -3094,7 +3128,7 @@ export function createQuantumOmegaDreadnought(api = {}) {
     rippleDecal: rippleDecalMesh,
     decimateDecal: decimateDecalMesh,
     destructDecal: destructCtrl.mesh,
-    all: [...weaponSystems.map((w) => w.decalMesh), ...shieldDecalMeshes, destructCtrl.mesh]
+    all: [...weaponSystems.map((w) => w.decalMesh), ...shieldDecalMeshes, destructCtrl.mesh].filter(Boolean)
   };
   rootGroup.userData.decalController = decalController;
   rootGroup.userData.dreadnoughtRippleHit0 = {
@@ -3158,7 +3192,6 @@ export function createQuantumOmegaDreadnought(api = {}) {
 export default function createProcedural(api = {}) {
   return createQuantumOmegaDreadnought(api);
 }
-
 
 // =============================================================================
 // POOLED ENEMY MESH FACTORY (Stage 4: Quantum Realm — dreadnaught_ripple_hit_0)
@@ -3289,7 +3322,7 @@ export function createQuantumOmegaDreadnoughtMesh(config = {}, factoryOrSharedTe
     ? sharedTexArg
     : (factoryOrSharedTex && typeof factoryOrSharedTex.get === 'function' ? factoryOrSharedTex : null);
 
-  const ship = buildFn({ THREE, sharedTextures: sharedTexMap });
+  const ship = buildFn({ THREE, sharedTextures: sharedTexMap, pooledDecals: Boolean(!config || config.pooledDecals !== false) });
   const rootObj = ship && ship.object ? ship.object : new THREE.Group();
 
   const dimsMeta = (ship && ship.metadata && ship.metadata.dimensions)

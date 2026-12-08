@@ -6,7 +6,8 @@ import {
   fitCockpitCracksToCamera,
   fitCockpitOverlayToCamera,
   loadCockpitCracksGlbAsset,
-  loadCockpitCracksAsset
+  loadCockpitCracksAsset,
+  prewarmEnemyDestructTemplate
 } from './object_pool.js';
 
 export const STAGE_COCKPIT_CRACKS_GLB_URL = "scene_images/screen_decals_spider_web_overlay_4.glb";
@@ -119,6 +120,7 @@ export class SingularityProceduralEnemyPool extends MeshPool {
       onDespawn: (typeof options.onDespawn === 'function') ? options.onDespawn : null
     };
 
+    let prewarmedDestruct = false;
     super(
       scene,
       null,
@@ -126,7 +128,7 @@ export class SingularityProceduralEnemyPool extends MeshPool {
       initialSize,
       () => {
         const mesh = meshBuilder
-          ? meshBuilder({ ...normalizedEnemyConfig }, sharedTextures)
+          ? meshBuilder({ ...normalizedEnemyConfig, pooledDecals: true }, sharedTextures)
           : new THREE.Group();
 
         if (mesh) {
@@ -138,6 +140,11 @@ export class SingularityProceduralEnemyPool extends MeshPool {
           mesh.userData.poolCategory = 'procedural_enemy';
           mesh.userData.proceduralPoolName = poolName;
           mesh.userData.fromProceduralEnemyPool = true;
+          mesh.userData.usesPooledDecals = true;
+          if (!prewarmedDestruct) {
+            prewarmedDestruct = true;
+            try { prewarmEnemyDestructTemplate('singularity_guardian', mesh); } catch (_) {}
+          }
         }
         return mesh;
       },

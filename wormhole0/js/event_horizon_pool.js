@@ -6,7 +6,8 @@ import {
   fitCockpitCracksToCamera,
   fitCockpitOverlayToCamera,
   loadCockpitCracksGlbAsset,
-  loadCockpitCracksAsset
+  loadCockpitCracksAsset,
+  prewarmEnemyDestructTemplate
 } from './object_pool.js';
 
 export const STAGE_COCKPIT_CRACKS_GLB_URL = "scene_images/screen_decals_spider_web_overlay_4.glb";
@@ -148,13 +149,14 @@ export class RelativisticEnemyShipProceduralEnemyPool extends MeshPool {
       onDespawn: (typeof options.onDespawn === 'function') ? options.onDespawn : null
     };
 
+    let prewarmedDestruct = false;
     super(
       scene,
       null,
       null,
       initialSize,
       () => {
-        const cfgCopy = { ...normalizedEnemyConfig };
+        const cfgCopy = { ...normalizedEnemyConfig, pooledDecals: true };
         const mesh = meshBuilder ? meshBuilder(cfgCopy, sharedTextures) : new THREE.Group();
 
         if (mesh) {
@@ -169,6 +171,11 @@ export class RelativisticEnemyShipProceduralEnemyPool extends MeshPool {
           mesh.userData.poolCategory = 'procedural_enemy';
           mesh.userData.proceduralPoolName = poolName;
           mesh.userData.fromProceduralEnemyPool = true;
+          mesh.userData.usesPooledDecals = true;
+          if (!prewarmedDestruct) {
+            prewarmedDestruct = true;
+            try { prewarmEnemyDestructTemplate('relativistic_enemy_ship', mesh); } catch (_) {}
+          }
         }
         return mesh;
       },

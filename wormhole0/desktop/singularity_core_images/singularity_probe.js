@@ -19,6 +19,31 @@ export const decimateDecalName = 'decimate_decal';
 export const destructDecalName = 'destruct';
 
 function createHullDestructDecal(T, parentGroup, opts = {}) {
+  if (opts && opts.pooledDecals) {
+    let _stubOpacity = 1.0;
+    const triggerPooled = (triggerOpts = {}) => {
+      const sp = (typeof window !== 'undefined' && window.stageObjectPool) ? window.stageObjectPool : null;
+      if (sp && typeof sp.spawnDestructDecal === 'function') {
+        const host = (parentGroup && parentGroup.parent && parentGroup.parent.userData && parentGroup.parent.userData.isEnemyGraphic)
+          ? parentGroup.parent
+          : parentGroup;
+        sp.spawnDestructDecal(host, null, triggerOpts);
+      }
+    };
+    return {
+      name: destructDecalName,
+      mesh: null,
+      material: null,
+      uniforms: null,
+      isPooledStub: true,
+      update() {},
+      setEnabled(enabled) { if (enabled) triggerPooled({ loop: false }); },
+      trigger: triggerPooled,
+      rebuild() {},
+      setOpacity(op) { _stubOpacity = Math.max(0, Math.min(1, Number.isFinite(op) ? op : 1.0)); },
+      getOpacity: () => _stubOpacity
+    };
+  }
   const targetHexCount = Math.max(96, Math.floor(opts.hexCount || 360));
   const radialMeters = Number.isFinite(opts.radialMeters) ? opts.radialMeters : 1.0;
   const breakDuration = 0.28;
@@ -644,6 +669,30 @@ function createHullDestructDecal(T, parentGroup, opts = {}) {
 
 
 function createHexRadialDecimateDecal(T, parentGroup, opts = {}) {
+  if (opts && opts.pooledDecals) {
+    let _stubOpacity = 1.0;
+    const triggerPooled = (directionVec = null, triggerOpts = {}) => {
+      const sp = (typeof window !== 'undefined' && window.stageObjectPool) ? window.stageObjectPool : null;
+      if (sp && typeof sp.spawnDecimateDecal === 'function') {
+        const host = (parentGroup && parentGroup.parent && parentGroup.parent.userData && parentGroup.parent.userData.isEnemyGraphic)
+          ? parentGroup.parent
+          : parentGroup;
+        sp.spawnDecimateDecal(host, directionVec, triggerOpts);
+      }
+    };
+    return {
+      name: decimateDecalName,
+      mesh: null,
+      material: null,
+      uniforms: null,
+      isPooledStub: true,
+      update() {},
+      setEnabled(enabled) { if (enabled) triggerPooled(null, { loop: false }); },
+      trigger: triggerPooled,
+      setOpacity(op) { _stubOpacity = Math.max(0, Math.min(1, Number.isFinite(op) ? op : 1.0)); },
+      getOpacity: () => _stubOpacity
+    };
+  }
   const rx = Math.max(0.5, Number(opts.rx) || 1.8);
   const ry = Math.max(0.45, Number(opts.ry) || 1.2);
   const rz = Math.max(0.5, Number(opts.rz) || 2.0);
@@ -1102,12 +1151,12 @@ export function createSingularityProbeMesh(config = {}, api = {}) {
     rz: Math.max(0.85, userRadius * 1.55),
     subdiv: 5,
     radialMeters: 1.0,
-    durationSeconds: 1.0
+    durationSeconds: 1.0, pooledDecals: Boolean((config && config.pooledDecals) || (api && api.pooledDecals))
   });
   const destructCtrl = createHullDestructDecal(T, group, {
     hexCount: 280,
     radialMeters: 1.0,
-    decimateDuration: 1.0
+    decimateDuration: 1.0, pooledDecals: Boolean((config && config.pooledDecals) || (api && api.pooledDecals))
   });
   const decalController = {
     setVisible(name, visible) {
@@ -1140,10 +1189,10 @@ export function createSingularityProbeMesh(config = {}, api = {}) {
   group.userData.decimateCtrl = decimateCtrl;
   group.userData.destructCtrl = destructCtrl;
   group.userData.decals = {
-    shields: [decimateCtrl.mesh],
+    shields: [decimateCtrl.mesh].filter(Boolean),
     decimateDecal: decimateCtrl.mesh,
     destructDecal: destructCtrl.mesh,
-    all: [decimateCtrl.mesh, destructCtrl.mesh]
+    all: [decimateCtrl.mesh, destructCtrl.mesh].filter(Boolean)
   };
   group.userData.decalController = decalController;
   group.userData.setDecimateDecalEnabled = (enabled) => decimateCtrl.setEnabled(enabled);

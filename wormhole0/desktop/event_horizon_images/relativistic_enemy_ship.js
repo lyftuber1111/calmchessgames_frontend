@@ -63,6 +63,31 @@ export const decimateDecalName = 'decimate_decal';
 export const destructDecalName = 'destruct';
 
 function createHullDestructDecal(T, parentGroup, opts = {}) {
+  if (opts && opts.pooledDecals) {
+    let _stubOpacity = 1.0;
+    const triggerPooled = (triggerOpts = {}) => {
+      const sp = (typeof window !== 'undefined' && window.stageObjectPool) ? window.stageObjectPool : null;
+      if (sp && typeof sp.spawnDestructDecal === 'function') {
+        const host = (parentGroup && parentGroup.parent && parentGroup.parent.userData && parentGroup.parent.userData.isEnemyGraphic)
+          ? parentGroup.parent
+          : parentGroup;
+        sp.spawnDestructDecal(host, null, triggerOpts);
+      }
+    };
+    return {
+      name: destructDecalName,
+      mesh: null,
+      material: null,
+      uniforms: null,
+      isPooledStub: true,
+      update() {},
+      setEnabled(enabled) { if (enabled) triggerPooled({ loop: false }); },
+      trigger: triggerPooled,
+      rebuild() {},
+      setOpacity(op) { _stubOpacity = Math.max(0, Math.min(1, Number.isFinite(op) ? op : 1.0)); },
+      getOpacity: () => _stubOpacity
+    };
+  }
   const targetHexCount = Math.max(96, Math.floor(opts.hexCount || 360));
   const radialMeters = Number.isFinite(opts.radialMeters) ? opts.radialMeters : 1.0;
   const breakDuration = 0.28;
@@ -688,6 +713,30 @@ function createHullDestructDecal(T, parentGroup, opts = {}) {
 
 
 function createHexRadialDecimateDecal(T, parentGroup, opts = {}) {
+  if (opts && opts.pooledDecals) {
+    let _stubOpacity = 1.0;
+    const triggerPooled = (directionVec = null, triggerOpts = {}) => {
+      const sp = (typeof window !== 'undefined' && window.stageObjectPool) ? window.stageObjectPool : null;
+      if (sp && typeof sp.spawnDecimateDecal === 'function') {
+        const host = (parentGroup && parentGroup.parent && parentGroup.parent.userData && parentGroup.parent.userData.isEnemyGraphic)
+          ? parentGroup.parent
+          : parentGroup;
+        sp.spawnDecimateDecal(host, directionVec, triggerOpts);
+      }
+    };
+    return {
+      name: decimateDecalName,
+      mesh: null,
+      material: null,
+      uniforms: null,
+      isPooledStub: true,
+      update() {},
+      setEnabled(enabled) { if (enabled) triggerPooled(null, { loop: false }); },
+      trigger: triggerPooled,
+      setOpacity(op) { _stubOpacity = Math.max(0, Math.min(1, Number.isFinite(op) ? op : 1.0)); },
+      getOpacity: () => _stubOpacity
+    };
+  }
   const rx = Math.max(0.5, Number(opts.rx) || 1.8);
   const ry = Math.max(0.45, Number(opts.ry) || 1.2);
   const rz = Math.max(0.5, Number(opts.rz) || 2.0);
@@ -2226,10 +2275,10 @@ export function createRelativisticEnemyShip(api = {}) {
   bodyGroup.position.set(0, BASE_CENTER_Y, 0);
   rootGroup.add(bodyGroup);
 
-  const decimateCtrl = createHexRadialDecimateDecal(T, bodyGroup, { rx: 2.82, ry: 1.62, rz: 3.60, subdiv: 6, radialMeters: 1.0, durationSeconds: 1.0 });
+  const decimateCtrl = createHexRadialDecimateDecal(T, bodyGroup, { rx: 2.82, ry: 1.62, rz: 3.60, subdiv: 6, radialMeters: 1.0, durationSeconds: 1.0, pooledDecals: Boolean(api && api.pooledDecals) });
   const setDecimateDecalEnabled = (enabled) => decimateCtrl.setEnabled(enabled);
   const triggerShieldDecimation = (dir = null, opts = {}) => decimateCtrl.trigger(dir, opts);
-  const destructCtrl = createHullDestructDecal(T, bodyGroup, { hexCount: 380, radialMeters: 1.0, decimateDuration: 1.0 });
+  const destructCtrl = createHullDestructDecal(T, bodyGroup, { hexCount: 380, radialMeters: 1.0, decimateDuration: 1.0, pooledDecals: Boolean(api && api.pooledDecals) });
   const setDestructDecalEnabled = (enabled) => destructCtrl.setEnabled(enabled);
   const triggerModelDestruct = (opts = {}) => destructCtrl.trigger(opts);
 
@@ -3793,14 +3842,14 @@ export function createRelativisticEnemyShip(api = {}) {
 
   rootGroup.userData.decals = {
     missileStrikes: weaponSystems.map((w) => w.decalMesh),
-    shields: [decimateCtrl.mesh],
+    shields: [decimateCtrl.mesh].filter(Boolean),
     portUpper: weaponSystems[0].decalMesh,
     portLower: weaponSystems[1].decalMesh,
     starboardUpper: weaponSystems[2].decalMesh,
     starboardLower: weaponSystems[3].decalMesh,
     decimateDecal: decimateCtrl.mesh,
     destructDecal: destructCtrl.mesh,
-    all: [destructCtrl.mesh, ...weaponSystems.map((w) => w.decalMesh), decimateCtrl.mesh]
+    all: [destructCtrl.mesh, ...weaponSystems.map((w) => w.decalMesh), decimateCtrl.mesh].filter(Boolean)
   };
   rootGroup.userData.decalController = decalController;
   rootGroup.userData.weaponDecalNames = [...weaponDecalNames];
@@ -3912,7 +3961,7 @@ export function createRelativisticEnemyShipMesh(config = {}, factoryOrSharedTex 
   const buildFn = (typeof factoryOrSharedTex === 'function') ? factoryOrSharedTex : createRelativisticEnemyShip;
   const sharedTexMap = (typeof factoryOrSharedTex === 'function') ? sharedTexArg : factoryOrSharedTex;
 
-  const ship = buildFn({ THREE });
+  const ship = buildFn({ THREE, pooledDecals: Boolean(!config || config.pooledDecals !== false) });
   const rootObj = ship && ship.object ? ship.object : new THREE.Group();
 
   const dimsMeta = (ship && ship.metadata && ship.metadata.dimensions)

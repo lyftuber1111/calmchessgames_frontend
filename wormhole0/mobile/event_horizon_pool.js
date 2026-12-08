@@ -1,7 +1,7 @@
-import * as BasePool from '../js/event_horizon_pool.js';
-import { createRelativisticEnemyShipMesh } from './event_horizon_images/relativistic_enemy_ship.js';
+import * as BasePool from '../js/event_horizon_pool.js?v=20261207_destruct_pool_v2';
+import { createRelativisticEnemyShipMesh } from './event_horizon_images/relativistic_enemy_ship.js?v=20261207_destruct_pool_v2';
 
-export * from '../js/event_horizon_pool.js';
+export * from '../js/event_horizon_pool.js?v=20261207_destruct_pool_v2';
 
 function withDeviceFactories(stageConfig = {}, options = {}) {
   return {

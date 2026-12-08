@@ -1645,6 +1645,19 @@ export function triggerEnemyShieldDecalHit(mesh, worldImpactDir = null) {
  */
 export function triggerEnemyShieldDecimation(mesh, worldImpactDir = null, options = { loop: false }) {
   if (!mesh) return false;
+
+  // Prefer the dedicated StageObjectPool `decimate_decal` pool for zero-allocation combat performance
+  const stagePool = (options && options.stageObjectPool)
+    || (typeof window !== 'undefined' && window.stageObjectPool ? window.stageObjectPool : null);
+  if (stagePool && typeof stagePool.spawnDecimateDecal === 'function' && !(options && options.forceInline)) {
+    const existingCtrl = mesh.userData && mesh.userData.shieldDecalsController;
+    if (existingCtrl && existingCtrl.meshes && existingCtrl.meshes.decimateDecal) {
+      existingCtrl.meshes.decimateDecal.visible = false;
+    }
+    const spawned = stagePool.spawnDecimateDecal(mesh, worldImpactDir, options);
+    if (spawned) return true;
+  }
+
   const ctrl = ensureEnemyShieldDecals(mesh);
   if (!ctrl || typeof ctrl.triggerShieldDecimation !== 'function') return false;
 

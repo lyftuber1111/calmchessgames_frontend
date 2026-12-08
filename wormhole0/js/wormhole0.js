@@ -38,6 +38,85 @@ import {
   SHIELD_DECAL_NAMES,
   SHIELD_DECIMATE_DECAL_NAME
 } from './enemy_shield_decals_0.js';
+import {
+  DESTRUCT_DECAL_NAME,
+  DECIMATE_DECAL_NAME,
+  getOrCreateSceneDecalPoolsManager
+} from './enemy_decal_pools_0.js';
+
+let fallbackSceneDecalPoolsMgr = null;
+
+function hasEnemyShieldDeployed(enemyOrMesh) {
+  if (!enemyOrMesh) return false;
+  if (typeof enemyOrMesh.currentShieldHits === 'number' && enemyOrMesh.currentShieldHits > 0) {
+    return true;
+  }
+  const mesh = enemyOrMesh.mesh ? enemyOrMesh.mesh : enemyOrMesh;
+  if (!mesh) return false;
+  if (mesh.userData && typeof mesh.userData.currentShieldHits === 'number' && mesh.userData.currentShieldHits > 0) {
+    return true;
+  }
+  const ctrl = mesh.userData && mesh.userData.shieldDecalsController;
+  if (ctrl && ctrl.meshes) {
+    if ((ctrl.meshes.barrier && ctrl.meshes.barrier.visible) || (ctrl.meshes.emitterRing && ctrl.meshes.emitterRing.visible)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function triggerEnemyShieldDecimationPooled(enemyOrMesh, impactDir = null, options = { loop: false }) {
+  const mesh = enemyOrMesh && enemyOrMesh.mesh ? enemyOrMesh.mesh : enemyOrMesh;
+  if (!mesh) return false;
+  const stageMod = (typeof activeStageModule !== 'undefined' && activeStageModule) ? activeStageModule : null;
+  if (stageMod && typeof stageMod.triggerStageEnemyShieldDecimateDecal === 'function') {
+    const res = stageMod.triggerStageEnemyShieldDecimateDecal(enemyOrMesh, impactDir, options, currentStageObjectPool);
+    if (res) return true;
+  } else if (stageMod && stageMod.default && typeof stageMod.default.triggerStageEnemyShieldDecimateDecal === 'function') {
+    const res = stageMod.default.triggerStageEnemyShieldDecimateDecal(enemyOrMesh, impactDir, options, currentStageObjectPool);
+    if (res) return true;
+  }
+  if (currentStageObjectPool && typeof currentStageObjectPool.spawnDecimateDecal === 'function') {
+    const spawned = currentStageObjectPool.spawnDecimateDecal(mesh, impactDir, options);
+    if (spawned) return true;
+  }
+  if (scene) {
+    fallbackSceneDecalPoolsMgr = getOrCreateSceneDecalPoolsManager(scene);
+    if (fallbackSceneDecalPoolsMgr) {
+      const spawned = fallbackSceneDecalPoolsMgr.spawnDecimate(mesh, impactDir, options);
+      if (spawned) return true;
+    }
+  }
+  return triggerEnemyShieldDecimation(mesh, impactDir, options);
+}
+
+function triggerEnemyDestructDecal(enemyOrMesh, config = {}, options = { loop: false }) {
+  const mesh = enemyOrMesh && enemyOrMesh.mesh ? enemyOrMesh.mesh : enemyOrMesh;
+  const cfg = config || (enemyOrMesh && enemyOrMesh.config) || (mesh && mesh.userData && mesh.userData.config) || {};
+  let spawned = null;
+
+  const stageMod = (typeof activeStageModule !== 'undefined' && activeStageModule) ? activeStageModule : null;
+  if (stageMod && typeof stageMod.triggerStageEnemyDestructDecal === 'function') {
+    spawned = stageMod.triggerStageEnemyDestructDecal(enemyOrMesh, cfg, currentStageObjectPool, options);
+  } else if (stageMod && stageMod.default && typeof stageMod.default.triggerStageEnemyDestructDecal === 'function') {
+    spawned = stageMod.default.triggerStageEnemyDestructDecal(enemyOrMesh, cfg, currentStageObjectPool, options);
+  }
+
+  if (!spawned && currentStageObjectPool && typeof currentStageObjectPool.spawnDestructDecal === 'function') {
+    spawned = currentStageObjectPool.spawnDestructDecal(mesh, cfg, options);
+  }
+  if (!spawned && scene) {
+    fallbackSceneDecalPoolsMgr = getOrCreateSceneDecalPoolsManager(scene);
+    if (fallbackSceneDecalPoolsMgr) {
+      spawned = fallbackSceneDecalPoolsMgr.spawnDestruct(mesh, cfg, options);
+    }
+  }
+
+  if (audioMgr && typeof audioMgr.playExplosion === 'function' && !(options && options.silent)) {
+    audioMgr.playExplosion();
+  }
+  return spawned;
+}
 
 // Delegate cockpit overlay decal on/off operations to the active stage .js module
 function callStageDecalHelper(fnName, ...args) {
@@ -7843,7 +7922,17 @@ function destroyEnemyInstance(e, enemyIndex = -1, forceIgnoreRange = false) {
   }
   const deathPos = e.mesh.position.clone();
   const deathCfg = e.config || {};
-  triggerEnemyExplosion(deathPos, deathCfg);
+  const shieldWasDeployed = hasEnemyShieldDeployed(e);
+
+  // If a shield is currently deployed on this enemy, trigger the pooled `decimate_decal`
+  // alongside the enemy hull's pooled `destruct` decal (replacing legacy destruct particles).
+  if (shieldWasDeployed) {
+    if (e.mesh.userData && e.mesh.userData.shieldDecalsController) {
+      syncEnemyShieldDecals(e.mesh, 0, 0);
+    }
+    triggerEnemyShieldDecimationPooled(e, null, { loop: false, followEnemy: false });
+  }
+  triggerEnemyDestructDecal(e, deathCfg, { loop: false });
 
   e.isActive = false;
   if (e.mesh) {
@@ -10189,17 +10278,27 @@ function clearActiveEnemyBolts() {
 }
 
 function destroyAllRemainingEnemies(triggerExplosionFx = false) {
+  if (triggerExplosionFx && scene) {
+    for (let i = active3DEnemies.length - 1; i >= 0; i--) {
+      const e = active3DEnemies[i];
+      if (!e || !e.mesh || !e.mesh.visible) continue;
+      try {
+        if (hasEnemyShieldDeployed(e)) {
+          if (e.mesh.userData && e.mesh.userData.shieldDecalsController) {
+            syncEnemyShieldDecals(e.mesh, 0, 0);
+          }
+          triggerEnemyShieldDecimationPooled(e, null, { loop: false, followEnemy: false });
+        }
+        triggerEnemyDestructDecal(e, e.config || {}, { loop: false });
+      } catch (fxErr) {}
+    }
+  }
   if (currentStageObjectPool && typeof currentStageObjectPool.despawnAllEnemies === 'function') {
     currentStageObjectPool.despawnAllEnemies();
   }
   for (let i = active3DEnemies.length - 1; i >= 0; i--) {
     const e = active3DEnemies[i];
     if (e && e.mesh) {
-      if (triggerExplosionFx && scene) {
-        try {
-          triggerEnemyExplosion(e.mesh.position.clone(), e.config || {});
-        } catch (fxErr) {}
-      }
       if (e.fromPool && currentStageObjectPool) {
         if (e.mesh && e.mesh.userData && e.mesh.userData.fromProceduralEnemyPool && typeof currentStageObjectPool.despawnProceduralEnemy === 'function') {
           currentStageObjectPool.despawnProceduralEnemy(e.mesh, e.config);
@@ -10369,12 +10468,12 @@ async function loadDeviceProceduralEnemyBuilders(deviceType = 'desktop') {
     return activeProceduralEnemyBuilders;
   }
 
-  const procVer = '20261207_destruct_v1';
+  const procVer = '20261207_destruct_pool_v2';
   const moduleSpecs = [
-    { keys: ['scout_drone', 'default'], rel: `../${dev}/warp_origin_images/scout_drone.js`, exportName: 'createScoutDroneMesh', proxyExport: 'createEnemyProxyPlaceholder' },
-    { keys: ['interceptor', 'delta_interceptor'], rel: `../${dev}/warp_origin_images/delta_interceptor.js`, exportName: 'createDeltaInterceptorMesh' },
-    { keys: ['cruiser', 'horizon_cruiser'], rel: `../${dev}/event_horizon_images/horizon_cruiser.js`, exportName: 'createHorizonCruiserMesh' },
-    { keys: ['singularity_probe'], rel: `../${dev}/singularity_core_images/singularity_probe.js`, exportName: 'createSingularityProbeMesh' },
+    { keys: ['scout_drone', 'default'], rel: `../${dev}/warp_origin_images/scout_drone.js?v=${procVer}`, exportName: 'createScoutDroneMesh', proxyExport: 'createEnemyProxyPlaceholder' },
+    { keys: ['interceptor', 'delta_interceptor'], rel: `../${dev}/warp_origin_images/delta_interceptor.js?v=${procVer}`, exportName: 'createDeltaInterceptorMesh' },
+    { keys: ['cruiser', 'horizon_cruiser'], rel: `../${dev}/event_horizon_images/horizon_cruiser.js?v=${procVer}`, exportName: 'createHorizonCruiserMesh' },
+    { keys: ['singularity_probe'], rel: `../${dev}/singularity_core_images/singularity_probe.js?v=${procVer}`, exportName: 'createSingularityProbeMesh' },
     { keys: ['dreadnought', 'quantum_dreadnought', 'dreadnaught_ripple_hit_0'], rel: `../${dev}/quantum_realm_images/dreadnaught_ripple_hit_0.js?v=${procVer}`, exportName: 'createQuantumOmegaDreadnoughtMesh' },
     { keys: ['final_boss_titan', 'singularity_overlord_00', 'boss_escort_fighter'], rel: `../${dev}/final_boss_stage_images/singularity_overlord_00.js?v=${procVer}`, exportName: 'createSingularityOverlordMesh' },
     { keys: ['stage_6_recon_drone', 'nebula_recon_drone', 'sector6_recon_drone'], rel: `../${dev}/nebula_outpost_images/sector6_recon_drone.js?v=${procVer}`, exportName: 'createSector6ReconDroneMesh' },
@@ -10598,13 +10697,16 @@ if (typeof window !== 'undefined') {
     for (let i = 0; i < active3DEnemies.length; i++) {
       const e = active3DEnemies[i];
       if (!e || !e.mesh) continue;
-      if (triggerEnemyShieldDecimation(e.mesh, impactDir, options)) count++;
+      if (triggerEnemyShieldDecimationPooled(e, impactDir, options)) count++;
     }
     return count;
   };
   window.setEnemyDestructDecalVisible = function setEnemyDestructDecalVisible(visible) {
     let count = 0;
     const val = Boolean(visible);
+    if (currentStageObjectPool && typeof currentStageObjectPool.setDestructDecalsEnabled === 'function') {
+      currentStageObjectPool.setDestructDecalsEnabled(val);
+    }
     for (let i = 0; i < active3DEnemies.length; i++) {
       const e = active3DEnemies[i];
       if (!e || !e.mesh || typeof e.mesh.getObjectByName !== 'function') continue;
@@ -10618,17 +10720,38 @@ if (typeof window !== 'undefined') {
     for (let i = 0; i < active3DEnemies.length; i++) {
       const e = active3DEnemies[i];
       if (!e || !e.mesh) continue;
-      const ctrl = e.mesh.userData && (e.mesh.userData.proceduralController || e.mesh.userData.quantumDreadnought);
-      if (ctrl && typeof ctrl.triggerModelDestruct === 'function') {
-        ctrl.triggerModelDestruct(options);
+      if (triggerEnemyDestructDecal(e, e.config || {}, options)) {
         count++;
-      } else if (typeof e.mesh.getObjectByName === 'function') {
-        const d = e.mesh.getObjectByName('destruct');
-        if (d) { d.visible = true; count++; }
       }
     }
     return count;
   };
+  window.setEnemyDestructDecalsEnabled = function setEnemyDestructDecalsEnabled(enabled) {
+    if (currentStageObjectPool && typeof currentStageObjectPool.setDestructDecalsEnabled === 'function') {
+      currentStageObjectPool.setDestructDecalsEnabled(Boolean(enabled));
+    }
+    if (fallbackSceneDecalPoolsMgr) fallbackSceneDecalPoolsMgr.setDestructEnabled(Boolean(enabled));
+  };
+  window.setEnemyDecimateDecalsEnabled = function setEnemyDecimateDecalsEnabled(enabled) {
+    if (currentStageObjectPool && typeof currentStageObjectPool.setDecimateDecalsEnabled === 'function') {
+      currentStageObjectPool.setDecimateDecalsEnabled(Boolean(enabled));
+    }
+    if (fallbackSceneDecalPoolsMgr) fallbackSceneDecalPoolsMgr.setDecimateEnabled(Boolean(enabled));
+  };
+  window.setEnemyDecalPoolsOpacity = function setEnemyDecalPoolsOpacity(opacity) {
+    if (currentStageObjectPool && typeof currentStageObjectPool.setDecalPoolsOpacity === 'function') {
+      currentStageObjectPool.setDecalPoolsOpacity(opacity);
+    }
+    if (fallbackSceneDecalPoolsMgr) fallbackSceneDecalPoolsMgr.setOpacity(opacity);
+  };
+  window.getEnemyDecalPoolStats = function getEnemyDecalPoolStats() {
+    if (currentStageObjectPool && typeof currentStageObjectPool.getDecalPoolStats === 'function') {
+      return currentStageObjectPool.getDecalPoolStats();
+    }
+    return fallbackSceneDecalPoolsMgr ? fallbackSceneDecalPoolsMgr.getStats() : null;
+  };
+  window.DESTRUCT_DECAL_NAME = DESTRUCT_DECAL_NAME;
+  window.DECIMATE_DECAL_NAME = DECIMATE_DECAL_NAME;
 }
 
 function triggerEnemyHitSpark(position, isShieldHit = false) {
@@ -10897,7 +11020,7 @@ function spawnEnemyWaveFromPool(forcedCount = null, waveConfig = null, enemyPool
     mesh.userData.maxHits = hits;
     mesh.userData.currentShieldHits = shieldHits;
     mesh.userData.maxShieldHits = shieldHits;
-    if (!isNoShieldDecalsStage) {
+    if (!isNoShieldDecalsStage && shieldHits > 0) {
       ensureEnemyShieldDecals(mesh);
       syncEnemyShieldDecals(mesh, shieldHits, shieldHits);
     } else if (mesh.userData && mesh.userData.shieldDecalsController) {
@@ -11733,14 +11856,14 @@ function updateEnemiesCombat(delta) {
             if (e.currentShieldHits > 0) {
               syncEnemyShieldDecals(e.mesh, e.currentShieldHits, e.maxShieldHits || curShield);
               triggerEnemyShieldDecalHit(e.mesh, impactDir);
+              triggerEnemyHitSpark(e.mesh.position, true);
             } else {
-              // Shield destroyed! Turn off intact shield decals, trigger 3D hexagon decimation shatter (`decimate_decal`),
-              // and roll 10% chance for Shield/Health powerup.
+              // Shield destroyed! Turn off intact shield decals, trigger pooled 3D hexagon decimation shatter (`decimate_decal`),
+              // and roll 10% chance for Shield/Health powerup (no legacy particle burst).
               syncEnemyShieldDecals(e.mesh, 0, e.maxShieldHits || curShield);
-              triggerEnemyShieldDecimation(e.mesh, impactDir, { loop: false });
+              triggerEnemyShieldDecimationPooled(e, impactDir, { loop: false });
               rollCombatPowerupDrop(e.config || {}, e.mesh.position.clone(), SHIELD_BREAK_DROP_CHANCE_PCT, 'shield_destroyed');
             }
-            triggerEnemyHitSpark(e.mesh.position, true);
             if (audioMgr && typeof audioMgr.playObjectiveTone === 'function') {
               audioMgr.playObjectiveTone(e.currentShieldHits === 0 ? 'action_complete' : 'click');
             }
@@ -13291,25 +13414,15 @@ function quitGame() {
 
 function triggerEnemyExplosion(position, config = {}) {
   if (!scene) return;
-  const pType = (config.destruction_particle_type || 'procedural_sparks_explosion').toLowerCase();
-  const pCount = Math.max(10, Math.min(300, parseInt(config.destruction_particle_count || 40)));
-  const pScale = Math.max(0.1, Math.min(5.0, parseFloat(config.destruction_particle_scale || 1.0)));
-  const rawColor = config.destruction_particle_color || config.color_hex || config.color || '#ff0055';
-  const colorHex = parseInt(rawColor.replace('#', '0x'), 16) || 0xff0055;
-  const gltfUrl = (config.destruction_particle_url || '').trim();
-
-  // 1. Custom 3D GLTF Debris Asset
-  if (pType === 'custom_gltf' && gltfUrl) {
-    spawnGLTFDebrisExplosion(position, gltfUrl, pCount, pScale, colorHex, rawColor);
-  } else if (pType === 'procedural_plasma_shatter') {
-    spawnPlasmaShatterExplosion(position, pCount, pScale, colorHex);
-  } else if (pType === 'procedural_quantum_implosion') {
-    spawnQuantumImplosionExplosion(position, pCount, pScale, colorHex);
-  } else if (pType === 'procedural_debris_cloud') {
-    spawnDebrisCloudExplosion(position, pCount, pScale, colorHex);
+  // Replaced legacy destruct particles with the pooled 3D hexagon `destruct` decal across all stages & devices
+  const scale = Math.max(0.1, Math.min(5.0, parseFloat((config && (config.scale || config.destruction_particle_scale)) || 1.0)));
+  if (currentStageObjectPool && typeof currentStageObjectPool.spawnDestructDecal === 'function') {
+    currentStageObjectPool.spawnDestructDecal(null, config || {}, { position, scale, loop: false });
   } else {
-    // Default: procedural_sparks_explosion
-    spawnSparksBurstExplosion(position, pCount, pScale, colorHex);
+    fallbackSceneDecalPoolsMgr = getOrCreateSceneDecalPoolsManager(scene);
+    if (fallbackSceneDecalPoolsMgr) {
+      fallbackSceneDecalPoolsMgr.spawnDestruct(null, config || {}, { position, scale, loop: false });
+    }
   }
 
   if (audioMgr && typeof audioMgr.playExplosion === 'function') {
@@ -13369,6 +13482,12 @@ function clearAllActiveExplosionIntervals() {
 
 function clearAllActiveExplosions() {
   clearAllActiveExplosionIntervals();
+  if (currentStageObjectPool && typeof currentStageObjectPool.despawnAllDecals === 'function') {
+    currentStageObjectPool.despawnAllDecals();
+  }
+  if (fallbackSceneDecalPoolsMgr && typeof fallbackSceneDecalPoolsMgr.despawnAll === 'function') {
+    fallbackSceneDecalPoolsMgr.despawnAll();
+  }
   for (let i = activeExplosionObjects.length - 1; i >= 0; i--) {
     const obj = activeExplosionObjects[i];
     if (obj) {
@@ -15625,6 +15744,12 @@ if (renderer) {
 
   if (typeof updateActiveSpecialEffects === 'function') {
     updateActiveSpecialEffects(delta, state.time);
+  }
+  if (currentStageObjectPool && typeof currentStageObjectPool.updateDecalPools === 'function') {
+    currentStageObjectPool.updateDecalPools(delta, state.time);
+  }
+  if (fallbackSceneDecalPoolsMgr && typeof fallbackSceneDecalPoolsMgr.update === 'function') {
+    fallbackSceneDecalPoolsMgr.update(delta, state.time);
   }
 
   if (typeof activeWormholeGraphic !== 'undefined' && activeWormholeGraphic) {

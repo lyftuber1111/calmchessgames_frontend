@@ -2256,7 +2256,7 @@ class WeaponsSystem {
       colorHex: 0xff00aa,
       cssColor: '#ff00aa',
       glowColor: 'rgba(255, 0, 170, 0.65)',
-      energyCost: 6,
+      energyCost: 5,
       canOverheat: true,
       cooldownDurationSec: 3,
       damagePerHit: 5,
@@ -3015,6 +3015,10 @@ function applyGameManagerValues(data, stageLevel = 1, deviceType = null) {
         } else {
           existing.isAvailable = isAvailable;
           existing.acquired = isAcquired;
+          if (wid === 'quantum_disruptor') {
+            if (existing.energyCost > 5) existing.energyCost = 5;
+            if (existing.cooldownDurationSec > 3) existing.cooldownDurationSec = 3;
+          }
         }
       } else {
         // Register new weapon from database

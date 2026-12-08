@@ -349,7 +349,7 @@ export const stageConfig = {
         "color": "#ff00aa",
         "damage": 5,
         "bullet_speed": 1050,
-        "energy_drain_pct": 6,
+        "energy_drain_pct": 5,
         "can_overheat": 1,
         "cooldown_seconds": 3,
         "acquire_event": "default_start",
@@ -405,11 +405,11 @@ export const stageConfig = {
         "color": "#ef4444",
         "hits": 2,
         "hits_to_destroy": 2,
-        "armor": 40,
+        "armor": 36,
         "has_force_field": 1,
         "shield": 2,
         "shield_capacity_hits": 2,
-        "speed": 85,
+        "speed": 92,
         "attack_damage": STAGE5_LASER_DAMAGE,
         "weapon_name": "Overlord Annihilator & Gravitational Torpedoes",
         "weapon_damage": STAGE5_LASER_DAMAGE,
@@ -423,10 +423,10 @@ export const stageConfig = {
         "weapon_special_fx": "cockpit_overlay_decals",
         "weapon_special_fx_file": "scene_images/screen_decals_spider_web_overlay_4.glb",
         "weapon_special_fx_type": "overlay",
-        "fire_rate": 4.0,
-        "fire_rate_seconds": 4.0,
-        "fire_rate_ms": 4000,
-        "fire_rate_times_per_sec": 0.25,
+        "fire_rate": 3.72,
+        "fire_rate_seconds": 3.72,
+        "fire_rate_ms": 3720,
+        "fire_rate_times_per_sec": 0.269,
         "weapons": [
             {
                 "id": "ew_overlord_lasers",
@@ -440,9 +440,9 @@ export const stageConfig = {
                 "scale": 1.2, "scale_x": 1, "scale_y": 1, "scale_z": 1,
                 "size_x": 1.2, "size_y": 1.2, "size_z": 1.8,
                 "dimensions": { "x": 1.2, "y": 1.2, "z": 1.8 },
-                "fire_rate_times_per_sec": 0.25,
-                "fire_interval_ms": 4000,
-                "fire_rate_seconds": 4.0,
+                "fire_rate_times_per_sec": 0.154,
+                "fire_interval_ms": 6500,
+                "fire_rate_seconds": 6.5,
                 "damage": STAGE5_LASER_DAMAGE,
                 "speed": 650,
                 "color": "#ef4444",
@@ -463,11 +463,11 @@ export const stageConfig = {
                 "scale": 1.2, "scale_x": 1, "scale_y": 1, "scale_z": 1,
                 "size_x": 1, "size_y": 1, "size_z": 1.8,
                 "dimensions": { "x": 1, "y": 1, "z": 1.8 },
-                "fire_rate_times_per_sec": 0.217,
-                "fire_interval_ms": 4600,
-                "fire_rate_seconds": 4.6,
+                "fire_rate_times_per_sec": 0.143,
+                "fire_interval_ms": 7000,
+                "fire_rate_seconds": 7.0,
                 "damage": STAGE5_MISSILE_DAMAGE,
-                "speed": 480,
+                "speed": 520,
                 "color": "#ff1688",
                 "special_fx": "cockpit_overlay_decals",
                 "special_fx_file": "scene_images/screen_decals_spider_web_overlay_4.glb",
@@ -513,10 +513,10 @@ export const stageConfig = {
         "device_type": "all",
         "trigger_events": "Final Boss Appears",
         "drop_on_enemy_kill": 1,
-        "drop_chance_pct": 20,
+        "drop_chance_pct": 10,
         "enemy_id": "all",
         "boost_percentage": 55,
-        "description": "Restores +55% hull integrity (10% chance on shield destroy, 20% chance on enemy destroy).",
+        "description": "Restores +55% hull integrity (10% appearance rate on shield destroy, enemy destroy, or event).",
         "is_enabled": 1
     },
     {
@@ -538,10 +538,10 @@ export const stageConfig = {
         "device_type": "all",
         "trigger_events": "Final Boss Appears",
         "drop_on_enemy_kill": 1,
-        "drop_chance_pct": 20,
+        "drop_chance_pct": 10,
         "enemy_id": "all",
         "boost_percentage": 65,
-        "description": "Restores +65% deflector shield power (10% chance on shield destroy, 20% chance on enemy destroy).",
+        "description": "Restores +65% deflector shield power (10% appearance rate on shield destroy, enemy destroy, or event).",
         "is_enabled": 1
     }
 ],
@@ -684,32 +684,39 @@ function shuffleIndices(n) {
 }
 
 function buildStage5RandomWeaponSchedules(preferredType = null, lastMode = null) {
+  // Calibrated to +2% harder than Stage 4: alternating laser/missile bursts with 16% combined salvos
+  // and Stage-4-matched burst window (1.6s-2.7s) so Stage 5 is challenging yet fair and completable.
   const roll = Math.random();
   let mode;
-  if (lastMode === 'laser') {
-    mode = roll < 0.52 ? 'missile' : (roll < 0.85 ? 'combined' : 'laser');
+  if (roll < 0.16) {
+    mode = 'combined';
+  } else if (lastMode === 'laser') {
+    mode = 'missile';
   } else if (lastMode === 'missile') {
-    mode = roll < 0.52 ? 'laser' : (roll < 0.85 ? 'combined' : 'missile');
+    mode = 'laser';
   } else if (preferredType === 'missile') {
-    mode = roll < 0.60 ? 'missile' : 'combined';
+    mode = 'missile';
   } else if (preferredType === 'beam') {
-    mode = roll < 0.60 ? 'laser' : 'combined';
+    mode = 'laser';
   } else {
-    mode = roll < 0.34 ? 'laser' : (roll < 0.68 ? 'missile' : 'combined');
+    mode = roll < 0.58 ? 'laser' : 'missile';
   }
 
+  const totalSec = 1.6 + Math.random() * 1.1; // 1.6s .. 2.7s burst window (matches Stage 4)
   const schedules = [];
-  let maxEnd = 0;
+  let slotIdx = 0;
 
   if (mode === 'laser' || mode === 'combined') {
-    const laserCount = mode === 'combined' ? (1 + Math.floor(Math.random() * 2)) : (1 + Math.floor(Math.random() * 3));
+    const laserCount = mode === 'combined'
+      ? (1 + Math.floor(Math.random() * 2))
+      : (1 + Math.floor(Math.random() * 4));
     const pickedLasers = shuffleIndices(STAGE5_LASER_DECAL_NAMES.length).slice(0, laserCount);
     for (let r = 0; r < pickedLasers.length; r++) {
       const idx = pickedLasers[r];
-      const onSec = r === 0 ? 0.0 : Math.min(0.45, r * 0.16 + Math.random() * 0.08);
-      const dur = 1.6 + Math.random() * 0.9;
-      const offSec = onSec + dur;
-      if (offSec > maxEnd) maxEnd = offSec;
+      const onSec = slotIdx === 0 ? 0.0 : Math.min(0.55, slotIdx * 0.14 + Math.random() * 0.08);
+      const dur = Math.max(0.85, totalSec - onSec - Math.random() * 0.18);
+      const offSec = Math.min(totalSec, onSec + dur);
+      slotIdx++;
       schedules.push({
         kind: 'laser',
         index: idx,
@@ -723,14 +730,16 @@ function buildStage5RandomWeaponSchedules(preferredType = null, lastMode = null)
   }
 
   if (mode === 'missile' || mode === 'combined') {
-    const missileCount = mode === 'combined' ? (1 + Math.floor(Math.random() * 2)) : (1 + Math.floor(Math.random() * 3));
+    const missileCount = mode === 'combined'
+      ? (1 + Math.floor(Math.random() * 2))
+      : (1 + Math.floor(Math.random() * 4));
     const pickedMissiles = shuffleIndices(STAGE5_MISSILE_DECAL_NAMES.length).slice(0, missileCount);
     for (let r = 0; r < pickedMissiles.length; r++) {
       const idx = pickedMissiles[r];
-      const onSec = (schedules.length === 0 && r === 0) ? 0.0 : Math.min(0.65, r * 0.20 + Math.random() * 0.12);
-      const dur = 2.4 + Math.random() * 1.0;
-      const offSec = onSec + dur;
-      if (offSec > maxEnd) maxEnd = offSec;
+      const onSec = slotIdx === 0 ? 0.0 : Math.min(0.55, slotIdx * 0.14 + Math.random() * 0.08);
+      const dur = Math.max(0.85, totalSec - onSec - Math.random() * 0.18);
+      const offSec = Math.min(totalSec, onSec + dur);
+      slotIdx++;
       schedules.push({
         kind: 'missile',
         index: idx,
@@ -743,7 +752,7 @@ function buildStage5RandomWeaponSchedules(preferredType = null, lastMode = null)
     }
   }
 
-  return { totalSec: Math.max(1.8, maxEnd), schedules, mode };
+  return { totalSec, schedules, mode };
 }
 
 function emitStage5WeaponCollisionPulse(enemyObj, sch, context, weaponOverride, now) {
@@ -774,11 +783,11 @@ function emitStage5WeaponCollisionPulse(enemyObj, sch, context, weaponOverride, 
   const firedWithinRange = enemyDistAtFire <= WEAPON_MAX_RANGE_UNITS;
 
   const cfg = enemyObj.config || enemyObj || {};
-  const boltSpeed = isMissile ? 82 : 145;
+  const boltSpeed = isMissile ? 105 : 156;
   const wDamage = isMissile ? STAGE5_MISSILE_DAMAGE : STAGE5_LASER_DAMAGE;
   const targetPoint = new THREE.Vector3(
-    playerPos.x + (Math.random() - 0.5) * (isMissile ? 2.4 : 3.4),
-    playerPos.y + (Math.random() - 0.5) * (isMissile ? 2.4 : 3.4),
+    playerPos.x + (Math.random() - 0.5) * 3.4,
+    playerPos.y + (Math.random() - 0.5) * 3.4,
     playerPos.z
   );
   const direction = new THREE.Vector3().subVectors(targetPoint, spawnOrigin).normalize();
@@ -820,7 +829,7 @@ function emitStage5WeaponCollisionPulse(enemyObj, sch, context, weaponOverride, 
     type: isMissile ? 'missile' : 'beam',
     spiralTime: Math.random() * Math.PI * 2,
     spawnTime: now,
-    lifetime: isMissile ? 3.2 : 2.2
+    lifetime: isMissile ? 2.5 : 2.2
   });
   return true;
 }
@@ -959,6 +968,17 @@ function _enforceStageEnemyMinDistance(pos, playerPos, minDistUnits) {
   }
 }
 
+function _clampStageEnemyMaxDistance(pos, playerPos, maxDistUnits) {
+  const rx = pos.x - playerPos.x;
+  const ry = pos.y - playerPos.y;
+  const rz = pos.z - playerPos.z;
+  const dist = Math.hypot(rx, ry, rz);
+  if (dist > maxDistUnits && dist > 1e-4) {
+    const s = maxDistUnits / dist;
+    pos.set(playerPos.x + rx * s, playerPos.y + ry * s, playerPos.z + rz * s);
+  }
+}
+
 function _applyStageEnemyProximityAvoidance(e, dt, activeEnemies, enemyIndex, playerPos, rushMode, defaultScale) {
   if (!Array.isArray(activeEnemies) || activeEnemies.length <= 1) return;
   const pos = e.mesh.position;
@@ -983,7 +1003,7 @@ function _applyStageEnemyProximityAvoidance(e, dt, activeEnemies, enemyIndex, pl
     const sdy = pos.y - op.y;
     const sdz = pos.z - op.z;
     const otherScale = (other.mesh.scale && typeof other.mesh.scale.x === 'number') ? other.mesh.scale.x : defaultScale;
-    const minSafeSep = Math.max(9.8, (curScaleX + otherScale) * 5.0);
+    const minSafeSep = Math.max(7.8, (curScaleX + otherScale) * 4.2);
     const detectRadius = minSafeSep * 1.65;
     const sepDistSq = sdx * sdx + sdy * sdy + sdz * sdz;
     if (sepDistSq >= detectRadius * detectRadius) continue;
@@ -1176,8 +1196,8 @@ export function updateEnemyMovement(e, delta, context) {
     e.jukeEndTime = now + 350 + Math.random() * 350;
     if (e.jukeVelocity && typeof e.jukeVelocity.set === 'function') {
       e.jukeVelocity.set(
-        (Math.random() - 0.5) * 30,
-        (Math.random() - 0.5) * 22,
+        (Math.random() - 0.5) * 30.6,
+        (Math.random() - 0.5) * 22.4,
         0
       );
     }
@@ -1200,7 +1220,7 @@ export function updateEnemyMovement(e, delta, context) {
       dodgeDir.z = 0;
       if (dodgeDir.lengthSq() > 0.001) {
         dodgeDir.normalize();
-        e.mesh.position.addScaledVector(dodgeDir, 7.0 * safeDt);
+        e.mesh.position.addScaledVector(dodgeDir, 7.14 * safeDt);
       }
       break;
     }
@@ -1223,7 +1243,7 @@ export function updateEnemyMovement(e, delta, context) {
         }
       } else if (now >= (e.nextLevelTime || 0)) {
         e.maneuverState = 'LEVEL_FIRING';
-        e.levelFireEndTime = now + (2200);
+        e.levelFireEndTime = now + (1800);
         e.hasFiredThisLevel = false;
       }
       break;
@@ -1352,6 +1372,8 @@ export function updateEnemyMovement(e, delta, context) {
     e.maneuverState === 'RETREAT_10K'
   );
   _enforceStageEnemyMinDistance(e.mesh.position, playerPos, isDiveInwardAllowed ? dist5k : dist10k);
+  // Keep post-rush Stage 5 enemies within the 10,000 KM weapon range shell so tangential separation never renders them unhittable
+  _clampStageEnemyMaxDistance(e.mesh.position, playerPos, dist10k);
 
   const dx = playerPos.x - e.mesh.position.x;
   const dy = playerPos.y - e.mesh.position.y;

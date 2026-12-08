@@ -24,7 +24,7 @@ import {
   COCKPIT_CRACKS_GLB_URL,
   STAGE_COCKPIT_CRACKS_ASSET_URL,
   STAGE_COCKPIT_CRACKS_ASSET_TYPE
-} from './nebula_outpost_pool.js?v=20261206_stage456_proc_v2';
+} from './nebula_outpost_pool.js?v=20261207_decimate_v2';
 import {
   createSector6Interceptor,
   createSector6InterceptorMesh,
@@ -34,7 +34,7 @@ import {
   STAGE6_INTERCEPTOR_LASER_ORIGINS,
   STAGE6_INTERCEPTOR_MISSILE_ORIGINS,
   metadata as SECTOR6_INTERCEPTOR_METADATA
-} from './nebula_outpost_images/sector6_interceptor.js?v=20261206_stage456_proc_v2';
+} from './nebula_outpost_images/sector6_interceptor.js?v=20261207_decimate_v2';
 import {
   createSector6ReconDrone,
   createSector6ReconDroneMesh,
@@ -44,7 +44,7 @@ import {
   STAGE6_RECON_LASER_ORIGINS,
   STAGE6_RECON_MISSILE_ORIGINS,
   metadata as SECTOR6_RECON_DRONE_METADATA
-} from './nebula_outpost_images/sector6_recon_drone.js?v=20261206_stage456_proc_v2';
+} from './nebula_outpost_images/sector6_recon_drone.js?v=20261207_decimate_v2';
 
 export const STAGE6_INTERCEPTOR_LASER_NAMES = [...STAGE6_INT_LASER_DECAL_NAMES];
 export const STAGE6_INTERCEPTOR_MISSILE_NAMES = [...STAGE6_INT_MISSILE_DECAL_NAMES];

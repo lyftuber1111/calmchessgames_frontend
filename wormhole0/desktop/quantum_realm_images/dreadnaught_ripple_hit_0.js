@@ -847,8 +847,9 @@ export function createQuantumOmegaDreadnought(api = {}) {
   const HIT_BASE_OPACITY = 1.0;
   const RIPPLE_BASE_OPACITY = 1.0;
   const DECIMATE_BASE_OPACITY = 1.0;
-  const DECIMATE_ONESHOT_DURATION = 1.65;
-  const DECIMATE_LOOP_DURATION = 3.0;
+  const DECIMATE_RADIAL_METERS = 1.0;
+  const DECIMATE_ONESHOT_DURATION = 1.0;
+  const DECIMATE_LOOP_DURATION = 1.35;
 
   let _shieldOpacityScale = 1.0;
   let _ringOpacityScale = 1.0;
@@ -1434,7 +1435,7 @@ export function createQuantumOmegaDreadnought(api = {}) {
     uTime: { value: 0.0 },
     uProgress: { value: 0.0 },
     uBreachDir: { value: _decimateBreachDir.clone() },
-    uScatterScale: { value: 2.35 },
+    uRadialDistance: { value: DECIMATE_RADIAL_METERS },
     uOpacity: { value: DECIMATE_BASE_OPACITY }
   };
 
@@ -1460,7 +1461,7 @@ export function createQuantumOmegaDreadnought(api = {}) {
       uniform float uTime;
       uniform float uProgress;
       uniform vec3 uBreachDir;
-      uniform float uScatterScale;
+      uniform float uRadialDistance;
 
       varying float vHexRadial;
       varying float vTileAge;
@@ -1477,35 +1478,27 @@ export function createQuantumOmegaDreadnought(api = {}) {
         vHexRadial = aHexRadial;
         vRand = aRand;
 
-        vec3 uDir = normalize(aCellUnitPos);
-        float angDist = acos(clamp(dot(uDir, normalize(uBreachDir)), -1.0, 1.0));
-        float delay = (angDist / 3.14159265) * 0.34 + aRand.x * 0.14;
-        float tTile = clamp((uProgress - delay) / max(0.08, 1.0 - delay), 0.0, 1.0);
+        // Exact 1.0-second radial decimation: every hexagon moves 1.0m radially outward over 1.0s
+        float tTile = clamp(uProgress, 0.0, 1.0);
         vTileAge = tTile;
 
-        float preDist = delay - uProgress;
-        float preCrack = smoothstep(0.14, 0.0, preDist) * step(0.0, preDist);
-        float postFlash = exp(-tTile * 7.5) * step(0.001, tTile);
-        vFractureGlow = clamp(preCrack + postFlash * 1.45, 0.0, 1.8);
+        vec3 uDir = normalize(aCellUnitPos);
+        float breachBias = 0.5 + 0.5 * dot(uDir, normalize(uBreachDir));
+        vFractureGlow = clamp(exp(-tTile * 7.5) * (0.75 + 0.65 * breachBias), 0.0, 1.6);
 
-        vec3 outNormal = normalize(aCellNormal);
+        vec3 radialDir = normalize(aCellCenter);
         vec3 rotAxis = normalize(aRotAxis);
-        float tremor = preCrack * sin(uTime * 68.0 + aRand.y * 40.0) * 0.022;
 
-        float baseGap = mix(0.992, 0.91, smoothstep(0.0, 0.05, tTile));
-        float tileScale = baseGap * mix(1.0, 0.28, pow(tTile, 1.35)) * (1.0 - smoothstep(0.84, 1.0, tTile));
+        float baseGap = mix(0.992, 0.90, smoothstep(0.0, 0.06, tTile));
+        float tileScale = baseGap * mix(1.0, 0.36, pow(tTile, 1.25)) * (1.0 - smoothstep(0.88, 1.0, tTile));
 
         float spinDir = aRand.w > 0.5 ? 1.0 : -1.0;
-        float spinAngle = tTile * tTile * (4.2 + aRand.z * 8.2) * spinDir;
+        float spinAngle = tTile * (2.8 + aRand.z * 4.4) * spinDir;
         vec3 rotatedOffset = rotateRodrigues(aLocalOffset * tileScale, rotAxis, spinAngle);
 
-        float easeOut = 1.0 - pow(1.0 - tTile, 2.35);
-        float flyDist = (0.45 + aRand.y * 1.55) * uScatterScale * easeOut;
-        vec3 tangent = normalize(cross(outNormal, rotAxis) + vec3(0.0001, 0.0002, 0.0003));
-        float tangSpread = (aRand.x - 0.5) * 0.72 * uScatterScale * easeOut;
-        vec3 drift = vec3(0.0, -0.22 * tTile * tTile * uScatterScale, 0.0);
+        float flyDist = uRadialDistance * tTile;
 
-        vec3 finalPos = aCellCenter + rotatedOffset + outNormal * (flyDist + tremor) + tangent * tangSpread + drift;
+        vec3 finalPos = aCellCenter + rotatedOffset + radialDir * flyDist;
         gl_Position = projectionMatrix * modelViewMatrix * vec4(finalPos, 1.0);
       }
     `,
@@ -2210,8 +2203,7 @@ export function createQuantumOmegaDreadnought(api = {}) {
         const cycle = decAge % DECIMATE_LOOP_DURATION;
         const slot = Math.floor(decAge / DECIMATE_LOOP_DURATION) % hitCycleDirections.length;
         decimateUniforms.uBreachDir.value.copy(hitCycleDirections[slot]);
-        const activeProg = cycle < 0.22 ? (cycle / 0.22) * 0.04 : Math.min(1.0, 0.04 + ((cycle - 0.22) / 2.23) * 0.96);
-        decimateUniforms.uProgress.value = activeProg;
+        decimateUniforms.uProgress.value = Math.min(1.0, cycle / DECIMATE_ONESHOT_DURATION);
       } else {
         const prog = Math.min(1.0, decAge / DECIMATE_ONESHOT_DURATION);
         decimateUniforms.uProgress.value = prog;

@@ -40,8 +40,9 @@ const RING_BASE_OPACITY = 0.72;
 const HIT_BASE_OPACITY = 1.0;
 const RIPPLE_BASE_OPACITY = 1.0;
 const DECIMATE_BASE_OPACITY = 1.0;
-const DECIMATE_ONESHOT_DURATION = 1.65;
-const DECIMATE_LOOP_DURATION = 3.0;
+const DECIMATE_RADIAL_METERS = 1.0;
+const DECIMATE_ONESHOT_DURATION = 1.0;
+const DECIMATE_LOOP_DURATION = 1.35;
 
 // Shared GLSL exact discrete hexagon Voronoi lookup matching the 512x512 cyan hex canvas (sR=32, repeat=3x2)
 const GLSL_CYAN_HEX_CELL_FN = `
@@ -711,9 +712,19 @@ export function ensureEnemyShieldDecals(mesh, options = {}) {
     return mesh.userData.shieldDecalsController;
   }
 
-  // Reuse native 4-decal shield system if enemy already has one (e.g. Stage 4 Dreadnought)
+  // Reuse native 5-decal shield system if enemy already has one (e.g. Stage 4 Dreadnought)
   const nativeWrapper = getNativeShieldController(mesh);
   if (nativeWrapper) return nativeWrapper;
+
+  // If the standalone model .js already embedded a native `decimate_decal` without a full native barrier,
+  // detach the standalone copy so EnemyShieldDecals_Group owns the single synchronized 5-decal shield cleanly.
+  const standaloneDecimate = typeof mesh.getObjectByName === 'function'
+    ? mesh.getObjectByName(SHIELD_DECIMATE_DECAL_NAME)
+    : null;
+  if (standaloneDecimate && standaloneDecimate.parent) {
+    standaloneDecimate.visible = false;
+    standaloneDecimate.parent.remove(standaloneDecimate);
+  }
 
   const T = options.THREE || THREE;
   const assets = getSharedShieldAssets(T);
@@ -1106,13 +1117,13 @@ export function ensureEnemyShieldDecals(mesh, options = {}) {
   shieldGroup.add(rippleDecalMesh);
 
   // --- 5. HEXAGONAL SHIELD DECIMATION DECAL (`decimate_decal`) ---
-  // When turned ON, suppresses the intact barrier & shatters the shield into all 252 discrete 3D hexagon parts!
+  // When turned ON, suppresses the intact barrier & moves every hexagon 1.0m radially outward over 1.0s!
   const decimateUniforms = {
     uTime: { value: 0.0 },
     uProgress: { value: 0.0 },
     uBreachDir: { value: _decimateBreachDir.clone() },
     uEllipsoidScale: { value: new T.Vector3(1.65, 1.15, 2.05) },
-    uScatterScale: { value: 1.65 },
+    uRadialDistance: { value: DECIMATE_RADIAL_METERS },
     uOpacity: { value: DECIMATE_BASE_OPACITY }
   };
 
@@ -1139,7 +1150,7 @@ export function ensureEnemyShieldDecals(mesh, options = {}) {
       uniform float uProgress;
       uniform vec3 uBreachDir;
       uniform vec3 uEllipsoidScale;
-      uniform float uScatterScale;
+      uniform float uRadialDistance;
 
       varying float vHexRadial;
       varying float vTileAge;
@@ -1156,45 +1167,35 @@ export function ensureEnemyShieldDecals(mesh, options = {}) {
         vHexRadial = aHexRadial;
         vRand = aRand;
 
-        vec3 uDir = normalize(aCellUnitPos);
-        float angDist = acos(clamp(dot(uDir, normalize(uBreachDir)), -1.0, 1.0));
-        float delay = (angDist / 3.14159265) * 0.34 + aRand.x * 0.14;
-        float tTile = clamp((uProgress - delay) / max(0.08, 1.0 - delay), 0.0, 1.0);
+        // Exact 1.0-second timeline: every hexagon travels exactly uRadialDistance (1.0m) radially outward over 1.0s
+        float tTile = clamp(uProgress, 0.0, 1.0);
         vTileAge = tTile;
 
-        // Pre-shatter energy crack flare right as breach wave reaches this hexagon
-        float preDist = delay - uProgress;
-        float preCrack = smoothstep(0.14, 0.0, preDist) * step(0.0, preDist);
-        float postFlash = exp(-tTile * 7.5) * step(0.001, tTile);
-        vFractureGlow = clamp(preCrack + postFlash * 1.45, 0.0, 1.8);
+        vec3 uDir = normalize(aCellUnitPos);
+        float breachBias = 0.5 + 0.5 * dot(uDir, normalize(uBreachDir));
+        float onsetFlash = exp(-tTile * 7.5) * (0.75 + 0.65 * breachBias);
+        vFractureGlow = clamp(onsetFlash, 0.0, 1.6);
 
-        // Convert to true metric space so tumbling hexagons rotate rigidly without ellipsoid shear
+        // Convert to true metric space so tumbling hexagons rotate rigidly & move exactly 1.0m radially
         vec3 invScale = 1.0 / max(uEllipsoidScale, vec3(0.001));
         vec3 centerM = aCellCenter * uEllipsoidScale;
         vec3 offsetM = aLocalOffset * uEllipsoidScale;
-        vec3 outNormalM = normalize(aCellNormal * invScale);
+        vec3 radialDirM = normalize(centerM);
         vec3 rotAxis = normalize(aRotAxis);
 
-        // Micro-shudder right before detaching
-        float tremor = preCrack * sin(uTime * 68.0 + aRand.y * 40.0) * 0.018;
+        // Crisp separation gap + smooth shrink near the end of the 1.0m radial decimation
+        float baseGap = mix(0.992, 0.90, smoothstep(0.0, 0.06, tTile));
+        float tileScale = baseGap * mix(1.0, 0.36, pow(tTile, 1.25)) * (1.0 - smoothstep(0.88, 1.0, tTile));
 
-        // Crisp separation gap + smooth shrink during flight & vaporization
-        float baseGap = mix(0.992, 0.91, smoothstep(0.0, 0.05, tTile));
-        float tileScale = baseGap * mix(1.0, 0.28, pow(tTile, 1.35)) * (1.0 - smoothstep(0.84, 1.0, tTile));
-
-        // Rigid 3D tumbling spin per individual hexagon
+        // Rigid 3D tumbling spin per individual hexagon during the 1.0s travel
         float spinDir = aRand.w > 0.5 ? 1.0 : -1.0;
-        float spinAngle = tTile * tTile * (4.2 + aRand.z * 8.2) * spinDir;
+        float spinAngle = tTile * (2.8 + aRand.z * 4.4) * spinDir;
         vec3 rotatedOffsetM = rotateRodrigues(offsetM * tileScale, rotAxis, spinAngle);
 
-        // Explosive radial blast + tangential separation scatter + gentle zero-G drift
-        float easeOut = 1.0 - pow(1.0 - tTile, 2.35);
-        float flyDist = (0.42 + aRand.y * 1.55) * uScatterScale * easeOut;
-        vec3 tangentM = normalize(cross(outNormalM, rotAxis) + vec3(0.0001, 0.0002, 0.0003));
-        float tangSpread = (aRand.x - 0.5) * 0.72 * uScatterScale * easeOut;
-        vec3 driftM = vec3(0.0, -0.22 * tTile * tTile * uScatterScale, 0.0);
+        // Exact 1.0m radial outward decimation over 1.0s (0.000m at t=0s -> 1.000m at t=1s)
+        float flyDist = uRadialDistance * tTile;
 
-        vec3 finalM = centerM + rotatedOffsetM + outNormalM * (flyDist + tremor) + tangentM * tangSpread + driftM;
+        vec3 finalM = centerM + rotatedOffsetM + radialDirM * flyDist;
         vec3 finalLocal = finalM * invScale;
         gl_Position = projectionMatrix * modelViewMatrix * vec4(finalLocal, 1.0);
       }
@@ -1314,7 +1315,7 @@ export function ensureEnemyShieldDecals(mesh, options = {}) {
     rippleDecalMesh.scale.set(rx * 1.016, ry * 1.016, rz * 1.016);
     decimateDecalMesh.scale.set(rx * 1.004, ry * 1.004, rz * 1.004);
     decimateUniforms.uEllipsoidScale.value.set(rx * 1.004, ry * 1.004, rz * 1.004);
-    decimateUniforms.uScatterScale.value = Math.max(0.85, (rx + ry + rz) / 3.0 * 0.95);
+    decimateUniforms.uRadialDistance.value = DECIMATE_RADIAL_METERS;
   }
   refitBounds();
 
@@ -1447,9 +1448,8 @@ export function ensureEnemyShieldDecals(mesh, options = {}) {
         const cycle = decAge % DECIMATE_LOOP_DURATION;
         const slot = Math.floor(decAge / DECIMATE_LOOP_DURATION) % hitCycleDirections.length;
         decimateUniforms.uBreachDir.value.copy(hitCycleDirections[slot]);
-        // Brief intact crack buildup (0..0.22s), full hex shatter (0.22..2.45s), dissolve pause (2.45..3.0s)
-        const activeProg = cycle < 0.22 ? (cycle / 0.22) * 0.04 : Math.min(1.0, 0.04 + ((cycle - 0.22) / 2.23) * 0.96);
-        decimateUniforms.uProgress.value = activeProg;
+        // Exact 1.0s radial decimation (0.0m -> 1.0m), followed by brief 0.35s clear pause
+        decimateUniforms.uProgress.value = Math.min(1.0, cycle / DECIMATE_ONESHOT_DURATION);
       } else {
         const prog = Math.min(1.0, decAge / DECIMATE_ONESHOT_DURATION);
         decimateUniforms.uProgress.value = prog;

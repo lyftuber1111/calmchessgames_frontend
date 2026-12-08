@@ -17,7 +17,7 @@ import {
   COCKPIT_CRACKS_GLB_URL,
   STAGE_COCKPIT_CRACKS_ASSET_URL,
   STAGE_COCKPIT_CRACKS_ASSET_TYPE
-} from './quantum_realm_pool.js?v=20261207_decimate_v1';
+} from './quantum_realm_pool.js?v=20261207_decimate_v2';
 import {
   createQuantumOmegaDreadnought,
   createQuantumOmegaDreadnoughtMesh,
@@ -30,7 +30,7 @@ import {
   decimateDecalName as STAGE4_DECIMATE_DECAL_NAME,
   STAGE4_CANNON_LOCAL_ORIGINS,
   metadata as QUANTUM_DREADNOUGHT_METADATA
-} from './quantum_realm_images/dreadnaught_ripple_hit_0.js?v=20261207_decimate_v1';
+} from './quantum_realm_images/dreadnaught_ripple_hit_0.js?v=20261207_decimate_v2';
 
 export const STAGE4_WEAPON_DECAL_NAMES = (
   Array.isArray(STAGE4_LOCAL_WEAPON_DECAL_NAMES) && STAGE4_LOCAL_WEAPON_DECAL_NAMES.length >= 6

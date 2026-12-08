@@ -10369,7 +10369,7 @@ async function loadDeviceProceduralEnemyBuilders(deviceType = 'desktop') {
     return activeProceduralEnemyBuilders;
   }
 
-  const procVer = '20261206_stage456_proc_v2';
+  const procVer = '20261207_decimate_v2';
   const moduleSpecs = [
     { keys: ['scout_drone', 'default'], rel: `../${dev}/warp_origin_images/scout_drone.js`, exportName: 'createScoutDroneMesh', proxyExport: 'createEnemyProxyPlaceholder' },
     { keys: ['interceptor', 'delta_interceptor'], rel: `../${dev}/warp_origin_images/delta_interceptor.js`, exportName: 'createDeltaInterceptorMesh' },

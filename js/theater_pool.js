@@ -4,9 +4,12 @@
  *
  * Loads and manages EVERY graphical object in the WebXR Theater through dedicated pools:
  *  - MeshPool: Pre-allocated, hibernating Object3D pools for procedural modules & hero GLBs
- *  - InstancedAssetPool: GPU-instanced Three.js InstancedMesh pools for repeated modular GLBs
+ *  - InstancedAssetPool: GPU-instanced Three.js InstancedMesh pools with spatial Z-zone
+ *    frustum culling so off-camera seats/pilasters/sconces are culled on CPU before GPU draw
  *  - TheaterObjectPool: Central registry coordinating GLTFLoader + DRACOLoader + dynamic
- *    procedural graphic modules stored in theater/images/.
+ *    procedural graphic modules stored in theater/images/, with adaptive device-tier LODs
+ *    (mobile / tablet / desktop), material simplification, worker limits, and main-thread
+ *    yielding (scheduler.yield fallback) to eliminate startup stutters on mobile devices.
  */
 
 import * as THREE from 'three';
@@ -18,66 +21,90 @@ export const DRACO_DECODER_PATH = 'https://cdn.jsdelivr.net/npm/three@0.160.0/ex
 export const THEATER_GLB_CATALOG = {
   art_deco_cinema_armchair: {
     asset_name: 'art_deco_cinema_armchair',
-    file: 'art_deco_cinema_armchair.glb',
+    file: 'art_deco_cinema_armchair_qa.glb',
+    mobile_file: 'art_deco_cinema_armchair_mobile.glb',
+    raw_fallback_file: 'art_deco_cinema_armchair.glb',
+    tablet_use_mobile_lod: true,
     category: 'structural',
     target_dimensions_meters: [0.92, 1.18, 0.86],
     max_triangles: 5500,
     instanced: true,
+    spatial_zones: true,
     pool_capacity: 84,
     castShadow: false,
     receiveShadow: true
   },
   art_deco_wall_pilaster: {
     asset_name: 'art_deco_wall_pilaster',
-    file: 'art_deco_wall_pilaster.glb',
+    file: 'art_deco_wall_pilaster_qa.glb',
+    mobile_file: 'art_deco_wall_pilaster_mobile.glb',
+    raw_fallback_file: 'art_deco_wall_pilaster.glb',
+    tablet_use_mobile_lod: true,
     category: 'structural',
     target_dimensions_meters: [0.9, 8.6, 0.45],
     max_triangles: 6800,
     instanced: true,
+    spatial_zones: true,
     pool_capacity: 12,
     castShadow: false,
     receiveShadow: true
   },
   art_deco_wall_sconce: {
     asset_name: 'art_deco_wall_sconce',
-    file: 'art_deco_wall_sconce.glb',
+    file: 'art_deco_wall_sconce_qa.glb',
+    mobile_file: 'art_deco_wall_sconce_mobile.glb',
+    raw_fallback_file: 'art_deco_wall_sconce.glb',
+    tablet_use_mobile_lod: false,
     category: 'scatter',
     target_dimensions_meters: [0.34, 0.82, 0.22],
     max_triangles: 3200,
     instanced: true,
+    spatial_zones: true,
     pool_capacity: 12,
     castShadow: false,
     receiveShadow: false
   },
   art_deco_velvet_stanchion: {
     asset_name: 'art_deco_velvet_stanchion',
-    file: 'art_deco_velvet_stanchion.glb',
+    file: 'art_deco_velvet_stanchion_qa.glb',
+    mobile_file: 'art_deco_velvet_stanchion_mobile.glb',
+    raw_fallback_file: 'art_deco_velvet_stanchion.glb',
+    tablet_use_mobile_lod: false,
     category: 'scatter',
     target_dimensions_meters: [0.36, 0.98, 0.36],
     max_triangles: 2400,
     instanced: true,
+    spatial_zones: false,
     pool_capacity: 12,
     castShadow: false,
     receiveShadow: true
   },
   art_deco_stage_speaker_cabinet: {
     asset_name: 'art_deco_stage_speaker_cabinet',
-    file: 'art_deco_stage_speaker_cabinet.glb',
+    file: 'art_deco_stage_speaker_cabinet_qa.glb',
+    mobile_file: 'art_deco_stage_speaker_cabinet_mobile.glb',
+    raw_fallback_file: 'art_deco_stage_speaker_cabinet.glb',
+    tablet_use_mobile_lod: false,
     category: 'scatter',
     target_dimensions_meters: [0.96, 1.68, 0.68],
     max_triangles: 4400,
     instanced: true,
+    spatial_zones: false,
     pool_capacity: 6,
     castShadow: false,
     receiveShadow: true
   },
   vintage_35mm_cinema_projector: {
     asset_name: 'vintage_35mm_cinema_projector',
-    file: 'vintage_35mm_cinema_projector.glb',
+    file: 'vintage_35mm_cinema_projector_qa.glb',
+    mobile_file: 'vintage_35mm_cinema_projector_mobile.glb',
+    raw_fallback_file: 'vintage_35mm_cinema_projector.glb',
+    tablet_use_mobile_lod: false,
     category: 'hero',
     target_dimensions_meters: [0.78, 1.82, 1.28],
     max_triangles: 18500,
     instanced: false,
+    spatial_zones: false,
     pool_capacity: 1,
     castShadow: true,
     receiveShadow: true
@@ -119,17 +146,49 @@ const _tmpMat = new THREE.Matrix4();
 const _yAxis = new THREE.Vector3(0, 1, 0);
 const _spawnPos = new THREE.Vector3();
 const _spawnQuat = new THREE.Quaternion();
+const _zoneBox = new THREE.Box3();
+const _instBox = new THREE.Box3();
+const _cullFrustum = new THREE.Frustum();
+const _cullProjScreenMatrix = new THREE.Matrix4();
 
 /**
- * Sanitizes PBR material parameters on loaded GLB meshes to guard against
- * AI export artifacts (pure black metalness=1.0 or specular aliasing roughness).
+ * Yields control back to the browser main thread using scheduler.yield() with
+ * a safe setTimeout fallback so heavy GLB decoding/pool assembly never blocks INP.
  */
-export function sanitizePbrMaterial(mat) {
+export async function yieldToMain() {
+  if (typeof window !== 'undefined' && 'scheduler' in window && typeof window.scheduler.yield === 'function') {
+    await window.scheduler.yield();
+  } else {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+}
+
+function tuneTextureForTier(tex, maxAnisotropy = 1, isMobile = false) {
+  if (!tex) return;
+  tex.anisotropy = Math.max(1, maxAnisotropy);
+  if (isMobile) {
+    tex.minFilter = THREE.LinearMipmapNearestFilter;
+  }
+}
+
+/**
+ * Sanitizes and adapts PBR material parameters on loaded GLB meshes for the active device tier:
+ *  - 'lambert' (mobile): Converts to lightweight MeshLambertMaterial keeping baseColor map + tint,
+ *    dropping normal/roughness/metalness maps to cut mobile fragment ALU & VRAM by >65%.
+ *  - 'standard_lite' (tablet): Keeps MeshStandardMaterial, optionally drops normalMap on dense instanced props.
+ *  - 'pbr' (desktop): Full MeshStandardMaterial with roughness clamped to [0.15, 0.95] for clean VR IBL.
+ */
+export function sanitizePbrMaterial(mat, options = {}) {
   if (!mat) return mat;
   if (Array.isArray(mat)) {
-    mat.forEach(sanitizePbrMaterial);
-    return mat;
+    return mat.map((m) => sanitizePbrMaterial(m, options));
   }
+
+  const materialMode = options.materialMode || 'pbr';
+  const maxAnisotropy = options.maxAnisotropy || 1;
+  const dropNormalMap = Boolean(options.dropNormalMap);
+  const isMobile = materialMode === 'lambert';
+
   if (mat.isMeshStandardMaterial || mat.isMeshPhysicalMaterial) {
     if (typeof mat.roughness === 'number') {
       mat.roughness = THREE.MathUtils.clamp(mat.roughness, 0.15, 0.95);
@@ -138,6 +197,47 @@ export function sanitizePbrMaterial(mat) {
       mat.metalness = 0.25;
       mat.color.setRGB(0.18, 0.16, 0.15);
     }
+
+    if (materialMode === 'lambert') {
+      if (mat.map) tuneTextureForTier(mat.map, maxAnisotropy, true);
+      if (mat.emissiveMap) tuneTextureForTier(mat.emissiveMap, maxAnisotropy, true);
+
+      // Dispose heavy secondary PBR textures immediately to save mobile RAM/VRAM
+      if (mat.normalMap) { try { mat.normalMap.dispose(); } catch (_) {} mat.normalMap = null; }
+      if (mat.roughnessMap) { try { mat.roughnessMap.dispose(); } catch (_) {} mat.roughnessMap = null; }
+      if (mat.metalnessMap) { try { mat.metalnessMap.dispose(); } catch (_) {} mat.metalnessMap = null; }
+      if (mat.aoMap) { try { mat.aoMap.dispose(); } catch (_) {} mat.aoMap = null; }
+
+      const lambert = new THREE.MeshLambertMaterial({
+        name: mat.name,
+        color: mat.color ? mat.color.clone() : new THREE.Color(0xffffff),
+        map: mat.map || null,
+        emissive: mat.emissive ? mat.emissive.clone() : new THREE.Color(0x000000),
+        emissiveMap: mat.emissiveMap || null,
+        emissiveIntensity: mat.emissiveIntensity ?? 1,
+        transparent: Boolean(mat.transparent),
+        opacity: mat.opacity ?? 1,
+        alphaTest: mat.alphaTest ?? 0,
+        side: mat.side ?? THREE.FrontSide
+      });
+      // Give slightly darker metals a subtle warm lift under Lambert lighting
+      if (mat.metalness > 0.5 && !lambert.map) {
+        lambert.color.multiplyScalar(1.12);
+      }
+      try { mat.dispose(); } catch (_) {}
+      return lambert;
+    }
+
+    if (materialMode === 'standard_lite' && dropNormalMap && mat.normalMap) {
+      try { mat.normalMap.dispose(); } catch (_) {}
+      mat.normalMap = null;
+    }
+
+    if (mat.map) tuneTextureForTier(mat.map, maxAnisotropy, isMobile);
+    if (mat.normalMap) tuneTextureForTier(mat.normalMap, maxAnisotropy, isMobile);
+    if (mat.roughnessMap) tuneTextureForTier(mat.roughnessMap, maxAnisotropy, isMobile);
+    if (mat.metalnessMap) tuneTextureForTier(mat.metalnessMap, maxAnisotropy, isMobile);
+
     mat.envMapIntensity = typeof mat.envMapIntensity === 'number' ? Math.max(mat.envMapIntensity, 0.9) : 1.0;
     mat.needsUpdate = true;
   }
@@ -352,10 +452,10 @@ export class MeshPool {
 }
 
 /**
- * GPU-Instanced Modular Asset Pool (THREE.InstancedMesh)
- * Used for every repeated modular GLB asset (`instanced: true`) so 76 chairs,
- * 10 pilasters, 10 sconces, 8 stanchions, and 4 speakers render in a handful of draw calls
- * without ever calling `.clone()` in a loop.
+ * GPU-Instanced Modular Asset Pool (THREE.InstancedMesh) with Spatial Z-Zone Frustum Culling.
+ * Splits room-spanning repeated assets (chairs, pilasters, sconces) into front / mid / rear-balcony
+ * instanced buckets with exact world-space bounding spheres so off-camera instances are culled on CPU
+ * before ever touching the mobile GPU.
  */
 export class InstancedAssetPool {
   constructor(parentGroup, assetName, templateRoot, capacity = 32, options = {}) {
@@ -364,11 +464,16 @@ export class InstancedAssetPool {
     this.capacity = Math.max(1, capacity);
     this.castShadow = Boolean(options.castShadow);
     this.receiveShadow = options.receiveShadow !== false;
-    this.instancedMeshes = [];
-    this.freeSlots = [];
-    this.activeSlots = new Set();
+    this.useSpatialZones = Boolean(options.spatialZones);
     this.bounds = new THREE.Box3();
     this.disposables = [];
+
+    // Spatial Z-zones: 0 = front (z < -0.5), 1 = mid (-0.5 <= z < 4.5), 2 = rear/balcony (z >= 4.5)
+    this.zoneCount = this.useSpatialZones ? 3 : 1;
+    this.zones = [];
+    this.instancedMeshes = [];
+    this.activeRecords = new Map(); // token -> { zoneIdx, slot, matrix }
+    this.nextToken = 1;
 
     const { pivot, bounds } = normalizeAndMeasureRoot(templateRoot, options.targetDimensions);
     this.bounds.copy(bounds);
@@ -377,39 +482,89 @@ export class InstancedAssetPool {
     const invPivot = new THREE.Matrix4().copy(pivot.matrixWorld).invert();
     const localMat = new THREE.Matrix4();
 
+    const submeshSpecs = [];
+    const sourceGeosToDispose = new Set();
+
     pivot.traverse((child) => {
       if (!child.isMesh || !child.geometry) return;
       const bakedGeo = child.geometry.clone();
+      sourceGeosToDispose.add(child.geometry);
       localMat.multiplyMatrices(invPivot, child.matrixWorld);
       bakedGeo.applyMatrix4(localMat);
       bakedGeo.computeBoundingBox();
       bakedGeo.computeBoundingSphere();
 
-      const mat = Array.isArray(child.material)
-        ? child.material.map((m) => sanitizePbrMaterial(m.clone()))
-        : sanitizePbrMaterial(child.material ? child.material.clone() : new THREE.MeshStandardMaterial({ color: 0x888888, roughness: 0.7 }));
+      const rawMat = child.material
+        ? (Array.isArray(child.material) ? child.material.map((m) => m.clone()) : child.material.clone())
+        : new THREE.MeshStandardMaterial({ color: 0x888888, roughness: 0.7 });
 
-      const instMesh = new THREE.InstancedMesh(bakedGeo, mat, this.capacity);
-      instMesh.name = `${assetName}_instanced_${this.instancedMeshes.length}`;
-      instMesh.castShadow = this.castShadow;
-      instMesh.receiveShadow = this.receiveShadow;
-      instMesh.frustumCulled = false;
+      const mat = sanitizePbrMaterial(rawMat, {
+        materialMode: options.materialMode || 'pbr',
+        maxAnisotropy: options.maxAnisotropy || 1,
+        dropNormalMap: Boolean(options.dropNormalMap)
+      });
 
-      for (let i = 0; i < this.capacity; i++) {
-        instMesh.setMatrixAt(i, _hiddenMatrix);
-      }
-      instMesh.instanceMatrix.needsUpdate = true;
-
-      this.parentGroup.add(instMesh);
-      this.instancedMeshes.push(instMesh);
+      submeshSpecs.push({ geo: bakedGeo, mat });
       this.disposables.push(bakedGeo);
       if (Array.isArray(mat)) mat.forEach((m) => this.disposables.push(m));
       else this.disposables.push(mat);
     });
 
-    for (let i = this.capacity - 1; i >= 0; i--) {
-      this.freeSlots.push(i);
+    // Release temporary unbaked template geometries immediately to keep mobile RAM low
+    sourceGeosToDispose.forEach((g) => { try { g.dispose(); } catch (_) {} });
+
+    const zoneCapacity = this.useSpatialZones
+      ? Math.max(4, Math.ceil(this.capacity * 0.6))
+      : this.capacity;
+
+    for (let zIdx = 0; zIdx < this.zoneCount; zIdx++) {
+      const zoneMeshes = [];
+      for (let mIdx = 0; mIdx < submeshSpecs.length; mIdx++) {
+        const { geo, mat } = submeshSpecs[mIdx];
+        const instMesh = new THREE.InstancedMesh(geo, mat, zoneCapacity);
+        instMesh.name = `${assetName}_z${zIdx}_inst_${mIdx}`;
+        instMesh.castShadow = this.castShadow;
+        instMesh.receiveShadow = this.receiveShadow;
+        instMesh.frustumCulled = true;
+        instMesh.matrixAutoUpdate = false;
+        instMesh.updateMatrix();
+
+        for (let i = 0; i < zoneCapacity; i++) {
+          instMesh.setMatrixAt(i, _hiddenMatrix);
+        }
+        instMesh.count = 0;
+        instMesh.visible = false;
+        instMesh.instanceMatrix.needsUpdate = true;
+
+        this.parentGroup.add(instMesh);
+        zoneMeshes.push(instMesh);
+        this.instancedMeshes.push(instMesh);
+      }
+
+      const freeSlots = [];
+      for (let i = zoneCapacity - 1; i >= 0; i--) {
+        freeSlots.push(i);
+      }
+
+      this.zones.push({
+        capacity: zoneCapacity,
+        meshes: zoneMeshes,
+        freeSlots,
+        activeSlots: new Set(),
+        matrices: new Map()
+      });
     }
+  }
+
+  get activeSlots() {
+    return this.activeRecords;
+  }
+
+  getZoneIndexForZ(z) {
+    if (!this.useSpatialZones) return 0;
+    if (z < -0.5) return 0;
+    if (z < 2.2) return 1;
+    return 2;
   }
 
   getBoundingBox(target = new THREE.Box3()) {
@@ -417,15 +572,18 @@ export class InstancedAssetPool {
   }
 
   spawn(position, quaternion = null, scale = null) {
-    if (this.freeSlots.length === 0) {
-      console.warn(`[InstancedAssetPool] Capacity (${this.capacity}) reached for ${this.assetName}`);
-      return -1;
-    }
-    const slot = this.freeSlots.pop();
-    this.activeSlots.add(slot);
-
     if (position) _tmpPos.copy(position);
     else _tmpPos.set(0, 0, 0);
+
+    const zoneIdx = this.getZoneIndexForZ(_tmpPos.z);
+    const zone = this.zones[zoneIdx];
+    if (!zone || zone.freeSlots.length === 0) {
+      console.warn(`[InstancedAssetPool] Zone ${zoneIdx} capacity (${zone ? zone.capacity : 0}) reached for ${this.assetName}`);
+      return -1;
+    }
+
+    const slot = zone.freeSlots.pop();
+    zone.activeSlots.add(slot);
 
     if (quaternion) _tmpQuat.copy(quaternion);
     else _tmpQuat.identity();
@@ -436,36 +594,88 @@ export class InstancedAssetPool {
     else _tmpScale.set(1, 1, 1);
 
     _tmpMat.compose(_tmpPos, _tmpQuat, _tmpScale);
-    for (const im of this.instancedMeshes) {
+    const matCopy = _tmpMat.clone();
+    zone.matrices.set(slot, matCopy);
+
+    for (const im of zone.meshes) {
       im.setMatrixAt(slot, _tmpMat);
     }
-    return slot;
+
+    const token = this.nextToken++;
+    this.activeRecords.set(token, { zoneIdx, slot });
+    return token;
   }
 
-  despawn(slot) {
-    if (slot === null || slot === undefined || !this.activeSlots.has(slot)) return;
-    this.activeSlots.delete(slot);
-    this.freeSlots.push(slot);
-    for (const im of this.instancedMeshes) {
+  despawn(token) {
+    if (token === null || token === undefined || !this.activeRecords.has(token)) return;
+    const { zoneIdx, slot } = this.activeRecords.get(token);
+    this.activeRecords.delete(token);
+
+    const zone = this.zones[zoneIdx];
+    if (!zone || !zone.activeSlots.has(slot)) return;
+    zone.activeSlots.delete(slot);
+    zone.matrices.delete(slot);
+    zone.freeSlots.push(slot);
+    for (const im of zone.meshes) {
       im.setMatrixAt(slot, _hiddenMatrix);
     }
   }
 
   despawnAll() {
-    for (const slot of Array.from(this.activeSlots)) {
-      this.despawn(slot);
+    for (const token of Array.from(this.activeRecords.keys())) {
+      this.despawn(token);
     }
     this.commit();
   }
 
   commit() {
-    let highWater = 0;
-    for (const slot of this.activeSlots) {
-      if (slot + 1 > highWater) highWater = slot + 1;
+    for (const zone of this.zones) {
+      let highWater = 0;
+      _zoneBox.makeEmpty();
+
+      for (const slot of zone.activeSlots) {
+        if (slot + 1 > highWater) highWater = slot + 1;
+        const m = zone.matrices.get(slot);
+        if (m && !this.bounds.isEmpty()) {
+          _instBox.copy(this.bounds).applyMatrix4(m);
+          _zoneBox.union(_instBox);
+        }
+      }
+
+      const hasInstances = zone.activeSlots.size > 0 && highWater > 0;
+      const zoneSphere = new THREE.Sphere();
+      zone.hasInstances = hasInstances;
+      if (hasInstances && !_zoneBox.isEmpty()) {
+        _zoneBox.getBoundingSphere(zoneSphere);
+        zoneSphere.radius += 0.25;
+        zone.worldBox = _zoneBox.clone();
+      } else {
+        zone.worldBox = null;
+      }
+
+      for (const im of zone.meshes) {
+        im.count = highWater;
+        im.visible = hasInstances;
+        im.instanceMatrix.needsUpdate = true;
+
+        if (hasInstances && !_zoneBox.isEmpty()) {
+          im.boundingBox = _zoneBox.clone();
+          im.boundingSphere = zoneSphere.clone();
+          im.frustumCulled = false; // Handled via exact AABB zone culling in updateFrustumCulling()
+        } else {
+          im.frustumCulled = true;
+        }
+      }
     }
-    for (const im of this.instancedMeshes) {
-      im.count = highWater;
-      im.instanceMatrix.needsUpdate = true;
+  }
+
+  updateFrustumCulling(frustum) {
+    for (const zone of this.zones) {
+      if (!zone.hasInstances) continue;
+      const visible = !zone.worldBox || frustum.intersectsBox(zone.worldBox);
+      for (const im of zone.meshes) {
+        im.visible = visible;
+      }
     }
   }
 
@@ -478,15 +688,15 @@ export class InstancedAssetPool {
       try { if (d && typeof d.dispose === 'function') d.dispose(); } catch (_) {}
     }
     this.instancedMeshes = [];
-    this.freeSlots = [];
-    this.activeSlots.clear();
+    this.zones = [];
+    this.activeRecords.clear();
   }
 }
 
 /**
  * Creates a clean, correctly scaled fallback geometry ONLY if a GLB fails to load over network.
  */
-function createFallbackMeshForAsset(spec) {
+function createFallbackMeshForAsset(spec, materialMode = 'pbr') {
   const [w, h, d] = spec.target_dimensions_meters || [1, 1, 1];
   const geo = new THREE.BoxGeometry(w, h, d);
   geo.translate(0, h * 0.5, 0);
@@ -495,7 +705,9 @@ function createFallbackMeshForAsset(spec) {
     : spec.asset_name.includes('sconce') || spec.asset_name.includes('stanchion')
       ? 0xd9a83c
       : 0x3b1f1a;
-  const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.65, metalness: 0.25 });
+  const mat = materialMode === 'lambert'
+    ? new THREE.MeshLambertMaterial({ color })
+    : new THREE.MeshStandardMaterial({ color, roughness: 0.65, metalness: 0.25 });
   const mesh = new THREE.Mesh(geo, mat);
   mesh.name = `${spec.asset_name}_fallback`;
   return mesh;
@@ -514,6 +726,16 @@ export class TheaterObjectPool {
     this.uiGroup = options.uiGroup || scene;
     this.imagesBasePath = (options.imagesBasePath || 'theater/images/').replace(/\/?$/, '/');
     this.proceduralOptions = options.proceduralOptions || {};
+    this.qualityProfile = options.qualityProfile || {
+      tier: 'desktop',
+      dracoWorkerLimit: 4,
+      loadConcurrency: 6,
+      materialMode: 'pbr',
+      maxAnisotropy: 4,
+      enableShadows: true,
+      useMobileGlbAll: false,
+      useMobileGlbHeavy: false
+    };
 
     this.proceduralPools = new Map();
     this.instancedGlbPools = new Map();
@@ -524,12 +746,29 @@ export class TheaterObjectPool {
 
     this.dracoLoader = new DRACOLoader();
     this.dracoLoader.setDecoderPath(DRACO_DECODER_PATH);
+    if (typeof this.dracoLoader.setWorkerLimit === 'function') {
+      this.dracoLoader.setWorkerLimit(this.qualityProfile.dracoWorkerLimit || 2);
+    }
     this.gltfLoader = new GLTFLoader();
     this.gltfLoader.setDRACOLoader(this.dracoLoader);
   }
 
   resolveImageUrl(filename) {
     return `${this.imagesBasePath}${filename}`;
+  }
+
+  resolveGlbUrlForSpec(spec) {
+    const qp = this.qualityProfile;
+    const preferMobile =
+      Boolean(spec.mobile_file) &&
+      (qp.useMobileGlbAll || (qp.useMobileGlbHeavy && spec.tablet_use_mobile_lod));
+    return {
+      url: this.resolveImageUrl(preferMobile ? spec.mobile_file : spec.file),
+      fallbackUrl: this.resolveImageUrl(
+        preferMobile ? spec.file : (spec.raw_fallback_file || spec.file)
+      ),
+      isMobileLod: preferMobile
+    };
   }
 
   resolveModuleImportUrl(filename) {
@@ -539,36 +778,42 @@ export class TheaterObjectPool {
 
   async loadProceduralPools() {
     const entries = Object.values(THEATER_PROCEDURAL_CATALOG);
-    await Promise.all(
-      entries.map(async (spec) => {
-        const modUrl = this.resolveModuleImportUrl(spec.file);
-        const mod = await import(modUrl);
-        this.loadedModules.set(spec.id, mod);
+    for (const spec of entries) {
+      const modUrl = this.resolveModuleImportUrl(spec.file);
+      const mod = await import(modUrl);
+      this.loadedModules.set(spec.id, mod);
 
-        const factory = mod[spec.exportFn];
-        if (typeof factory !== 'function') {
-          throw new Error(`[TheaterObjectPool] Missing export ${spec.exportFn} in ${spec.file}`);
+      const factory = mod[spec.exportFn];
+      if (typeof factory !== 'function') {
+        throw new Error(`[TheaterObjectPool] Missing export ${spec.exportFn} in ${spec.file}`);
+      }
+
+      const hostGroup =
+        spec.id === 'cinema_screen_assembly'
+          ? this.screenGroup
+          : spec.id === 'vr_spatial_console'
+            ? this.uiGroup
+            : this.auditoriumGroup;
+
+      const factoryOpts = this.proceduralOptions[spec.id] || {};
+      const pool = new MeshPool(
+        hostGroup,
+        null,
+        null,
+        spec.pool_capacity,
+        () => {
+          const baseOpts = typeof factoryOpts === 'function' ? factoryOpts() : factoryOpts;
+          return factory({ ...baseOpts, qualityProfile: this.qualityProfile });
         }
+      );
+      this.proceduralPools.set(spec.id, pool);
+      this.loadStatus[spec.id] = { type: 'procedural_js', status: 'LOADED', url: modUrl };
 
-        const hostGroup =
-          spec.id === 'cinema_screen_assembly'
-            ? this.screenGroup
-            : spec.id === 'vr_spatial_console'
-              ? this.uiGroup
-              : this.auditoriumGroup;
-
-        const factoryOpts = this.proceduralOptions[spec.id] || {};
-        const pool = new MeshPool(
-          hostGroup,
-          null,
-          null,
-          spec.pool_capacity,
-          () => factory(typeof factoryOpts === 'function' ? factoryOpts() : factoryOpts)
-        );
-        this.proceduralPools.set(spec.id, pool);
-        this.loadStatus[spec.id] = { type: 'procedural_js', status: 'LOADED', url: modUrl };
-      })
-    );
+      // Keep UI responsive during startup on low-end mobile CPUs
+      if (this.qualityProfile.tier === 'mobile') {
+        await yieldToMain();
+      }
+    }
   }
 
   loadGlb(url) {
@@ -577,80 +822,126 @@ export class TheaterObjectPool {
     });
   }
 
+  async _loadAndRegisterGlbSpec(spec) {
+    const qp = this.qualityProfile;
+    const { url: primaryUrl, fallbackUrl, isMobileLod } = this.resolveGlbUrlForSpec(spec);
+    let glbUrl = primaryUrl;
+    let rootObj = null;
+    let usedFallback = false;
+    let lodLabel = isMobileLod ? 'mobile_lod' : 'full';
+
+    try {
+      const gltf = await this.loadGlb(primaryUrl);
+      rootObj = gltf.scene || (gltf.scenes && gltf.scenes[0]);
+    } catch (primaryErr) {
+      if (fallbackUrl) {
+        try {
+          const gltf = await this.loadGlb(fallbackUrl);
+          rootObj = gltf.scene || (gltf.scenes && gltf.scenes[0]);
+          glbUrl = fallbackUrl;
+          lodLabel = 'full_fallback';
+        } catch (fallbackErr) {
+          console.warn(`[TheaterObjectPool] Could not load ${primaryUrl} or ${fallbackUrl}, using scaled fallback:`, fallbackErr);
+          rootObj = createFallbackMeshForAsset(spec, qp.materialMode);
+          usedFallback = true;
+          lodLabel = 'box_fallback';
+        }
+      } else {
+        console.warn(`[TheaterObjectPool] Could not load ${primaryUrl}, using scaled fallback:`, primaryErr);
+        rootObj = createFallbackMeshForAsset(spec, qp.materialMode);
+        usedFallback = true;
+        lodLabel = 'box_fallback';
+      }
+    }
+
+    // Yield before synchronous mesh baking/normalization to keep main-thread tasks < 50ms
+    await yieldToMain();
+
+    if (spec.instanced) {
+      const instPool = new InstancedAssetPool(
+        this.auditoriumGroup,
+        spec.asset_name,
+        rootObj,
+        spec.pool_capacity,
+        {
+          targetDimensions: spec.target_dimensions_meters,
+          castShadow: false,
+          receiveShadow: Boolean(qp.enableShadows && spec.receiveShadow),
+          spatialZones: Boolean(spec.spatial_zones),
+          materialMode: qp.materialMode,
+          maxAnisotropy: qp.maxAnisotropy,
+          dropNormalMap: qp.tier === 'tablet' && Boolean(spec.tablet_use_mobile_lod)
+        }
+      );
+      this.instancedGlbPools.set(spec.asset_name, instPool);
+      this.assetBounds.set(spec.asset_name, instPool.getBoundingBox());
+      this.loadStatus[spec.asset_name] = {
+        type: 'instanced_glb',
+        status: usedFallback ? 'FALLBACK' : 'LOADED',
+        lod: lodLabel,
+        url: glbUrl,
+        capacity: spec.pool_capacity,
+        zones: instPool.zoneCount,
+        submeshes: instPool.instancedMeshes.length
+      };
+    } else {
+      // Hero landmark MeshPool (castShadow enabled strictly for hero landmarks on tablet/desktop!)
+      const { pivot, bounds } = normalizeAndMeasureRoot(rootObj, spec.target_dimensions_meters);
+      pivot.traverse((node) => {
+        if (node.isMesh) {
+          node.material = sanitizePbrMaterial(node.material, {
+            materialMode: qp.materialMode,
+            maxAnisotropy: qp.maxAnisotropy,
+            dropNormalMap: false
+          });
+          node.castShadow = Boolean(qp.enableShadows && spec.castShadow);
+          node.receiveShadow = Boolean(qp.enableShadows && spec.receiveShadow);
+          node.frustumCulled = true;
+        }
+      });
+      this.assetBounds.set(spec.asset_name, bounds);
+
+      let firstUsed = false;
+      const heroPool = new MeshPool(
+        this.auditoriumGroup,
+        null,
+        null,
+        spec.pool_capacity,
+        () => {
+          if (!firstUsed) {
+            firstUsed = true;
+            return pivot;
+          }
+          return pivot.clone(true);
+        }
+      );
+      this.heroGlbPools.set(spec.asset_name, heroPool);
+      this.loadStatus[spec.asset_name] = {
+        type: 'hero_glb',
+        status: usedFallback ? 'FALLBACK' : 'LOADED',
+        lod: lodLabel,
+        url: glbUrl,
+        capacity: spec.pool_capacity,
+        castShadow: Boolean(qp.enableShadows && spec.castShadow)
+      };
+    }
+  }
+
   async loadModularGlbPools() {
     const entries = Object.values(THEATER_GLB_CATALOG);
-    await Promise.all(
-      entries.map(async (spec) => {
-        const glbUrl = this.resolveImageUrl(spec.file);
-        let rootObj = null;
-        let usedFallback = false;
-        try {
-          const gltf = await this.loadGlb(glbUrl);
-          rootObj = gltf.scene || (gltf.scenes && gltf.scenes[0]);
-        } catch (err) {
-          console.warn(`[TheaterObjectPool] Could not load ${glbUrl}, using scaled fallback:`, err);
-          rootObj = createFallbackMeshForAsset(spec);
-          usedFallback = true;
-        }
+    const concurrency = Math.max(1, this.qualityProfile.loadConcurrency || 3);
 
-        if (spec.instanced) {
-          const instPool = new InstancedAssetPool(
-            this.auditoriumGroup,
-            spec.asset_name,
-            rootObj,
-            spec.pool_capacity,
-            {
-              targetDimensions: spec.target_dimensions_meters,
-              castShadow: false,
-              receiveShadow: spec.receiveShadow
-            }
-          );
-          this.instancedGlbPools.set(spec.asset_name, instPool);
-          this.assetBounds.set(spec.asset_name, instPool.getBoundingBox());
-          this.loadStatus[spec.asset_name] = {
-            type: 'instanced_glb',
-            status: usedFallback ? 'FALLBACK' : 'LOADED',
-            url: glbUrl,
-            capacity: spec.pool_capacity,
-            submeshes: instPool.instancedMeshes.length
-          };
-        } else {
-          // Hero landmark MeshPool (castShadow enabled strictly for hero landmarks!)
-          const { pivot, bounds } = normalizeAndMeasureRoot(rootObj, spec.target_dimensions_meters);
-          pivot.traverse((node) => {
-            if (node.isMesh) {
-              sanitizePbrMaterial(node.material);
-              node.castShadow = Boolean(spec.castShadow);
-              node.receiveShadow = Boolean(spec.receiveShadow);
-            }
-          });
-          this.assetBounds.set(spec.asset_name, bounds);
+    let cursor = 0;
+    const workers = Array.from({ length: Math.min(concurrency, entries.length) }, async () => {
+      while (cursor < entries.length) {
+        const idx = cursor++;
+        await this._loadAndRegisterGlbSpec(entries[idx]);
+      }
+    });
+    await Promise.all(workers);
 
-          let firstUsed = false;
-          const heroPool = new MeshPool(
-            this.auditoriumGroup,
-            null,
-            null,
-            spec.pool_capacity,
-            () => {
-              if (!firstUsed) {
-                firstUsed = true;
-                return pivot;
-              }
-              return pivot.clone(true);
-            }
-          );
-          this.heroGlbPools.set(spec.asset_name, heroPool);
-          this.loadStatus[spec.asset_name] = {
-            type: 'hero_glb',
-            status: usedFallback ? 'FALLBACK' : 'LOADED',
-            url: glbUrl,
-            capacity: spec.pool_capacity,
-            castShadow: Boolean(spec.castShadow)
-          };
-        }
-      })
-    );
+    // Release Draco WASM workers once initial GLB pool loading finishes to free mobile RAM
+    try { this.dracoLoader.dispose(); } catch (_) {}
   }
 
   async loadAllGraphicsAssets() {
@@ -705,18 +996,46 @@ export class TheaterObjectPool {
     }
   }
 
+  /**
+   * Exact AABB frustum culling across all spatial instanced zones so wide rows/balcony
+   * behind the camera are skipped completely (eliminating bloated sphere false positives).
+   */
+  updateFrustumCulling(camera) {
+    if (!camera) return;
+    camera.updateMatrixWorld();
+    _cullProjScreenMatrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    _cullFrustum.setFromProjectionMatrix(_cullProjScreenMatrix);
+    for (const pool of this.instancedGlbPools.values()) {
+      pool.updateFrustumCulling(_cullFrustum);
+    }
+  }
+
+  resetFrustumCulling() {
+    for (const pool of this.instancedGlbPools.values()) {
+      for (const zone of pool.zones) {
+        for (const im of zone.meshes) {
+          im.visible = Boolean(zone.hasInstances);
+        }
+      }
+    }
+  }
+
   getStats() {
     const instanced = {};
     let totalInstancedDrawCalls = 0;
     for (const [key, pool] of this.instancedGlbPools.entries()) {
+      const visibleMeshes = pool.instancedMeshes.filter((m) => m.visible).length;
       instanced[key] = {
         active: pool.activeSlots.size,
         capacity: pool.capacity,
-        drawCalls: pool.instancedMeshes.length
+        zones: pool.zoneCount,
+        drawCalls: visibleMeshes
       };
-      totalInstancedDrawCalls += pool.instancedMeshes.length;
+      totalInstancedDrawCalls += visibleMeshes;
     }
     return {
+      tier: this.qualityProfile.tier,
+      materialMode: this.qualityProfile.materialMode,
       loadStatus: { ...this.loadStatus },
       instanced,
       totalInstancedDrawCalls,

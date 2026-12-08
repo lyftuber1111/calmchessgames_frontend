@@ -87,6 +87,7 @@ import { TheaterObjectPool } from './theater_pool.js';
   const durationLabel = document.getElementById('durationLabel');
 
   const seatSelect = document.getElementById('seatSelect');
+  const qualitySelect = document.getElementById('qualitySelect');
   const lightsBtn = document.getElementById('lightsBtn');
   const lightsLabel = document.getElementById('lightsLabel');
   const curtainsBtn = document.getElementById('curtainsBtn');
@@ -870,18 +871,201 @@ import { TheaterObjectPool } from './theater_pool.js';
   }
 
   // ---------------------------------------------------------------------------
+  // Device Tier Detection & Cross-Device Quality Profiles (Mobile / Tablet / Desktop)
+  // ---------------------------------------------------------------------------
+  const QUALITY_STORAGE_KEY = 'calmchess_theater_quality_pref';
+  const LOW_END_GPU_RE =
+    /adreno\s*\(tm\)\s*(3|4|5\d\d|610|612|616|618|619|620)|mali-(g51|g52|g57|g68|t\d+|4\d\d)|powervr|sgx|swiftshader|llvmpipe|virgl/i;
+
+  function buildQualityProfile(tier) {
+    const rawDpr = window.devicePixelRatio || 1;
+    if (tier === 'mobile') {
+      return {
+        tier: 'mobile',
+        label: 'Mobile',
+        antialias: false,
+        precision: 'mediump',
+        powerPreference: 'default',
+        maxDpr: Math.min(rawDpr, 1.0),
+        minDpr: 0.7,
+        adaptiveDpr: true,
+        enableShadows: false,
+        shadowMapSize: 0,
+        shadowType: THREE.BasicShadowMap,
+        enablePMREM: false,
+        toneMapping: THREE.NoToneMapping,
+        materialMode: 'lambert',
+        maxAnisotropy: 1,
+        dracoWorkerLimit: 1,
+        loadConcurrency: 2,
+        useMobileGlbAll: true,
+        useMobileGlbHeavy: true,
+        pointLightBudget: 'mobile',
+        videoSampleIntervalMs: 0,
+        videoSampleW: 8,
+        videoSampleH: 4,
+        targetIdleFps: 4
+      };
+    }
+    if (tier === 'tablet') {
+      return {
+        tier: 'tablet',
+        label: 'Tablet',
+        antialias: rawDpr <= 1.5,
+        precision: 'mediump',
+        powerPreference: 'high-performance',
+        maxDpr: Math.min(rawDpr, 1.35),
+        minDpr: 0.85,
+        adaptiveDpr: true,
+        enableShadows: true,
+        shadowMapSize: 512,
+        shadowType: THREE.PCFShadowMap,
+        enablePMREM: true,
+        toneMapping: THREE.ACESFilmicToneMapping,
+        materialMode: 'standard_lite',
+        maxAnisotropy: 2,
+        dracoWorkerLimit: 2,
+        loadConcurrency: 3,
+        useMobileGlbAll: false,
+        useMobileGlbHeavy: true,
+        pointLightBudget: 'tablet',
+        videoSampleIntervalMs: 320,
+        videoSampleW: 8,
+        videoSampleH: 4,
+        targetIdleFps: 8
+      };
+    }
+    return {
+      tier: 'desktop',
+      label: 'Desktop',
+      antialias: true,
+      precision: 'highp',
+      powerPreference: 'high-performance',
+      maxDpr: Math.min(rawDpr, 1.75),
+      minDpr: 1.0,
+      adaptiveDpr: true,
+      enableShadows: true,
+      shadowMapSize: 1024,
+      shadowType: THREE.PCFSoftShadowMap,
+      enablePMREM: true,
+      toneMapping: THREE.ACESFilmicToneMapping,
+      materialMode: 'pbr',
+      maxAnisotropy: 4,
+      dracoWorkerLimit: 4,
+      loadConcurrency: 6,
+      useMobileGlbAll: false,
+      useMobileGlbHeavy: false,
+      pointLightBudget: 'desktop',
+      videoSampleIntervalMs: 140,
+      videoSampleW: 16,
+      videoSampleH: 8,
+      targetIdleFps: 15
+    };
+  }
+
+  function getSavedQualityPreference() {
+    try {
+      const urlQ = new URLSearchParams(window.location.search).get('quality');
+      if (urlQ && ['auto', 'mobile', 'tablet', 'desktop'].includes(urlQ.toLowerCase())) {
+        return urlQ.toLowerCase();
+      }
+      const saved = window.localStorage.getItem(QUALITY_STORAGE_KEY);
+      if (saved && ['auto', 'mobile', 'tablet', 'desktop'].includes(saved)) {
+        return saved;
+      }
+    } catch (_) {}
+    return 'auto';
+  }
+
+  function detectInitialDeviceTier() {
+    const pref = getSavedQualityPreference();
+    if (pref !== 'auto') return { tier: pref, pref };
+
+    const ua = navigator.userAgent || '';
+    const isQuestOrHeadset = /OculusBrowser|Quest|Pico|Vive|Mobile VR/i.test(ua);
+    if (isQuestOrHeadset) return { tier: 'tablet', pref: 'auto' };
+
+    const isCoarsePointer =
+      typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
+    const minDim = Math.min(window.screen ? window.screen.width : window.innerWidth, window.screen ? window.screen.height : window.innerHeight);
+    const maxDim = Math.max(window.screen ? window.screen.width : window.innerWidth, window.screen ? window.screen.height : window.innerHeight);
+    const mem = Number(navigator.deviceMemory || 0);
+    const cores = Number(navigator.hardwareConcurrency || 0);
+
+    const isPhoneUA = /Android.*Mobile|iPhone|iPod|Windows Phone|Moto G|SM-A\d|Redmi/i.test(ua);
+    const isTabletUA = /iPad|Tablet|PlayBook|Silk|Android(?!.*Mobile)/i.test(ua) ||
+      (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
+    if (isPhoneUA || (isCoarsePointer && minDim <= 540)) {
+      // Flagship high-RAM phones can run tablet tier if >= 8GB RAM and large screen; Moto G Play 2024 (4GB) hits mobile
+      if (!/Moto G|SM-A[012]|Redmi|Pixel 4a/i.test(ua) && mem >= 8 && cores >= 8 && minDim >= 412) {
+        return { tier: 'tablet', pref: 'auto' };
+      }
+      return { tier: 'mobile', pref: 'auto' };
+    }
+    if (isTabletUA || (isCoarsePointer && maxDim <= 1400)) {
+      if (mem > 0 && mem <= 4) return { tier: 'mobile', pref: 'auto' };
+      return { tier: 'tablet', pref: 'auto' };
+    }
+    if ((mem > 0 && mem <= 4) || (cores > 0 && cores <= 4)) {
+      return { tier: 'tablet', pref: 'auto' };
+    }
+    return { tier: 'desktop', pref: 'auto' };
+  }
+
+  const initialDetection = detectInitialDeviceTier();
+  let qualityPreference = initialDetection.pref;
+  let qualityProfile = buildQualityProfile(initialDetection.tier);
+  let detectedGpuRenderer = 'unknown';
+
+  function applyTierBodyClass(tier) {
+    document.body.classList.remove('tier-mobile', 'tier-tablet', 'tier-desktop');
+    document.body.classList.add(`tier-${tier}`);
+  }
+  applyTierBodyClass(qualityProfile.tier);
+
+  if (qualitySelect) {
+    qualitySelect.value = qualityPreference;
+  }
+
+  // ---------------------------------------------------------------------------
   // WebGL Renderer & 2D Fallback
   // ---------------------------------------------------------------------------
   let renderer = null;
+  const xrApiPresent = typeof navigator !== 'undefined' && 'xr' in navigator;
   try {
     renderer = new THREE.WebGLRenderer({
       canvas,
-      antialias: true,
-      alpha: true,
-      powerPreference: 'high-performance'
+      antialias: qualityProfile.antialias,
+      alpha: xrApiPresent,
+      precision: qualityProfile.precision,
+      powerPreference: qualityProfile.powerPreference,
+      stencil: false,
+      depth: true
     });
   } catch (err) {
     console.warn('[TheaterXR] WebGL unavailable; activating 2D theater player fallback.', err);
+  }
+
+  // Refine automatic tier using actual WebGL GPU string (catches Adreno 610 / Mali-G52 / SwiftShader even in desktop mode)
+  if (renderer && qualityPreference === 'auto') {
+    try {
+      const gl = renderer.getContext();
+      const debugExt = gl && gl.getExtension('WEBGL_debug_renderer_info');
+      if (debugExt) {
+        detectedGpuRenderer = String(gl.getParameter(debugExt.UNMASKED_RENDERER_WEBGL) || '');
+      }
+      if (detectedGpuRenderer && LOW_END_GPU_RE.test(detectedGpuRenderer) && qualityProfile.tier !== 'mobile') {
+        qualityProfile = buildQualityProfile('mobile');
+        applyTierBodyClass('mobile');
+      }
+    } catch (_) {}
+  }
+
+  let isStageVisible = true;
+  let needsRenderWake = true;
+  function wakeRenderer() {
+    needsRenderWake = true;
   }
 
   function apply2DMode(enable, announce = false) {
@@ -901,6 +1085,7 @@ import { TheaterObjectPool } from './theater_pool.js';
         featureOverlay.classList.remove('is-hidden');
       }
       wakeHud();
+      wakeRenderer();
     }
     if (toggle2dBtn) {
       toggle2dBtn.setAttribute('aria-pressed', String(is2DMode));
@@ -938,13 +1123,18 @@ import { TheaterObjectPool } from './theater_pool.js';
     return;
   }
 
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  let currentDpr = qualityProfile.maxDpr;
+  let adaptiveScaleCount = 0;
+  renderer.setPixelRatio(currentDpr);
   renderer.setSize(window.innerWidth, window.innerHeight, false);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMapping = qualityProfile.toneMapping;
   renderer.toneMappingExposure = 1.08;
-  renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.enabled = Boolean(qualityProfile.enableShadows);
+  renderer.shadowMap.type = qualityProfile.shadowType;
+  // Static shadow baking: hero projector never moves, so render shadow map ONCE after spawn!
+  renderer.shadowMap.autoUpdate = false;
+  renderer.shadowMap.needsUpdate = Boolean(qualityProfile.enableShadows);
   renderer.xr.enabled = true;
   renderer.xr.setReferenceSpaceType('local-floor');
 
@@ -956,18 +1146,22 @@ import { TheaterObjectPool } from './theater_pool.js';
   scene.background = new THREE.Color(THEATER_HORIZON_COLOR);
   scene.fog = new THREE.FogExp2(THEATER_HORIZON_COLOR, 0.016);
 
-  // Image-Based Lighting via PMREMGenerator + RoomEnvironment so Meshy PBR materials shine
-  const pmremGenerator = new THREE.PMREMGenerator(renderer);
-  const roomEnv = new RoomEnvironment(renderer);
-  const envRT = pmremGenerator.fromScene(roomEnv, 0.04);
-  scene.environment = envRT.texture;
-  roomEnv.dispose();
-  pmremGenerator.dispose();
+  // Image-Based Lighting via PMREMGenerator + RoomEnvironment (tablet & desktop; skipped on mobile Lambert tier)
+  let envRT = null;
+  if (qualityProfile.enablePMREM) {
+    const pmremGenerator = new THREE.PMREMGenerator(renderer);
+    const roomEnv = new RoomEnvironment(renderer);
+    envRT = pmremGenerator.fromScene(roomEnv, 0.04);
+    scene.environment = envRT.texture;
+    roomEnv.dispose();
+    pmremGenerator.dispose();
+  }
 
   const hasSceneEnvIntensity = 'environmentIntensity' in scene;
   const pbrEnvMaterials = new Set();
+  let lastEnvIntensity = -1;
   function registerEnvMaterials(root) {
-    if (!root || hasSceneEnvIntensity) return;
+    if (!root || hasSceneEnvIntensity || !qualityProfile.enablePMREM) return;
     root.traverse((node) => {
       if (!node.isMesh || !node.material) return;
       const mats = Array.isArray(node.material) ? node.material : [node.material];
@@ -979,6 +1173,9 @@ import { TheaterObjectPool } from './theater_pool.js';
     });
   }
   function setSceneEnvIntensity(val) {
+    if (!qualityProfile.enablePMREM) return;
+    if (Math.abs(val - lastEnvIntensity) < 0.004) return;
+    lastEnvIntensity = val;
     if (hasSceneEnvIntensity) {
       scene.environmentIntensity = val;
     } else {
@@ -1034,59 +1231,96 @@ import { TheaterObjectPool } from './theater_pool.js';
   scene.add(xrUiGroup);
 
   // ---------------------------------------------------------------------------
-  // Theater Lighting Rig: IBL + House Sconces + Hero Shadow Spot + Dynamic Screen Bounce
+  // Theater Lighting Rig: Tier-Budgeted for Mobile (3 lights), Tablet (5 lights), Desktop (9 lights)
   // ---------------------------------------------------------------------------
-  const ambientLight = new THREE.HemisphereLight(0xffe1b8, 0x1a0b16, 0.48);
+  const lightBudget = qualityProfile.pointLightBudget;
+  const ambientLight = new THREE.HemisphereLight(
+    0xffe1b8,
+    0x1a0b16,
+    lightBudget === 'mobile' ? 0.72 : 0.48
+  );
   scene.add(ambientLight);
 
-  // Single shadow-casting key spotlight dedicated to the Hero 35mm Projector landmark
-  const heroKeySpot = new THREE.SpotLight(0xffe4b5, 22, 18, Math.PI * 0.28, 0.55, 1.3);
-  heroKeySpot.position.set(1.8, 8.6, 8.1);
-  heroKeySpot.target.position.set(0, 4.8, 9.45);
-  heroKeySpot.castShadow = true;
-  heroKeySpot.shadow.mapSize.set(1024, 1024);
-  heroKeySpot.shadow.camera.near = 1.0;
-  heroKeySpot.shadow.camera.far = 16.0;
-  heroKeySpot.shadow.bias = -0.0005;
-  auditoriumShellGroup.add(heroKeySpot, heroKeySpot.target);
+  // Mobile uses a single warm DirectionalLight instead of 4 house PointLights + shadow SpotLight
+  let mobileHouseKey = null;
+  let heroKeySpot = null;
+  let houseLightLeft = null;
+  let houseLightRight = null;
+  let houseLightRear = null;
+  let stageUplight = null;
 
-  const houseLightLeft = new THREE.PointLight(0xffb562, 16, 20, 1.4);
-  houseLightLeft.position.set(-7.6, 5.2, -1.2);
-  auditoriumShellGroup.add(houseLightLeft);
+  if (lightBudget === 'mobile') {
+    mobileHouseKey = new THREE.DirectionalLight(0xffcb84, 1.35);
+    mobileHouseKey.position.set(2.5, 8.8, 3.2);
+    auditoriumShellGroup.add(mobileHouseKey);
+  } else {
+    // Static shadow-casting key spotlight dedicated to the Hero 35mm Projector landmark
+    heroKeySpot = new THREE.SpotLight(0xffe4b5, 22, 18, Math.PI * 0.28, 0.55, 1.3);
+    heroKeySpot.position.set(1.8, 8.6, 8.1);
+    heroKeySpot.target.position.set(0, 4.8, 9.45);
+    heroKeySpot.castShadow = Boolean(qualityProfile.enableShadows);
+    if (heroKeySpot.castShadow) {
+      const sz = qualityProfile.shadowMapSize || 1024;
+      heroKeySpot.shadow.mapSize.set(sz, sz);
+      heroKeySpot.shadow.camera.near = 1.0;
+      heroKeySpot.shadow.camera.far = 16.0;
+      heroKeySpot.shadow.bias = -0.0005;
+    }
+    auditoriumShellGroup.add(heroKeySpot, heroKeySpot.target);
 
-  const houseLightRight = new THREE.PointLight(0xffb562, 16, 20, 1.4);
-  houseLightRight.position.set(7.6, 5.2, -1.2);
-  auditoriumShellGroup.add(houseLightRight);
+    houseLightLeft = new THREE.PointLight(0xffb562, 16, 20, 1.4);
+    houseLightLeft.position.set(-7.6, 5.2, -1.2);
+    auditoriumShellGroup.add(houseLightLeft);
 
-  const houseLightRear = new THREE.PointLight(0xffaa52, 14, 18, 1.4);
-  houseLightRear.position.set(0, 7.6, 6.2);
-  auditoriumShellGroup.add(houseLightRear);
+    houseLightRight = new THREE.PointLight(0xffb562, 16, 20, 1.4);
+    houseLightRight.position.set(7.6, 5.2, -1.2);
+    auditoriumShellGroup.add(houseLightRight);
 
-  const stageUplight = new THREE.PointLight(0xffcc70, 9, 14, 1.5);
-  stageUplight.position.set(0, 1.5, -6.7);
-  auditoriumShellGroup.add(stageUplight);
+    if (lightBudget === 'desktop') {
+      houseLightRear = new THREE.PointLight(0xffaa52, 14, 18, 1.4);
+      houseLightRear.position.set(0, 7.6, 6.2);
+      auditoriumShellGroup.add(houseLightRear);
 
-  // Dynamic Screen Bounce Lights (color-sampled live from playing video)
+      stageUplight = new THREE.PointLight(0xffcc70, 9, 14, 1.5);
+      stageUplight.position.set(0, 1.5, -6.7);
+      auditoriumShellGroup.add(stageUplight);
+    }
+  }
+
+  // Dynamic Screen Bounce Lights (1 center light on mobile/tablet, 3-zone on desktop)
   const SCREEN_CENTER_Y = 3.85;
   const SCREEN_Z = -9.25;
 
-  const screenBounceCenter = new THREE.PointLight(0x9fc8ff, 12, 26, 1.25);
+  const screenBounceCenter = new THREE.PointLight(
+    0x9fc8ff,
+    lightBudget === 'mobile' ? 14 : 12,
+    26,
+    1.25
+  );
   screenBounceCenter.position.set(0, SCREEN_CENTER_Y, SCREEN_Z + 2.4);
   screenAssemblyGroup.add(screenBounceCenter);
 
-  const screenBounceLeft = new THREE.PointLight(0x88b4f0, 7, 16, 1.4);
-  screenBounceLeft.position.set(-4.4, SCREEN_CENTER_Y, SCREEN_Z + 1.8);
-  screenAssemblyGroup.add(screenBounceLeft);
+  let screenBounceLeft = null;
+  let screenBounceRight = null;
+  if (lightBudget === 'desktop') {
+    screenBounceLeft = new THREE.PointLight(0x88b4f0, 7, 16, 1.4);
+    screenBounceLeft.position.set(-4.4, SCREEN_CENTER_Y, SCREEN_Z + 1.8);
+    screenAssemblyGroup.add(screenBounceLeft);
 
-  const screenBounceRight = new THREE.PointLight(0xffc987, 7, 16, 1.4);
-  screenBounceRight.position.set(4.4, SCREEN_CENTER_Y, SCREEN_Z + 1.8);
-  screenAssemblyGroup.add(screenBounceRight);
+    screenBounceRight = new THREE.PointLight(0xffc987, 7, 16, 1.4);
+    screenBounceRight.position.set(4.4, SCREEN_CENTER_Y, SCREEN_Z + 1.8);
+    screenAssemblyGroup.add(screenBounceRight);
+  }
 
-  // Real-time 16x8 offscreen color sampler for live screen bounce lighting
-  const sampleCanvas = document.createElement('canvas');
-  sampleCanvas.width = 16;
-  sampleCanvas.height = 8;
-  const sampleCtx = sampleCanvas.getContext('2d', { willReadFrequently: true });
+  // Offscreen color sampler for live screen bounce lighting (disabled on mobile to avoid GPU readback stalls!)
+  const sampleW = qualityProfile.videoSampleW || 16;
+  const sampleH = qualityProfile.videoSampleH || 8;
+  const sampleCanvas = qualityProfile.videoSampleIntervalMs > 0 ? document.createElement('canvas') : null;
+  if (sampleCanvas) {
+    sampleCanvas.width = sampleW;
+    sampleCanvas.height = sampleH;
+  }
+  const sampleCtx = sampleCanvas ? sampleCanvas.getContext('2d', { willReadFrequently: true }) : null;
   const targetBounceLeft = new THREE.Color(0x7caae6);
   const targetBounceCenter = new THREE.Color(0xb2d2ff);
   const targetBounceRight = new THREE.Color(0xf2c27c);
@@ -1094,30 +1328,38 @@ import { TheaterObjectPool } from './theater_pool.js';
   let lastSampleTime = 0;
 
   function sampleVideoBounceColor(nowMs) {
-    if (nowMs - lastSampleTime < 90) return;
+    const interval = qualityProfile.videoSampleIntervalMs || 0;
+    if (interval <= 0 || !sampleCtx) {
+      // Zero GPU readback on mobile: gently modulate cinema bounce luminance smoothly
+      targetBounceLum = 0.52 + Math.sin(nowMs * 0.0012) * 0.1;
+      return;
+    }
+    if (nowMs - lastSampleTime < interval) return;
     lastSampleTime = nowMs;
-    if (!sampleCtx || video.readyState < 2 || video.paused) return;
+    if (video.readyState < 2 || video.paused) return;
 
     try {
-      sampleCtx.drawImage(video, 0, 0, 16, 8);
-      const data = sampleCtx.getImageData(0, 0, 16, 8).data;
+      sampleCtx.drawImage(video, 0, 0, sampleW, sampleH);
+      const data = sampleCtx.getImageData(0, 0, sampleW, sampleH).data;
       let lr = 0, lg = 0, lb = 0, lc = 0;
       let cr = 0, cg = 0, cb = 0, cc = 0;
       let rr = 0, rg = 0, rb = 0, rc = 0;
+      const leftCut = Math.floor(sampleW * 0.32);
+      const rightCut = Math.floor(sampleW * 0.68);
 
-      for (let y = 0; y < 8; y++) {
-        for (let x = 0; x < 16; x++) {
-          const i = (y * 16 + x) * 4;
+      for (let y = 0; y < sampleH; y++) {
+        for (let x = 0; x < sampleW; x++) {
+          const i = (y * sampleW + x) * 4;
           const r = data[i], g = data[i + 1], b = data[i + 2];
-          if (x < 5) { lr += r; lg += g; lb += b; lc++; }
-          else if (x > 10) { rr += r; rg += g; rb += b; rc++; }
+          if (x < leftCut) { lr += r; lg += g; lb += b; lc++; }
+          else if (x >= rightCut) { rr += r; rg += g; rb += b; rc++; }
           else { cr += r; cg += g; cb += b; cc++; }
         }
       }
 
-      targetBounceLeft.setRGB(lr / (lc * 255), lg / (lc * 255), lb / (lc * 255));
-      targetBounceCenter.setRGB(cr / (cc * 255), cg / (cc * 255), cb / (cc * 255));
-      targetBounceRight.setRGB(rr / (rc * 255), rg / (rc * 255), rb / (rc * 255));
+      if (lc > 0) targetBounceLeft.setRGB(lr / (lc * 255), lg / (lc * 255), lb / (lc * 255));
+      if (cc > 0) targetBounceCenter.setRGB(cr / (cc * 255), cg / (cc * 255), cb / (cc * 255));
+      if (rc > 0) targetBounceRight.setRGB(rr / (rc * 255), rg / (rc * 255), rb / (rc * 255));
       targetBounceLum =
         targetBounceCenter.r * 0.299 + targetBounceCenter.g * 0.587 + targetBounceCenter.b * 0.114;
     } catch (_) {}
@@ -1133,6 +1375,7 @@ import { TheaterObjectPool } from './theater_pool.js';
     screenGroup: screenAssemblyGroup,
     uiGroup: xrUiGroup,
     imagesBasePath: IMAGES_BASE,
+    qualityProfile,
     proceduralOptions: {
       cinema_screen_assembly: () => ({
         video,
@@ -1258,7 +1501,11 @@ import { TheaterObjectPool } from './theater_pool.js';
     theaterPool.commitInstancedPools();
     registerEnvMaterials(scene);
     setSceneEnvIntensity(0.65);
+    if (qualityProfile.enableShadows) {
+      renderer.shadowMap.needsUpdate = true;
+    }
     poolReady = true;
+    wakeRenderer();
 
     // Sync any already-selected movie or live video metadata
     if (video.readyState >= 2 && !video.paused && screenController) {
@@ -1272,11 +1519,13 @@ import { TheaterObjectPool } from './theater_pool.js';
   onVideoAspect3D = (videoW, videoH, aspectLabel) => {
     if (screenController) screenController.setVideoAspect(videoW, videoH, currentMovie.title, aspectLabel);
     if (isInXR) redrawVrConsole();
+    wakeRenderer();
   };
 
   onMovieChanged3D = (movie, token) => {
     if (screenController) screenController.setMovie(movie, currentAspectLabel, token);
     if (isInXR) redrawVrConsole();
+    wakeRenderer();
   };
 
   // ---------------------------------------------------------------------------
@@ -1405,6 +1654,7 @@ import { TheaterObjectPool } from './theater_pool.js';
       clearTimeout(hudIdleTimer);
     }
     if (isInXR) redrawVrConsole();
+    wakeRenderer();
   }
 
   function syncAudioUi() {
@@ -1487,6 +1737,7 @@ import { TheaterObjectPool } from './theater_pool.js';
       positionVrHudForSeat();
     }
     if (announce) showToast(`Seat: ${SEATS[seatKey].label}`);
+    wakeRenderer();
   }
 
   function cycleHouseLights() {
@@ -1495,6 +1746,7 @@ import { TheaterObjectPool } from './theater_pool.js';
     const labelMap = { auto: 'Lights: Auto', dim: 'Lights: Cinema', bright: 'Lights: House' };
     if (lightsLabel) lightsLabel.textContent = labelMap[mode];
     showToast(labelMap[mode]);
+    wakeRenderer();
   }
 
   function toggleCurtains() {
@@ -1503,12 +1755,14 @@ import { TheaterObjectPool } from './theater_pool.js';
     curtainsOpenTarget = curtainsManualOverride ? 1.0 : 0.0;
     if (curtainsBtn) curtainsBtn.setAttribute('aria-pressed', String(curtainsManualOverride));
     showToast(curtainsManualOverride ? 'Opening Velvet Curtains' : 'Closing Velvet Curtains');
+    wakeRenderer();
   }
 
   function recenterView() {
     targetLookYaw = 0;
     targetLookPitch = 0;
     showToast('View Centered on Screen');
+    wakeRenderer();
   }
 
   function positionVrHudForSeat() {
@@ -1565,6 +1819,7 @@ import { TheaterObjectPool } from './theater_pool.js';
       }
 
       if (vrHudRoot) vrHudRoot.visible = true;
+      theaterPool.resetFrustumCulling();
       positionVrHudForSeat();
       redrawVrConsole();
 
@@ -1611,7 +1866,7 @@ import { TheaterObjectPool } from './theater_pool.js';
         xrStatusPill.classList.add('is-ready');
         xrStatusText.textContent = vrOk && arOk ? 'WebXR VR & AR Ready' : vrOk ? 'WebXR VR Ready' : 'WebXR AR Ready';
       } else {
-        xrStatusText.textContent = '3D WebXR Cinema';
+        xrStatusText.textContent = `3D Cinema • ${qualityProfile.label}`;
       }
     }
   }
@@ -1620,6 +1875,7 @@ import { TheaterObjectPool } from './theater_pool.js';
   // Pointer Look-Around & Click-to-Play on the 3D Cinema Screen
   // ---------------------------------------------------------------------------
   const pointerRaycaster = new THREE.Raycaster();
+  const pointerNdc = new THREE.Vector2();
   let isDragging = false;
   let dragStartX = 0;
   let dragStartY = 0;
@@ -1637,6 +1893,7 @@ import { TheaterObjectPool } from './theater_pool.js';
     dragStartPitch = targetLookPitch;
     canvas.setPointerCapture(e.pointerId);
     wakeHud();
+    wakeRenderer();
   });
 
   canvas.addEventListener('pointermove', (e) => {
@@ -1647,6 +1904,7 @@ import { TheaterObjectPool } from './theater_pool.js';
     dragMoved = Math.max(dragMoved, Math.hypot(dx, dy));
     targetLookYaw = THREE.MathUtils.clamp(dragStartYaw + dx * 0.0032, -0.92, 0.92);
     targetLookPitch = THREE.MathUtils.clamp(dragStartPitch + dy * 0.0024, -0.32, 0.52);
+    wakeRenderer();
   });
 
   canvas.addEventListener('pointerup', (e) => {
@@ -1656,11 +1914,11 @@ import { TheaterObjectPool } from './theater_pool.js';
 
     if (dragMoved < 7 && !isInXR && !is2DMode && screenController && screenController.screenMesh) {
       const rect = canvas.getBoundingClientRect();
-      const ndc = new THREE.Vector2(
+      pointerNdc.set(
         ((e.clientX - rect.left) / Math.max(rect.width, 1)) * 2 - 1,
         -((e.clientY - rect.top) / Math.max(rect.height, 1)) * 2 + 1
       );
-      pointerRaycaster.setFromCamera(ndc, camera);
+      pointerRaycaster.setFromCamera(pointerNdc, camera);
       const hits = pointerRaycaster.intersectObject(screenController.screenMesh, false);
       if (hits.length > 0) togglePlayPause();
     }
@@ -1767,10 +2025,29 @@ import { TheaterObjectPool } from './theater_pool.js';
       movieSearchInput.addEventListener('input', () => renderMovieLibraryList());
     }
 
-    if (seatSelect) seatSelect.addEventListener('change', () => setSeat(seatSelect.value, true));
-    if (lightsBtn) lightsBtn.addEventListener('click', cycleHouseLights);
-    if (curtainsBtn) curtainsBtn.addEventListener('click', toggleCurtains);
-    if (recenterBtn) recenterBtn.addEventListener('click', recenterView);
+    if (seatSelect) seatSelect.addEventListener('change', () => { setSeat(seatSelect.value, true); wakeRenderer(); });
+    if (qualitySelect) {
+      qualitySelect.addEventListener('change', () => {
+        const nextPref = qualitySelect.value;
+        try {
+          if (nextPref === 'auto') window.localStorage.removeItem(QUALITY_STORAGE_KEY);
+          else window.localStorage.setItem(QUALITY_STORAGE_KEY, nextPref);
+        } catch (_) {}
+        showToast(`Applying ${nextPref.toUpperCase()} graphics tier…`);
+        setTimeout(() => {
+          try {
+            const url = new URL(window.location.href);
+            url.searchParams.delete('quality');
+            window.location.href = url.toString();
+          } catch (_) {
+            window.location.reload();
+          }
+        }, 220);
+      });
+    }
+    if (lightsBtn) lightsBtn.addEventListener('click', () => { cycleHouseLights(); wakeRenderer(); });
+    if (curtainsBtn) curtainsBtn.addEventListener('click', () => { toggleCurtains(); wakeRenderer(); });
+    if (recenterBtn) recenterBtn.addEventListener('click', () => { recenterView(); wakeRenderer(); });
 
     if (toggle2dBtn) toggle2dBtn.addEventListener('click', () => apply2DMode(!is2DMode, true));
     if (overlay2dBtn) {
@@ -1980,10 +2257,45 @@ import { TheaterObjectPool } from './theater_pool.js';
     window.addEventListener('touchstart', wakeHud, { passive: true });
 
     if (has3D) {
+      let resizeRaf = 0;
       window.addEventListener('resize', () => {
-        updateResponsiveCameraFov();
-        renderer.setSize(window.innerWidth, window.innerHeight, false);
+        if (resizeRaf) cancelAnimationFrame(resizeRaf);
+        resizeRaf = requestAnimationFrame(() => {
+          resizeRaf = 0;
+          updateResponsiveCameraFov();
+          renderer.setPixelRatio(currentDpr);
+          renderer.setSize(window.innerWidth, window.innerHeight, false);
+          wakeRenderer();
+        });
       });
+
+      // Efficient background processing: pause WebGL rendering when hidden or skipped by content-visibility
+      document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) {
+          clock.getDelta();
+          wakeRenderer();
+        }
+      });
+
+      if (stageEl) {
+        if ('contentVisibility' in document.documentElement.style) {
+          stageEl.addEventListener('contentvisibilityautostatechange', (event) => {
+            isStageVisible = !event.skipped;
+            if (isStageVisible) {
+              clock.getDelta();
+              wakeRenderer();
+            }
+          });
+        } else if (typeof IntersectionObserver !== 'undefined') {
+          const stageObserver = new IntersectionObserver((entries) => {
+            for (const entry of entries) {
+              isStageVisible = entry.isIntersecting;
+              if (isStageVisible) wakeRenderer();
+            }
+          }, { rootMargin: '150px' });
+          stageObserver.observe(stageEl);
+        }
+      }
     }
 
     syncAudioUi();
@@ -1993,28 +2305,101 @@ import { TheaterObjectPool } from './theater_pool.js';
 
   bindCommonControls(true);
   detectWebXRSupport();
-  refreshMovieCatalog({ silent: true, applyUrlParam: true });
+
+  // Prioritize pooled 3D graphics startup first; defer secondary catalog scans slightly so mobile boots fast
+  const scheduleCatalogRefresh = () => {
+    refreshMovieCatalog({ silent: true, applyUrlParam: true });
+  };
+  if (typeof window.requestIdleCallback === 'function') {
+    window.requestIdleCallback(scheduleCatalogRefresh, { timeout: 1400 });
+  } else {
+    setTimeout(scheduleCatalogRefresh, 650);
+  }
 
   assemblePooledTheater().catch((err) => {
     console.error('[TheaterXR] Error assembling pooled WebXR theater:', err);
   });
 
   // ---------------------------------------------------------------------------
-  // Main Render Loop (Desktop 3D + WebXR VR/AR — 72–90 FPS Quest Optimized)
+  // Main Render Loop (Adaptive DPR, Idle Frame Pacing, 2D/Hidden Pause, WebXR)
   // ---------------------------------------------------------------------------
   const clock = new THREE.Clock();
   const desiredLookPoint = new THREE.Vector3();
   const baseLookDir = new THREE.Vector3();
   const lookEuler = new THREE.Euler(0, 0, 0, 'YXZ');
   let lastVrHudRedraw = 0;
+  let lastRenderMs = 0;
+  let frameTimeAccum = 0;
+  let frameTimeSamples = 0;
+  let lastAdaptiveAdjustMs = 0;
 
   renderer.setAnimationLoop((timestamp) => {
+    // Hard pause when tab is hidden, stage is skipped, or 2D Cinema Player is active
+    if (!isInXR && (document.hidden || !isStageVisible || is2DMode)) {
+      return;
+    }
+
+    const nowMs = typeof timestamp === 'number' ? timestamp : performance.now();
+    const isPlayingVideo = !video.paused && !video.ended;
+
+    // Check whether camera, curtains, and lights have settled to allow low-power idle pacing
+    const seat = SEATS[currentSeatKey];
+    const lightMode = LIGHT_MODES[currentLightModeIdx];
+    const targetHouseLevel =
+      lightMode === 'bright' ? 1.0 : lightMode === 'dim' ? 0.22 : video.paused ? 0.84 : 0.28;
+
+    const animActive =
+      isInXR ||
+      isPlayingVideo ||
+      isDragging ||
+      needsRenderWake ||
+      Math.abs(curtainsOpenTarget - curtainsCurrent) > 0.002 ||
+      Math.abs(targetHouseLevel - houseLightsCurrent) > 0.003 ||
+      Math.abs(targetLookYaw - lookYaw) > 0.001 ||
+      Math.abs(targetLookPitch - lookPitch) > 0.001 ||
+      currentCamPos.distanceToSquared(seat.pos) > 0.0004;
+
+    if (!animActive) {
+      const minIdleInterval = 1000 / Math.max(1, qualityProfile.targetIdleFps || 6);
+      if (nowMs - lastRenderMs < minIdleInterval) {
+        return;
+      }
+    }
+
+    const rawFrameDeltaMs = lastRenderMs > 0 ? nowMs - lastRenderMs : 16.6;
+    lastRenderMs = nowMs;
+    needsRenderWake = false;
+
+    // Dynamic Adaptive Resolution Scaling (keeps Moto G Play 2024 & mid-range tablets smooth)
+    if (!isInXR && qualityProfile.adaptiveDpr && animActive && poolReady && rawFrameDeltaMs < 250) {
+      frameTimeAccum += rawFrameDeltaMs;
+      frameTimeSamples += 1;
+      if (frameTimeSamples >= 45 && nowMs - lastAdaptiveAdjustMs > 1800) {
+        const avgMs = frameTimeAccum / frameTimeSamples;
+        frameTimeAccum = 0;
+        frameTimeSamples = 0;
+        if (avgMs > 28 && currentDpr > qualityProfile.minDpr + 0.01) {
+          currentDpr = Math.max(qualityProfile.minDpr, Number((currentDpr - 0.12).toFixed(2)));
+          renderer.setPixelRatio(currentDpr);
+          renderer.setSize(window.innerWidth, window.innerHeight, false);
+          adaptiveScaleCount += 1;
+          lastAdaptiveAdjustMs = nowMs;
+        } else if (avgMs < 15.5 && currentDpr < qualityProfile.maxDpr - 0.01) {
+          currentDpr = Math.min(qualityProfile.maxDpr, Number((currentDpr + 0.08).toFixed(2)));
+          renderer.setPixelRatio(currentDpr);
+          renderer.setSize(window.innerWidth, window.innerHeight, false);
+          adaptiveScaleCount += 1;
+          lastAdaptiveAdjustMs = nowMs;
+        }
+      }
+    }
+
     const dt = Math.min(clock.getDelta(), 0.05);
     const elapsed = clock.elapsedTime;
 
-    if (!video.paused && video.readyState >= 2) {
+    if (isPlayingVideo && video.readyState >= 2) {
       activateLiveVideoTexture();
-      sampleVideoBounceColor(timestamp);
+      sampleVideoBounceColor(nowMs);
     }
 
     // Smooth curtain travel
@@ -2023,30 +2408,32 @@ import { TheaterObjectPool } from './theater_pool.js';
     if (screenController) screenController.updateCurtains(curtainsCurrent);
 
     // Smooth house lighting + IBL environment dimming
-    const lightMode = LIGHT_MODES[currentLightModeIdx];
-    const targetHouseLevel =
-      lightMode === 'bright' ? 1.0 : lightMode === 'dim' ? 0.22 : video.paused ? 0.84 : 0.28;
     houseLightsCurrent += (targetHouseLevel - houseLightsCurrent) * Math.min(1, dt * 2.2);
 
-    ambientLight.intensity = THREE.MathUtils.lerp(0.24, 0.72, houseLightsCurrent);
-    setSceneEnvIntensity(THREE.MathUtils.lerp(0.32, 0.82, houseLightsCurrent));
-    heroKeySpot.intensity = THREE.MathUtils.lerp(8, 26, houseLightsCurrent);
-    houseLightLeft.intensity = houseLightsCurrent * 20;
-    houseLightRight.intensity = houseLightsCurrent * 20;
-    houseLightRear.intensity = houseLightsCurrent * 16;
-    stageUplight.intensity = houseLightsCurrent * 11;
+    if (lightBudget === 'mobile') {
+      ambientLight.intensity = THREE.MathUtils.lerp(0.45, 1.15, houseLightsCurrent);
+      if (mobileHouseKey) mobileHouseKey.intensity = THREE.MathUtils.lerp(0.5, 1.95, houseLightsCurrent);
+    } else {
+      ambientLight.intensity = THREE.MathUtils.lerp(0.24, 0.72, houseLightsCurrent);
+      setSceneEnvIntensity(THREE.MathUtils.lerp(0.32, 0.82, houseLightsCurrent));
+      if (heroKeySpot) heroKeySpot.intensity = THREE.MathUtils.lerp(8, 26, houseLightsCurrent);
+      if (houseLightLeft) houseLightLeft.intensity = houseLightsCurrent * 20;
+      if (houseLightRight) houseLightRight.intensity = houseLightsCurrent * 20;
+      if (houseLightRear) houseLightRear.intensity = houseLightsCurrent * 16;
+      if (stageUplight) stageUplight.intensity = houseLightsCurrent * 11;
+    }
 
     // Live screen bounce lighting
     const playingFactor = video.paused ? 0.55 : 1.0;
     const bounceLerp = Math.min(1, dt * 4.5);
-    screenBounceLeft.color.lerp(targetBounceLeft, bounceLerp);
     screenBounceCenter.color.lerp(targetBounceCenter, bounceLerp);
-    screenBounceRight.color.lerp(targetBounceRight, bounceLerp);
+    if (screenBounceLeft) screenBounceLeft.color.lerp(targetBounceLeft, bounceLerp);
+    if (screenBounceRight) screenBounceRight.color.lerp(targetBounceRight, bounceLerp);
 
     const lumScale = (0.45 + targetBounceLum * 0.95) * playingFactor * (0.25 + curtainsCurrent * 0.75);
-    screenBounceCenter.intensity = 15 * lumScale;
-    screenBounceLeft.intensity = 9 * lumScale;
-    screenBounceRight.intensity = 9 * lumScale;
+    screenBounceCenter.intensity = (lightBudget === 'mobile' ? 16 : 15) * lumScale;
+    if (screenBounceLeft) screenBounceLeft.intensity = 9 * lumScale;
+    if (screenBounceRight) screenBounceRight.intensity = 9 * lumScale;
 
     if (auditoriumController) {
       auditoriumController.update(elapsed, houseLightsCurrent, prefersReducedMotion);
@@ -2064,7 +2451,6 @@ import { TheaterObjectPool } from './theater_pool.js';
 
     // Camera seating / WebXR controller lasers
     if (!isInXR) {
-      const seat = SEATS[currentSeatKey];
       const seatLerp = prefersReducedMotion ? 1 : Math.min(1, dt * 4.2);
       currentCamPos.lerp(seat.pos, seatLerp);
       currentLookTarget.lerp(seat.lookAt, seatLerp);
@@ -2100,11 +2486,15 @@ import { TheaterObjectPool } from './theater_pool.js';
         }
       }
 
-      if (nextHovered !== hoveredVrButtonId || timestamp - lastVrHudRedraw > 250) {
+      if (nextHovered !== hoveredVrButtonId || nowMs - lastVrHudRedraw > 250) {
         hoveredVrButtonId = nextHovered;
-        lastVrHudRedraw = timestamp;
+        lastVrHudRedraw = nowMs;
         redrawVrConsole();
       }
+    }
+
+    if (poolReady && !isInXR) {
+      theaterPool.updateFrustumCulling(camera);
     }
 
     renderer.render(scene, camera);
@@ -2131,7 +2521,18 @@ import { TheaterObjectPool } from './theater_pool.js';
     prevMovie: () => switchMovieRelative(-1),
     getPool: () => theaterPool,
     getPoolStats: () => theaterPool.getStats(),
+    getQualityProfile: () => ({
+      ...qualityProfile,
+      preference: qualityPreference,
+      effectiveDpr: currentDpr,
+      adaptiveScaleCount,
+      detectedGpuRenderer
+    }),
     getRenderStats: () => ({
+      qualityTier: qualityProfile.tier,
+      materialMode: qualityProfile.materialMode,
+      effectiveDpr: currentDpr,
+      adaptiveScaleCount,
       calls: renderer.info.render.calls,
       triangles: renderer.info.render.triangles,
       geometries: renderer.info.memory.geometries,
@@ -2144,6 +2545,8 @@ import { TheaterObjectPool } from './theater_pool.js';
       controlsOpen: isControlsOpen,
       topMenuOpen: isTopMenuOpen,
       currentSeatKey,
+      qualityTier: qualityProfile.tier,
+      effectiveDpr: currentDpr,
       lightMode: LIGHT_MODES[currentLightModeIdx],
       curtainsOpenTarget,
       is2DMode,

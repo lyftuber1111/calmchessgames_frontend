@@ -17,7 +17,8 @@
   <link rel="manifest" href="site.webmanifest">
   <meta name="theme-color" content="#08070d">
 
-  <!-- Preload Cinema Poster for Instant First Paint -->
+  <!-- Preload Cinema Poster & Preconnect CDN for Fast Mobile First Paint -->
+  <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
   <link rel="preload" as="image" href="videos/luma_short_poster.jpg" crossorigin="anonymous" fetchpriority="high">
 
   <!-- ES Module Import Map for Three.js & WebXR Addons -->
@@ -105,6 +106,9 @@
       inline-size: 100%;
       block-size: 100dvh;
       overflow: hidden;
+      content-visibility: auto;
+      contain-intrinsic-size: 100vw 100dvh;
+      contain: layout style;
       background:
         radial-gradient(ellipse at 50% 35%, rgba(143, 20, 39, 0.22) 0%, rgba(12, 8, 16, 0.92) 60%, #050408 100%);
     }
@@ -144,8 +148,8 @@
     }
 
     body.mode-2d #xrTheaterCanvas {
-      opacity: 0.16;
-      filter: blur(4px);
+      opacity: 0;
+      visibility: hidden;
       pointer-events: none;
     }
 
@@ -363,8 +367,6 @@
       text-decoration: none;
       font-size: 0.88rem;
       font-weight: 600;
-      backdrop-filter: blur(12px);
-      -webkit-backdrop-filter: blur(12px);
       transition: background-color 0.2s, border-color 0.2s, transform 0.15s;
       white-space: nowrap;
     }
@@ -429,8 +431,6 @@
       color: var(--text-muted);
       font-size: 0.76rem;
       font-weight: 600;
-      backdrop-filter: blur(10px);
-      -webkit-backdrop-filter: blur(10px);
       white-space: nowrap;
     }
 
@@ -463,8 +463,6 @@
       font-size: 0.84rem;
       font-weight: 600;
       cursor: pointer;
-      backdrop-filter: blur(12px);
-      -webkit-backdrop-filter: blur(12px);
       transition: background-color 0.2s, border-color 0.2s, color 0.2s, transform 0.12s;
       white-space: nowrap;
     }
@@ -1209,6 +1207,39 @@
       }
     }
 
+    /* Mobile GPU Compositor Optimization: disable costly full-screen backdrop-filter blur over live WebGL canvas */
+    body.tier-mobile .theater-header,
+    body.tier-mobile .top-drawer-tab,
+    body.tier-mobile .theater-dock,
+    body.tier-mobile .controls-drawer-tab,
+    body.tier-mobile .feature-card,
+    body.tier-mobile .cinema-toast,
+    body.tier-mobile dialog.theater-dialog::backdrop {
+      backdrop-filter: none !important;
+      -webkit-backdrop-filter: none !important;
+    }
+
+    body.tier-mobile .theater-header,
+    body.tier-mobile .theater-dock {
+      background: rgba(16, 11, 20, 0.96);
+    }
+
+    body.tier-mobile .feature-card {
+      background: radial-gradient(circle at top, rgba(64, 14, 26, 0.95), rgba(11, 8, 15, 0.97));
+    }
+
+    @media (max-width: 780px) and (pointer: coarse) {
+      .theater-header,
+      .top-drawer-tab,
+      .theater-dock,
+      .controls-drawer-tab,
+      .feature-card,
+      .cinema-toast {
+        backdrop-filter: none;
+        -webkit-backdrop-filter: none;
+      }
+    }
+
     @media (prefers-reduced-motion: reduce) {
       .feature-overlay,
       .cinema-toast {
@@ -1431,6 +1462,14 @@
               <option value="front">Front Row A</option>
               <option value="balcony">VIP Balcony</option>
               <option value="booth">Projection View</option>
+            </select>
+
+            <label for="qualitySelect" class="visually-hidden">Graphics quality tier</label>
+            <select id="qualitySelect" class="cinema-select" aria-label="Graphics quality tier">
+              <option value="auto" selected>Auto Tier</option>
+              <option value="mobile">Mobile Fast</option>
+              <option value="tablet">Tablet Balanced</option>
+              <option value="desktop">Desktop Ultra</option>
             </select>
 
             <button type="button" id="lightsBtn" class="cinema-btn dock-btn" aria-label="Cycle theater house lighting">

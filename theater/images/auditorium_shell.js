@@ -8,8 +8,8 @@
  * - Acoustic damask walls, coffered ceiling beams (instanced), starlight ceiling dome
  * - VIP balcony deck & balustrade, rear projection booth window, illuminated EXIT signs
  *
- * Provides deterministic spatial elevation queries (`getFloorElevationAt`, `getSeatLayout`,
- * `getArchitecturalAnchors`) so all Meshy modular GLB props sit flush with zero floating or z-fighting.
+ * Tier-optimized for mobile, tablet, and desktop (Lambert materials + compact textures + frozen
+ * static matrices on mobile; full PBR + shadow receiving on tablet/desktop).
  */
 
 import * as THREE from 'three';
@@ -18,7 +18,7 @@ export const metadata = {
   id: 'auditorium_shell',
   name: 'Grand Cinema Auditorium Structural Shell',
   category: 'structural_shell',
-  version: '2.0.0'
+  version: '2.1.0'
 };
 
 export const ROOM_DIMS = {
@@ -37,9 +37,6 @@ export const ROOM_DIMS = {
 const SEAT_COLS = [-6.2, -5.0, -3.8, -2.6, -1.45, 1.45, 2.6, 3.8, 5.0, 6.2];
 const BALCONY_COLS = [-5.4, -4.1, -2.8, -1.5, 1.5, 2.8, 4.1, 5.4];
 
-/**
- * Exact floor / riser / stage / balcony elevation lookup for spatial grounding.
- */
 export function getFloorElevationAt(x, z, level = 'main') {
   if (level === 'stage') return ROOM_DIMS.stageDeckTopY;
   if (level === 'balcony') {
@@ -56,9 +53,6 @@ export function getFloorElevationAt(x, z, level = 'main') {
   return 0.0;
 }
 
-/**
- * Returns deterministic world-space seat anchors grounded on each riser & balcony step.
- */
 export function getSeatLayout() {
   const seats = [];
   for (let r = 0; r < ROOM_DIMS.rowCount; r++) {
@@ -80,9 +74,6 @@ export function getSeatLayout() {
   return seats;
 }
 
-/**
- * Returns exact grounded placement anchors for all modular Meshy GLB props.
- */
 export function getArchitecturalAnchors() {
   const halfW = ROOM_DIMS.width * 0.5;
   const pilasters = [];
@@ -90,14 +81,12 @@ export function getArchitecturalAnchors() {
 
   for (let z = -6.2; z <= 8.2; z += 3.6) {
     for (const side of [-1, 1]) {
-      // Flush against side walls (x = +/- 9.2m) sitting cleanly at floor y = 0
       pilasters.push({
         x: side * (halfW - 0.24),
         y: 0.0,
         z,
         yaw: side === -1 ? Math.PI * 0.5 : -Math.PI * 0.5
       });
-      // Wall sconces mounted on the face of each pilaster at comfortable mid-wall height
       sconces.push({
         x: side * (halfW - 0.52),
         y: 4.25,
@@ -108,7 +97,6 @@ export function getArchitecturalAnchors() {
     }
   }
 
-  // Velvet barrier stanchions framing the front stage apron & aisle entrance (flush at y = 0)
   const stanchions = [
     { x: -6.8, y: 0.0, z: -5.85, yaw: 0 },
     { x: -4.2, y: 0.0, z: -5.85, yaw: 0 },
@@ -120,7 +108,6 @@ export function getArchitecturalAnchors() {
     { x: 1.18, y: 0.0, z: -4.65, yaw: -Math.PI * 0.5 }
   ];
 
-  // Art-Deco auditorium floor speakers flanking the stage apron (flush on stage deck & front floor)
   const speakers = [
     { x: -7.15, y: ROOM_DIMS.stageDeckTopY, z: -7.35, yaw: 0.26 },
     { x: 7.15, y: ROOM_DIMS.stageDeckTopY, z: -7.35, yaw: -0.26 },
@@ -128,7 +115,6 @@ export function getArchitecturalAnchors() {
     { x: 8.25, y: 0.0, z: -4.95, yaw: -0.42 }
   ];
 
-  // Hero Landmark: Vintage 35mm Cinema Projector on the VIP balcony projection platform
   const projector = {
     x: 0.0,
     y: ROOM_DIMS.balconyDeckTopY + 0.68,
@@ -139,11 +125,15 @@ export function getArchitecturalAnchors() {
   return { pilasters, sconces, stanchions, speakers, projector };
 }
 
-function createCinemaCarpetTexture() {
+function createCinemaCarpetTexture(size = 256, maxAnisotropy = 1) {
   const c = document.createElement('canvas');
-  c.width = 256;
-  c.height = 256;
+  c.width = size;
+  c.height = size;
   const ctx = c.getContext('2d');
+  const scale = size / 256;
+  ctx.save();
+  ctx.scale(scale, scale);
+
   ctx.fillStyle = '#2d0710';
   ctx.fillRect(0, 0, 256, 256);
 
@@ -166,20 +156,26 @@ function createCinemaCarpetTexture() {
       ctx.fill();
     }
   }
+  ctx.restore();
 
   const tex = new THREE.CanvasTexture(c);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(7, 9);
+  tex.anisotropy = Math.max(1, maxAnisotropy);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
 
-function createAcousticWallTexture() {
+function createAcousticWallTexture(size = 256, maxAnisotropy = 1) {
   const c = document.createElement('canvas');
-  c.width = 256;
-  c.height = 256;
+  c.width = size;
+  c.height = size;
   const ctx = c.getContext('2d');
+  const scale = size / 256;
+  ctx.save();
+  ctx.scale(scale, scale);
+
   ctx.fillStyle = '#2d1220';
   ctx.fillRect(0, 0, 256, 256);
 
@@ -194,36 +190,50 @@ function createAcousticWallTexture() {
   grad.addColorStop(1, 'rgba(0,0,0,0.22)');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 256, 256);
+  ctx.restore();
 
   const tex = new THREE.CanvasTexture(c);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(4, 2);
+  tex.anisotropy = Math.max(1, maxAnisotropy);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
 
 function createExitSignTexture() {
   const c = document.createElement('canvas');
-  c.width = 256;
-  c.height = 112;
+  c.width = 192;
+  c.height = 84;
   const ctx = c.getContext('2d');
   ctx.fillStyle = '#0c1b12';
-  ctx.fillRect(0, 0, 256, 112);
+  ctx.fillRect(0, 0, 192, 84);
   ctx.strokeStyle = '#1f5a38';
-  ctx.lineWidth = 6;
-  ctx.strokeRect(4, 4, 248, 104);
+  ctx.lineWidth = 4;
+  ctx.strokeRect(3, 3, 186, 78);
   ctx.fillStyle = '#34d399';
-  ctx.font = '800 58px "Segoe UI", system-ui, sans-serif';
+  ctx.font = '800 44px "Segoe UI", system-ui, sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText('EXIT', 128, 59);
+  ctx.fillText('EXIT', 96, 44);
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
 
-export function createAuditoriumShell() {
+function freezeStatic(obj) {
+  obj.updateMatrix();
+  obj.matrixAutoUpdate = false;
+  return obj;
+}
+
+export function createAuditoriumShell(options = {}) {
+  const qp = options.qualityProfile || {};
+  const isMobile = qp.tier === 'mobile' || qp.materialMode === 'lambert';
+  const enableShadows = qp.enableShadows !== undefined ? Boolean(qp.enableShadows) : !isMobile;
+  const texSize = isMobile ? 128 : 256;
+  const maxAniso = qp.maxAnisotropy || (isMobile ? 1 : 2);
+
   const rootGroup = new THREE.Group();
   rootGroup.name = 'AuditoriumShellBase';
   const disposables = [];
@@ -231,17 +241,24 @@ export function createAuditoriumShell() {
 
   const { width: ROOM_W, height: ROOM_H, depth: ROOM_D, rowCount: ROW_COUNT, rowStartZ: ROW_START_Z, rowStepZ: ROW_STEP_Z, rowRiseY: ROW_RISE_Y } = ROOM_DIMS;
 
-  // PBR Materials (roughness clamped to [0.15, 0.95])
-  const carpetTex = createCinemaCarpetTexture();
-  const wallTex = createAcousticWallTexture();
+  const makeSurfaceMat = (params) => {
+    if (isMobile) {
+      const { roughness, metalness, ...rest } = params;
+      return new THREE.MeshLambertMaterial(rest);
+    }
+    return new THREE.MeshStandardMaterial(params);
+  };
+
+  const carpetTex = createCinemaCarpetTexture(texSize, maxAniso);
+  const wallTex = createAcousticWallTexture(texSize, maxAniso);
   const exitTex = createExitSignTexture();
 
-  const darkWoodMat = new THREE.MeshStandardMaterial({ color: 0x3b1f1a, roughness: 0.48, metalness: 0.14 });
-  const goldTrimMat = new THREE.MeshStandardMaterial({ color: 0xd9a83c, roughness: 0.28, metalness: 0.82 });
-  const carpetMat = new THREE.MeshStandardMaterial({ map: carpetTex, roughness: 0.92, metalness: 0.02 });
-  const runnerMat = new THREE.MeshStandardMaterial({ color: 0x620c1a, roughness: 0.90, metalness: 0.02 });
-  const wallMat = new THREE.MeshStandardMaterial({ map: wallTex, roughness: 0.88, metalness: 0.05 });
-  const ceilingMat = new THREE.MeshStandardMaterial({ color: 0x110a16, roughness: 0.90, metalness: 0.06 });
+  const darkWoodMat = makeSurfaceMat({ color: 0x3b1f1a, roughness: 0.48, metalness: 0.14 });
+  const goldTrimMat = makeSurfaceMat({ color: 0xd9a83c, roughness: 0.28, metalness: 0.82 });
+  const carpetMat = makeSurfaceMat({ map: carpetTex, roughness: 0.92, metalness: 0.02 });
+  const runnerMat = makeSurfaceMat({ color: 0x620c1a, roughness: 0.90, metalness: 0.02 });
+  const wallMat = makeSurfaceMat({ map: wallTex, roughness: 0.88, metalness: 0.05 });
+  const ceilingMat = makeSurfaceMat({ color: 0x110a16, roughness: 0.90, metalness: 0.06 });
   const footlightMat = new THREE.MeshBasicMaterial({ color: 0xffd27d });
   const stepStripMat = new THREE.MeshBasicMaterial({ color: 0xffb84d });
   const exitMat = new THREE.MeshBasicMaterial({ map: exitTex });
@@ -253,23 +270,23 @@ export function createAuditoriumShell() {
     footlightMat, stepStripMat, exitMat, boothGlassMat
   );
 
-  // Stage Deck Apron (receives shadow from hero props, never casts)
+  // Stage Deck Apron
   const stageDeckGeo = new THREE.BoxGeometry(15.6, ROOM_DIMS.stageDeckTopY, 3.8);
   const stageDeck = new THREE.Mesh(stageDeckGeo, darkWoodMat);
   stageDeck.position.set(0, ROOM_DIMS.stageDeckTopY * 0.5, -8.35);
-  stageDeck.receiveShadow = true;
+  stageDeck.receiveShadow = enableShadows;
   stageDeck.castShadow = false;
-  rootGroup.add(stageDeck);
+  rootGroup.add(freezeStatic(stageDeck));
 
   const stageLipGeo = new THREE.BoxGeometry(15.66, 0.09, 0.12);
   const stageLipGold = new THREE.Mesh(stageLipGeo, goldTrimMat);
   stageLipGold.position.set(0, 1.02, -6.44);
-  rootGroup.add(stageLipGold);
+  rootGroup.add(freezeStatic(stageLipGold));
   disposables.push(stageDeckGeo, stageLipGeo);
 
-  // Instanced Stage Footlights (2 draw calls instead of 14!)
-  const hoodGeo = new THREE.CylinderGeometry(0.1, 0.13, 0.18, 10, 1, false, 0, Math.PI);
-  const bulbGeo = new THREE.SphereGeometry(0.055, 8, 8);
+  // Instanced Stage Footlights (2 draw calls)
+  const hoodGeo = new THREE.CylinderGeometry(0.1, 0.13, 0.18, isMobile ? 6 : 10, 1, false, 0, Math.PI);
+  const bulbGeo = new THREE.SphereGeometry(0.055, isMobile ? 6 : 8, isMobile ? 4 : 8);
   const footHoodInst = new THREE.InstancedMesh(hoodGeo, goldTrimMat, 7);
   const footBulbInst = new THREE.InstancedMesh(bulbGeo, footlightMat, 7);
   for (let idx = 0; idx < 7; idx++) {
@@ -287,10 +304,12 @@ export function createAuditoriumShell() {
   }
   footHoodInst.instanceMatrix.needsUpdate = true;
   footBulbInst.instanceMatrix.needsUpdate = true;
-  rootGroup.add(footHoodInst, footBulbInst);
+  footHoodInst.computeBoundingSphere();
+  footBulbInst.computeBoundingSphere();
+  rootGroup.add(freezeStatic(footHoodInst), freezeStatic(footBulbInst));
   disposables.push(hoodGeo, bulbGeo);
 
-  // Front Floor & Center Crimson Runner (ends flush at Row 0 riser front edge z = -4.43 -> zero z-fighting)
+  // Front Floor & Center Crimson Runner
   const frontFloorEndZ = ROW_START_Z + 0.18 - (ROW_STEP_Z + 0.06) * 0.5;
   const frontFloorStartZ = -10.1;
   const frontFloorLen = frontFloorEndZ - frontFloorStartZ;
@@ -300,26 +319,26 @@ export function createAuditoriumShell() {
   const frontFloor = new THREE.Mesh(frontFloorGeo, carpetMat);
   frontFloor.rotation.x = -Math.PI * 0.5;
   frontFloor.position.set(0, 0.0, frontFloorMidZ);
-  frontFloor.receiveShadow = true;
-  rootGroup.add(frontFloor);
+  frontFloor.receiveShadow = enableShadows;
+  rootGroup.add(freezeStatic(frontFloor));
 
   const centerRunnerGeo = new THREE.PlaneGeometry(2.1, frontFloorLen);
   const centerRunner = new THREE.Mesh(centerRunnerGeo, runnerMat);
   centerRunner.rotation.x = -Math.PI * 0.5;
   centerRunner.position.set(0, 0.012, frontFloorMidZ);
-  centerRunner.receiveShadow = true;
-  rootGroup.add(centerRunner);
+  centerRunner.receiveShadow = enableShadows;
+  rootGroup.add(freezeStatic(centerRunner));
   disposables.push(frontFloorGeo, centerRunnerGeo);
 
-  // Instanced Stepped Stadium Risers + Instanced Aisle Runners & LED Edge Strips (3 draw calls total!)
+  // Instanced Stepped Stadium Risers + Instanced Aisle Runners & LED Edge Strips
   const unitRiserGeo = new THREE.BoxGeometry(ROOM_W - 0.2, 1.0, ROW_STEP_Z + 0.06);
   const riserInst = new THREE.InstancedMesh(unitRiserGeo, carpetMat, ROW_COUNT);
-  riserInst.receiveShadow = true;
+  riserInst.receiveShadow = enableShadows;
   riserInst.castShadow = false;
 
   const aisleSegGeo = new THREE.PlaneGeometry(1.9, ROW_STEP_Z);
   const aisleInst = new THREE.InstancedMesh(aisleSegGeo, runnerMat, ROW_COUNT);
-  aisleInst.receiveShadow = true;
+  aisleInst.receiveShadow = enableShadows;
 
   const stripGeo = new THREE.BoxGeometry(0.05, 0.025, 0.55);
   const stripInst = new THREE.InstancedMesh(stripGeo, stepStripMat, ROW_COUNT * 2);
@@ -352,38 +371,40 @@ export function createAuditoriumShell() {
   riserInst.instanceMatrix.needsUpdate = true;
   aisleInst.instanceMatrix.needsUpdate = true;
   stripInst.instanceMatrix.needsUpdate = true;
-  rootGroup.add(riserInst, aisleInst, stripInst);
+  riserInst.computeBoundingSphere();
+  aisleInst.computeBoundingSphere();
+  stripInst.computeBoundingSphere();
+  rootGroup.add(freezeStatic(riserInst), freezeStatic(aisleInst), freezeStatic(stripInst));
   disposables.push(unitRiserGeo, aisleSegGeo, stripGeo);
 
   // VIP Balcony Deck, Upper Projection Platform & Balustrade
   const balconyDeckGeo = new THREE.BoxGeometry(ROOM_W - 0.2, 0.48, 6.4);
   const balconyDeck = new THREE.Mesh(balconyDeckGeo, darkWoodMat);
   balconyDeck.position.set(0, ROOM_DIMS.balconyDeckTopY - 0.24, 8.2);
-  balconyDeck.receiveShadow = true;
-  rootGroup.add(balconyDeck);
+  balconyDeck.receiveShadow = enableShadows;
+  rootGroup.add(freezeStatic(balconyDeck));
 
-  // Second balcony step (spans z in [6.80, 11.20], matching getFloorElevationAt z > 6.8 so Row 2 chairs sit fully grounded)
   const balconyRearRiserGeo = new THREE.BoxGeometry(ROOM_W - 0.4, 0.34, 4.4);
   const balconyRearRiser = new THREE.Mesh(balconyRearRiserGeo, carpetMat);
   balconyRearRiser.position.set(0, ROOM_DIMS.balconyDeckTopY + 0.17, 9.0);
-  balconyRearRiser.receiveShadow = true;
-  rootGroup.add(balconyRearRiser);
+  balconyRearRiser.receiveShadow = enableShadows;
+  rootGroup.add(freezeStatic(balconyRearRiser));
 
   const projectorPlinthGeo = new THREE.BoxGeometry(2.6, 0.34, 2.2);
   const projectorPlinth = new THREE.Mesh(projectorPlinthGeo, darkWoodMat);
   projectorPlinth.position.set(0, ROOM_DIMS.balconyDeckTopY + 0.51, 9.45);
-  projectorPlinth.receiveShadow = true;
-  rootGroup.add(projectorPlinth);
+  projectorPlinth.receiveShadow = enableShadows;
+  rootGroup.add(freezeStatic(projectorPlinth));
 
   const balconyRailWoodGeo = new THREE.BoxGeometry(ROOM_W - 0.6, 0.72, 0.22);
   const balconyRailWood = new THREE.Mesh(balconyRailWoodGeo, darkWoodMat);
   balconyRailWood.position.set(0, 4.42, 5.08);
-  rootGroup.add(balconyRailWood);
+  rootGroup.add(freezeStatic(balconyRailWood));
 
   const balconyRailGoldGeo = new THREE.BoxGeometry(ROOM_W - 0.5, 0.09, 0.28);
   const balconyRailGold = new THREE.Mesh(balconyRailGoldGeo, goldTrimMat);
   balconyRailGold.position.set(0, 4.82, 5.08);
-  rootGroup.add(balconyRailGold);
+  rootGroup.add(freezeStatic(balconyRailGold));
   disposables.push(balconyDeckGeo, balconyRearRiserGeo, projectorPlinthGeo, balconyRailWoodGeo, balconyRailGoldGeo);
 
   // Auditorium Walls & Ceiling
@@ -391,31 +412,31 @@ export function createAuditoriumShell() {
   const leftWall = new THREE.Mesh(sideWallGeo, wallMat);
   leftWall.rotation.y = Math.PI * 0.5;
   leftWall.position.set(-ROOM_W * 0.5, ROOM_H * 0.5, 0.6);
-  rootGroup.add(leftWall);
+  rootGroup.add(freezeStatic(leftWall));
 
   const rightWall = new THREE.Mesh(sideWallGeo, wallMat);
   rightWall.rotation.y = -Math.PI * 0.5;
   rightWall.position.set(ROOM_W * 0.5, ROOM_H * 0.5, 0.6);
-  rootGroup.add(rightWall);
+  rootGroup.add(freezeStatic(rightWall));
 
   const endWallGeo = new THREE.PlaneGeometry(ROOM_W, ROOM_H);
   const frontWall = new THREE.Mesh(endWallGeo, wallMat);
   frontWall.position.set(0, ROOM_H * 0.5, -10.35);
-  rootGroup.add(frontWall);
+  rootGroup.add(freezeStatic(frontWall));
 
   const backWall = new THREE.Mesh(endWallGeo, wallMat);
   backWall.rotation.y = Math.PI;
   backWall.position.set(0, ROOM_H * 0.5, 11.4);
-  rootGroup.add(backWall);
+  rootGroup.add(freezeStatic(backWall));
 
   const ceilingGeo = new THREE.PlaneGeometry(ROOM_W, ROOM_D);
   const ceiling = new THREE.Mesh(ceilingGeo, ceilingMat);
   ceiling.rotation.x = Math.PI * 0.5;
   ceiling.position.set(0, ROOM_H, 0.6);
-  rootGroup.add(ceiling);
+  rootGroup.add(freezeStatic(ceiling));
   disposables.push(sideWallGeo, endWallGeo, ceilingGeo);
 
-  // Instanced Coffered Ceiling Beams & Gold Trim (2 draw calls instead of 12!)
+  // Instanced Coffered Ceiling Beams & Gold Trim (2 draw calls)
   const beamZs = [-7.5, -4.2, -0.9, 2.4, 5.7, 9.0];
   const beamGeo = new THREE.BoxGeometry(ROOM_W, 0.32, 0.36);
   const beamGoldGeo = new THREE.BoxGeometry(ROOM_W - 0.4, 0.06, 0.4);
@@ -434,11 +455,13 @@ export function createAuditoriumShell() {
   });
   beamInst.instanceMatrix.needsUpdate = true;
   beamGoldInst.instanceMatrix.needsUpdate = true;
-  rootGroup.add(beamInst, beamGoldInst);
+  beamInst.computeBoundingSphere();
+  beamGoldInst.computeBoundingSphere();
+  rootGroup.add(freezeStatic(beamInst), freezeStatic(beamGoldInst));
   disposables.push(beamGeo, beamGoldGeo);
 
-  // Starlight Ceiling Dome Twinkle Points
-  const starCount = 160;
+  // Starlight Ceiling Dome Twinkle Points (scaled by tier)
+  const starCount = isMobile ? 64 : qp.tier === 'tablet' ? 110 : 160;
   const starPos = new Float32Array(starCount * 3);
   for (let i = 0; i < starCount; i++) {
     starPos[i * 3] = (Math.random() - 0.5) * (ROOM_W - 2.2);
@@ -449,13 +472,13 @@ export function createAuditoriumShell() {
   starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
   const starMat = new THREE.PointsMaterial({
     color: 0xffe9b0,
-    size: 0.11,
+    size: isMobile ? 0.13 : 0.11,
     transparent: true,
     opacity: 0.55,
     depthWrite: false
   });
   const starCeiling = new THREE.Points(starGeo, starMat);
-  rootGroup.add(starCeiling);
+  rootGroup.add(freezeStatic(starCeiling));
   disposables.push(starGeo, starMat);
 
   // Illuminated EXIT Signs (2 instanced planes -> 1 draw call)
@@ -469,20 +492,21 @@ export function createAuditoriumShell() {
     exitInst.setMatrixAt(idx, dummy.matrix);
   });
   exitInst.instanceMatrix.needsUpdate = true;
-  rootGroup.add(exitInst);
+  exitInst.computeBoundingSphere();
+  rootGroup.add(freezeStatic(exitInst));
   disposables.push(exitGeo);
 
   // Rear Projection Booth Window
   const boothFrameGeo = new THREE.BoxGeometry(2.4, 0.95, 0.25);
   const boothWindowFrame = new THREE.Mesh(boothFrameGeo, goldTrimMat);
   boothWindowFrame.position.set(0, 7.15, 11.24);
-  rootGroup.add(boothWindowFrame);
+  rootGroup.add(freezeStatic(boothWindowFrame));
 
   const boothGlassGeo = new THREE.PlaneGeometry(2.1, 0.68);
   const boothGlass = new THREE.Mesh(boothGlassGeo, boothGlassMat);
   boothGlass.rotation.y = Math.PI;
   boothGlass.position.set(0, 7.15, 11.1);
-  rootGroup.add(boothGlass);
+  rootGroup.add(freezeStatic(boothGlass));
   disposables.push(boothFrameGeo, boothGlassGeo);
 
   function update(elapsed, houseLightsCurrent, prefersReducedMotion) {

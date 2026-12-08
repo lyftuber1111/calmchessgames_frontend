@@ -55,8 +55,8 @@ export const STAGE5_MISSILE_DECAL_NAMES = Array.isArray(STAGE5_LOCAL_MISSILE_DEC
     ];
 
 export const STAGE5_WEAPON_DECAL_NAMES = [...STAGE5_LASER_DECAL_NAMES, ...STAGE5_MISSILE_DECAL_NAMES];
-export const STAGE5_LASER_DAMAGE = 1;
-export const STAGE5_MISSILE_DAMAGE = 1;
+export const STAGE5_LASER_DAMAGE = 0.98;
+export const STAGE5_MISSILE_DAMAGE = 0.98;
 
 export function setOverlordWeaponDecalEnabled(enemyOrMesh, kind, idxOrAll, enabled) {
   const mesh = (enemyOrMesh && enemyOrMesh.mesh) ? enemyOrMesh.mesh : enemyOrMesh;
@@ -146,6 +146,7 @@ export const stageConfig = {
   environment_theme: "Warp Cyan Corridor",
   device: 'mobile',
   xr_mode: 'mobile-xr',
+  mobileDamageReduced: true,
   cockpit_overlay_object: {
     model_3d_url: "scene_images/screen_decals_spider_web_overlay_4.glb",
     model_url: "scene_images/screen_decals_spider_web_overlay_4.glb",
@@ -174,9 +175,9 @@ export const stageConfig = {
           "spawn_side": "front",
           "spawnSide": "front",
           "spawnBehindPlayer": false,
-          "enemy_shield_hits": 2,
-          "enemy_hits_to_destroy": 2,
-          "description": "Wave 1/10: Randomized 1-5 Enemies (0s | Shield 2 | 2 Hits)"
+          "enemy_shield_hits": 1,
+          "enemy_hits_to_destroy": 1,
+          "description": "Wave 1/10: Randomized 1-5 Enemies (0s | Shield 1 | 1 Hit)"
       },
       {
           "wave_number": 2,
@@ -186,9 +187,9 @@ export const stageConfig = {
           "spawn_side": "front",
           "spawnSide": "front",
           "spawnBehindPlayer": false,
-          "enemy_shield_hits": 2,
-          "enemy_hits_to_destroy": 2,
-          "description": "Wave 2/10: Randomized 1-5 Enemies (2-6s | Shield 2 | 2 Hits)"
+          "enemy_shield_hits": 1,
+          "enemy_hits_to_destroy": 1,
+          "description": "Wave 2/10: Randomized 1-5 Enemies (2-6s | Shield 1 | 1 Hit)"
       },
       {
           "wave_number": 3,
@@ -198,9 +199,9 @@ export const stageConfig = {
           "spawn_side": "front",
           "spawnSide": "front",
           "spawnBehindPlayer": false,
-          "enemy_shield_hits": 2,
-          "enemy_hits_to_destroy": 2,
-          "description": "Wave 3/10: Randomized 1-5 Enemies (2-6s | Shield 2 | 2 Hits)"
+          "enemy_shield_hits": 1,
+          "enemy_hits_to_destroy": 1,
+          "description": "Wave 3/10: Randomized 1-5 Enemies (2-6s | Shield 1 | 1 Hit)"
       },
       {
           "wave_number": 4,
@@ -210,9 +211,9 @@ export const stageConfig = {
           "spawn_side": "front",
           "spawnSide": "front",
           "spawnBehindPlayer": false,
-          "enemy_shield_hits": 2,
-          "enemy_hits_to_destroy": 2,
-          "description": "Wave 4/10: Randomized 1-5 Enemies (2-6s | Shield 2 | 2 Hits)"
+          "enemy_shield_hits": 1,
+          "enemy_hits_to_destroy": 1,
+          "description": "Wave 4/10: Randomized 1-5 Enemies (2-6s | Shield 1 | 1 Hit)"
       },
       {
           "wave_number": 5,
@@ -222,9 +223,9 @@ export const stageConfig = {
           "spawn_side": "front",
           "spawnSide": "front",
           "spawnBehindPlayer": false,
-          "enemy_shield_hits": 2,
-          "enemy_hits_to_destroy": 2,
-          "description": "Wave 5/10: Randomized 1-5 Enemies (2-6s | Shield 2 | 2 Hits)"
+          "enemy_shield_hits": 1,
+          "enemy_hits_to_destroy": 1,
+          "description": "Wave 5/10: Randomized 1-5 Enemies (2-6s | Shield 1 | 1 Hit)"
       },
       {
           "wave_number": 6,
@@ -234,9 +235,9 @@ export const stageConfig = {
           "spawn_side": "front",
           "spawnSide": "front",
           "spawnBehindPlayer": false,
-          "enemy_shield_hits": 2,
-          "enemy_hits_to_destroy": 2,
-          "description": "Wave 6/10: Randomized 1-5 Enemies (2-6s | Shield 2 | 2 Hits)"
+          "enemy_shield_hits": 1,
+          "enemy_hits_to_destroy": 1,
+          "description": "Wave 6/10: Randomized 1-5 Enemies (2-6s | Shield 1 | 1 Hit)"
       },
       {
           "wave_number": 7,
@@ -246,9 +247,9 @@ export const stageConfig = {
           "spawn_side": "front",
           "spawnSide": "front",
           "spawnBehindPlayer": false,
-          "enemy_shield_hits": 2,
-          "enemy_hits_to_destroy": 3,
-          "description": "Wave 7/10: Randomized 1-5 Enemies (2-6s | Shield 2 | 3 Hits)"
+          "enemy_shield_hits": 1,
+          "enemy_hits_to_destroy": 1,
+          "description": "Wave 7/10: Randomized 1-5 Enemies (2-6s | Shield 1 | 1 Hit)"
       },
       {
           "wave_number": 8,
@@ -258,9 +259,9 @@ export const stageConfig = {
           "spawn_side": "front",
           "spawnSide": "front",
           "spawnBehindPlayer": false,
-          "enemy_shield_hits": 2,
-          "enemy_hits_to_destroy": 3,
-          "description": "Wave 8/10: Randomized 1-5 Enemies (2-6s | Shield 2 | 3 Hits)"
+          "enemy_shield_hits": 1,
+          "enemy_hits_to_destroy": 1,
+          "description": "Wave 8/10: Randomized 1-5 Enemies (2-6s | Shield 1 | 1 Hit)"
       },
       {
           "wave_number": 9,
@@ -270,9 +271,9 @@ export const stageConfig = {
           "spawn_side": "front",
           "spawnSide": "front",
           "spawnBehindPlayer": false,
-          "enemy_shield_hits": 2,
-          "enemy_hits_to_destroy": 3,
-          "description": "Wave 9/10: Randomized 1-5 Enemies (2-6s | Shield 2 | 3 Hits)"
+          "enemy_shield_hits": 1,
+          "enemy_hits_to_destroy": 1,
+          "description": "Wave 9/10: Randomized 1-5 Enemies (2-6s | Shield 1 | 1 Hit)"
       },
       {
           "wave_number": 10,
@@ -282,9 +283,9 @@ export const stageConfig = {
           "spawn_side": "front",
           "spawnSide": "front",
           "spawnBehindPlayer": false,
-          "enemy_shield_hits": 2,
-          "enemy_hits_to_destroy": 3,
-          "description": "Wave 10/10: Final Wave 10 Enemies (2-6s | Shield 2 | 3 Hits)"
+          "enemy_shield_hits": 1,
+          "enemy_hits_to_destroy": 1,
+          "description": "Wave 10/10: Final Wave 10 Enemies (2-6s | Shield 1 | 1 Hit)"
       }
   ],
   total_waves: 10,
@@ -403,13 +404,14 @@ export const stageConfig = {
         "depth": (SINGULARITY_OVERLORD_METADATA && SINGULARITY_OVERLORD_METADATA.dimensions && SINGULARITY_OVERLORD_METADATA.dimensions.depth) || 9.03,
         "circumference": (SINGULARITY_OVERLORD_METADATA && SINGULARITY_OVERLORD_METADATA.circumference) || 24.66,
         "color": "#ef4444",
-        "hits": 2,
-        "hits_to_destroy": 2,
+        "hits": 1,
+        "hits_to_destroy": 1,
         "armor": 36,
         "has_force_field": 1,
-        "shield": 2,
-        "shield_capacity_hits": 2,
+        "shield": 1,
+        "shield_capacity_hits": 1,
         "speed": 92,
+        "mobileDamageReduced": true,
         "attack_damage": STAGE5_LASER_DAMAGE,
         "weapon_name": "Overlord Annihilator & Gravitational Torpedoes",
         "weapon_damage": STAGE5_LASER_DAMAGE,
@@ -1520,7 +1522,7 @@ function _rollStageWaveInt(minVal, maxVal) {
 }
 
 function _buildRandomizedStageWaves() {
-  const defenseForWave = (w) => ({ enemy_shield_hits: 2, enemy_hits_to_destroy: w >= 7 ? 3 : 2 });
+  const defenseForWave = () => ({ enemy_shield_hits: 1, enemy_hits_to_destroy: 1 });
   const waves = [];
   let cumMs = 0;
   for (let w = 1; w <= STAGE_TOTAL_WAVES; w++) {
@@ -1670,8 +1672,8 @@ export function updateStageWaves(engineApi, context = {}) {
         wave_number: totalWaves,
         enemy_count: deficit,
         interval_seconds: 0,
-        enemy_shield_hits: 2,
-        enemy_hits_to_destroy: 2,
+        enemy_shield_hits: 1,
+        enemy_hits_to_destroy: 1,
         isReinforcement: true,
         description: `Reinforcement Wave (${deficit} Titan${deficit === 1 ? '' : 's'})`
       }, stageConfig.enemies);

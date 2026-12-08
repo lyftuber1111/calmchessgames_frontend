@@ -31,6 +31,7 @@ import {
 
 export const SINGULARITY_GUARDIAN_WEAPON_DECAL_NAME = SINGULARITY_WEAPON_DECAL_NAME || 'Decal_LaserBurn_Central_Weapon';
 export const SINGULARITY_WEAPON_FIRE_DURATION_MS = 1000;
+export const STAGE3_WEAPON_DAMAGE = 1.96;
 
 export function getSingularityWeaponDecal(enemyOrMesh) {
   const mesh = (enemyOrMesh && enemyOrMesh.mesh) ? enemyOrMesh.mesh : enemyOrMesh;
@@ -121,6 +122,7 @@ export const stageConfig = {
   environment_theme: "Singularity Void Violet",
   device: 'mobile',
   xr_mode: 'mobile-xr',
+  mobileDamageReduced: true,
   cockpit_overlay_object: {
     model_3d_url: "scene_images/screen_decals_spider_web_overlay_4.glb",
     model_url: "scene_images/screen_decals_spider_web_overlay_4.glb",
@@ -150,8 +152,8 @@ export const stageConfig = {
           "spawnSide": "front",
           "spawnBehindPlayer": false,
           "enemy_shield_hits": 1,
-          "enemy_hits_to_destroy": 2,
-          "description": "Wave 1/10: Randomized 1-5 Enemies (0s | Shield 1 | 2 Hits)"
+          "enemy_hits_to_destroy": 1,
+          "description": "Wave 1/10: Randomized 1-5 Enemies (0s | Shield 1 | 1 Hit)"
       },
       {
           "wave_number": 2,
@@ -162,8 +164,8 @@ export const stageConfig = {
           "spawnSide": "front",
           "spawnBehindPlayer": false,
           "enemy_shield_hits": 1,
-          "enemy_hits_to_destroy": 2,
-          "description": "Wave 2/10: Randomized 1-5 Enemies (2-6s | Shield 1 | 2 Hits)"
+          "enemy_hits_to_destroy": 1,
+          "description": "Wave 2/10: Randomized 1-5 Enemies (2-6s | Shield 1 | 1 Hit)"
       },
       {
           "wave_number": 3,
@@ -174,8 +176,8 @@ export const stageConfig = {
           "spawnSide": "front",
           "spawnBehindPlayer": false,
           "enemy_shield_hits": 1,
-          "enemy_hits_to_destroy": 2,
-          "description": "Wave 3/10: Randomized 1-5 Enemies (2-6s | Shield 1 | 2 Hits)"
+          "enemy_hits_to_destroy": 1,
+          "description": "Wave 3/10: Randomized 1-5 Enemies (2-6s | Shield 1 | 1 Hit)"
       },
       {
           "wave_number": 4,
@@ -186,8 +188,8 @@ export const stageConfig = {
           "spawnSide": "front",
           "spawnBehindPlayer": false,
           "enemy_shield_hits": 1,
-          "enemy_hits_to_destroy": 2,
-          "description": "Wave 4/10: Randomized 1-5 Enemies (2-6s | Shield 1 | 2 Hits)"
+          "enemy_hits_to_destroy": 1,
+          "description": "Wave 4/10: Randomized 1-5 Enemies (2-6s | Shield 1 | 1 Hit)"
       },
       {
           "wave_number": 5,
@@ -198,8 +200,8 @@ export const stageConfig = {
           "spawnSide": "front",
           "spawnBehindPlayer": false,
           "enemy_shield_hits": 1,
-          "enemy_hits_to_destroy": 2,
-          "description": "Wave 5/10: Randomized 1-5 Enemies (2-6s | Shield 1 | 2 Hits)"
+          "enemy_hits_to_destroy": 1,
+          "description": "Wave 5/10: Randomized 1-5 Enemies (2-6s | Shield 1 | 1 Hit)"
       },
       {
           "wave_number": 6,
@@ -209,9 +211,9 @@ export const stageConfig = {
           "spawn_side": "front",
           "spawnSide": "front",
           "spawnBehindPlayer": false,
-          "enemy_shield_hits": 2,
-          "enemy_hits_to_destroy": 2,
-          "description": "Wave 6/10: Randomized 1-5 Enemies (2-6s | Shield 2 | 2 Hits)"
+          "enemy_shield_hits": 1,
+          "enemy_hits_to_destroy": 1,
+          "description": "Wave 6/10: Randomized 1-5 Enemies (2-6s | Shield 1 | 1 Hit)"
       },
       {
           "wave_number": 7,
@@ -221,9 +223,9 @@ export const stageConfig = {
           "spawn_side": "front",
           "spawnSide": "front",
           "spawnBehindPlayer": false,
-          "enemy_shield_hits": 2,
-          "enemy_hits_to_destroy": 2,
-          "description": "Wave 7/10: Randomized 1-5 Enemies (2-6s | Shield 2 | 2 Hits)"
+          "enemy_shield_hits": 1,
+          "enemy_hits_to_destroy": 1,
+          "description": "Wave 7/10: Randomized 1-5 Enemies (2-6s | Shield 1 | 1 Hit)"
       },
       {
           "wave_number": 8,
@@ -233,9 +235,9 @@ export const stageConfig = {
           "spawn_side": "front",
           "spawnSide": "front",
           "spawnBehindPlayer": false,
-          "enemy_shield_hits": 2,
-          "enemy_hits_to_destroy": 2,
-          "description": "Wave 8/10: Randomized 1-5 Enemies (2-6s | Shield 2 | 2 Hits)"
+          "enemy_shield_hits": 1,
+          "enemy_hits_to_destroy": 1,
+          "description": "Wave 8/10: Randomized 1-5 Enemies (2-6s | Shield 1 | 1 Hit)"
       },
       {
           "wave_number": 9,
@@ -245,9 +247,9 @@ export const stageConfig = {
           "spawn_side": "front",
           "spawnSide": "front",
           "spawnBehindPlayer": false,
-          "enemy_shield_hits": 2,
-          "enemy_hits_to_destroy": 2,
-          "description": "Wave 9/10: Randomized 1-5 Enemies (2-6s | Shield 2 | 2 Hits)"
+          "enemy_shield_hits": 1,
+          "enemy_hits_to_destroy": 1,
+          "description": "Wave 9/10: Randomized 1-5 Enemies (2-6s | Shield 1 | 1 Hit)"
       },
       {
           "wave_number": 10,
@@ -257,9 +259,9 @@ export const stageConfig = {
           "spawn_side": "front",
           "spawnSide": "front",
           "spawnBehindPlayer": false,
-          "enemy_shield_hits": 2,
-          "enemy_hits_to_destroy": 2,
-          "description": "Wave 10/10: Final Wave 10 Enemies (2-6s | Shield 2 | 2 Hits)"
+          "enemy_shield_hits": 1,
+          "enemy_hits_to_destroy": 1,
+          "description": "Wave 10/10: Final Wave 10 Enemies (2-6s | Shield 1 | 1 Hit)"
       }
   ],
   total_waves: 10,
@@ -407,17 +409,18 @@ export const stageConfig = {
         "depth": 3.8,
         "circumference": 11.94,
         "color": "#a855f7",
-        "hits": 2,
-        "hits_to_destroy": 2,
+        "hits": 1,
+        "hits_to_destroy": 1,
         "armor": 25,
         "armor_strength": 25,
         "has_force_field": 1,
         "shield": 1,
         "shield_capacity_hits": 1,
         "speed": 150,
-        "attack_damage": 2,
+        "mobileDamageReduced": true,
+        "attack_damage": STAGE3_WEAPON_DAMAGE,
         "weapon_name": "Void Disruptor",
-        "weapon_damage": 2,
+        "weapon_damage": STAGE3_WEAPON_DAMAGE,
         "weapon_speed": 400,
         "weapon_color": "#a855f7",
         "weapon_decal_name": SINGULARITY_WEAPON_DECAL_NAME || SINGULARITY_GUARDIAN_WEAPON_DECAL_NAME,
@@ -471,7 +474,7 @@ export const stageConfig = {
                 "fire_rate_times_per_sec": 0.294,
                 "fire_interval_ms": 3400,
                 "fire_rate_seconds": 3.4,
-                "damage": 2,
+                "damage": STAGE3_WEAPON_DAMAGE,
                 "speed": 450,
                 "color": "#ff2255",
                 "special_fx": "cockpit_overlay_decals",
@@ -1289,7 +1292,10 @@ export function fireEnemyWeapon(enemyObj, context, weaponOverride = null) {
   const wName = (w && w.name) || cfg.weapon_name || 'Void Disruptor';
   const wType = 'beam';
   const rawColor = (w && w.color) || enemyObj.weaponColor || cfg.weapon_color || '#ff2255';
-  const wDamage = (w && w.damage !== undefined) ? parseInt(w.damage) : (enemyObj.weaponDmg || cfg.weapon_damage || 6);
+  const rawDmg = (w && w.damage !== undefined && w.damage !== null)
+    ? Number(w.damage)
+    : Number(enemyObj.weaponDmg ?? cfg.weapon_damage ?? STAGE3_WEAPON_DAMAGE);
+  const wDamage = (Number.isFinite(rawDmg) && rawDmg > 0) ? rawDmg : STAGE3_WEAPON_DAMAGE;
   const wSpeedRaw = (w && w.speed !== undefined) ? parseInt(w.speed) : (enemyObj.weaponSpeed || cfg.weapon_speed || 480);
   const boltSpeed = Math.max(45, Math.min(180, wSpeedRaw * 0.24));
 
@@ -2287,7 +2293,7 @@ function _rollStageWaveInt(minVal, maxVal) {
 }
 
 function _buildRandomizedStageWaves() {
-  const defenseForWave = (w) => ({ enemy_shield_hits: w >= 6 ? 2 : 1, enemy_hits_to_destroy: 2 });
+  const defenseForWave = () => ({ enemy_shield_hits: 1, enemy_hits_to_destroy: 1 });
   const waves = [];
   let cumMs = 0;
   for (let w = 1; w <= STAGE_TOTAL_WAVES; w++) {
@@ -2438,7 +2444,7 @@ export function updateStageWaves(engineApi, context = {}) {
         enemy_count: deficit,
         interval_seconds: 0,
         enemy_shield_hits: 1,
-        enemy_hits_to_destroy: 2,
+        enemy_hits_to_destroy: 1,
         isReinforcement: true,
         description: `Reinforcement Wave (${deficit} Hostile${deficit === 1 ? '' : 's'})`
       }, stageConfig.enemies);

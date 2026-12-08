@@ -625,8 +625,29 @@ function getPlayerHorizontalForwardVector() {
   return fwd;
 }
 
+const MOBILE_ENEMY_DAMAGE_MULTIPLIER = 0.98;
+
+function isMobileBalanceProfile(deviceType = null) {
+  const dev = String(deviceType || (typeof currentActiveDeviceType !== 'undefined' ? currentActiveDeviceType : '') || '').toLowerCase();
+  if (dev === 'mobile') return true;
+  if (dev === 'desktop' || dev === 'vr') return false;
+  if (dev === 'arcore') {
+    const hwType = (typeof detectedHardware !== 'undefined' && detectedHardware && (detectedHardware.activeDeviceType || detectedHardware.type)) || '';
+    return hwType === 'mobile' || hwType === 'tablet';
+  }
+  if (typeof state !== 'undefined' && state && state.xrMode === 'mobile-xr') return true;
+  const hwType = (typeof detectedHardware !== 'undefined' && detectedHardware && (detectedHardware.activeDeviceType || detectedHardware.type)) || '';
+  return hwType === 'mobile' || hwType === 'tablet';
+}
+
 function getWaveDefenseDefaultsForStage(stageLevel, waveNum) {
   const lvl = Number(stageLevel) || 1;
+  if (isMobileBalanceProfile()) {
+    if (lvl === 1 || lvl === 2 || lvl === 6) {
+      return { enemy_shield_hits: 0, enemy_hits_to_destroy: 1 };
+    }
+    return { enemy_shield_hits: 1, enemy_hits_to_destroy: 1 };
+  }
   if (lvl === 1) {
     return { enemy_shield_hits: 0, enemy_hits_to_destroy: waveNum >= 8 ? 2 : 1 };
   }
@@ -3307,7 +3328,7 @@ function applyGameManagerValues(data, stageLevel = 1, deviceType = null) {
           fire_rate_times_per_sec: frTimes,
           fire_interval_ms: frMs,
           fire_rate_seconds: frSec,
-          damage: parseInt(e.weapon_damage || 5),
+          damage: parseNumOrDefault(e.weapon_damage, 5),
           speed: parseInt(e.weapon_speed || 450),
           color: e.weapon_color || '#ff0055',
           special_fx: fx.special_fx,
@@ -3352,8 +3373,18 @@ function applyGameManagerValues(data, stageLevel = 1, deviceType = null) {
         });
       }
 
+      const isMobileDbProfile = isMobileBalanceProfile(currentDev);
+      const rawDbHits = parseNumOrDefault(e.hits_to_destroy ?? e.hits, 2);
+      const rawDbShield = parseNumOrDefault(e.shield_capacity_hits ?? e.shield, 0);
+      const normalizedDbHits = isMobileDbProfile ? 1 : Math.max(1, parseInt(rawDbHits, 10) || 1);
+      const normalizedDbShield = isMobileDbProfile ? Math.min(1, Math.max(0, parseInt(rawDbShield, 10) || 0)) : Math.max(0, parseInt(rawDbShield, 10) || 0);
+
       return {
         ...e,
+        hits: normalizedDbHits,
+        hits_to_destroy: normalizedDbHits,
+        shield: normalizedDbShield,
+        shield_capacity_hits: normalizedDbShield,
         weapons: wpns,
         weapons_json: JSON.stringify(wpns),
         fire_rate_ms: frMs,
@@ -3775,7 +3806,15 @@ function updateTacticalEnemiesUI(enemiesList) {
     missionsPane.appendChild(threatsContainer);
   }
 
-  const threatsHtml = enemiesList.map(e => `
+  const isMobileUiProfile = isMobileBalanceProfile();
+  const threatsHtml = enemiesList.map(e => {
+    const uiHits = isMobileUiProfile ? 1 : (e.hits_to_destroy || e.hits || 2);
+    const rawUiDmg = Number(e.weapon_damage);
+    const baseUiDmg = (Number.isFinite(rawUiDmg) && rawUiDmg > 0) ? rawUiDmg : 5;
+    const uiDmg = (isMobileUiProfile && !e.mobileDamageReduced)
+      ? Number((baseUiDmg * MOBILE_ENEMY_DAMAGE_MULTIPLIER).toFixed(3))
+      : baseUiDmg;
+    return `
     <div style="background:rgba(239,68,111,0.08); border:1px solid rgba(239,68,111,0.3); border-radius:6px; padding:8px 10px; margin-bottom:6px;">
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
         <span style="font-weight:bold; font-size:0.75rem; color:#fff;">${e.icon || '🛸'} ${(e.enemy_name || e.id).toUpperCase()}</span>
@@ -3783,14 +3822,15 @@ function updateTacticalEnemiesUI(enemiesList) {
       </div>
       <div class="wpn-specs-grid" style="grid-template-columns: repeat(2, 1fr); gap: 4px; font-size: 0.65rem;">
         <div><span style="color:var(--text-dim);">3D Graphic:</span> <strong style="color:var(--cyan-neon);">${(e.model_3d_type || 'scout_drone').toUpperCase()}</strong></div>
-        <div><span style="color:var(--text-dim);">Weapon:</span> <strong style="color:#ff6b8b;">${e.weapon_name || 'Plasma'} (${e.weapon_damage || 5} Dmg)</strong></div>
-        <div><span style="color:var(--text-dim);">Hits to Destroy:</span> <strong style="color:#06d6a0;">${e.hits_to_destroy || e.hits || 2} HITS</strong></div>
+        <div><span style="color:var(--text-dim);">Weapon:</span> <strong style="color:#ff6b8b;">${e.weapon_name || 'Plasma'} (${uiDmg} Dmg)</strong></div>
+        <div><span style="color:var(--text-dim);">Hits to Destroy:</span> <strong style="color:#06d6a0;">${uiHits} ${uiHits === 1 ? 'HIT' : 'HITS'}</strong></div>
         <div><span style="color:var(--text-dim);">Piercing:</span> <strong style="color:var(--cyan-neon);">${(e.piercing_weapon_id || e.piercing || 'any').toUpperCase()}</strong></div>
         <div><span style="color:var(--text-dim);">Armor:</span> <strong>${e.armor_strength || e.armor || 10}%</strong></div>
         <div><span style="color:var(--text-dim);">Bounty:</span> <strong style="color:var(--accent-gold);">${e.score_value || e.score || 100} PTS</strong></div>
       </div>
     </div>
-  `).join('');
+  `;
+  }).join('');
 
   threatsContainer.innerHTML = `
     <div class="section-subheading">
@@ -11406,25 +11446,30 @@ function spawnEnemyWaveFromPool(forcedCount = null, waveConfig = null, enemyPool
     const targetScatterX = colSlot * cellW;
     const targetScatterY = rowSlot * cellH;
 
+    const isMobileProfile = isMobileBalanceProfile();
     const isNoShieldDecalsStage = (Number(currentActiveStage) === 1 || Number(currentActiveStage) === 2);
-    const isStage2TwoHitRule = (Number(currentActiveStage) === 2);
+    const isStage2TwoHitRule = (!isMobileProfile && Number(currentActiveStage) === 2);
     const waveHitsOverride = waveConfig
       ? (waveConfig.enemy_hits_to_destroy ?? waveConfig.hits_to_destroy ?? waveConfig.hits)
       : undefined;
     const waveShieldOverride = waveConfig
       ? (waveConfig.enemy_shield_hits ?? waveConfig.shield_hits ?? waveConfig.shield)
       : undefined;
-    const hits = isStage2TwoHitRule
-      ? 2
-      : ((waveHitsOverride !== undefined && waveHitsOverride !== null && waveHitsOverride !== '')
-          ? Math.max(1, parseInt(waveHitsOverride, 10) || 1)
-          : Math.max(1, parseInt(cfg.hits_to_destroy || cfg.hits || 2, 10) || 1));
-    const shieldHits = isNoShieldDecalsStage
+    const hits = isMobileProfile
+      ? 1
+      : (isStage2TwoHitRule
+          ? 2
+          : ((waveHitsOverride !== undefined && waveHitsOverride !== null && waveHitsOverride !== '')
+              ? Math.max(1, parseInt(waveHitsOverride, 10) || 1)
+              : Math.max(1, parseInt(cfg.hits_to_destroy || cfg.hits || 2, 10) || 1)));
+    const rawShieldHits = isNoShieldDecalsStage
       ? 0
       : ((waveShieldOverride !== undefined && waveShieldOverride !== null && waveShieldOverride !== '')
           ? Math.max(0, parseInt(waveShieldOverride, 10) || 0)
           : (cfg.has_force_field ? Math.max(0, parseInt(cfg.shield_capacity_hits ?? cfg.shield ?? 0, 10) || 0) : 0));
-    const weaponDmg = parseInt(cfg.weapon_damage || cfg.attack_damage || 6);
+    const shieldHits = isMobileProfile ? Math.min(1, rawShieldHits) : rawShieldHits;
+    const rawWeaponDmg = parseFloat(cfg.weapon_damage ?? cfg.attack_damage);
+    const weaponDmg = (Number.isFinite(rawWeaponDmg) && rawWeaponDmg > 0) ? rawWeaponDmg : 6;
     const weaponSpeed = parseInt(cfg.weapon_speed || 480);
     const weaponColor = cfg.weapon_color || '#ff0055';
     const fireRate = parseFloat(cfg.fire_rate_seconds || cfg.fire_rate || 2.4);
@@ -11542,12 +11587,16 @@ function spawnEnemyWaveFromPool(forcedCount = null, waveConfig = null, enemyPool
     const waveToastLabel = (waveConfig && waveConfig.isReinforcement)
       ? 'REINFORCEMENT WAVE'
       : `WAVE ${waveNum}/${state.totalWaves}`;
-    const waveShieldDisplay = (Number(currentActiveStage) === 1 || Number(currentActiveStage) === 2)
+    const isMobileToastProfile = isMobileBalanceProfile();
+    const rawWaveShieldDisplay = (Number(currentActiveStage) === 1 || Number(currentActiveStage) === 2)
       ? 0
       : Math.max(0, parseInt(waveConfig && waveConfig.enemy_shield_hits !== undefined ? waveConfig.enemy_shield_hits : 0, 10) || 0);
-    const waveHitsDisplay = (Number(currentActiveStage) === 2)
-      ? 2
-      : Math.max(1, parseInt(waveConfig && waveConfig.enemy_hits_to_destroy !== undefined ? waveConfig.enemy_hits_to_destroy : 1, 10) || 1);
+    const waveShieldDisplay = isMobileToastProfile ? Math.min(1, rawWaveShieldDisplay) : rawWaveShieldDisplay;
+    const waveHitsDisplay = isMobileToastProfile
+      ? 1
+      : ((Number(currentActiveStage) === 2)
+          ? 2
+          : Math.max(1, parseInt(waveConfig && waveConfig.enemy_hits_to_destroy !== undefined ? waveConfig.enemy_hits_to_destroy : 1, 10) || 1));
     const waveDefenseTag = (waveConfig && (waveConfig.enemy_shield_hits !== undefined || waveConfig.enemy_hits_to_destroy !== undefined))
       ? ` [SHIELD ${waveShieldDisplay} | ${waveHitsDisplay} HIT${waveHitsDisplay === 1 ? '' : 'S'}]`
       : '';
@@ -13120,7 +13169,8 @@ function fireEnemyWeaponBolt(enemyObj, weaponOverride = null) {
   const direction = new THREE.Vector3().subVectors(playerPos, spawnOrigin).normalize();
   const weaponBoltColor = wpn.color || cfg.weapon_color || enemyObj.weaponColor || '#38bdf8';
   const boltColorHex = parseInt(weaponBoltColor.replace('#', '0x'), 16) || 0x38bdf8;
-  const weaponDamageVal = parseInt(wpn.damage || cfg.weapon_damage || enemyObj.weaponDmg || 6);
+  const rawWeaponDamageVal = parseFloat(wpn.damage ?? cfg.weapon_damage ?? enemyObj.weaponDmg);
+  const weaponDamageVal = (Number.isFinite(rawWeaponDamageVal) && rawWeaponDamageVal > 0) ? rawWeaponDamageVal : 6;
   const weaponSpeedVal = parseInt(wpn.speed || cfg.weapon_speed || enemyObj.weaponSpeed || 480);
 
   // Weapon fire scaled relative to the size of the model
@@ -13373,7 +13423,16 @@ function applyDamageToPlayer(rawDamage, weapon = null) {
   if (weapon && typeof weapon === 'object' && (weapon.canHitPlayer === false || weapon.firedWithinRange === false)) {
     return;
   }
-  const dmg = rawDamage || 8;
+  const parsedRawDamage = Number(rawDamage);
+  let dmg = (Number.isFinite(parsedRawDamage) && parsedRawDamage > 0) ? parsedRawDamage : 8;
+  const alreadyScaledForMobile = Boolean(
+    (weapon && typeof weapon === 'object' && weapon.mobileDamageReduced) ||
+    (weapon && typeof weapon === 'object' && weapon.sourceEnemy && weapon.sourceEnemy.config && weapon.sourceEnemy.config.mobileDamageReduced) ||
+    (activeStageModule && activeStageModule.stageConfig && activeStageModule.stageConfig.mobileDamageReduced)
+  );
+  if (isMobileBalanceProfile() && !alreadyScaledForMobile) {
+    dmg = Number((dmg * MOBILE_ENEMY_DAMAGE_MULTIPLIER).toFixed(4));
+  }
   const shieldBefore = state.playerShield;
   const healthBefore = state.playerHealth;
 

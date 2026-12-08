@@ -54,8 +54,8 @@ export const RELATIVISTIC_SHIP_STAGGER_ORDER = [0, 3, 1, 2];
 export const RELATIVISTIC_SHIP_STAGGER_STEP_SEC = 0.25;
 export const RELATIVISTIC_SHIP_WEAPON_FIRE_DURATION_MS = 5000;
 export const RELATIVISTIC_SHIP_WEAPON_FIRE_DURATION_SEC = 5.0;
-export const RELATIVISTIC_SHIP_MISSILE_DAMAGE_PCT = 2;
-export const RELATIVISTIC_SHIP_MISSILE_DAMAGE = 2;
+export const RELATIVISTIC_SHIP_MISSILE_DAMAGE_PCT = 1.96;
+export const RELATIVISTIC_SHIP_MISSILE_DAMAGE = 1.96;
 export const RELATIVISTIC_SHIP_MISSILE_SALVO_INTERVAL_SEC = 1.5;
 export const RELATIVISTIC_SHIP_SALVOS_PER_EMITTER = 3;
 
@@ -213,6 +213,7 @@ export const stageConfig = {
   environment_theme: "Event Horizon Amber",
   device: 'mobile',
   xr_mode: 'mobile-xr',
+  mobileDamageReduced: true,
   cockpit_overlay_object: {
     model_3d_url: "scene_images/screen_decals_spider_web_overlay_4.glb",
     model_url: "scene_images/screen_decals_spider_web_overlay_4.glb",
@@ -241,8 +242,8 @@ export const stageConfig = {
           "spawnSide": "front",
           "spawnBehindPlayer": false,
           "enemy_shield_hits": 0,
-          "enemy_hits_to_destroy": 2,
-          "description": "Wave 1/10: Randomized 1-5 Enemies (0s | Shield 0 | 2 Hits)"
+          "enemy_hits_to_destroy": 1,
+          "description": "Wave 1/10: Randomized 1-5 Enemies (0s | Shield 0 | 1 Hit)"
       },
       {
           "wave_number": 2,
@@ -253,8 +254,8 @@ export const stageConfig = {
           "spawnSide": "front",
           "spawnBehindPlayer": false,
           "enemy_shield_hits": 0,
-          "enemy_hits_to_destroy": 2,
-          "description": "Wave 2/10: Randomized 1-5 Enemies (2-6s | Shield 0 | 2 Hits)"
+          "enemy_hits_to_destroy": 1,
+          "description": "Wave 2/10: Randomized 1-5 Enemies (2-6s | Shield 0 | 1 Hit)"
       },
       {
           "wave_number": 3,
@@ -265,8 +266,8 @@ export const stageConfig = {
           "spawnSide": "front",
           "spawnBehindPlayer": false,
           "enemy_shield_hits": 0,
-          "enemy_hits_to_destroy": 2,
-          "description": "Wave 3/10: Randomized 1-5 Enemies (2-6s | Shield 0 | 2 Hits)"
+          "enemy_hits_to_destroy": 1,
+          "description": "Wave 3/10: Randomized 1-5 Enemies (2-6s | Shield 0 | 1 Hit)"
       },
       {
           "wave_number": 4,
@@ -277,8 +278,8 @@ export const stageConfig = {
           "spawnSide": "front",
           "spawnBehindPlayer": false,
           "enemy_shield_hits": 0,
-          "enemy_hits_to_destroy": 2,
-          "description": "Wave 4/10: Randomized 1-5 Enemies (2-6s | Shield 0 | 2 Hits)"
+          "enemy_hits_to_destroy": 1,
+          "description": "Wave 4/10: Randomized 1-5 Enemies (2-6s | Shield 0 | 1 Hit)"
       },
       {
           "wave_number": 5,
@@ -289,8 +290,8 @@ export const stageConfig = {
           "spawnSide": "front",
           "spawnBehindPlayer": false,
           "enemy_shield_hits": 0,
-          "enemy_hits_to_destroy": 2,
-          "description": "Wave 5/10: Randomized 1-5 Enemies (2-6s | Shield 0 | 2 Hits)"
+          "enemy_hits_to_destroy": 1,
+          "description": "Wave 5/10: Randomized 1-5 Enemies (2-6s | Shield 0 | 1 Hit)"
       },
       {
           "wave_number": 6,
@@ -301,8 +302,8 @@ export const stageConfig = {
           "spawnSide": "front",
           "spawnBehindPlayer": false,
           "enemy_shield_hits": 0,
-          "enemy_hits_to_destroy": 2,
-          "description": "Wave 6/10: Randomized 1-5 Enemies (2-6s | Shield 0 | 2 Hits)"
+          "enemy_hits_to_destroy": 1,
+          "description": "Wave 6/10: Randomized 1-5 Enemies (2-6s | Shield 0 | 1 Hit)"
       },
       {
           "wave_number": 7,
@@ -313,8 +314,8 @@ export const stageConfig = {
           "spawnSide": "front",
           "spawnBehindPlayer": false,
           "enemy_shield_hits": 0,
-          "enemy_hits_to_destroy": 2,
-          "description": "Wave 7/10: Randomized 1-5 Enemies (2-6s | Shield 0 | 2 Hits)"
+          "enemy_hits_to_destroy": 1,
+          "description": "Wave 7/10: Randomized 1-5 Enemies (2-6s | Shield 0 | 1 Hit)"
       },
       {
           "wave_number": 8,
@@ -325,8 +326,8 @@ export const stageConfig = {
           "spawnSide": "front",
           "spawnBehindPlayer": false,
           "enemy_shield_hits": 0,
-          "enemy_hits_to_destroy": 2,
-          "description": "Wave 8/10: Randomized 1-5 Enemies (2-6s | Shield 0 | 2 Hits)"
+          "enemy_hits_to_destroy": 1,
+          "description": "Wave 8/10: Randomized 1-5 Enemies (2-6s | Shield 0 | 1 Hit)"
       },
       {
           "wave_number": 9,
@@ -337,8 +338,8 @@ export const stageConfig = {
           "spawnSide": "front",
           "spawnBehindPlayer": false,
           "enemy_shield_hits": 0,
-          "enemy_hits_to_destroy": 2,
-          "description": "Wave 9/10: Randomized 1-5 Enemies (2-6s | Shield 0 | 2 Hits)"
+          "enemy_hits_to_destroy": 1,
+          "description": "Wave 9/10: Randomized 1-5 Enemies (2-6s | Shield 0 | 1 Hit)"
       },
       {
           "wave_number": 10,
@@ -349,8 +350,8 @@ export const stageConfig = {
           "spawnSide": "front",
           "spawnBehindPlayer": false,
           "enemy_shield_hits": 0,
-          "enemy_hits_to_destroy": 2,
-          "description": "Wave 10/10: Final Wave 10 Enemies (2-6s | Shield 0 | 2 Hits)"
+          "enemy_hits_to_destroy": 1,
+          "description": "Wave 10/10: Final Wave 10 Enemies (2-6s | Shield 0 | 1 Hit)"
       }
   ],
   total_waves: 10,
@@ -498,14 +499,15 @@ export const stageConfig = {
         "depth": (RELATIVISTIC_SHIP_METADATA && RELATIVISTIC_SHIP_METADATA.dimensions && RELATIVISTIC_SHIP_METADATA.dimensions.depth) || 6.0,
         "circumference": (RELATIVISTIC_SHIP_METADATA && RELATIVISTIC_SHIP_METADATA.circumference) || 16.71,
         "color": "#ffd166",
-        "hits": 2,
-        "hits_to_destroy": 2,
+        "hits": 1,
+        "hits_to_destroy": 1,
         "armor": 2,
         "armor_strength": 2,
         "has_force_field": 0,
         "shield": 0,
         "shield_capacity_hits": 0,
         "speed": 200,
+        "mobileDamageReduced": true,
         "attack_damage": RELATIVISTIC_SHIP_MISSILE_DAMAGE,
         "weapon_name": "Quad Tachyon Lance Missiles",
         "weapon_damage": RELATIVISTIC_SHIP_MISSILE_DAMAGE,
@@ -1561,11 +1563,12 @@ function buildProceduralStageEnemiesList(sourceEnemies = stageConfig.enemies) {
     model_3d_url: '',
     procedural_model_url: RELATIVISTIC_SHIP_PROCEDURAL_MODEL_URL,
     scale: RELATIVISTIC_ENEMY_SHIP_SCALE,
-    hits: 2,
-    hits_to_destroy: 2,
+    hits: 1,
+    hits_to_destroy: 1,
     has_force_field: 0,
     shield: 0,
     shield_capacity_hits: 0,
+    mobileDamageReduced: true,
     custom_from_db: true
   }));
 }
@@ -1836,7 +1839,7 @@ function _rollStageWaveInt(minVal, maxVal) {
 }
 
 function _buildRandomizedStageWaves() {
-  const defenseForWave = () => ({ enemy_shield_hits: 0, enemy_hits_to_destroy: 2 });
+  const defenseForWave = () => ({ enemy_shield_hits: 0, enemy_hits_to_destroy: 1 });
   const waves = [];
   let cumMs = 0;
   for (let w = 1; w <= STAGE_TOTAL_WAVES; w++) {
@@ -1987,7 +1990,7 @@ export function updateStageWaves(engineApi, context = {}) {
         enemy_count: deficit,
         interval_seconds: 0,
         enemy_shield_hits: 0,
-        enemy_hits_to_destroy: 2,
+        enemy_hits_to_destroy: 1,
         isReinforcement: true,
         description: `Reinforcement Wave (${deficit} Hostile${deficit === 1 ? '' : 's'})`
       }, stageConfig.enemies);

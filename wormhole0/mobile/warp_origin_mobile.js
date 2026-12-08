@@ -62,7 +62,8 @@ export const RECON_DRONE_WEAPON_DECAL_NAMES = [
   RECON_DRONE_STARBOARD_WEAPON_DECAL_NAME
 ];
 export const RECON_DRONE_WEAPON_FIRE_DURATION_MS = 2000;
-export const RECON_DRONE_MISSILE_DAMAGE = 0.25;
+export const RECON_DRONE_MISSILE_DAMAGE = 0.245;
+export const PHASE_INTERCEPTOR_LASER_DAMAGE = 0.98;
 export const RECON_DRONE_MISSILE_SALVO_INTERVAL_SEC = 1.0;
 
 export function getInterceptorWeaponDecal(enemyOrMesh) {
@@ -262,6 +263,7 @@ export const stageConfig = {
   environment_theme: "Warp Cyan Corridor",
   device: 'mobile',
   xr_mode: 'mobile-xr',
+  mobileDamageReduced: true,
   cockpit_overlay_object: {
     model_3d_url: "scene_images/screen_decals_spider_web_overlay_4.glb",
     model_url: "scene_images/screen_decals_spider_web_overlay_4.glb",
@@ -375,8 +377,8 @@ export const stageConfig = {
           "spawnSide": "front",
           "spawnBehindPlayer": false,
           "enemy_shield_hits": 0,
-          "enemy_hits_to_destroy": 2,
-          "description": "Wave 8/10: Randomized 1-5 Enemies (2-6s | Shield 0 | 2 Hits)"
+          "enemy_hits_to_destroy": 1,
+          "description": "Wave 8/10: Randomized 1-5 Enemies (2-6s | Shield 0 | 1 Hit)"
       },
       {
           "wave_number": 9,
@@ -387,8 +389,8 @@ export const stageConfig = {
           "spawnSide": "front",
           "spawnBehindPlayer": false,
           "enemy_shield_hits": 0,
-          "enemy_hits_to_destroy": 2,
-          "description": "Wave 9/10: Randomized 1-5 Enemies (2-6s | Shield 0 | 2 Hits)"
+          "enemy_hits_to_destroy": 1,
+          "description": "Wave 9/10: Randomized 1-5 Enemies (2-6s | Shield 0 | 1 Hit)"
       },
       {
           "wave_number": 10,
@@ -399,8 +401,8 @@ export const stageConfig = {
           "spawnSide": "front",
           "spawnBehindPlayer": false,
           "enemy_shield_hits": 0,
-          "enemy_hits_to_destroy": 2,
-          "description": "Wave 10/10: Final Wave 10 Enemies (2-6s | Shield 0 | 2 Hits)"
+          "enemy_hits_to_destroy": 1,
+          "description": "Wave 10/10: Final Wave 10 Enemies (2-6s | Shield 0 | 1 Hit)"
       }
   ],
   total_waves: 10,
@@ -598,9 +600,10 @@ export const stageConfig = {
         "has_force_field": 0,
         "shield": 0,
         "speed": 220,
-        "attack_damage": 1,
+        "mobileDamageReduced": true,
+        "attack_damage": PHASE_INTERCEPTOR_LASER_DAMAGE,
         "weapon_name": "Tip Laser Disruptor",
-        "weapon_damage": 1,
+        "weapon_damage": PHASE_INTERCEPTOR_LASER_DAMAGE,
         "weapon_speed": 550,
         "weapon_color": "#ff1a2b",
         "weapon_decal_name": INTERCEPTOR_LOCAL_WEAPON_DECAL_NAME || INTERCEPTOR_WEAPON_DECAL_NAME,
@@ -654,7 +657,7 @@ export const stageConfig = {
                 "fire_rate_times_per_sec": 0.333,
                 "fire_interval_ms": 3000,
                 "fire_rate_seconds": 3,
-                "damage": 1,
+                "damage": PHASE_INTERCEPTOR_LASER_DAMAGE,
                 "speed": 550,
                 "color": "#ff1a2b",
                 "special_fx": "cockpit_overlay_decals",
@@ -707,6 +710,7 @@ export const stageConfig = {
         "has_force_field": 0,
         "shield": 0,
         "speed": 220,
+        "mobileDamageReduced": true,
         "attack_damage": RECON_DRONE_MISSILE_DAMAGE,
         "weapon_name": "Twin Strike Missiles",
         "weapon_damage": RECON_DRONE_MISSILE_DAMAGE,
@@ -1311,8 +1315,8 @@ export function fireEnemyWeapon(enemyObj, context, weaponOverride = null) {
     const rawColor = (w && w.color) || enemyObj.weaponColor || cfg.weapon_color || '#ff1a2b';
     const rawDmg = (w && w.damage !== undefined && w.damage !== null)
       ? Number(w.damage)
-      : Number(cfg.weapon_damage ?? enemyObj.weaponDmg ?? 1);
-    const wDamage = (Number.isFinite(rawDmg) && rawDmg > 0) ? rawDmg : 1;
+      : Number(cfg.weapon_damage ?? enemyObj.weaponDmg ?? PHASE_INTERCEPTOR_LASER_DAMAGE);
+    const wDamage = (Number.isFinite(rawDmg) && rawDmg > 0) ? rawDmg : PHASE_INTERCEPTOR_LASER_DAMAGE;
     const wSpeedRaw = (w && w.speed !== undefined) ? parseFloat(w.speed) : (enemyObj.weaponSpeed || cfg.weapon_speed || 550);
     const boltSpeed = Math.max(45, Math.min(180, (Number.isFinite(wSpeedRaw) ? wSpeedRaw : 550) * 0.24));
 
@@ -2343,7 +2347,7 @@ function _rollStageWaveInt(minVal, maxVal) {
 }
 
 function _buildRandomizedStageWaves() {
-  const defenseForWave = (w) => ({ enemy_shield_hits: 0, enemy_hits_to_destroy: w >= 8 ? 2 : 1 });
+  const defenseForWave = () => ({ enemy_shield_hits: 0, enemy_hits_to_destroy: 1 });
   const waves = [];
   let cumMs = 0;
   for (let w = 1; w <= STAGE_TOTAL_WAVES; w++) {

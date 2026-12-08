@@ -57,10 +57,10 @@ export const STAGE6_INTERCEPTOR_MISSILE_NAMES = [...STAGE6_INT_MISSILE_DECAL_NAM
 export const STAGE6_RECON_LASER_NAMES = [...STAGE6_RECON_LASER_DECAL_NAMES];
 export const STAGE6_RECON_MISSILE_NAMES = [...STAGE6_RECON_MISSILE_DECAL_NAMES];
 
-export const STAGE6_INTERCEPTOR_LASER_DAMAGE = 5;
-export const STAGE6_INTERCEPTOR_MISSILE_DAMAGE = 4;
-export const STAGE6_RECON_LASER_DAMAGE = 4;
-export const STAGE6_RECON_MISSILE_DAMAGE = 3;
+export const STAGE6_INTERCEPTOR_LASER_DAMAGE = 4.9;
+export const STAGE6_INTERCEPTOR_MISSILE_DAMAGE = 3.92;
+export const STAGE6_RECON_LASER_DAMAGE = 3.92;
+export const STAGE6_RECON_MISSILE_DAMAGE = 2.94;
 
 export function setStage6EnemyWeaponDecalEnabled(enemyOrMesh, kind, idxOrAll, enabled) {
   const mesh = (enemyOrMesh && enemyOrMesh.mesh) ? enemyOrMesh.mesh : enemyOrMesh;
@@ -168,6 +168,7 @@ export const stageConfig = {
   environment_theme: "Ion Nebula Emerald",
   device: 'mobile',
   xr_mode: 'mobile-xr',
+  mobileDamageReduced: true,
   cockpit_overlay_object: {
     model_3d_url: "scene_images/screen_decals_spider_web_overlay_4.glb",
     model_url: "scene_images/screen_decals_spider_web_overlay_4.glb",
@@ -419,11 +420,13 @@ export const stageConfig = {
         "depth": (SECTOR6_RECON_DRONE_METADATA && SECTOR6_RECON_DRONE_METADATA.dimensions && SECTOR6_RECON_DRONE_METADATA.dimensions.depth) || 3.24,
         "circumference": (SECTOR6_RECON_DRONE_METADATA && SECTOR6_RECON_DRONE_METADATA.circumference) || 10.30,
         "color": "#00dcff",
-        "hits": 2,
+        "hits": 1,
+        "hits_to_destroy": 1,
         "armor": 10,
         "has_force_field": 0,
         "shield": 0,
         "speed": 220,
+        "mobileDamageReduced": true,
         "attack_damage": STAGE6_RECON_LASER_DAMAGE,
         "weapon_name": "Cyclops Targeting Beam & Seeker Pods",
         "weapon_damage": STAGE6_RECON_LASER_DAMAGE,
@@ -522,11 +525,13 @@ export const stageConfig = {
         "depth": (SECTOR6_INTERCEPTOR_METADATA && SECTOR6_INTERCEPTOR_METADATA.dimensions && SECTOR6_INTERCEPTOR_METADATA.dimensions.depth) || 5.40,
         "circumference": (SECTOR6_INTERCEPTOR_METADATA && SECTOR6_INTERCEPTOR_METADATA.circumference) || 16.96,
         "color": "#38bdf8",
-        "hits": 4,
+        "hits": 1,
+        "hits_to_destroy": 1,
         "armor": 20,
         "has_force_field": 0,
         "shield": 0,
         "speed": 250,
+        "mobileDamageReduced": true,
         "attack_damage": STAGE6_INTERCEPTOR_LASER_DAMAGE,
         "weapon_name": "Nose Autocannons, Rail-Cannons & Ordnance Pods",
         "weapon_damage": STAGE6_INTERCEPTOR_LASER_DAMAGE,
@@ -1655,7 +1660,7 @@ function _rollStageWaveInt(minVal, maxVal) {
 }
 
 function _buildRandomizedStageWaves() {
-  const defenseForWave = () => null;
+  const defenseForWave = () => ({ enemy_shield_hits: 0, enemy_hits_to_destroy: 1 });
   const waves = [];
   let cumMs = 0;
   for (let w = 1; w <= STAGE_TOTAL_WAVES; w++) {

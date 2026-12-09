@@ -809,6 +809,7 @@ const state = {
   isMouseDown: false,
   isLeftMouseDown: false,
   isRightMouseDown: false,
+  lastRightMouseDownTime: 0,
   desktopRapidFireBurstRemaining: 0,
   lastOverheatAlertTime: 0,
   lastPointerLockExitTime: 0,
@@ -9107,9 +9108,14 @@ function releaseCrosshairCapture(reason = 'manual') {
     state.lastPointerLockExitTime = performance.now();
   }
   state.isLeftMouseDown = false;
-  state.isRightMouseDown = false;
-  state.desktopRapidFireBurstRemaining = 0;
-  state.isMouseDown = false;
+  const preserveRecentRmb =
+    reason === 'screen-edge' &&
+    (state.isRightMouseDown || (performance.now() - (state.lastRightMouseDownTime || 0)) < 350);
+  if (!preserveRecentRmb) {
+    state.isRightMouseDown = false;
+    state.desktopRapidFireBurstRemaining = 0;
+  }
+  state.isMouseDown = state.isLeftMouseDown || state.isRightMouseDown;
   state.awaitingDesktopPointerCapture = true;
   state.crosshairReleased = true;
   clearCrosshairUiHover();
@@ -9139,11 +9145,15 @@ document.addEventListener('pointerlockchange', () => {
   const nowLocked = isContainerPointerLocked();
   syncPointerLockUI(nowLocked);
   if (wasLocked && !nowLocked) {
-    state.lastPointerLockExitTime = performance.now();
+    const now = performance.now();
+    state.lastPointerLockExitTime = now;
     state.isLeftMouseDown = false;
-    state.isRightMouseDown = false;
-    state.desktopRapidFireBurstRemaining = 0;
-    state.isMouseDown = false;
+    const recentRmbPress = (now - (state.lastRightMouseDownTime || 0)) < 350;
+    if (!recentRmbPress) {
+      state.isRightMouseDown = false;
+      state.desktopRapidFireBurstRemaining = 0;
+    }
+    state.isMouseDown = state.isLeftMouseDown || state.isRightMouseDown;
     state.awaitingDesktopPointerCapture = true;
     state.crosshairReleased = true;
     clearCrosshairUiHover();
@@ -9178,14 +9188,18 @@ function isInteractiveUiElement(target, event = null) {
       if (!node || node === window || node === document || node === document.documentElement || node === document.body) {
         continue;
       }
-      if (node.shadowRoot) return true;
+      if (node.shadowRoot && typeof node.matches === 'function' && (node.matches('[data-webxr_runtime]') || node.matches(selector))) {
+        return true;
+      }
       if (typeof node.matches === 'function' && node.matches(selector)) {
         return true;
       }
     }
   }
   if (!target) return false;
-  if (target.shadowRoot) return true;
+  if (target.shadowRoot && typeof target.matches === 'function' && (target.matches('[data-webxr_runtime]') || target.matches(selector))) {
+    return true;
+  }
   if (target.closest && target.closest('[data-webxr_runtime]') && target.tagName !== 'CANVAS') {
     return true;
   }
@@ -9303,7 +9317,102 @@ function snapCrosshairToClientPoint(clientX, clientY) {
   }
 }
 
-// Window mouse interaction: crosshair can click tabs/panels on desktop; otherwise captures crosshair & fires active weapon
+function isDesktopMouseRapidFireEligible() {
+  if (state.isXR) return false;
+  if (isDesktopDeviceActive()) return true;
+  const activeDev = (currentActiveDeviceType || '').toLowerCase();
+  const effType = (detectedHardware && (detectedHardware.activeDeviceType || detectedHardware.type)) || 'desktop';
+  return effType === 'desktop' && activeDev !== 'mobile' && activeDev !== 'arcore';
+}
+
+function triggerDesktopRightMouseDown(e, source = 'mousedown') {
+  if (state.isGameOver) return false;
+  if (e.pointerType === 'touch' || (e.sourceCapabilities && e.sourceCapabilities.firesTouchEvents)) return false;
+
+  const actuallyLocked = isContainerPointerLocked();
+  if (actuallyLocked && !state.isPointerLocked) {
+    syncPointerLockUI(true);
+  }
+
+  // When pointer lock is NOT engaged, respect interactive UI controls (buttons/inputs/drawers)
+  if (!actuallyLocked && !state.isPointerLocked && isInteractiveUiElement(e.target, e)) {
+    return false;
+  }
+
+  if (state.isPaused || state.isCountdownActive) return false;
+  if (state.isXR && !state.isPointerLocked) return false;
+
+  const now = performance.now();
+  // Deduplicate paired pointerdown + mousedown fired for the exact same physical right-click
+  if (source === 'mousedown' && state.isRightMouseDown && (now - (state.lastRightMouseDownTime || 0)) < 75) {
+    if (e.cancelable) e.preventDefault();
+    return true;
+  }
+  if (source === 'pointerdown' && state.isRightMouseDown && (now - (state.lastRightMouseDownTime || 0)) < 75) {
+    if (e.cancelable) e.preventDefault();
+    return true;
+  }
+
+  if (!audioMgr.isInitialized) audioMgr.init();
+
+  // Snap crosshair to click position when not pointer-locked; avoid calling requestPointerLock()
+  // on right-click so Chrome/PWA/extension contextmenu/pointer-lock races cannot cancel rapid fire.
+  if (!actuallyLocked && !state.isPointerLocked && typeof e.clientX === 'number' && typeof e.clientY === 'number') {
+    snapCrosshairToClientPoint(e.clientX, e.clientY);
+  }
+
+  if (e.cancelable) e.preventDefault();
+  state.isRightMouseDown = true;
+  state.isMouseDown = true;
+  state.lastRightMouseDownTime = now;
+  if (typeof e.clientX === 'number') state.lastMouseX = e.clientX;
+  if (typeof e.clientY === 'number') state.lastMouseY = e.clientY;
+
+  if (isDesktopMouseRapidFireEligible()) {
+    state.desktopRapidFireBurstRemaining = DESKTOP_RMB_BURST_SHOTS;
+    const firedNow = fireLaserBeam({ rapidFire: true });
+    if (firedNow) {
+      state.desktopRapidFireBurstRemaining = Math.max(0, state.desktopRapidFireBurstRemaining - 1);
+    } else if (!weaponsSystem.canFire()) {
+      state.desktopRapidFireBurstRemaining = 0;
+    }
+  } else {
+    fireLaserBeam({ rapidFire: true });
+  }
+  state.flightLockoutUntil = now + 2000;
+  return true;
+}
+
+function releaseDesktopRightMouse(e) {
+  if (!state.isRightMouseDown) return;
+  if (e && typeof e.button === 'number' && e.button !== 2 && typeof e.buttons === 'number' && (e.buttons & 2) !== 0) {
+    return;
+  }
+  state.isRightMouseDown = false;
+  state.isMouseDown = state.isLeftMouseDown || state.isRightMouseDown;
+}
+
+// Capture-phase pointerdown/pointerup backup for desktop RMB rapid fire so Chrome extensions
+// or PWA wrappers intercepting bubble-phase mouse events cannot swallow right-click rapid fire.
+window.addEventListener('pointerdown', (e) => {
+  if (e.button !== 2) return;
+  if (e.pointerType === 'touch') return;
+  triggerDesktopRightMouseDown(e, 'pointerdown');
+}, true);
+
+window.addEventListener('pointerup', (e) => {
+  if (e.button === 2 || (state.isRightMouseDown && typeof e.buttons === 'number' && (e.buttons & 2) === 0)) {
+    releaseDesktopRightMouse(e);
+  }
+}, true);
+
+window.addEventListener('pointercancel', (e) => {
+  if (e.pointerType !== 'touch' && state.isRightMouseDown) {
+    releaseDesktopRightMouse(e);
+  }
+}, true);
+
+// Window mouse interaction (capture phase): crosshair can click tabs/panels on desktop; otherwise captures crosshair & fires active weapon
 window.addEventListener('mousedown', (e) => {
   if (state.isGameOver) return;
   if (e.pointerType === 'touch' || (e.sourceCapabilities && e.sourceCapabilities.firesTouchEvents)) return;
@@ -9324,6 +9433,12 @@ window.addEventListener('mousedown', (e) => {
     } else if (typeof openWeaponWheel === 'function') {
       openWeaponWheel();
     }
+    return;
+  }
+
+  // Right mouse button (button 2): Desktop rapid-fire burst and hold across all stages
+  if (e.button === 2) {
+    triggerDesktopRightMouseDown(e, 'mousedown');
     return;
   }
 
@@ -9364,7 +9479,7 @@ window.addEventListener('mousedown', (e) => {
   if (!actuallyLocked) {
     snapCrosshairToClientPoint(e.clientX, e.clientY);
     state.crosshairReleased = false;
-    requestCrosshairCapture(false, { fromUserGesture: true, source: e.button === 2 ? 'mousedown-rmb' : 'mousedown' });
+    requestCrosshairCapture(false, { fromUserGesture: true, source: 'mousedown' });
   }
 
   // When left mouse button is pressed, fire active weapon ONE SHOT at a time
@@ -9375,28 +9490,8 @@ window.addEventListener('mousedown', (e) => {
     state.lastMouseY = e.clientY;
     fireLaserBeam();
     state.flightLockoutUntil = performance.now() + 2000;
-  } else if (e.button === 2) {
-    // Desktop all stages: right-click fires a rapid burst of the currently selected weapon,
-    // and holding right mouse button continues rapid-firing until released.
-    e.preventDefault();
-    state.isRightMouseDown = true;
-    state.isMouseDown = true;
-    state.lastMouseX = e.clientX;
-    state.lastMouseY = e.clientY;
-    if (isDesktopDeviceActive()) {
-      state.desktopRapidFireBurstRemaining = DESKTOP_RMB_BURST_SHOTS;
-      const firedNow = fireLaserBeam({ rapidFire: true });
-      if (firedNow) {
-        state.desktopRapidFireBurstRemaining = Math.max(0, state.desktopRapidFireBurstRemaining - 1);
-      } else if (!weaponsSystem.canFire()) {
-        state.desktopRapidFireBurstRemaining = 0;
-      }
-    } else {
-      fireLaserBeam({ rapidFire: true });
-    }
-    state.flightLockoutUntil = performance.now() + 2000;
   }
-});
+}, true);
 
 // Secondary click-gesture guarantee for desktop pointer capture (covers browsers/states where mousedown request was deferred or rejected)
 window.addEventListener('click', (e) => {
@@ -9426,27 +9521,36 @@ window.addEventListener('mouseup', (e) => {
     state.isRightMouseDown = false;
   }
   state.isMouseDown = state.isLeftMouseDown || state.isRightMouseDown;
-});
+}, true);
 
-// Prevent middle click autoscroll icon and desktop right-click aux actions during gameplay
+// Prevent middle click autoscroll icon and desktop right-click aux actions during gameplay (capture phase)
 window.addEventListener('auxclick', (e) => {
   if (e.button === 1) {
     e.preventDefault();
-  } else if (e.button === 2 && isDesktopDeviceActive() && !isInteractiveUiElement(e.target, e)) {
+  } else if (e.button === 2 && isDesktopMouseRapidFireEligible() && (state.isPointerLocked || !isInteractiveUiElement(e.target, e))) {
     e.preventDefault();
+    e.stopPropagation();
   }
-});
+}, true);
 
-// Prevent context menu on right click during gameplay to allow RMB rapid fire
-window.addEventListener('contextmenu', (e) => {
+// Prevent context menu on right click during gameplay (capture phase on window & document) to allow RMB rapid fire
+const suppressGameplayContextMenu = (e) => {
   const isTextField = e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA');
+  const activeDesktopGameplay = isDesktopMouseRapidFireEligible() && state.hasStarted && !state.isPaused && !state.isGameOver;
   if (!isTextField && (
-    !isInteractiveUiElement(e.target, e) ||
-    (isDesktopDeviceActive() && state.hasStarted && !state.isPaused && !state.isGameOver)
+    activeDesktopGameplay ||
+    state.isRightMouseDown ||
+    state.desktopRapidFireBurstRemaining > 0 ||
+    !isInteractiveUiElement(e.target, e)
   )) {
     e.preventDefault();
+    if (activeDesktopGameplay || state.isPointerLocked) {
+      e.stopPropagation();
+    }
   }
-});
+};
+window.addEventListener('contextmenu', suppressGameplayContextMenu, true);
+document.addEventListener('contextmenu', suppressGameplayContextMenu, true);
 
 window.addEventListener('blur', () => {
   state.isLeftMouseDown = false;
@@ -9625,7 +9729,13 @@ if (leftDrawerTabHandle) {
 }
 
 window.addEventListener('mousemove', (e) => {
-  if (state.isRightMouseDown && typeof e.buttons === 'number' && (e.buttons & 2) === 0) {
+  if (
+    state.isRightMouseDown &&
+    e.isTrusted &&
+    typeof e.buttons === 'number' &&
+    (e.buttons & 2) === 0 &&
+    (performance.now() - (state.lastRightMouseDownTime || 0)) > 140
+  ) {
     state.isRightMouseDown = false;
     state.isMouseDown = state.isLeftMouseDown;
   }
@@ -9777,6 +9887,9 @@ window.addEventListener('mousemove', (e) => {
 
 if (document.documentElement) {
   document.documentElement.addEventListener('mouseleave', () => {
+    if (state.isRightMouseDown || (performance.now() - (state.lastRightMouseDownTime || 0)) < 350) {
+      return;
+    }
     if (isDesktopDeviceActive() && (state.isPointerLocked || !state.crosshairReleased)) {
       releaseCrosshairCapture('screen-edge');
     }
@@ -16468,7 +16581,7 @@ if (renderer) {
   // - Quick right-click fires a rapid 5-shot burst of the currently selected weapon
   // - Holding right mouse button continuously rapid-fires the currently selected weapon until released
   // Works on desktop regardless of whether pointer lock is currently engaged or released
-  if (isDesktopDeviceActive()) {
+  if (isDesktopMouseRapidFireEligible()) {
     if (state.isRightMouseDown) {
       const fired = fireLaserBeam({ rapidFire: true });
       if (fired && state.desktopRapidFireBurstRemaining > 0) {
@@ -16837,6 +16950,7 @@ async function runStartupDiagnosticsAndSplashScreen() {
 
 // Window exports for verification & diagnostics
 if (typeof window !== 'undefined') {
+  window.__WORMHOLE_JS_BUILD__ = '20261208_rmb_rapid_fire_cachebust_v2';
   window.state = state;
   window.weaponsSystem = weaponsSystem;
   window.setCockpitTab = setCockpitTab;

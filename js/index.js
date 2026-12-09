@@ -252,19 +252,33 @@
       }
   }
 
+  function appendCacheBusterToGameUrl(url) {
+      if (!url || typeof url !== 'string') return url;
+      const trimmed = url.trim();
+      if (!trimmed || trimmed.startsWith('#') || /^(mailto:|tel:|javascript:)/i.test(trimmed)) {
+          return trimmed;
+      }
+      if (/wormhole0\/wormhole0\.html/i.test(trimmed)) {
+          const sep = trimmed.includes('?') ? '&' : '?';
+          return `${trimmed}${sep}_cb=${Date.now()}`;
+      }
+      return trimmed;
+  }
+
   function handleRingSegmentPress(url) {
       playSciFiLaser();
       if (!url) return;
       if (url.startsWith('#')) {
           window.location.href = url;
       } else {
-          setTimeout(() => { window.location.href = url; }, 130);
+          const targetUrl = appendCacheBusterToGameUrl(url);
+          setTimeout(() => { window.location.href = targetUrl; }, 130);
       }
   }
 
   function handleCenterLogoRedirect(url) {
       if (!url || typeof url !== 'string') return;
-      const targetUrl = url.trim();
+      const targetUrl = appendCacheBusterToGameUrl(url.trim());
       if (!targetUrl) return;
 
       playSciFiLaser();
@@ -416,7 +430,7 @@
                       <h3>${seg.title}</h3>
                       <p>${seg.description || 'Explore interactive features and games.'}</p>
                   </div>
-                  <a href="${seg.url || '#'}" class="btn" style="display:inline-block; margin-top:15px; text-align:center;">Launch Page</a>
+                  <a href="${appendCacheBusterToGameUrl(seg.url) || '#'}" class="btn" style="display:inline-block; margin-top:15px; text-align:center;">Launch Page</a>
               `;
               grid.appendChild(card);
           });

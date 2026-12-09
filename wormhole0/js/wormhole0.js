@@ -169,6 +169,405 @@ function clearCockpitDecalsIfFullDefense(mesh = null, shieldPct = null, healthPc
 }
 clearCockpitDecalsIfFullDefense._isEngineStageForwarder = true;
 
+function getActiveCockpitDecalNames(mesh = null) {
+  const fromStage = callStageDecalHelper('getActiveCockpitDecalNames', mesh);
+  if (Array.isArray(fromStage)) return fromStage;
+  const target = mesh || (typeof window !== 'undefined' && typeof window.getActiveCockpitCracksOverlay === 'function' ? window.getActiveCockpitCracksOverlay() : null);
+  const activeNames = [];
+  const seen = new Set();
+  const pushIfActive = (d) => {
+    if (!d || !d.name) return;
+    const isOn = Boolean(d.visible) && (!d.material || d.material.opacity === undefined || d.material.opacity > 0.001);
+    if (isOn && !seen.has(d.name)) {
+      seen.add(d.name);
+      activeNames.push(d.name);
+    }
+  };
+  if (target) {
+    const decals = target._cockpitDecals || (target.userData && target.userData.decals) || null;
+    if (decals) {
+      (Array.isArray(decals.laserBurns) ? decals.laserBurns : []).forEach(pushIfActive);
+      (Array.isArray(decals.missileStrikes) ? decals.missileStrikes : []).forEach(pushIfActive);
+      if (decals.brokenCore) pushIfActive(decals.brokenCore);
+      if (decals.brokenScreen) pushIfActive(decals.brokenScreen);
+    }
+    if (typeof target.traverse === 'function') {
+      target.traverse((child) => {
+        if (child && child.isMesh && ((child.userData && child.userData.isDecal) || /decal/i.test(child.name || ''))) {
+          pushIfActive(child);
+        }
+      });
+    }
+  }
+  return activeNames;
+}
+getActiveCockpitDecalNames._isEngineStageForwarder = true;
+
+function restoreCockpitOverlayDecals(mesh, activeDecalNames = [], thresholdState = null) {
+  const fromStage = callStageDecalHelper('restoreCockpitOverlayDecals', mesh, activeDecalNames, thresholdState);
+  if (Array.isArray(fromStage)) return fromStage;
+  const target = mesh || (typeof window !== 'undefined' && typeof window.getActiveCockpitCracksOverlay === 'function' ? window.getActiveCockpitCracksOverlay() : null);
+  if (!target) return [];
+  target.visible = true;
+  if (!target._cockpitDecals && (!target.userData || !target.userData.decals)) {
+    setupCockpitCracksHierarchy(target, false);
+  }
+  const exactSet = new Set();
+  const lowerSet = new Set();
+  if (Array.isArray(activeDecalNames)) {
+    activeDecalNames.forEach((n) => {
+      if (typeof n !== 'string') return;
+      const trimmed = n.trim();
+      if (!trimmed) return;
+      exactSet.add(trimmed);
+      lowerSet.add(trimmed.toLowerCase());
+    });
+  }
+  const restored = [];
+  const applyMeshDecalState = (d) => {
+    if (!d || !d.isMesh) return;
+    const dName = d.name || '';
+    const shouldBeOn = Boolean(dName) && (exactSet.has(dName) || lowerSet.has(dName.toLowerCase()));
+    d.visible = shouldBeOn;
+    if (shouldBeOn) {
+      let p = d.parent;
+      while (p && p !== target) {
+        p.visible = true;
+        p = p.parent;
+      }
+      target.visible = true;
+      if (!restored.includes(dName)) restored.push(dName);
+    }
+    if (d.material) {
+      d.material.opacity = shouldBeOn ? 1.0 : 0.0;
+      d.material.transparent = true;
+      d.material.depthTest = false;
+      d.material.depthWrite = false;
+      d.material.needsUpdate = true;
+    }
+  };
+  const decals = target._cockpitDecals || (target.userData && target.userData.decals) || null;
+  if (decals) {
+    (Array.isArray(decals.laserBurns) ? decals.laserBurns : []).forEach(applyMeshDecalState);
+    (Array.isArray(decals.missileStrikes) ? decals.missileStrikes : []).forEach(applyMeshDecalState);
+    if (decals.brokenCore) applyMeshDecalState(decals.brokenCore);
+    if (decals.brokenScreen) applyMeshDecalState(decals.brokenScreen);
+  }
+  if (typeof target.traverse === 'function') {
+    target.traverse((child) => {
+      if (child && child.isMesh && ((child.userData && child.userData.isDecal) || /decal/i.test(child.name || ''))) {
+        applyMeshDecalState(child);
+      }
+    });
+  }
+  if (thresholdState && typeof thresholdState === 'object') {
+    const nextTracker = {
+      anchorShieldPct: Number.isFinite(Number(thresholdState.anchorShieldPct)) ? Math.max(0, Math.min(100, Number(thresholdState.anchorShieldPct))) : 100,
+      anchorHealthPct: Number.isFinite(Number(thresholdState.anchorHealthPct)) ? Math.max(0, Math.min(100, Number(thresholdState.anchorHealthPct))) : 100,
+      lastObservedShieldPct: Number.isFinite(Number(thresholdState.lastObservedShieldPct)) ? Math.max(0, Math.min(100, Number(thresholdState.lastObservedShieldPct))) : 100,
+      lastObservedHealthPct: Number.isFinite(Number(thresholdState.lastObservedHealthPct)) ? Math.max(0, Math.min(100, Number(thresholdState.lastObservedHealthPct))) : 100
+    };
+    target._cockpitDecalThreshold = nextTracker;
+    if (typeof window !== 'undefined') window.__cockpitDecalThreshold = nextTracker;
+  }
+  return restored;
+}
+restoreCockpitOverlayDecals._isEngineStageForwarder = true;
+
+// =============================================================================
+// SHORT-LIVED STAGE CARRYOVER SESSION STORAGE (ALL DEVICES & ALL STAGES)
+// Stores player shield, health, turned-on cockpit decals, and decal threshold
+// tracker in short-lived session variables (browser sessionStorage + PHP $_SESSION)
+// with a 15-minute TTL so completing a stage carries them into the next stage.
+// =============================================================================
+const WORMHOLE_STAGE_CARRYOVER_STORAGE_KEY = 'wormhole0_stage_carryover_v1';
+const WORMHOLE_STAGE_CARRYOVER_TTL_MS = 15 * 60 * 1000; // 15 minutes short-lived session TTL
+const WORMHOLE_STAGE_CARRYOVER_API_URL = 'https://api.calmchessgames.com/admin/wormhole_device_api.php';
+let pendingCarryoverSessionForNextOverlay = null;
+
+function sanitizeCarryoverPayload(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const now = Date.now();
+  const expiresAt = Number(raw.expiresAt);
+  if (!Number.isFinite(expiresAt) || expiresAt <= now) {
+    return null;
+  }
+  const maxShield = Number.isFinite(Number(raw.maxShield)) && Number(raw.maxShield) > 0 ? Math.min(1000, Number(raw.maxShield)) : 100;
+  const maxHealth = Number.isFinite(Number(raw.maxHealth)) && Number(raw.maxHealth) > 0 ? Math.min(1000, Number(raw.maxHealth)) : 100;
+  const playerShield = Number.isFinite(Number(raw.playerShield)) ? Math.max(0, Math.min(maxShield, Number(raw.playerShield))) : maxShield;
+  const playerHealth = Number.isFinite(Number(raw.playerHealth)) ? Math.max(0, Math.min(maxHealth, Number(raw.playerHealth))) : maxHealth;
+  const shieldPct = Math.max(0, Math.min(100, (playerShield / maxShield) * 100));
+  const healthPct = Math.max(0, Math.min(100, (playerHealth / maxHealth) * 100));
+
+  const activeDecals = [];
+  const seen = new Set();
+  if (Array.isArray(raw.activeDecals)) {
+    for (let i = 0; i < raw.activeDecals.length; i++) {
+      const n = raw.activeDecals[i];
+      if (typeof n !== 'string') continue;
+      const trimmed = n.trim();
+      if (!trimmed || !/^[A-Za-z0-9_.\-]{1,80}$/.test(trimmed)) continue;
+      if (!seen.has(trimmed)) {
+        seen.add(trimmed);
+        activeDecals.push(trimmed);
+        if (activeDecals.length >= 64) break;
+      }
+    }
+  }
+
+  const rawT = (raw.decalThreshold && typeof raw.decalThreshold === 'object') ? raw.decalThreshold : {};
+  const decalThreshold = {
+    anchorShieldPct: Number.isFinite(Number(rawT.anchorShieldPct)) ? Math.max(0, Math.min(100, Number(rawT.anchorShieldPct))) : shieldPct,
+    anchorHealthPct: Number.isFinite(Number(rawT.anchorHealthPct)) ? Math.max(0, Math.min(100, Number(rawT.anchorHealthPct))) : healthPct,
+    lastObservedShieldPct: Number.isFinite(Number(rawT.lastObservedShieldPct)) ? Math.max(0, Math.min(100, Number(rawT.lastObservedShieldPct))) : shieldPct,
+    lastObservedHealthPct: Number.isFinite(Number(rawT.lastObservedHealthPct)) ? Math.max(0, Math.min(100, Number(rawT.lastObservedHealthPct))) : healthPct
+  };
+
+  return {
+    version: 1,
+    playerShield: Number(playerShield.toFixed(4)),
+    playerHealth: Number(playerHealth.toFixed(4)),
+    maxShield: Number(maxShield.toFixed(4)),
+    maxHealth: Number(maxHealth.toFixed(4)),
+    activeDecals,
+    decalThreshold,
+    completedStage: parseInt(raw.completedStage, 10) || 0,
+    nextStage: parseInt(raw.nextStage, 10) || 1,
+    deviceType: typeof raw.deviceType === 'string' && raw.deviceType ? raw.deviceType : 'desktop',
+    savedAt: Number.isFinite(Number(raw.savedAt)) ? Number(raw.savedAt) : now,
+    expiresAt
+  };
+}
+
+function syncCarryoverToServerSession(actionName, payload = null) {
+  try {
+    if (typeof fetch !== 'function' || typeof window === 'undefined') return;
+    if (window.location.protocol !== 'https:' && window.location.protocol !== 'http:') return;
+    const url = `${WORMHOLE_STAGE_CARRYOVER_API_URL}?action=${encodeURIComponent(actionName)}`;
+    const opts = {
+      method: 'POST',
+      credentials: 'include',
+      cache: 'no-store',
+      headers: {
+        'Content-Type': 'application/json',
+        'Accept': 'application/json'
+      },
+      body: JSON.stringify(payload ? { action: actionName, ...payload } : { action: actionName })
+    };
+    fetch(url, opts).catch(() => {});
+  } catch (e) {}
+}
+
+function collectCurrentActiveCockpitDecalNames(overlayMesh = null) {
+  const target = overlayMesh
+    || (typeof window !== 'undefined' && typeof window.getActiveCockpitCracksOverlay === 'function' ? window.getActiveCockpitCracksOverlay() : null)
+    || (typeof activeCockpitOverlayRoot !== 'undefined' ? activeCockpitOverlayRoot : null)
+    || (typeof currentStageObjectPool !== 'undefined' && currentStageObjectPool ? currentStageObjectPool.cockpitCracksMesh : null);
+  const rawNames = getActiveCockpitDecalNames(target);
+  const filtered = [];
+  const seen = new Set();
+  for (let i = 0; i < rawNames.length; i++) {
+    const name = rawNames[i];
+    if (!name || seen.has(name)) continue;
+    // Exclude game-over shattered screen decal during active gameplay carryover
+    if (typeof state !== 'undefined' && !state.isGameOver && /brokenspiderweb_screen/i.test(name)) continue;
+    seen.add(name);
+    filtered.push(name);
+  }
+  // Ensure BrokenSpiderWeb Core decal stays on when shield is depleted (<= 0%)
+  if (typeof state !== 'undefined' && !state.isGameOver && (state.playerShield || 0) <= 0) {
+    const hasCore = filtered.some(n => /brokenspiderweb_core/i.test(n));
+    if (!hasCore) {
+      const coreName = (target && target._cockpitDecals && target._cockpitDecals.brokenCore && target._cockpitDecals.brokenCore.name)
+        ? target._cockpitDecals.brokenCore.name
+        : 'Decal_BrokenSpiderWeb_Core';
+      filtered.push(coreName);
+    }
+  }
+  return filtered;
+}
+
+function saveWormholeStageCarryoverSession(meta = {}) {
+  const now = Date.now();
+  const ttlMs = (meta && Number.isFinite(Number(meta.ttlMs)) && Number(meta.ttlMs) > 0)
+    ? Math.min(30 * 60 * 1000, Math.max(60 * 1000, Number(meta.ttlMs)))
+    : WORMHOLE_STAGE_CARRYOVER_TTL_MS;
+  const maxS = (typeof state !== 'undefined' && state.maxShield > 0) ? state.maxShield : 100;
+  const maxH = (typeof state !== 'undefined' && state.maxHealth > 0) ? state.maxHealth : 100;
+  const curShield = (typeof state !== 'undefined' && typeof state.playerShield === 'number')
+    ? Math.max(0, Math.min(maxS, state.playerShield))
+    : maxS;
+  const curHealth = (typeof state !== 'undefined' && typeof state.playerHealth === 'number')
+    ? Math.max(0, Math.min(maxH, state.playerHealth))
+    : maxH;
+  const shieldPct = Math.max(0, Math.min(100, (curShield / maxS) * 100));
+  const healthPct = Math.max(0, Math.min(100, (curHealth / maxH) * 100));
+
+  const overlay = (meta && meta.overlay)
+    || (typeof window !== 'undefined' && typeof window.getActiveCockpitCracksOverlay === 'function' ? window.getActiveCockpitCracksOverlay() : null)
+    || (typeof activeCockpitOverlayRoot !== 'undefined' ? activeCockpitOverlayRoot : null)
+    || (typeof currentStageObjectPool !== 'undefined' && currentStageObjectPool ? currentStageObjectPool.cockpitCracksMesh : null);
+
+  const activeDecals = Array.isArray(meta.activeDecals)
+    ? meta.activeDecals.slice()
+    : collectCurrentActiveCockpitDecalNames(overlay);
+
+  const rawTracker = (overlay && overlay._cockpitDecalThreshold)
+    || (typeof window !== 'undefined' && window.__cockpitDecalThreshold)
+    || null;
+  const decalThreshold = {
+    anchorShieldPct: (rawTracker && Number.isFinite(Number(rawTracker.anchorShieldPct))) ? Number(rawTracker.anchorShieldPct) : shieldPct,
+    anchorHealthPct: (rawTracker && Number.isFinite(Number(rawTracker.anchorHealthPct))) ? Number(rawTracker.anchorHealthPct) : healthPct,
+    lastObservedShieldPct: shieldPct,
+    lastObservedHealthPct: healthPct
+  };
+
+  const payload = sanitizeCarryoverPayload({
+    version: 1,
+    playerShield: curShield,
+    playerHealth: curHealth,
+    maxShield: maxS,
+    maxHealth: maxH,
+    activeDecals,
+    decalThreshold,
+    completedStage: (meta && meta.completedStage !== undefined) ? meta.completedStage : (typeof currentActiveStage !== 'undefined' ? currentActiveStage : 0),
+    nextStage: (meta && meta.nextStage !== undefined) ? meta.nextStage : (typeof currentActiveStage !== 'undefined' ? currentActiveStage : 1),
+    deviceType: (meta && meta.deviceType) ? meta.deviceType : (typeof currentActiveDeviceType !== 'undefined' ? currentActiveDeviceType : 'desktop'),
+    savedAt: now,
+    expiresAt: now + ttlMs
+  });
+
+  if (!payload) return null;
+
+  try {
+    if (typeof window !== 'undefined' && window.sessionStorage) {
+      window.sessionStorage.setItem(WORMHOLE_STAGE_CARRYOVER_STORAGE_KEY, JSON.stringify(payload));
+    }
+  } catch (e) {}
+  if (typeof window !== 'undefined') {
+    window.__WORMHOLE_STAGE_CARRYOVER__ = payload;
+  }
+  pendingCarryoverSessionForNextOverlay = payload;
+
+  if (!meta || meta.syncServer !== false) {
+    syncCarryoverToServerSession('save_stage_carryover', {
+      ...payload,
+      ttlSeconds: Math.round(ttlMs / 1000)
+    });
+  }
+  return payload;
+}
+
+function loadWormholeStageCarryoverSession() {
+  let raw = null;
+  try {
+    if (typeof window !== 'undefined' && window.sessionStorage) {
+      const str = window.sessionStorage.getItem(WORMHOLE_STAGE_CARRYOVER_STORAGE_KEY);
+      if (str) {
+        raw = JSON.parse(str);
+      }
+    }
+  } catch (e) {}
+  if (!raw && typeof window !== 'undefined' && window.__WORMHOLE_STAGE_CARRYOVER__) {
+    raw = window.__WORMHOLE_STAGE_CARRYOVER__;
+  }
+  const clean = sanitizeCarryoverPayload(raw);
+  if (!clean) {
+    if (raw) {
+      // Expired or invalid session payload — purge immediately
+      clearWormholeStageCarryoverSession({ localOnly: false });
+    }
+    return null;
+  }
+  return clean;
+}
+
+function clearWormholeStageCarryoverSession(options = {}) {
+  pendingCarryoverSessionForNextOverlay = null;
+  try {
+    if (typeof window !== 'undefined' && window.sessionStorage) {
+      window.sessionStorage.removeItem(WORMHOLE_STAGE_CARRYOVER_STORAGE_KEY);
+    }
+  } catch (e) {}
+  if (typeof window !== 'undefined') {
+    delete window.__WORMHOLE_STAGE_CARRYOVER__;
+  }
+  if (!options || options.localOnly !== true) {
+    syncCarryoverToServerSession('clear_stage_carryover');
+  }
+}
+
+function applyWormholeStageCarryoverToOverlay(overlayMesh = null, carryover = null) {
+  const session = carryover || pendingCarryoverSessionForNextOverlay || loadWormholeStageCarryoverSession();
+  if (!session) return false;
+  const target = overlayMesh
+    || (typeof window !== 'undefined' && typeof window.getActiveCockpitCracksOverlay === 'function' ? window.getActiveCockpitCracksOverlay() : null)
+    || (typeof activeCockpitOverlayRoot !== 'undefined' ? activeCockpitOverlayRoot : null)
+    || (typeof currentStageObjectPool !== 'undefined' && currentStageObjectPool ? currentStageObjectPool.cockpitCracksMesh : null);
+  if (!target) return false;
+
+  const decalsToRestore = Array.isArray(session.activeDecals) ? session.activeDecals.slice() : [];
+  if (typeof state !== 'undefined' && !state.isGameOver && (state.playerShield || 0) <= 0) {
+    if (!decalsToRestore.some(n => /brokenspiderweb_core/i.test(n))) {
+      const coreName = (target._cockpitDecals && target._cockpitDecals.brokenCore && target._cockpitDecals.brokenCore.name)
+        ? target._cockpitDecals.brokenCore.name
+        : 'Decal_BrokenSpiderWeb_Core';
+      decalsToRestore.push(coreName);
+    }
+  }
+
+  restoreCockpitOverlayDecals(target, decalsToRestore, session.decalThreshold);
+  if (typeof toggleBrokenCoreDecal === 'function' && typeof state !== 'undefined') {
+    if (!state.isGameOver && (state.playerShield || 0) <= 0) {
+      toggleBrokenCoreDecal(target, true);
+    } else if (!state.isGameOver && (state.playerShield || 0) > 0) {
+      toggleBrokenCoreDecal(target, false);
+    }
+  }
+  return true;
+}
+
+function applyPendingWormholeCarryoverDecals(overlayMesh = null) {
+  if (!pendingCarryoverSessionForNextOverlay) return false;
+  const valid = sanitizeCarryoverPayload(pendingCarryoverSessionForNextOverlay);
+  if (!valid) {
+    pendingCarryoverSessionForNextOverlay = null;
+    return false;
+  }
+  return applyWormholeStageCarryoverToOverlay(overlayMesh, valid);
+}
+
+async function fetchWormholeStageCarryoverFromServer() {
+  try {
+    if (typeof fetch !== 'function' || typeof window === 'undefined') return null;
+    if (window.location.protocol !== 'https:' && window.location.protocol !== 'http:') return null;
+    const url = `${WORMHOLE_STAGE_CARRYOVER_API_URL}?action=get_stage_carryover&_t=${Date.now()}`;
+    const res = await fetch(url, {
+      method: 'GET',
+      credentials: 'include',
+      cache: 'no-store',
+      headers: { 'Accept': 'application/json' }
+    });
+    if (!res || !res.ok) return null;
+    const data = await res.json();
+    if (!data || !data.success || !data.carryover) return null;
+    const clean = sanitizeCarryoverPayload(data.carryover);
+    if (!clean) return null;
+    try {
+      if (window.sessionStorage) {
+        window.sessionStorage.setItem(WORMHOLE_STAGE_CARRYOVER_STORAGE_KEY, JSON.stringify(clean));
+      }
+    } catch (e) {}
+    window.__WORMHOLE_STAGE_CARRYOVER__ = clean;
+    return clean;
+  } catch (e) {
+    return null;
+  }
+}
+
+// Immediately purge any expired carryover session left over from a previous run
+loadWormholeStageCarryoverSession();
+
 // Expose THREE and ObjectPool globally on window for dynamic stage modules and decoupled enemy systems
 if (typeof window !== 'undefined') {
   if (!window.THREE) window.THREE = THREE;
@@ -3205,7 +3604,11 @@ function applyGameManagerValues(data, stageLevel = 1, deviceType = null) {
         window.activeStageConfig = window.activeStageConfig || {};
         window.activeStageConfig.cockpit_overlay_asset = currentStageRecord.cockpit_overlay_asset;
         if (currentStageRecord.cockpit_overlay_asset && typeof ensureCockpitOverlayMounted === 'function') {
-          ensureCockpitOverlayMounted();
+          ensureCockpitOverlayMounted((ovMesh) => {
+            if (pendingCarryoverSessionForNextOverlay && ovMesh) {
+              applyPendingWormholeCarryoverDecals(ovMesh);
+            }
+          });
         }
       }
 
@@ -5889,6 +6292,21 @@ async function loadStageDeviceModule(stageLevel = 1, deviceType = 'desktop', tra
     // the pool before mod.applyStage(api) executes.
     // -------------------------------------------------------------------------
     try {
+      // Preserve live shield/health/decals across mid-stage device switches (e.g., entering VR/AR)
+      if (!isStageTransitionInProgress && !pendingCarryoverSessionForNextOverlay && state.hasStarted && !state.isGameOver) {
+        const liveOverlay = (typeof window !== 'undefined' && typeof window.getActiveCockpitCracksOverlay === 'function' ? window.getActiveCockpitCracksOverlay() : null)
+          || activeCockpitOverlayRoot
+          || (currentStageObjectPool && currentStageObjectPool.cockpitCracksMesh);
+        if (liveOverlay) {
+          saveWormholeStageCarryoverSession({
+            overlay: liveOverlay,
+            completedStage: currentActiveStage,
+            nextStage: stage.level,
+            deviceType,
+            syncServer: false
+          });
+        }
+      }
       if (currentStageObjectPool) {
         if (typeof currentStageObjectPool.dispose === 'function') {
           currentStageObjectPool.dispose();
@@ -6155,7 +6573,11 @@ async function loadStageDeviceModule(stageLevel = 1, deviceType = 'desktop', tra
     if (typeof renderStageObjectivesUI === 'function') {
       renderStageObjectivesUI();
     }
-    ensureCockpitOverlayMounted();
+    ensureCockpitOverlayMounted((ovMesh) => {
+      if (pendingCarryoverSessionForNextOverlay && ovMesh) {
+        applyPendingWormholeCarryoverDecals(ovMesh);
+      }
+    });
 
     window.dispatchEvent(new CustomEvent('wormholeStageChanged', {
       detail: { stageLevel: currentActiveStage, stageName: stage.name, deviceType, scriptPath: scriptRelative }
@@ -6182,11 +6604,18 @@ async function abortCurrentStageAndStartFresh(targetStage = 1, options = {}) {
   const stageNum = parseInt(targetStage) || 1;
   const launchImmediately = options.launchImmediately !== false;
   const preserveCampaignScore = options.preserveCampaignScore === true;
+  const carryOverSessionState = options.carryOverSessionState === true;
+  const carriedSession = carryOverSessionState ? loadWormholeStageCarryoverSession() : null;
+  if (!carryOverSessionState) {
+    clearWormholeStageCarryoverSession();
+  } else if (carriedSession) {
+    pendingCarryoverSessionForNextOverlay = carriedSession;
+  }
   const mySeq = (options.transitionSeq !== undefined && options.transitionSeq !== null)
     ? options.transitionSeq
     : ++activeStageTransitionSeq;
 
-  console.log(`[Wormhole XR Engine] Aborting current stage (${currentActiveStage}) and starting Stage ${stageNum} fresh (seq ${mySeq})...`);
+  console.log(`[Wormhole XR Engine] Aborting current stage (${currentActiveStage}) and starting Stage ${stageNum} ${carriedSession ? 'with carried-over session state' : 'fresh'} (seq ${mySeq})...`);
   isStageTransitionInProgress = true;
 
   try {
@@ -6300,25 +6729,28 @@ async function abortCurrentStageAndStartFresh(targetStage = 1, options = {}) {
     clearActiveSpecialEffects();
 
     // 8. Reset and hide cockpit cracks overlay, damage vignette, and red hit edges
-    const cracks = (typeof window !== 'undefined' && typeof window.getActiveCockpitCracksOverlay === 'function' ? window.getActiveCockpitCracksOverlay() : null)
-      || (cockpitOverlayCamera && (cockpitOverlayCamera.getObjectByName('cockpit_overlay_object') || cockpitOverlayCamera.getObjectByName('cockpit_cracks_overlay')))
-      || (camera && (camera.getObjectByName('cockpit_overlay_object') || camera.getObjectByName('cockpit_cracks_overlay')))
-      || (currentStageObjectPool && currentStageObjectPool.cockpitCracksMesh);
-    if (cracks && typeof resetCockpitOverlayDecals === 'function') {
-      resetCockpitOverlayDecals(cracks);
-    }
-    if (typeof window !== 'undefined' && typeof window.hideCockpitCracks === 'function') {
-      try { window.hideCockpitCracks(); } catch (e) {}
-    } else if (cracks) {
-      cracks.traverse((child) => {
-        if (child.isMesh && child.userData && child.userData.isDecal) {
-          child.visible = false;
-          if (child.material) {
-            child.material.opacity = 0.0;
-            child.material.needsUpdate = true;
+    //    (When carrying over session state from a completed stage, preserve the saved decals/thresholds)
+    if (!carriedSession) {
+      const cracks = (typeof window !== 'undefined' && typeof window.getActiveCockpitCracksOverlay === 'function' ? window.getActiveCockpitCracksOverlay() : null)
+        || (cockpitOverlayCamera && (cockpitOverlayCamera.getObjectByName('cockpit_overlay_object') || cockpitOverlayCamera.getObjectByName('cockpit_cracks_overlay')))
+        || (camera && (camera.getObjectByName('cockpit_overlay_object') || camera.getObjectByName('cockpit_cracks_overlay')))
+        || (currentStageObjectPool && currentStageObjectPool.cockpitCracksMesh);
+      if (cracks && typeof resetCockpitOverlayDecals === 'function') {
+        resetCockpitOverlayDecals(cracks);
+      }
+      if (typeof window !== 'undefined' && typeof window.hideCockpitCracks === 'function') {
+        try { window.hideCockpitCracks(); } catch (e) {}
+      } else if (cracks) {
+        cracks.traverse((child) => {
+          if (child.isMesh && child.userData && child.userData.isDecal) {
+            child.visible = false;
+            if (child.material) {
+              child.material.opacity = 0.0;
+              child.material.needsUpdate = true;
+            }
           }
-        }
-      });
+        });
+      }
     }
     if (typeof document !== 'undefined') {
       const redEdges = document.getElementById('cockpit-edges-red');
@@ -6387,9 +6819,21 @@ async function abortCurrentStageAndStartFresh(targetStage = 1, options = {}) {
     setThrottleLockout(false);
     state.throttleLockoutUntil = 0;
 
-    // 12. Reset player stats cleanly from the beginning
-    state.playerShield = 100;
-    state.playerHealth = 100;
+    // 12. Restore carried-over shield & health from short-lived session (or reset cleanly to 100/100)
+    if (carriedSession) {
+      state.maxShield = carriedSession.maxShield || state.maxShield || 100;
+      state.maxHealth = carriedSession.maxHealth || state.maxHealth || 100;
+      state.playerShield = Math.max(0, Math.min(state.maxShield, carriedSession.playerShield));
+      state.playerHealth = carriedSession.playerHealth > 0
+        ? Math.max(1, Math.min(state.maxHealth, carriedSession.playerHealth))
+        : state.maxHealth;
+      if (typeof window !== 'undefined' && carriedSession.decalThreshold) {
+        window.__cockpitDecalThreshold = { ...carriedSession.decalThreshold };
+      }
+    } else {
+      state.playerShield = 100;
+      state.playerHealth = 100;
+    }
     if (!preserveCampaignScore) {
       state.score = 0;
       state.totalKills = 0;
@@ -6447,28 +6891,47 @@ async function abortCurrentStageAndStartFresh(targetStage = 1, options = {}) {
       }
     }
 
-    // 16. Reset cockpit overlay decals & decal threshold tracker on the newly mounted overlay
-    const mountedOverlay = ensureCockpitOverlayMounted()
+    // 16. Restore carried-over cockpit overlay decals from short-lived session (or reset cleanly)
+    const mountedOverlay = ensureCockpitOverlayMounted((ovMesh) => {
+      if (carriedSession && ovMesh) {
+        applyWormholeStageCarryoverToOverlay(ovMesh, carriedSession);
+      }
+    })
       || (typeof window !== 'undefined' && typeof window.getActiveCockpitCracksOverlay === 'function' ? window.getActiveCockpitCracksOverlay() : null)
       || (currentStageObjectPool && currentStageObjectPool.cockpitCracksMesh);
-    if (mountedOverlay && typeof resetCockpitOverlayDecals === 'function') {
-      resetCockpitOverlayDecals(mountedOverlay);
-    }
-    if (typeof window !== 'undefined' && typeof window.syncCockpitDecalThreshold === 'function') {
-      window.syncCockpitDecalThreshold(mountedOverlay, 100, 100);
-    }
-    if (typeof window !== 'undefined' && typeof window.hideCockpitCracks === 'function') {
-      try { window.hideCockpitCracks(); } catch (e) {}
-    }
-    if (typeof document !== 'undefined') {
-      const htmlOverlayPostLoad = document.getElementById('cockpit-cracks-overlay');
-      if (htmlOverlayPostLoad) htmlOverlayPostLoad.style.opacity = '0';
-      const redEdgesPostLoad = document.getElementById('cockpit-edges-red');
-      if (redEdgesPostLoad) redEdgesPostLoad.style.opacity = '0';
+    if (carriedSession) {
+      if (mountedOverlay) {
+        applyWormholeStageCarryoverToOverlay(mountedOverlay, carriedSession);
+      }
+      if (typeof document !== 'undefined') {
+        const htmlOverlayPostLoad = document.getElementById('cockpit-cracks-overlay');
+        if (htmlOverlayPostLoad) htmlOverlayPostLoad.style.opacity = '0';
+        const redEdgesPostLoad = document.getElementById('cockpit-edges-red');
+        if (redEdgesPostLoad) redEdgesPostLoad.style.opacity = '0';
+      }
+    } else {
+      if (mountedOverlay && typeof resetCockpitOverlayDecals === 'function') {
+        resetCockpitOverlayDecals(mountedOverlay);
+      }
+      if (typeof window !== 'undefined' && typeof window.syncCockpitDecalThreshold === 'function') {
+        window.syncCockpitDecalThreshold(mountedOverlay, 100, 100);
+      }
+      if (typeof window !== 'undefined' && typeof window.hideCockpitCracks === 'function') {
+        try { window.hideCockpitCracks(); } catch (e) {}
+      }
+      if (typeof document !== 'undefined') {
+        const htmlOverlayPostLoad = document.getElementById('cockpit-cracks-overlay');
+        if (htmlOverlayPostLoad) htmlOverlayPostLoad.style.opacity = '0';
+        const redEdgesPostLoad = document.getElementById('cockpit-edges-red');
+        if (redEdgesPostLoad) redEdgesPostLoad.style.opacity = '0';
+      }
     }
 
     // 17. Update player defense HUD, stage objectives, wormhole center, and crosshair reticle
     updatePlayerDefenseHUD();
+    if (carriedSession && typeof showShieldAndHealthOnHit === 'function') {
+      showShieldAndHealthOnHit(1800);
+    }
     renderStageObjectivesUI();
     centerWormholeOnScreen(true);
     snapCrosshairToCurrentGridCenter();
@@ -10434,6 +10897,7 @@ function disposeMeshHierarchy(obj) {
 }
 
 function applyPowerupEffect(powerupInstance) {
+  pendingCarryoverSessionForNextOverlay = null;
   const isDualRestore = powerupInstance.restore_both == 1 || (powerupInstance.config && (powerupInstance.config.restore_both == 1 || powerupInstance.config.restoreBoth == 1));
 
   if (isDualRestore) {
@@ -13548,6 +14012,7 @@ function applyDamageToPlayer(rawDamage, weapon = null) {
   }
   const shieldBefore = state.playerShield;
   const healthBefore = state.playerHealth;
+  pendingCarryoverSessionForNextOverlay = null;
 
   // Requirement: Health does NOT deplete until the shield reaches 0%.
   // Deflector shield absorbs 100% of incoming damage first.
@@ -13697,6 +14162,7 @@ function applyDamageToPlayer(rawDamage, weapon = null) {
 
 function triggerGameOver() {
   if (state.isGameOver) return;
+  clearWormholeStageCarryoverSession();
   state.isGameOver = true;
   state.hasStarted = false; // Halt combat and flight simulation immediately upon defeat
   state.playerHealth = 0;
@@ -13880,6 +14346,7 @@ function startCountdownAndLaunchGame(isRestart = false) {
     restartGame();
     return;
   }
+  clearWormholeStageCarryoverSession();
   if (countdownTimerInterval) {
     clearInterval(countdownTimerInterval);
     countdownTimerInterval = null;
@@ -14263,6 +14730,7 @@ async function restartGame() {
 }
 
 function quitGame() {
+  clearWormholeStageCarryoverSession();
   window.location.href = 'https://calmchessgames.com';
 }
 
@@ -16289,25 +16757,14 @@ function updateFlight(delta) {
         }
       }
 
-      // Replenish shields & hull for victorious arrival into next stage
-      state.playerShield = 100;
-      state.playerHealth = 100;
-      ensureCockpitOverlayMounted((overlayMesh) => {
-        if (typeof window !== 'undefined' && typeof window.syncCockpitDecalThreshold === 'function') {
-          window.syncCockpitDecalThreshold(overlayMesh, 100, 100);
-        } else if (overlayMesh) {
-          const fresh = { anchorShieldPct: 100, anchorHealthPct: 100, lastObservedShieldPct: 100, lastObservedHealthPct: 100 };
-          overlayMesh._cockpitDecalThreshold = fresh;
-          if (typeof window !== 'undefined') window.__cockpitDecalThreshold = fresh;
-        }
-        if (typeof window !== 'undefined' && typeof window.clearCockpitDecalsIfFullDefense === 'function') {
-          window.clearCockpitDecalsIfFullDefense(overlayMesh, 100, 100);
-        } else if (typeof clearCockpitDecalsIfFullDefense === 'function') {
-          clearCockpitDecalsIfFullDefense(overlayMesh, 100, 100);
-        } else if (overlayMesh && typeof resetCockpitOverlayDecals === 'function') {
-          resetCockpitOverlayDecals(overlayMesh);
-        }
+      // Store current shield, health, turned-on cockpit decals, and decal threshold in short-lived session variables
+      // so they carry over cleanly into the next stage across all devices and stages.
+      const savedCarryover = saveWormholeStageCarryoverSession({
+        completedStage: currentActiveStage,
+        nextStage,
+        deviceType: currentActiveDeviceType
       });
+      console.log('[Wormhole XR Engine] Saved short-lived stage carryover session for next stage:', savedCarryover);
       state.stageKills = 0;
       state.isWarpReady = false;
       if (typeof updatePlayerDefenseHUD === 'function') {
@@ -16316,7 +16773,11 @@ function updateFlight(delta) {
       if (typeof despawnAllActivePowerups === 'function') {
         despawnAllActivePowerups();
       }
-      abortCurrentStageAndStartFresh(nextStage, { launchImmediately: true, preserveCampaignScore: true });
+      abortCurrentStageAndStartFresh(nextStage, {
+        launchImmediately: true,
+        preserveCampaignScore: true,
+        carryOverSessionState: true
+      });
     }
   } else {
     if (accel.lengthSq() > 0) {
@@ -16950,7 +17411,15 @@ async function runStartupDiagnosticsAndSplashScreen() {
 
 // Window exports for verification & diagnostics
 if (typeof window !== 'undefined') {
-  window.__WORMHOLE_JS_BUILD__ = '20261208_rmb_rapid_fire_cachebust_v2';
+  window.__WORMHOLE_JS_BUILD__ = '20261208_stage_carryover_session_v1';
+  window.saveWormholeStageCarryoverSession = saveWormholeStageCarryoverSession;
+  window.loadWormholeStageCarryoverSession = loadWormholeStageCarryoverSession;
+  window.fetchWormholeStageCarryoverFromServer = fetchWormholeStageCarryoverFromServer;
+  window.clearWormholeStageCarryoverSession = clearWormholeStageCarryoverSession;
+  window.applyWormholeStageCarryoverToOverlay = applyWormholeStageCarryoverToOverlay;
+  window.applyPendingWormholeCarryoverDecals = applyPendingWormholeCarryoverDecals;
+  window.getActiveCockpitDecalNames = getActiveCockpitDecalNames;
+  window.restoreCockpitOverlayDecals = restoreCockpitOverlayDecals;
   window.state = state;
   window.weaponsSystem = weaponsSystem;
   window.setCockpitTab = setCockpitTab;

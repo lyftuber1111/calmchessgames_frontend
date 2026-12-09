@@ -2205,6 +2205,101 @@ export function resetCockpitDecalThreshold(overlay = null) {
   return fresh;
 }
 
+export function getActiveCockpitDecalNames(overlay = null) {
+  const target = overlay || getActiveOverlay();
+  const activeNames = [];
+  const seen = new Set();
+  if (!target) return activeNames;
+  const pushIfActive = (d) => {
+    if (!d || !d.name) return;
+    const isOn = Boolean(d.visible) && (!d.material || d.material.opacity === undefined || d.material.opacity > 0.001);
+    if (isOn && !seen.has(d.name)) {
+      seen.add(d.name);
+      activeNames.push(d.name);
+    }
+  };
+  const decals = target._cockpitDecals || (target.userData && target.userData.decals) || null;
+  if (decals) {
+    (Array.isArray(decals.laserBurns) ? decals.laserBurns : []).forEach(pushIfActive);
+    (Array.isArray(decals.missileStrikes) ? decals.missileStrikes : []).forEach(pushIfActive);
+    if (decals.brokenCore) pushIfActive(decals.brokenCore);
+    if (decals.brokenScreen) pushIfActive(decals.brokenScreen);
+  }
+  if (typeof target.traverse === 'function') {
+    target.traverse((child) => {
+      if (child && child.isMesh && ((child.userData && child.userData.isDecal) || /decal/i.test(child.name || ''))) {
+        pushIfActive(child);
+      }
+    });
+  }
+  return activeNames;
+}
+
+export function restoreCockpitOverlayDecals(mesh, activeDecalNames = [], thresholdState = null) {
+  const target = mesh || getActiveOverlay();
+  if (!target) return [];
+  target.visible = true;
+  const decals = getOrInitCockpitDecals(target);
+  const exactSet = new Set();
+  const lowerSet = new Set();
+  if (Array.isArray(activeDecalNames)) {
+    activeDecalNames.forEach((n) => {
+      if (typeof n !== 'string') return;
+      const trimmed = n.trim();
+      if (!trimmed) return;
+      exactSet.add(trimmed);
+      lowerSet.add(trimmed.toLowerCase());
+    });
+  }
+  const restored = [];
+  const applyDecal = (d) => {
+    if (!d || !d.isMesh) return;
+    const dName = d.name || '';
+    const shouldBeOn = Boolean(dName) && (exactSet.has(dName) || lowerSet.has(dName.toLowerCase()));
+    d.visible = shouldBeOn;
+    if (shouldBeOn) {
+      let p = d.parent;
+      while (p && p !== target) {
+        p.visible = true;
+        p = p.parent;
+      }
+      target.visible = true;
+      if (!restored.includes(dName)) restored.push(dName);
+    }
+    if (d.material) {
+      d.material.opacity = shouldBeOn ? 1.0 : 0.0;
+      d.material.transparent = true;
+      d.material.depthTest = false;
+      d.material.depthWrite = false;
+      d.material.needsUpdate = true;
+    }
+  };
+  if (decals) {
+    (Array.isArray(decals.laserBurns) ? decals.laserBurns : []).forEach(applyDecal);
+    (Array.isArray(decals.missileStrikes) ? decals.missileStrikes : []).forEach(applyDecal);
+    if (decals.brokenCore) applyDecal(decals.brokenCore);
+    if (decals.brokenScreen) applyDecal(decals.brokenScreen);
+  }
+  if (typeof target.traverse === 'function') {
+    target.traverse((child) => {
+      if (child && child.isMesh && ((child.userData && child.userData.isDecal) || /decal/i.test(child.name || ''))) {
+        applyDecal(child);
+      }
+    });
+  }
+  if (thresholdState && typeof thresholdState === 'object') {
+    const nextTracker = {
+      anchorShieldPct: Number.isFinite(Number(thresholdState.anchorShieldPct)) ? Math.max(0, Math.min(100, Number(thresholdState.anchorShieldPct))) : 100,
+      anchorHealthPct: Number.isFinite(Number(thresholdState.anchorHealthPct)) ? Math.max(0, Math.min(100, Number(thresholdState.anchorHealthPct))) : 100,
+      lastObservedShieldPct: Number.isFinite(Number(thresholdState.lastObservedShieldPct)) ? Math.max(0, Math.min(100, Number(thresholdState.lastObservedShieldPct))) : 100,
+      lastObservedHealthPct: Number.isFinite(Number(thresholdState.lastObservedHealthPct)) ? Math.max(0, Math.min(100, Number(thresholdState.lastObservedHealthPct))) : 100
+    };
+    target._cockpitDecalThreshold = nextTracker;
+    if (typeof window !== 'undefined') window.__cockpitDecalThreshold = nextTracker;
+  }
+  return restored;
+}
+
 export function hasAnyCockpitDecalActive(overlay = null) {
   const target = overlay || getActiveOverlay();
   if (!target) return false;
@@ -2441,6 +2536,9 @@ export async function setupCockpitCracksOverlay(camera, pool = null, scene = nul
         }
         setupCockpitCracksHierarchy(activeCockpitCracksMesh, false);
         fitCockpitCracksToCamera(activeCockpitCracksMesh, fovCam || hostCam);
+        if (typeof window !== 'undefined' && typeof window.applyPendingWormholeCarryoverDecals === 'function') {
+          window.applyPendingWormholeCarryoverDecals(activeCockpitCracksMesh);
+        }
         clearCockpitDecalsIfFullDefense(activeCockpitCracksMesh);
         return activeCockpitCracksMesh;
       }
@@ -2459,6 +2557,9 @@ export async function setupCockpitCracksOverlay(camera, pool = null, scene = nul
       }
     }
     fitCockpitCracksToCamera(activeCockpitCracksMesh, fovCam || hostCam);
+    if (typeof window !== 'undefined' && typeof window.applyPendingWormholeCarryoverDecals === 'function') {
+      window.applyPendingWormholeCarryoverDecals(activeCockpitCracksMesh);
+    }
     clearCockpitDecalsIfFullDefense(activeCockpitCracksMesh);
     return activeCockpitCracksMesh;
   }
@@ -3114,6 +3215,8 @@ export function applyStage(engineApi) {
     window.evaluateWeaponDecalThreshold = evaluateWeaponDecalThreshold;
     window.hasAnyCockpitDecalActive = hasAnyCockpitDecalActive;
     window.clearCockpitDecalsIfFullDefense = clearCockpitDecalsIfFullDefense;
+    window.getActiveCockpitDecalNames = getActiveCockpitDecalNames;
+    window.restoreCockpitOverlayDecals = restoreCockpitOverlayDecals;
     window.WEAPON_MAX_RANGE_KM = WEAPON_MAX_RANGE_KM;
     window.WEAPON_MAX_RANGE_UNITS = WEAPON_MAX_RANGE_UNITS;
     window.isEnemyWithinWeaponRange = isEnemyWithinWeaponRange;
@@ -3121,6 +3224,9 @@ export function applyStage(engineApi) {
     window.canPlayerDestroyEnemy = canPlayerDestroyEnemy;
 
     window.setupDesktopPointerCapture = setupDesktopPointerCapture;
+    if (typeof window !== 'undefined' && typeof window.applyPendingWormholeCarryoverDecals === 'function') {
+      window.applyPendingWormholeCarryoverDecals();
+    }
     clearCockpitDecalsIfFullDefense();
     setupDesktopPointerCapture(engineApi);
   }
@@ -3233,6 +3339,8 @@ export default {
   evaluateWeaponDecalThreshold,
   hasAnyCockpitDecalActive,
   clearCockpitDecalsIfFullDefense,
+  getActiveCockpitDecalNames,
+  restoreCockpitOverlayDecals,
   setupDesktopPointerCapture,
   createSunGraphic,
   installStageSun,

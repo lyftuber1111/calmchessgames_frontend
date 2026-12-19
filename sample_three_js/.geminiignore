@@ -1,0 +1,10 @@
+﻿**/assets/**
+**/*.glb
+**/*.gltf
+**/*.fbx
+**/*.bin
+**/*.mp3
+**/*.wav
+**/*.png
+**/*.jpg
+node_modules/

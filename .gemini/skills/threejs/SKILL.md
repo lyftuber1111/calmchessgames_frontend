@@ -42,6 +42,7 @@ Maintain a strict, zero-build-step ES module layout so projects deploy directly 
 * **Optional LOD:** Do NOT generate `THREE.LOD` boilerplate by default. Only add mobile/desktop LOD levels when explicitly requested in the user's prompt.
 * **Prefer External Models Over Procedural Geometry:** Load `.glb`/`.gltf` meshes via `utils/AssetLoader.js` instead of writing verbose procedural `BufferGeometry` code unless explicitly requested.
 * **No Allocations in Render Loop:** Never instantiate `new THREE.Vector3()`, `new THREE.Quaternion()`, `new THREE.Frustum()`, `new THREE.Matrix4()`, or new meshes/sounds inside `update()` or `setAnimationLoop()`. Reuse pre-allocated scratch variables and pooled emitters.
+* **File Naming Convention:** Name all new entity/procedural scripts, 3D models, and assets using lowercase `snake_case` (words separated by underscores, no capitals) with optional device tags (`_mobile_`, `_vr_`, `_desktop_`, `_ar_core`) and a version suffix (`_0`, `_1`, etc.) appended immediately before the extension (e.g., `plasma_turret_0.js`, `plasma_turret_vr_0.glb`). For video files, use spaces between title words before the device tag and version suffix (e.g., `neon catcher_vr_0.mp4`).
 
 ## 3. Object Pool, Level Streaming & FOV Recycling Contract (`pools/*.js`, `levels/**/*.js`)
 All pooled items in `GraphicsPool.js` and `CharacterPool.js` MUST obey these rules:
@@ -90,6 +91,7 @@ For each repository directory:
 - Run `git add -A`
 - Check `git status --porcelain`; if there are staged changes, run `git commit -m "<concise summary of the update>"`
 - Run `git push -f` (using the `-f` flag on every push)
+
 
 
 

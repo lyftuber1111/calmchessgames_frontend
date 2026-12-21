@@ -1,6 +1,4 @@
 import * as THREE from 'three';
-import { VRButton } from 'three/addons/webxr/VRButton.js';
-import { ARButton } from 'three/addons/webxr/ARButton.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
@@ -13,26 +11,36 @@ import { DesktopInput } from './systems/DesktopInput.js';
 import { MobileInput } from './systems/MobileInput.js';
 import { VRInput } from './systems/VRInput.js';
 import { ARPlacement } from './systems/ARPlacement.js';
+import { XRSessionController } from './systems/xr_session_controller_vr_0.js';
 
 const hudEl = document.getElementById('hud-status');
+let renderer;
+try {
+  renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
+} catch {
+  const fb = document.getElementById('webgl-fallback');
+  if (fb) fb.style.display = 'flex';
+  throw new Error('WebGL initialization failed');
+}
+
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(68, window.innerWidth / window.innerHeight, 0.1, 80);
 camera.position.set(0, 1.6, 0.8);
+const vrRig = new THREE.Group();
+vrRig.add(camera);
+scene.add(vrRig);
 
-const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.xr.enabled = true;
+renderer.xr.setReferenceSpaceType('local-floor');
 renderer.setClearColor(0x070a14, 1);
 document.body.appendChild(renderer.domElement);
 
-// Lightweight selective bloom (auto-disabled during AR passthrough / XR sessions)
 const composer = new EffectComposer(renderer);
 composer.addPass(new RenderPass(scene, camera));
-const bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.72, 0.35, 0.75);
-composer.addPass(bloomPass);
+composer.addPass(new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.72, 0.35, 0.75));
 
-// Lighting & cyber-arena floor grid (hidden during AR passthrough)
 scene.add(new THREE.HemisphereLight(0x80d8ff, 0x160a28, 1.1));
 const keyLight = new THREE.DirectionalLight(0xffffff, 1.4);
 keyLight.position.set(4, 9, 5);
@@ -42,42 +50,54 @@ const arenaGroup = new THREE.Group();
 arenaGroup.add(new THREE.GridHelper(32, 32, 0x00f0ff, 0x1c2541));
 scene.add(arenaGroup);
 
-// Pools, audio, level & combat systems
 const audioPool = new SpatialAudioPool();
 const graphicsPool = new GraphicsPool(scene);
 const characterPool = new CharacterPool(scene, graphicsPool, audioPool);
-const levelManager = new LevelManager(characterPool, graphicsPool, audioPool);
+let vrInput = null;
+const levelManager = new LevelManager(characterPool, graphicsPool, audioPool, (cfg) => {
+  if (vrInput) vrInput.applyLevelConfig(cfg);
+  if (cfg.xr && typeof cfg.xr.foveation === 'number' && renderer.xr.setFoveation) {
+    try { renderer.xr.setFoveation(cfg.xr.foveation); } catch {}
+  }
+});
 const catchSystem = new CatchThrowSystem(graphicsPool, characterPool, levelManager, audioPool);
 
 const isTouchDevice = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
 let activeMode = isTouchDevice ? 'mobile' : 'desktop';
 let isARSession = false;
 
+const xrUI = new XRSessionController(renderer, audioPool, {
+  overlay: document.getElementById('xr-overlay'),
+  toolbar: document.getElementById('xr-controls'),
+  xrStatus: document.getElementById('xr-status'),
+  btnEnterVR: document.getElementById('btn-enter-vr'),
+  btnExitVR: document.getElementById('btn-exit-vr'),
+  btnEnterAR: document.getElementById('btn-enter-ar'),
+});
+
 const desktopInput = new DesktopInput(renderer.domElement, camera, catchSystem, audioPool);
 const mobileInput = new MobileInput(renderer.domElement, camera, catchSystem, audioPool);
-const vrInput = new VRInput(renderer, scene, catchSystem, audioPool);
+vrInput = new VRInput(renderer, vrRig, catchSystem, audioPool, () => xrUI.exitSession());
 const arPlacement = new ARPlacement(renderer, scene, (pos) => levelManager.setAnchor(pos));
 desktopInput.enabled = !isTouchDevice;
 mobileInput.enabled = isTouchDevice;
 
-const vrBtn = VRButton.createButton(renderer);
-vrBtn.style.left = 'calc(50% - 165px)';
-document.body.appendChild(vrBtn);
-const arBtn = ARButton.createButton(renderer, { requiredFeatures: ['hit-test'], optionalFeatures: ['dom-overlay'], domOverlay: { root: document.getElementById('xr-overlay') } });
-arBtn.style.left = 'calc(50% + 15px)';
-document.body.appendChild(arBtn);
-
 renderer.xr.addEventListener('sessionstart', () => {
   const session = renderer.xr.getSession();
-  isARSession = !!(session && session.environmentBlendMode && session.environmentBlendMode !== 'opaque');
+  isARSession = xrUI.onSessionStart(session);
   activeMode = isARSession ? 'arcore' : 'vr';
   desktopInput.enabled = mobileInput.enabled = false;
   vrInput.enabled = true;
   arPlacement.enabled = isARSession;
   arPlacement.reset();
+  levelManager.resetAnchor();
+  vrRig.position.set(0, 0, 0);
+  camera.position.set(0, 1.6, 0);
+  camera.rotation.set(0, 0, 0);
   arenaGroup.visible = !isARSession;
   scene.background = null;
   renderer.setClearColor(0x000000, isARSession ? 0 : 1);
+  if (renderer.xr.setFoveation) { try { renderer.xr.setFoveation(0.5); } catch {} }
   levelManager.loadLevel(activeMode, 1);
 });
 
@@ -87,8 +107,12 @@ renderer.xr.addEventListener('sessionend', () => {
   vrInput.enabled = arPlacement.enabled = false;
   desktopInput.enabled = !isTouchDevice;
   mobileInput.enabled = isTouchDevice;
+  levelManager.resetAnchor();
+  camera.position.set(0, 1.6, 0.8);
+  camera.rotation.set(0, 0, 0);
   arenaGroup.visible = true;
   renderer.setClearColor(0x070a14, 1);
+  xrUI.onSessionEnd();
   levelManager.loadLevel(activeMode, 1);
 });
 
@@ -101,7 +125,6 @@ window.addEventListener('resize', () => {
 
 levelManager.loadLevel(activeMode, 1);
 
-// Scratch math objects (zero per-frame allocations)
 const _frustum = new THREE.Frustum();
 const _projScreenMatrix = new THREE.Matrix4();
 const _camPos = new THREE.Vector3();
@@ -114,6 +137,7 @@ renderer.setAnimationLoop((timeMs, frame) => {
   lastTime = timeMs;
 
   const xrCam = renderer.xr.isPresenting ? renderer.xr.getCamera() : camera;
+  xrCam.updateMatrixWorld();
   xrCam.getWorldPosition(_camPos);
   _projScreenMatrix.multiplyMatrices(xrCam.projectionMatrix, xrCam.matrixWorldInverse);
   _frustum.setFromProjectionMatrix(_projScreenMatrix);

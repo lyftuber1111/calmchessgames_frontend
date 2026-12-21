@@ -4,10 +4,11 @@ const _spawnPos = new THREE.Vector3();
 const MAX_WAVE = 3;
 
 export class LevelManager {
-  constructor(characterPool, graphicsPool, audioPool) {
+  constructor(characterPool, graphicsPool, audioPool, onLevelLoaded = null) {
     this.characterPool = characterPool;
     this.graphicsPool = graphicsPool;
     this.audioPool = audioPool;
+    this.onLevelLoaded = onLevelLoaded;
     this.deviceMode = 'desktop';
     this.wave = 1;
     this.loopTier = 0;
@@ -16,19 +17,26 @@ export class LevelManager {
     this.anchorOffset = new THREE.Vector3(0, 0, 0);
     this.loading = false;
     this.waveCooldown = 0;
+    this.currentConfig = null;
+    this._loadToken = 0;
   }
 
   async loadLevel(deviceMode, wave = 1) {
-    if (this.loading) return;
+    const token = ++this._loadToken;
     this.loading = true;
     this.deviceMode = deviceMode;
     this.wave = wave;
+    this.waveCooldown = 0;
     this.characterPool.releaseAll();
     this.graphicsPool.releaseAll();
 
     try {
       const mod = await import(`../levels/${deviceMode}/level${wave}.js`);
+      if (token !== this._loadToken) return;
       const cfg = mod.default;
+      this.currentConfig = cfg;
+      if (this.onLevelLoaded) this.onLevelLoaded(cfg);
+
       const speedBoost = 1 + this.loopTier * 0.14;
       const rateScale = Math.max(0.65, 1 - this.loopTier * 0.1);
 
@@ -61,8 +69,12 @@ export class LevelManager {
     } catch (err) {
       console.error('Level load failed:', deviceMode, wave, err);
     } finally {
-      this.loading = false;
+      if (token === this._loadToken) this.loading = false;
     }
+  }
+
+  resetAnchor() {
+    this.anchorOffset.set(0, 0, 0);
   }
 
   setAnchor(pos) {
@@ -106,6 +118,7 @@ export class LevelManager {
   }
 
   dispose() {
+    this._loadToken++;
     this.characterPool.releaseAll();
     this.graphicsPool.releaseAll();
   }

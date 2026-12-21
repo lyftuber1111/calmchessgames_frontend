@@ -15,10 +15,18 @@ export class LevelManager {
     this.score = 0;
     this.shield = 100;
     this.anchorOffset = new THREE.Vector3(0, 0, 0);
+    this.isLandscape = false;
     this.loading = false;
     this.waveCooldown = 0;
     this.currentConfig = null;
     this._loadToken = 0;
+  }
+
+  _getLandscapePull(cfg = this.currentConfig) {
+    if (this.deviceMode !== 'mobile' || !this.isLandscape) return 0;
+    return (cfg && cfg.layout && typeof cfg.layout.landscapeDistOffset === 'number')
+      ? cfg.layout.landscapeDistOffset
+      : 2.0;
   }
 
   async loadLevel(deviceMode, wave = 1) {
@@ -39,37 +47,61 @@ export class LevelManager {
 
       const speedBoost = 1 + this.loopTier * 0.14;
       const rateScale = Math.max(0.65, 1 - this.loopTier * 0.1);
+      const pull = this._getLandscapePull(cfg);
 
       for (let i = 0; i < cfg.turrets.length; i++) {
         const t = cfg.turrets[i];
         const rad = THREE.MathUtils.degToRad(t.angleDeg);
+        const dist = Math.max(3.2, t.dist - pull);
         _spawnPos.set(
-          this.anchorOffset.x + Math.sin(rad) * t.dist,
+          this.anchorOffset.x + Math.sin(rad) * dist,
           this.anchorOffset.y + t.y,
-          this.anchorOffset.z - Math.cos(rad) * t.dist
+          this.anchorOffset.z - Math.cos(rad) * dist
         );
-        this.characterPool.spawnTurret(_spawnPos, {
+        const ent = this.characterPool.spawnTurret(_spawnPos, {
           fireInterval: t.fireInterval * rateScale,
           projectileSpeed: t.projectileSpeed * speedBoost,
           mineChance: Math.min(0.42, t.mineChance + this.loopTier * 0.04),
           initialDelay: 0.7 + i * 0.45,
         });
+        ent.userData.baseAngleRad = rad;
+        ent.userData.baseDist = t.dist;
       }
 
       for (let i = 0; i < cfg.cores.length; i++) {
         const c = cfg.cores[i];
         const rad = THREE.MathUtils.degToRad(c.angleDeg);
+        const dist = Math.max(3.4, c.dist - pull);
         _spawnPos.set(
-          this.anchorOffset.x + Math.sin(rad) * c.dist,
+          this.anchorOffset.x + Math.sin(rad) * dist,
           this.anchorOffset.y + c.y,
-          this.anchorOffset.z - Math.cos(rad) * c.dist
+          this.anchorOffset.z - Math.cos(rad) * dist
         );
-        this.characterPool.spawnTargetCore(_spawnPos, {});
+        const ent = this.characterPool.spawnTargetCore(_spawnPos, {});
+        ent.userData.baseAngleRad = rad;
+        ent.userData.baseDist = c.dist;
       }
     } catch (err) {
       console.error('Level load failed:', deviceMode, wave, err);
     } finally {
       if (token === this._loadToken) this.loading = false;
+    }
+  }
+
+  setLandscape(isLandscape) {
+    const next = !!isLandscape;
+    if (this.isLandscape === next) return;
+    this.isLandscape = next;
+    if (this.deviceMode !== 'mobile') return;
+    const pull = this._getLandscapePull();
+    const pool = this.characterPool.pool;
+    for (let i = 0; i < pool.length; i++) {
+      const ent = pool[i];
+      if (!ent.userData.active || ent.userData.destroyed) continue;
+      if (typeof ent.userData.baseAngleRad !== 'number' || typeof ent.userData.baseDist !== 'number') continue;
+      const dist = Math.max(3.2, ent.userData.baseDist - pull);
+      ent.position.x = this.anchorOffset.x + Math.sin(ent.userData.baseAngleRad) * dist;
+      ent.position.z = this.anchorOffset.z - Math.cos(ent.userData.baseAngleRad) * dist;
     }
   }
 

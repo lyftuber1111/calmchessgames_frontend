@@ -16,7 +16,7 @@ import { XRSessionController } from './systems/xr_session_controller_vr_0.js';
 
 const MODE_HINTS = {
   desktop: 'WASD / Arrows: Dodge | Hold & Release Mouse: Catch & Hurl Spheres | Dodge Red Mines',
-  mobile: 'Touch & Drag: Aim & Dodge | Hold & Release: Catch & Hurl Spheres | Dodge Red Mines',
+  mobile: 'Tilt Phone L/R: Dodge | Hold & Release: Catch & Hurl Spheres | Landscape Pulls Arena Closer',
   vr: 'Quest Trigger / Grip / Pinch: Catch & Hurl | B / Y or Menu: Exit VR | Dodge Red Mines',
   arcore: 'Tap Floor to Anchor | Trigger or Tap & Hold: Catch & Hurl | Exit VR to Leave',
 };
@@ -27,6 +27,7 @@ const reticleEl = document.getElementById('aim-reticle');
 const vignetteEl = document.getElementById('damage-vignette');
 const btnModeDesktop = document.getElementById('btn-mode-desktop');
 const btnModeMobile = document.getElementById('btn-mode-mobile');
+const btnTiltDodge = document.getElementById('btn-tilt-dodge');
 let renderer;
 try {
   renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
@@ -60,7 +61,8 @@ const graphicsPool = new GraphicsPool(scene);
 const characterPool = new CharacterPool(scene, graphicsPool, audioPool);
 
 const isTouchDevice = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
-let flatMode = isTouchDevice || window.innerWidth < 768 ? 'mobile' : 'desktop';
+const isLandscape = () => window.innerWidth > window.innerHeight;
+let flatMode = isTouchDevice || Math.min(window.innerWidth, window.innerHeight) < 768 ? 'mobile' : 'desktop';
 let activeMode = flatMode;
 let isARSession = false;
 let vrInput = null;
@@ -68,12 +70,12 @@ let vrInput = null;
 function updateCameraProjection(baseFov = 68) {
   const aspect = window.innerWidth / Math.max(1, window.innerHeight);
   camera.aspect = aspect;
-  camera.fov = aspect < 1 ? Math.min(90, baseFov / Math.pow(aspect, 0.34)) : baseFov;
+  camera.fov = aspect < 1 ? Math.min(92, baseFov / Math.pow(aspect, 0.36)) : baseFov;
   camera.updateProjectionMatrix();
 }
 
 const levelManager = new LevelManager(characterPool, graphicsPool, audioPool, (cfg) => {
-  arenaScene.applyMode(cfg.mode || activeMode, cfg);
+  arenaScene.applyMode(cfg.mode || activeMode, cfg, isLandscape());
   if (!renderer.xr.isPresenting && cfg.layout && typeof cfg.layout.baseFov === 'number') {
     updateCameraProjection(cfg.layout.baseFov);
   }
@@ -93,19 +95,24 @@ const xrUI = new XRSessionController(renderer, audioPool, {
   btnEnterAR: document.getElementById('btn-enter-ar'),
 });
 
+const updateTiltBtn = (state) => {
+  if (!btnTiltDodge) return;
+  const active = state === 'active' || state === 'ready';
+  btnTiltDodge.setAttribute('aria-pressed', String(active));
+  btnTiltDodge.textContent = state === 'active' ? 'Tilt: ON' : (state === 'needs-permission' ? 'Enable Tilt' : 'Tilt Dodge');
+};
+
 const desktopInput = new DesktopInput(renderer.domElement, camera, catchSystem, audioPool);
-const mobileInput = new MobileInput(renderer.domElement, camera, catchSystem, audioPool);
+const mobileInput = new MobileInput(renderer.domElement, camera, catchSystem, audioPool, updateTiltBtn);
 vrInput = new VRInput(renderer, vrRig, catchSystem, audioPool, () => xrUI.exitSession());
-const arPlacement = new ARPlacement(renderer, scene, (pos) => {
-  arenaScene.setAnchor(pos);
-  levelManager.setAnchor(pos);
-});
+const arPlacement = new ARPlacement(renderer, scene, (pos) => { arenaScene.setAnchor(pos); levelManager.setAnchor(pos); });
 
 function syncModeUI(presenting) {
   btnModeDesktop.setAttribute('aria-pressed', String(flatMode === 'desktop'));
   btnModeMobile.setAttribute('aria-pressed', String(flatMode === 'mobile'));
   btnModeDesktop.setAttribute('aria-disabled', String(presenting));
   btnModeMobile.setAttribute('aria-disabled', String(presenting));
+  if (btnTiltDodge) btnTiltDodge.hidden = presenting || flatMode !== 'mobile';
   if (hintEl) hintEl.textContent = MODE_HINTS[activeMode] || MODE_HINTS.desktop;
 }
 
@@ -118,10 +125,11 @@ function applyFlatMode(mode) {
   vrInput.enabled = arPlacement.enabled = false;
   arenaScene.resetAnchor();
   levelManager.resetAnchor();
-  camera.position.set(0, 1.65, mode === 'mobile' ? 1.2 : 1.0);
+  levelManager.isLandscape = isLandscape();
+  camera.position.set(0, 1.65, 1.0);
   camera.rotation.set(0, 0, 0);
-  updateCameraProjection(mode === 'mobile' ? 74 : 68);
-  arenaScene.applyMode(mode);
+  updateCameraProjection(68);
+  arenaScene.applyMode(mode, levelManager.currentConfig, isLandscape());
   renderer.setClearColor(0x070a14, 1);
   syncModeUI(false);
   levelManager.loadLevel(mode, 1);
@@ -129,10 +137,15 @@ function applyFlatMode(mode) {
 
 btnModeDesktop.addEventListener('click', () => applyFlatMode('desktop'));
 btnModeMobile.addEventListener('click', () => applyFlatMode('mobile'));
+if (btnTiltDodge) {
+  btnTiltDodge.addEventListener('click', async () => {
+    const ok = await mobileInput.requestTiltPermission();
+    if (ok) mobileInput.calibrateTilt();
+  });
+}
 
 renderer.xr.addEventListener('sessionstart', () => {
-  const session = renderer.xr.getSession();
-  isARSession = xrUI.onSessionStart(session);
+  isARSession = xrUI.onSessionStart(renderer.xr.getSession());
   activeMode = isARSession ? 'arcore' : 'vr';
   desktopInput.enabled = mobileInput.enabled = false;
   vrInput.enabled = true;
@@ -143,7 +156,7 @@ renderer.xr.addEventListener('sessionstart', () => {
   vrRig.position.set(0, 0, 0);
   camera.position.set(0, 1.6, 0);
   camera.rotation.set(0, 0, 0);
-  arenaScene.applyMode(activeMode);
+  arenaScene.applyMode(activeMode, null, false);
   renderer.setClearColor(0x000000, isARSession ? 0 : 1);
   if (renderer.xr.setFoveation) { try { renderer.xr.setFoveation(0.5); } catch {} }
   syncModeUI(true);
@@ -156,17 +169,22 @@ renderer.xr.addEventListener('sessionend', () => {
   applyFlatMode(flatMode);
 });
 
-window.addEventListener('resize', () => {
-  updateCameraProjection(activeMode === 'mobile' ? 74 : 68);
+const handleViewportChange = () => {
+  const land = isLandscape();
+  updateCameraProjection(68);
   renderer.setSize(window.innerWidth, window.innerHeight);
   composer.setSize(window.innerWidth, window.innerHeight);
-});
+  if (!renderer.xr.isPresenting) {
+    levelManager.setLandscape(land);
+    arenaScene.applyMode(activeMode, levelManager.currentConfig, land);
+  }
+};
+window.addEventListener('resize', handleViewportChange);
+window.addEventListener('orientationchange', () => setTimeout(handleViewportChange, 80));
 
 applyFlatMode(flatMode);
 
-const _frustum = new THREE.Frustum();
-const _projScreenMatrix = new THREE.Matrix4();
-const _camPos = new THREE.Vector3();
+const _frustum = new THREE.Frustum(), _projScreenMatrix = new THREE.Matrix4(), _camPos = new THREE.Vector3();
 const _reticle = { visible: false, x: 0, y: 0, holding: false };
 let lastTime = 0, hudAcc = 0;
 

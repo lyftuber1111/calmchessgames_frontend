@@ -1,14 +1,14 @@
 export default {
   wave: 1,
   mode: 'mobile',
-  layout: { accentColor: 0xff2a9d, baseFov: 74, cameraZ: 1.2 },
+  layout: { accentColor: 0x00f0ff, baseFov: 68, cameraZ: 1.0, landscapeDistOffset: 2.0 },
   turrets: [
-    { angleDeg: -15, dist: 5.0, y: 1.65, fireInterval: 2.8, projectileSpeed: 3.6, mineChance: 0.14 },
-    { angleDeg: 15, dist: 5.0, y: 1.65, fireInterval: 3.0, projectileSpeed: 3.6, mineChance: 0.14 },
+    { angleDeg: -26, dist: 7.5, y: 1.8, fireInterval: 2.6, projectileSpeed: 4.8, mineChance: 0.16 },
+    { angleDeg: 26, dist: 7.5, y: 1.8, fireInterval: 2.8, projectileSpeed: 4.8, mineChance: 0.16 },
   ],
   cores: [
-    { angleDeg: 0, dist: 5.6, y: 1.9 },
-    { angleDeg: -12, dist: 5.7, y: 1.4 },
-    { angleDeg: 12, dist: 5.7, y: 1.4 },
+    { angleDeg: 0, dist: 8.4, y: 2.15 },
+    { angleDeg: -16, dist: 8.8, y: 1.45 },
+    { angleDeg: 16, dist: 8.8, y: 1.45 },
   ],
 };

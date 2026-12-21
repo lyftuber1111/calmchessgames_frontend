@@ -1,22 +1,27 @@
 import * as THREE from 'three';
 
 const MODE_PALETTES = {
-  desktop: { grid1: 0x00f0ff, grid2: 0x1c2541, pillar: 0x00f0ff, fog: 0x070a14, fogDensity: 0.022, ringScale: 1.0 },
-  mobile: { grid1: 0x00d9ff, grid2: 0x243054, pillar: 0xff2a9d, fog: 0x080d1c, fogDensity: 0.026, ringScale: 0.82 },
-  vr: { grid1: 0x00f5d4, grid2: 0x1a2644, pillar: 0x00f5d4, fog: 0x050812, fogDensity: 0.018, ringScale: 1.0 },
-  arcore: { grid1: 0x00f5a0, grid2: 0x00a878, pillar: 0x00f5a0, fog: null, fogDensity: 0, ringScale: 0.72 },
+  desktop: { pillar: 0x00f0ff, fog: 0x070a14, fogDensity: 0.022 },
+  mobile: { pillar: 0x00f0ff, fog: 0x070a14, fogDensity: 0.022 },
+  vr: { pillar: 0x00f5d4, fog: 0x050812, fogDensity: 0.018 },
+  arcore: { pillar: 0x00f5a0, fog: null, fogDensity: 0 },
 };
+
+const BASE_PILLAR_RADIUS = 10.2;
 
 export class ArenaScene {
   constructor(scene) {
     this.scene = scene;
     this.mode = 'desktop';
+    this.isLandscape = false;
     this._geoms = [];
     this._mats = [];
 
     this.root = new THREE.Group();
     this.opaqueGroup = new THREE.Group();
+    this.perimeterGroup = new THREE.Group();
     this.arPadGroup = new THREE.Group();
+    this.opaqueGroup.add(this.perimeterGroup);
     this.root.add(this.opaqueGroup, this.arPadGroup);
     scene.add(this.root);
 
@@ -25,7 +30,7 @@ export class ArenaScene {
 
     const floorRingGeom = new THREE.RingGeometry(1.55, 1.68, 48).rotateX(-Math.PI / 2);
     const outerRingGeom = new THREE.RingGeometry(9.6, 9.85, 64).rotateX(-Math.PI / 2);
-    const haloGeom = new THREE.TorusGeometry(10.2, 0.06, 8, 64);
+    const haloGeom = new THREE.TorusGeometry(BASE_PILLAR_RADIUS, 0.06, 8, 64);
     const pillarGeom = new THREE.BoxGeometry(0.32, 4.8, 0.32);
     const trimGeom = new THREE.BoxGeometry(0.36, 0.14, 0.36);
     const arRingGeom = new THREE.RingGeometry(1.15, 1.28, 40).rotateX(-Math.PI / 2);
@@ -38,12 +43,14 @@ export class ArenaScene {
 
     const floorRing = new THREE.Mesh(floorRingGeom, this._accentMat);
     floorRing.position.y = 0.02;
+    this.opaqueGroup.add(floorRing);
+
     const outerRing = new THREE.Mesh(outerRingGeom, this._accentMat);
     outerRing.position.y = 0.02;
     this.halo = new THREE.Mesh(haloGeom, this._accentMat);
     this.halo.rotation.x = Math.PI / 2;
     this.halo.position.y = 4.9;
-    this.opaqueGroup.add(floorRing, outerRing, this.halo);
+    this.perimeterGroup.add(outerRing, this.halo);
 
     this.pillars = [];
     for (let i = 0; i < 6; i++) {
@@ -56,8 +63,8 @@ export class ArenaScene {
       const midTrim = new THREE.Mesh(trimGeom, this._accentMat);
       midTrim.position.y = 1.6;
       g.add(col, topTrim, midTrim);
-      g.position.set(Math.sin(a) * 10.2, 0, -Math.cos(a) * 10.2);
-      this.opaqueGroup.add(g);
+      g.position.set(Math.sin(a) * BASE_PILLAR_RADIUS, 0, -Math.cos(a) * BASE_PILLAR_RADIUS);
+      this.perimeterGroup.add(g);
       this.pillars.push(g);
     }
 
@@ -68,7 +75,7 @@ export class ArenaScene {
 
     this._initBoard();
     this._lastBoardText = '';
-    this.applyMode('desktop');
+    this.applyMode('desktop', null, false);
   }
 
   _initBoard() {
@@ -83,31 +90,38 @@ export class ArenaScene {
     this._geoms.push(geom);
     this._mats.push(mat);
     this.board = new THREE.Mesh(geom, mat);
-    this.board.position.set(0, 3.35, -6.8);
+    this.board.position.set(0, 3.45, -7.2);
     this.root.add(this.board);
   }
 
-  applyMode(mode, levelCfg = null) {
+  applyMode(mode, levelCfg = null, isLandscape = false) {
     this.mode = mode;
+    this.isLandscape = !!isLandscape;
     const pal = MODE_PALETTES[mode] || MODE_PALETTES.desktop;
     const isAR = mode === 'arcore';
     this.opaqueGroup.visible = !isAR;
     this.arPadGroup.visible = isAR;
     this._accentMat.color.setHex((levelCfg && levelCfg.layout && levelCfg.layout.accentColor) || pal.pillar);
-    this.opaqueGroup.scale.setScalar(pal.ringScale);
 
     if (isAR) {
       this.scene.fog = null;
       this.scene.background = null;
       this.board.position.set(0, 2.35, -4.4);
       this.board.scale.setScalar(0.72);
-    } else {
-      this.scene.fog = new THREE.FogExp2(pal.fog, pal.fogDensity);
-      this.scene.background = null;
-      const isMobile = mode === 'mobile';
-      this.board.position.set(0, isMobile ? 2.85 : 3.45, isMobile ? -5.6 : -7.2);
-      this.board.scale.setScalar(isMobile ? 0.8 : 1.0);
+      return;
     }
+
+    const pullCloser = mode === 'mobile' && this.isLandscape
+      ? ((levelCfg && levelCfg.layout && levelCfg.layout.landscapeDistOffset) || 2.0)
+      : 0;
+    const perimeterScale = Math.max(0.68, (BASE_PILLAR_RADIUS - pullCloser) / BASE_PILLAR_RADIUS);
+    this.perimeterGroup.scale.set(perimeterScale, 1, perimeterScale);
+    this.grid.position.z = pullCloser;
+
+    this.scene.fog = new THREE.FogExp2(pal.fog, pal.fogDensity);
+    this.scene.background = null;
+    this.board.position.set(0, 3.45, -7.2 + pullCloser);
+    this.board.scale.setScalar(1.0);
   }
 
   setAnchor(pos) {

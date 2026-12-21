@@ -1,13 +1,13 @@
 import * as THREE from 'three';
 
 const MODE_PALETTES = {
-  desktop: { pillar: 0x00f0ff, fog: 0x070a14, fogDensity: 0.022 },
-  mobile: { pillar: 0x00f0ff, fog: 0x070a14, fogDensity: 0.022 },
-  vr: { pillar: 0x00f5d4, fog: 0x050812, fogDensity: 0.018 },
-  arcore: { pillar: 0x00f5a0, fog: null, fogDensity: 0 },
+  desktop: { accent: 0x00f0ff, fog: 0x070a14, fogDensity: 0.022 },
+  mobile: { accent: 0x00f0ff, fog: 0x070a14, fogDensity: 0.022 },
+  vr: { accent: 0x00f5d4, fog: 0x050812, fogDensity: 0.018 },
+  arcore: { accent: 0x00f5a0, fog: null, fogDensity: 0 },
 };
 
-const BASE_PILLAR_RADIUS = 10.2;
+const BASE_RING_RADIUS = 10.2;
 
 export class ArenaScene {
   constructor(scene) {
@@ -30,16 +30,13 @@ export class ArenaScene {
 
     const floorRingGeom = new THREE.RingGeometry(1.55, 1.68, 48).rotateX(-Math.PI / 2);
     const outerRingGeom = new THREE.RingGeometry(9.6, 9.85, 64).rotateX(-Math.PI / 2);
-    const haloGeom = new THREE.TorusGeometry(BASE_PILLAR_RADIUS, 0.06, 8, 64);
-    const pillarGeom = new THREE.BoxGeometry(0.32, 4.8, 0.32);
-    const trimGeom = new THREE.BoxGeometry(0.36, 0.14, 0.36);
+    const haloGeom = new THREE.TorusGeometry(BASE_RING_RADIUS, 0.06, 8, 64);
     const arRingGeom = new THREE.RingGeometry(1.15, 1.28, 40).rotateX(-Math.PI / 2);
-    this._geoms.push(floorRingGeom, outerRingGeom, haloGeom, pillarGeom, trimGeom, arRingGeom);
+    this._geoms.push(floorRingGeom, outerRingGeom, haloGeom, arRingGeom);
 
     this._accentMat = new THREE.MeshBasicMaterial({ color: 0x00f0ff, side: THREE.DoubleSide, transparent: true, opacity: 0.85 });
-    this._pillarMat = new THREE.MeshStandardMaterial({ color: 0x101a30, metalness: 0.65, roughness: 0.35 });
     this._arPadMat = new THREE.MeshBasicMaterial({ color: 0x00f5a0, side: THREE.DoubleSide, transparent: true, opacity: 0.65 });
-    this._mats.push(this._accentMat, this._pillarMat, this._arPadMat);
+    this._mats.push(this._accentMat, this._arPadMat);
 
     const floorRing = new THREE.Mesh(floorRingGeom, this._accentMat);
     floorRing.position.y = 0.02;
@@ -51,22 +48,6 @@ export class ArenaScene {
     this.halo.rotation.x = Math.PI / 2;
     this.halo.position.y = 4.9;
     this.perimeterGroup.add(outerRing, this.halo);
-
-    this.pillars = [];
-    for (let i = 0; i < 6; i++) {
-      const a = ((i / 6) * Math.PI * 2) + Math.PI / 6;
-      const g = new THREE.Group();
-      const col = new THREE.Mesh(pillarGeom, this._pillarMat);
-      col.position.y = 2.4;
-      const topTrim = new THREE.Mesh(trimGeom, this._accentMat);
-      topTrim.position.y = 4.65;
-      const midTrim = new THREE.Mesh(trimGeom, this._accentMat);
-      midTrim.position.y = 1.6;
-      g.add(col, topTrim, midTrim);
-      g.position.set(Math.sin(a) * BASE_PILLAR_RADIUS, 0, -Math.cos(a) * BASE_PILLAR_RADIUS);
-      this.perimeterGroup.add(g);
-      this.pillars.push(g);
-    }
 
     const arRing = new THREE.Mesh(arRingGeom, this._arPadMat);
     arRing.position.y = 0.015;
@@ -101,7 +82,7 @@ export class ArenaScene {
     const isAR = mode === 'arcore';
     this.opaqueGroup.visible = !isAR;
     this.arPadGroup.visible = isAR;
-    this._accentMat.color.setHex((levelCfg && levelCfg.layout && levelCfg.layout.accentColor) || pal.pillar);
+    this._accentMat.color.setHex(pal.accent);
 
     if (isAR) {
       this.scene.fog = null;
@@ -114,7 +95,7 @@ export class ArenaScene {
     const pullCloser = mode === 'mobile' && this.isLandscape
       ? ((levelCfg && levelCfg.layout && levelCfg.layout.landscapeDistOffset) || 2.0)
       : 0;
-    const perimeterScale = Math.max(0.68, (BASE_PILLAR_RADIUS - pullCloser) / BASE_PILLAR_RADIUS);
+    const perimeterScale = Math.max(0.68, (BASE_RING_RADIUS - pullCloser) / BASE_RING_RADIUS);
     this.perimeterGroup.scale.set(perimeterScale, 1, perimeterScale);
     this.grid.position.z = pullCloser;
 

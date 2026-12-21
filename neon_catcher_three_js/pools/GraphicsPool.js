@@ -3,6 +3,11 @@ import { BasePool } from './BasePool.js';
 
 const VARIANTS = ['plasmaBall', 'magneticMine', 'dataCube'];
 const SPARK_COUNT = 120;
+const WAVE_PROJ_THEMES = {
+  1: { plasma: 0x00f0ff, plasmaEm: 0x00d4ff, ring: 0x80ffff, cube: 0xffb703, cubeEm: 0xff7b00, mine: 0xff1e56, mineEm: 0xff0044 },
+  2: { plasma: 0x00ffaa, plasmaEm: 0x00d488, ring: 0x99ffe0, cube: 0xb56dff, cubeEm: 0x8a2be2, mine: 0xff2e4c, mineEm: 0xff0033 },
+  3: { plasma: 0xffd447, plasmaEm: 0xffa000, ring: 0xfff099, cube: 0x00f0ff, cubeEm: 0x00bfff, mine: 0xff1444, mineEm: 0xe60039 },
+};
 const _m4 = new THREE.Matrix4();
 const _pos = new THREE.Vector3();
 const _quat = new THREE.Quaternion();
@@ -92,6 +97,17 @@ export class GraphicsPool extends BasePool {
     this.sparksMesh.instanceMatrix.needsUpdate = true;
     scene.add(this.sparksMesh);
     this._sparkCursor = 0;
+  }
+
+  applyWaveTheme(wave) {
+    const t = WAVE_PROJ_THEMES[wave] || WAVE_PROJ_THEMES[1];
+    this._mats.plasmaBall.color.setHex(t.plasma);
+    this._mats.plasmaBall.emissive.setHex(t.plasmaEm);
+    this._mats.plasmaRing.color.setHex(t.ring);
+    this._mats.dataCube.color.setHex(t.cube);
+    this._mats.dataCube.emissive.setHex(t.cubeEm);
+    this._mats.magneticMine.color.setHex(t.mine);
+    this._mats.magneticMine.emissive.setHex(t.mineEm);
   }
 
   spawnProjectile(variant, origin, velocity) {

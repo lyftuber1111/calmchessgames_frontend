@@ -50,6 +50,8 @@ export class LevelManager {
       if (token !== this._loadToken) return;
       const cfg = mod.default;
       this.currentConfig = cfg;
+      if (this.characterPool.applyWaveTheme) this.characterPool.applyWaveTheme(wave);
+      if (this.graphicsPool.applyWaveTheme) this.graphicsPool.applyWaveTheme(wave);
       if (this.onLevelLoaded) this.onLevelLoaded(cfg);
 
       const speedBoost = 1 + this.loopTier * 0.14;

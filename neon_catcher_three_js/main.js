@@ -50,9 +50,9 @@ document.body.appendChild(renderer.domElement);
 const composer = new EffectComposer(renderer);
 composer.addPass(new RenderPass(scene, camera));
 composer.addPass(new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.72, 0.35, 0.75));
-scene.add(new THREE.HemisphereLight(0x80d8ff, 0x160a28, 1.15));
-const keyLight = new THREE.DirectionalLight(0xffffff, 1.4);
-keyLight.position.set(4, 9, 5);
+scene.add(new THREE.HemisphereLight(0xc8f0ff, 0x527394, 1.25));
+const keyLight = new THREE.DirectionalLight(0xffffff, 1.2);
+keyLight.position.set(4, 4.5, 5);
 scene.add(keyLight);
 
 const arenaScene = new ArenaScene(scene);

@@ -5,6 +5,12 @@ const _dir = new THREE.Vector3();
 const _muzzle = new THREE.Vector3();
 const _targetPos = new THREE.Vector3();
 
+const WAVE_CHAR_THEMES = {
+  1: { hull: 0x162238, turret: 0xff2a9d, turretEm: 0xff007f, core: 0x00f5d4, coreEm: 0x00c8ff, halo: 0xff00cc },
+  2: { hull: 0x1d1b3a, turret: 0xffaa00, turretEm: 0xff7b00, core: 0x00ff9d, coreEm: 0x00d97e, halo: 0x00e5ff },
+  3: { hull: 0x141e2e, turret: 0x39ff88, turretEm: 0x00e676, core: 0xffd000, coreEm: 0xff9500, halo: 0x00f5ff },
+};
+
 export class CharacterPool extends BasePool {
   constructor(scene, graphicsPool, audioPool) {
     const geoms = {
@@ -76,6 +82,16 @@ export class CharacterPool extends BasePool {
     this.audioPool = audioPool;
     this._geoms = geoms;
     this._mats = mats;
+  }
+
+  applyWaveTheme(wave) {
+    const t = WAVE_CHAR_THEMES[wave] || WAVE_CHAR_THEMES[1];
+    this._mats.hull.color.setHex(t.hull);
+    this._mats.turretGlow.color.setHex(t.turret);
+    this._mats.turretGlow.emissive.setHex(t.turretEm);
+    this._mats.coreGlow.color.setHex(t.core);
+    this._mats.coreGlow.emissive.setHex(t.coreEm);
+    this._mats.haloGlow.color.setHex(t.halo);
   }
 
   spawnTurret(position, cfg) {

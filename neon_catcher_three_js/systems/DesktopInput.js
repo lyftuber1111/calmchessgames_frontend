@@ -18,6 +18,8 @@ export class DesktopInput {
     this.holding = false;
     this.pointerX = 0;
     this.pointerY = 0;
+    this.screenX = window.innerWidth * 0.5;
+    this.screenY = window.innerHeight * 0.5;
     this.holdStartTime = 0;
 
     this._onKeyDown = (e) => this._setKey(e.code, true);
@@ -30,14 +32,14 @@ export class DesktopInput {
       this.holding = true;
       this.holdStartTime = performance.now();
       this._computeRay();
-      this.catchSystem.tryCatchByRay('desktop', _rayOrigin, _rayDir, 7.5);
+      this.catchSystem.tryCatchByRay('desktop', _rayOrigin, _rayDir, 9.0);
     };
     this._onPointerUp = (e) => {
       if (!this.enabled || !this.holding) return;
       this._updatePointer(e);
       this.holding = false;
       this._computeRay();
-      const charge = Math.min(1.5, 0.8 + (performance.now() - this.holdStartTime) / 900);
+      const charge = Math.min(1.5, 0.85 + (performance.now() - this.holdStartTime) / 900);
       _throwVel.copy(_rayDir).multiplyScalar(15.5 * charge);
       this.catchSystem.releaseThrow('desktop', _throwVel);
     };
@@ -57,6 +59,8 @@ export class DesktopInput {
   }
 
   _updatePointer(e) {
+    this.screenX = e.clientX;
+    this.screenY = e.clientY;
     this.pointerX = (e.clientX / window.innerWidth) * 2 - 1;
     this.pointerY = -(e.clientY / window.innerHeight) * 2 + 1;
   }
@@ -68,12 +72,19 @@ export class DesktopInput {
     _rayDir.copy(_raycaster.ray.direction);
   }
 
+  getReticleState(out) {
+    out.visible = this.enabled;
+    out.x = this.screenX;
+    out.y = this.screenY;
+    out.holding = this.catchSystem.isHolding('desktop');
+  }
+
   update(dt) {
     if (!this.enabled) return;
     const strafe = (this.keys.d ? 1 : 0) - (this.keys.a ? 1 : 0);
     const depth = (this.keys.s ? 1 : 0) - (this.keys.w ? 1 : 0);
-    this.camera.position.x = THREE.MathUtils.clamp(this.camera.position.x + strafe * 3.6 * dt, -2.4, 2.4);
-    this.camera.position.z = THREE.MathUtils.clamp(this.camera.position.z + depth * 3.2 * dt, -1.2, 2.2);
+    this.camera.position.x = THREE.MathUtils.clamp(this.camera.position.x + strafe * 3.8 * dt, -2.4, 2.4);
+    this.camera.position.z = THREE.MathUtils.clamp(this.camera.position.z + depth * 3.2 * dt, -1.0, 2.2);
 
     const targetYaw = -this.pointerX * 0.42;
     const targetPitch = this.pointerY * 0.28;
@@ -84,9 +95,9 @@ export class DesktopInput {
     if (this.holding) {
       this._computeRay();
       if (!this.catchSystem.isHolding('desktop')) {
-        this.catchSystem.tryCatchByRay('desktop', _rayOrigin, _rayDir, 7.5);
+        this.catchSystem.tryCatchByRay('desktop', _rayOrigin, _rayDir, 9.0);
       }
-      _holdPos.copy(_rayOrigin).addScaledVector(_rayDir, 1.45);
+      _holdPos.copy(_rayOrigin).addScaledVector(_rayDir, 1.5);
       this.catchSystem.updateHoldPosition('desktop', _holdPos);
     }
   }

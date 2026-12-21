@@ -11,9 +11,22 @@ import { DesktopInput } from './systems/DesktopInput.js';
 import { MobileInput } from './systems/MobileInput.js';
 import { VRInput } from './systems/VRInput.js';
 import { ARPlacement } from './systems/ARPlacement.js';
+import { ArenaScene } from './systems/arena_scene_web_0.js';
 import { XRSessionController } from './systems/xr_session_controller_vr_0.js';
 
+const MODE_HINTS = {
+  desktop: 'WASD / Arrows: Dodge | Hold & Release Mouse: Catch & Hurl Spheres | Dodge Red Mines',
+  mobile: 'Touch & Drag: Aim & Dodge | Hold & Release: Catch & Hurl Spheres | Dodge Red Mines',
+  vr: 'Quest Trigger / Grip / Pinch: Catch & Hurl | B / Y or Menu: Exit VR | Dodge Red Mines',
+  arcore: 'Tap Floor to Anchor | Trigger or Tap & Hold: Catch & Hurl | Exit VR to Leave',
+};
+
 const hudEl = document.getElementById('hud-status');
+const hintEl = document.getElementById('hud-hint');
+const reticleEl = document.getElementById('aim-reticle');
+const vignetteEl = document.getElementById('damage-vignette');
+const btnModeDesktop = document.getElementById('btn-mode-desktop');
+const btnModeMobile = document.getElementById('btn-mode-mobile');
 let renderer;
 try {
   renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
@@ -22,49 +35,54 @@ try {
   if (fb) fb.style.display = 'flex';
   throw new Error('WebGL initialization failed');
 }
-
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(68, window.innerWidth / window.innerHeight, 0.1, 80);
-camera.position.set(0, 1.6, 0.8);
 const vrRig = new THREE.Group();
 vrRig.add(camera);
 scene.add(vrRig);
-
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.xr.enabled = true;
 renderer.xr.setReferenceSpaceType('local-floor');
 renderer.setClearColor(0x070a14, 1);
 document.body.appendChild(renderer.domElement);
-
 const composer = new EffectComposer(renderer);
 composer.addPass(new RenderPass(scene, camera));
 composer.addPass(new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.72, 0.35, 0.75));
-
-scene.add(new THREE.HemisphereLight(0x80d8ff, 0x160a28, 1.1));
+scene.add(new THREE.HemisphereLight(0x80d8ff, 0x160a28, 1.15));
 const keyLight = new THREE.DirectionalLight(0xffffff, 1.4);
 keyLight.position.set(4, 9, 5);
 scene.add(keyLight);
 
-const arenaGroup = new THREE.Group();
-arenaGroup.add(new THREE.GridHelper(32, 32, 0x00f0ff, 0x1c2541));
-scene.add(arenaGroup);
-
+const arenaScene = new ArenaScene(scene);
 const audioPool = new SpatialAudioPool();
 const graphicsPool = new GraphicsPool(scene);
 const characterPool = new CharacterPool(scene, graphicsPool, audioPool);
+
+const isTouchDevice = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
+let flatMode = isTouchDevice || window.innerWidth < 768 ? 'mobile' : 'desktop';
+let activeMode = flatMode;
+let isARSession = false;
 let vrInput = null;
+
+function updateCameraProjection(baseFov = 68) {
+  const aspect = window.innerWidth / Math.max(1, window.innerHeight);
+  camera.aspect = aspect;
+  camera.fov = aspect < 1 ? Math.min(90, baseFov / Math.pow(aspect, 0.34)) : baseFov;
+  camera.updateProjectionMatrix();
+}
+
 const levelManager = new LevelManager(characterPool, graphicsPool, audioPool, (cfg) => {
+  arenaScene.applyMode(cfg.mode || activeMode, cfg);
+  if (!renderer.xr.isPresenting && cfg.layout && typeof cfg.layout.baseFov === 'number') {
+    updateCameraProjection(cfg.layout.baseFov);
+  }
   if (vrInput) vrInput.applyLevelConfig(cfg);
   if (cfg.xr && typeof cfg.xr.foveation === 'number' && renderer.xr.setFoveation) {
     try { renderer.xr.setFoveation(cfg.xr.foveation); } catch {}
   }
 });
 const catchSystem = new CatchThrowSystem(graphicsPool, characterPool, levelManager, audioPool);
-
-const isTouchDevice = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
-let activeMode = isTouchDevice ? 'mobile' : 'desktop';
-let isARSession = false;
 
 const xrUI = new XRSessionController(renderer, audioPool, {
   overlay: document.getElementById('xr-overlay'),
@@ -78,9 +96,39 @@ const xrUI = new XRSessionController(renderer, audioPool, {
 const desktopInput = new DesktopInput(renderer.domElement, camera, catchSystem, audioPool);
 const mobileInput = new MobileInput(renderer.domElement, camera, catchSystem, audioPool);
 vrInput = new VRInput(renderer, vrRig, catchSystem, audioPool, () => xrUI.exitSession());
-const arPlacement = new ARPlacement(renderer, scene, (pos) => levelManager.setAnchor(pos));
-desktopInput.enabled = !isTouchDevice;
-mobileInput.enabled = isTouchDevice;
+const arPlacement = new ARPlacement(renderer, scene, (pos) => {
+  arenaScene.setAnchor(pos);
+  levelManager.setAnchor(pos);
+});
+
+function syncModeUI(presenting) {
+  btnModeDesktop.setAttribute('aria-pressed', String(flatMode === 'desktop'));
+  btnModeMobile.setAttribute('aria-pressed', String(flatMode === 'mobile'));
+  btnModeDesktop.setAttribute('aria-disabled', String(presenting));
+  btnModeMobile.setAttribute('aria-disabled', String(presenting));
+  if (hintEl) hintEl.textContent = MODE_HINTS[activeMode] || MODE_HINTS.desktop;
+}
+
+function applyFlatMode(mode) {
+  if (renderer.xr.isPresenting) return;
+  flatMode = mode;
+  activeMode = mode;
+  desktopInput.enabled = mode === 'desktop';
+  mobileInput.enabled = mode === 'mobile';
+  vrInput.enabled = arPlacement.enabled = false;
+  arenaScene.resetAnchor();
+  levelManager.resetAnchor();
+  camera.position.set(0, 1.65, mode === 'mobile' ? 1.2 : 1.0);
+  camera.rotation.set(0, 0, 0);
+  updateCameraProjection(mode === 'mobile' ? 74 : 68);
+  arenaScene.applyMode(mode);
+  renderer.setClearColor(0x070a14, 1);
+  syncModeUI(false);
+  levelManager.loadLevel(mode, 1);
+}
+
+btnModeDesktop.addEventListener('click', () => applyFlatMode('desktop'));
+btnModeMobile.addEventListener('click', () => applyFlatMode('mobile'));
 
 renderer.xr.addEventListener('sessionstart', () => {
   const session = renderer.xr.getSession();
@@ -90,82 +138,67 @@ renderer.xr.addEventListener('sessionstart', () => {
   vrInput.enabled = true;
   arPlacement.enabled = isARSession;
   arPlacement.reset();
+  arenaScene.resetAnchor();
   levelManager.resetAnchor();
   vrRig.position.set(0, 0, 0);
   camera.position.set(0, 1.6, 0);
   camera.rotation.set(0, 0, 0);
-  arenaGroup.visible = !isARSession;
-  scene.background = null;
+  arenaScene.applyMode(activeMode);
   renderer.setClearColor(0x000000, isARSession ? 0 : 1);
   if (renderer.xr.setFoveation) { try { renderer.xr.setFoveation(0.5); } catch {} }
+  syncModeUI(true);
   levelManager.loadLevel(activeMode, 1);
 });
 
 renderer.xr.addEventListener('sessionend', () => {
   isARSession = false;
-  activeMode = isTouchDevice ? 'mobile' : 'desktop';
-  vrInput.enabled = arPlacement.enabled = false;
-  desktopInput.enabled = !isTouchDevice;
-  mobileInput.enabled = isTouchDevice;
-  levelManager.resetAnchor();
-  camera.position.set(0, 1.6, 0.8);
-  camera.rotation.set(0, 0, 0);
-  arenaGroup.visible = true;
-  renderer.setClearColor(0x070a14, 1);
   xrUI.onSessionEnd();
-  levelManager.loadLevel(activeMode, 1);
+  applyFlatMode(flatMode);
 });
 
 window.addEventListener('resize', () => {
-  camera.aspect = window.innerWidth / window.innerHeight;
-  camera.updateProjectionMatrix();
+  updateCameraProjection(activeMode === 'mobile' ? 74 : 68);
   renderer.setSize(window.innerWidth, window.innerHeight);
   composer.setSize(window.innerWidth, window.innerHeight);
 });
 
-levelManager.loadLevel(activeMode, 1);
+applyFlatMode(flatMode);
 
 const _frustum = new THREE.Frustum();
 const _projScreenMatrix = new THREE.Matrix4();
 const _camPos = new THREE.Vector3();
-let lastTime = 0;
-let hudAcc = 0;
+const _reticle = { visible: false, x: 0, y: 0, holding: false };
+let lastTime = 0, hudAcc = 0;
 
 renderer.setAnimationLoop((timeMs, frame) => {
   const dt = Math.min(0.05, lastTime ? (timeMs - lastTime) * 0.001 : 0.016);
   const elapsed = timeMs * 0.001;
   lastTime = timeMs;
-
   const xrCam = renderer.xr.isPresenting ? renderer.xr.getCamera() : camera;
   xrCam.updateMatrixWorld();
   xrCam.getWorldPosition(_camPos);
   _projScreenMatrix.multiplyMatrices(xrCam.projectionMatrix, xrCam.matrixWorldInverse);
   _frustum.setFromProjectionMatrix(_projScreenMatrix);
-
-  if (renderer.xr.isPresenting) {
-    vrInput.update(dt);
-    arPlacement.update(dt, frame);
-  } else if (isTouchDevice) {
-    mobileInput.update(dt);
-  } else {
-    desktopInput.update(dt);
-  }
-
+  if (renderer.xr.isPresenting) { vrInput.update(dt); arPlacement.update(dt, frame); _reticle.visible = false; }
+  else if (activeMode === 'mobile') { mobileInput.update(dt); mobileInput.getReticleState(_reticle); }
+  else { desktopInput.update(dt); desktopInput.getReticleState(_reticle); }
+  arenaScene.update(dt, elapsed);
   graphicsPool.update(dt, elapsed, _frustum, _camPos);
   characterPool.update(dt, elapsed, _frustum, _camPos);
   catchSystem.update(dt, _camPos);
   levelManager.update(dt);
-
+  if (reticleEl) {
+    reticleEl.style.display = _reticle.visible ? 'block' : 'none';
+    if (_reticle.visible) { reticleEl.style.left = `${_reticle.x}px`; reticleEl.style.top = `${_reticle.y}px`; reticleEl.dataset.holding = String(_reticle.holding); }
+  }
+  if (vignetteEl) vignetteEl.style.opacity = catchSystem.mineFlashTimer > 0 ? String(Math.min(1, catchSystem.mineFlashTimer * 3)) : '0';
   hudAcc += dt;
-  if (hudEl && hudAcc >= 0.12) {
+  if (hudAcc >= 0.12) {
     hudAcc = 0;
     const alertTag = catchSystem.mineFlashTimer > 0 ? ' | MINE HIT!' : '';
-    hudEl.textContent = `MODE: ${activeMode.toUpperCase()} | WAVE: ${levelManager.wave} | SCORE: ${levelManager.score} | SHIELD: ${levelManager.shield}%${alertTag}`;
+    if (hudEl) hudEl.textContent = `MODE: ${activeMode.toUpperCase()} | WAVE: ${levelManager.wave} | SCORE: ${levelManager.score} | SHIELD: ${levelManager.shield}%${alertTag}`;
+    arenaScene.updateBoard(activeMode, levelManager.wave, levelManager.score, levelManager.shield, alertTag);
   }
-
-  if (renderer.xr.isPresenting || isARSession) {
-    renderer.render(scene, camera);
-  } else {
-    composer.render();
-  }
+  if (renderer.xr.isPresenting || isARSession) renderer.render(scene, camera);
+  else composer.render();
 });

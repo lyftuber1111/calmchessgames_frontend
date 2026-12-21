@@ -1,6 +1,7 @@
 export default {
   wave: 1,
   mode: 'vr',
+  layout: { accentColor: 0x00f5d4 },
   xr: {
     headsetProfile: 'meta-quest',
     referenceSpace: 'local-floor',

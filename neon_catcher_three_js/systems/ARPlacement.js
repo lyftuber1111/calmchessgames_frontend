@@ -12,8 +12,8 @@ export class ARPlacement {
     this.hitTestRequested = false;
     this.placed = false;
 
-    const ringGeom = new THREE.RingGeometry(0.14, 0.19, 28).rotateX(-Math.PI / 2);
-    const ringMat = new THREE.MeshBasicMaterial({ color: 0x00f5d4, side: THREE.DoubleSide });
+    const ringGeom = new THREE.RingGeometry(0.14, 0.2, 32).rotateX(-Math.PI / 2);
+    const ringMat = new THREE.MeshBasicMaterial({ color: 0x00f5a0, side: THREE.DoubleSide });
     this.reticle = new THREE.Mesh(ringGeom, ringMat);
     this.reticle.matrixAutoUpdate = false;
     this.reticle.visible = false;
@@ -31,6 +31,9 @@ export class ARPlacement {
   }
 
   reset() {
+    if (this.hitTestSource && this.hitTestSource.cancel) {
+      try { this.hitTestSource.cancel(); } catch {}
+    }
     this.hitTestSource = null;
     this.hitTestRequested = false;
     this.placed = false;
@@ -69,6 +72,7 @@ export class ARPlacement {
   }
 
   dispose() {
+    this.reset();
     this.controller.removeEventListener('select', this._onSelect);
     this.scene.remove(this.reticle);
     this.reticle.geometry.dispose();

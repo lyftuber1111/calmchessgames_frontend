@@ -22,6 +22,27 @@
       pointer-events: none;
       z-index: 900;
     }
+    #damage-vignette {
+      position: fixed; inset: 0;
+      pointer-events: none;
+      opacity: 0;
+      background: radial-gradient(circle, transparent 48%, rgba(255, 30, 86, 0.55) 100%);
+    }
+    #aim-reticle {
+      position: fixed; left: 50%; top: 50%;
+      width: 28px; height: 28px;
+      margin-left: -14px; margin-top: -14px;
+      border-radius: 50%;
+      border: 2px solid rgba(0, 240, 255, 0.85);
+      box-shadow: 0 0 10px rgba(0, 240, 255, 0.45);
+      pointer-events: none;
+      display: none;
+    }
+    #aim-reticle[data-holding="true"] {
+      border-color: #ffb703;
+      box-shadow: 0 0 16px rgba(255, 183, 3, 0.85);
+      transform: scale(1.25);
+    }
     #hud-top {
       position: fixed;
       top: max(12px, env(safe-area-inset-top));
@@ -35,10 +56,10 @@
       pointer-events: none;
     }
     #hud-status, #xr-status {
-      padding: 8px 14px;
+      padding: 8px 12px;
       background: rgba(8, 13, 26, 0.86);
       border-radius: 10px;
-      font-size: 13px;
+      font-size: 12px;
       font-weight: 600;
       letter-spacing: 0.3px;
     }
@@ -50,8 +71,35 @@
     #xr-status {
       border: 1px solid rgba(0, 245, 160, 0.45);
       color: #c8ffea;
-      font-size: 12px;
     }
+    #mode-switcher {
+      display: inline-flex;
+      gap: 6px;
+      pointer-events: auto;
+    }
+    .mode-btn {
+      appearance: none;
+      min-inline-size: 74px;
+      min-block-size: 34px;
+      padding: 6px 12px;
+      border-radius: 8px;
+      border: 1px solid rgba(0, 240, 255, 0.45);
+      background: rgba(8, 16, 34, 0.85);
+      color: #bfefff;
+      font: 700 11px/1 system-ui, -apple-system, sans-serif;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      cursor: pointer;
+      touch-action: manipulation;
+    }
+    .mode-btn[aria-pressed="true"] {
+      background: rgba(0, 240, 255, 0.28);
+      border-color: #00f0ff;
+      color: #ffffff;
+      box-shadow: 0 0 12px rgba(0, 240, 255, 0.4);
+    }
+    .mode-btn[aria-disabled="true"] { opacity: 0.4; cursor: not-allowed; }
+    .mode-btn:focus-visible, .xr-btn:focus-visible { outline: 3px solid #ffffff; outline-offset: 3px; }
     #hud-bottom {
       position: fixed;
       bottom: max(14px, env(safe-area-inset-bottom));
@@ -66,7 +114,7 @@
     }
     #hud-hint {
       padding: 6px 12px;
-      background: rgba(8, 13, 26, 0.78);
+      background: rgba(8, 13, 26, 0.8);
       border: 1px solid rgba(255, 0, 170, 0.45);
       border-radius: 8px;
       color: #cfe8ff;
@@ -104,37 +152,24 @@
     .xr-btn-vr { border-color: #00f0ff; color: #e8fcff; }
     .xr-btn-exit { border-color: #ff2a6d; color: #ffe4ee; box-shadow: 0 0 14px rgba(255, 42, 109, 0.25); }
     .xr-btn-ar { border-color: #00f5a0; color: #e2fff4; box-shadow: 0 0 14px rgba(0, 245, 160, 0.25); }
-    .xr-btn[data-active="true"] {
-      background: rgba(0, 240, 255, 0.28);
-      box-shadow: 0 0 20px rgba(0, 240, 255, 0.55);
-    }
-    .xr-btn-ar[data-active="true"] {
-      background: rgba(0, 245, 160, 0.28);
-      box-shadow: 0 0 20px rgba(0, 245, 160, 0.55);
-    }
-    .xr-btn[aria-disabled="true"] {
-      opacity: 0.42;
-      cursor: not-allowed;
-      box-shadow: none;
-    }
-    .xr-btn:focus-visible {
-      outline: 3px solid #ffffff;
-      outline-offset: 3px;
-    }
+    .xr-btn[data-active="true"] { background: rgba(0, 240, 255, 0.28); box-shadow: 0 0 20px rgba(0, 240, 255, 0.55); }
+    .xr-btn-ar[data-active="true"] { background: rgba(0, 245, 160, 0.28); box-shadow: 0 0 20px rgba(0, 245, 160, 0.55); }
+    .xr-btn[aria-disabled="true"] { opacity: 0.42; cursor: not-allowed; box-shadow: none; }
     @media (pointer: coarse) {
-      .xr-btn { min-inline-size: 124px; min-block-size: 48px; padding: 12px 20px; }
+      .xr-btn { min-inline-size: 120px; min-block-size: 48px; padding: 12px 18px; }
+      .mode-btn { min-block-size: 40px; }
     }
     @media (hover: hover) {
-      .xr-btn:not([aria-disabled="true"]):hover { background: rgba(24, 42, 78, 0.95); }
+      .xr-btn:not([aria-disabled="true"]):hover, .mode-btn:not([aria-disabled="true"]):hover { background: rgba(24, 42, 78, 0.95); }
       .xr-btn-exit:not([aria-disabled="true"]):hover { background: rgba(120, 18, 52, 0.92); }
     }
     @media (prefers-reduced-motion: no-preference) {
-      .xr-btn { transition: background-color 140ms ease, opacity 140ms ease, transform 120ms ease; }
+      .xr-btn, .mode-btn { transition: background-color 140ms ease, opacity 140ms ease, transform 120ms ease; }
       .xr-btn:not([aria-disabled="true"]):active { transform: scale(0.97); }
     }
     @media (forced-colors: active) {
-      .xr-btn { border: 2px solid ButtonText; color: ButtonText; background: ButtonFace; }
-      .xr-btn:focus-visible { outline: 3px solid Highlight; }
+      .xr-btn, .mode-btn { border: 2px solid ButtonText; color: ButtonText; background: ButtonFace; }
+      .xr-btn:focus-visible, .mode-btn:focus-visible { outline: 3px solid Highlight; }
     }
     #webgl-fallback {
       display: none; position: fixed; inset: 0;
@@ -153,12 +188,18 @@
 </head>
 <body>
   <div id="xr-overlay">
+    <div id="damage-vignette" aria-hidden="true"></div>
+    <div id="aim-reticle" aria-hidden="true"></div>
     <div id="hud-top">
       <div id="hud-status">NEON CATCHER | Initializing...</div>
+      <div id="mode-switcher" role="group" aria-label="Flat display mode">
+        <button id="btn-mode-desktop" type="button" class="mode-btn" aria-pressed="true">Desktop</button>
+        <button id="btn-mode-mobile" type="button" class="mode-btn" aria-pressed="false">Mobile</button>
+      </div>
       <div id="xr-status" role="status" aria-live="polite">Checking WebXR / Quest VR...</div>
     </div>
     <div id="hud-bottom">
-      <div id="hud-hint">Hold &amp; Release (or Quest Trigger / Grip / Pinch) to Catch &amp; Hurl Spheres | Dodge Red Mines</div>
+      <div id="hud-hint">WASD / Arrows: Dodge | Hold &amp; Release Mouse: Catch &amp; Hurl Spheres | Dodge Red Mines</div>
       <div id="xr-controls" role="toolbar" focusgroup="toolbar wrap" aria-label="WebXR session controls">
         <button id="btn-enter-vr" type="button" class="xr-btn xr-btn-vr">Enter VR</button>
         <button id="btn-exit-vr" type="button" class="xr-btn xr-btn-exit" aria-disabled="true">Exit VR</button>

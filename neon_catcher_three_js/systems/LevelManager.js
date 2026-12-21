@@ -29,6 +29,13 @@ export class LevelManager {
       : 2.0;
   }
 
+  _getHostileScale(cfg = this.currentConfig) {
+    if (this.deviceMode !== 'mobile' || !this.isLandscape) return 1.0;
+    return (cfg && cfg.layout && typeof cfg.layout.landscapeHostileScale === 'number')
+      ? cfg.layout.landscapeHostileScale
+      : 1.03;
+  }
+
   async loadLevel(deviceMode, wave = 1) {
     const token = ++this._loadToken;
     this.loading = true;
@@ -48,6 +55,7 @@ export class LevelManager {
       const speedBoost = 1 + this.loopTier * 0.14;
       const rateScale = Math.max(0.65, 1 - this.loopTier * 0.1);
       const pull = this._getLandscapePull(cfg);
+      const hostileScale = this._getHostileScale(cfg);
 
       for (let i = 0; i < cfg.turrets.length; i++) {
         const t = cfg.turrets[i];
@@ -64,6 +72,7 @@ export class LevelManager {
           mineChance: Math.min(0.42, t.mineChance + this.loopTier * 0.04),
           initialDelay: 0.7 + i * 0.45,
         });
+        ent.scale.setScalar(hostileScale);
         ent.userData.baseAngleRad = rad;
         ent.userData.baseDist = t.dist;
       }
@@ -78,6 +87,7 @@ export class LevelManager {
           this.anchorOffset.z - Math.cos(rad) * dist
         );
         const ent = this.characterPool.spawnTargetCore(_spawnPos, {});
+        ent.scale.setScalar(hostileScale);
         ent.userData.baseAngleRad = rad;
         ent.userData.baseDist = c.dist;
       }
@@ -94,6 +104,7 @@ export class LevelManager {
     this.isLandscape = next;
     if (this.deviceMode !== 'mobile') return;
     const pull = this._getLandscapePull();
+    const hostileScale = this._getHostileScale();
     const pool = this.characterPool.pool;
     for (let i = 0; i < pool.length; i++) {
       const ent = pool[i];
@@ -102,6 +113,7 @@ export class LevelManager {
       const dist = Math.max(3.2, ent.userData.baseDist - pull);
       ent.position.x = this.anchorOffset.x + Math.sin(ent.userData.baseAngleRad) * dist;
       ent.position.z = this.anchorOffset.z - Math.cos(ent.userData.baseAngleRad) * dist;
+      ent.scale.setScalar(hostileScale);
     }
   }
 

@@ -19,6 +19,7 @@ export class BasePool {
 
   _park(item) {
     item.position.set(0, -10000, 0);
+    item.scale.setScalar(1);
     item.visible = false;
     item.userData.active = false;
     item.userData.destroyed = false;

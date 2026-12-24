@@ -1,0 +1,670 @@
+import { detectDeviceType, loadDeviceLevelPack } from '../levels/deviceLoader';
+import { ArcadeAudio } from './audio';
+import { TitanDriftGame } from './game';
+import { loadGameAssets } from './models';
+import type { GameStateSnapshot } from './types';
+
+function $(id: string): HTMLElement {
+  const el = document.getElementById(id);
+  if (!el) throw new Error(`Missing DOM element #${id}`);
+  return el;
+}
+
+async function boot(): Promise<void> {
+  const canvas = $('game-canvas') as HTMLCanvasElement;
+  const titleOverlay = $('title-overlay');
+  const upgradeOverlay = $('upgrade-overlay');
+  const upgradeGrid = $('upgrade-grid');
+  const pauseOverlay = $('pause-overlay');
+  const gameoverOverlay = $('gameover-overlay');
+  const hudRoot = $('hud-root');
+
+  const btnStart = $('btn-start') as HTMLButtonElement;
+  const btnResume = $('btn-resume') as HTMLButtonElement;
+  const btnRestart = $('btn-restart') as HTMLButtonElement;
+  const btnPause = $('btn-pause') as HTMLButtonElement;
+  const btnMute = $('btn-mute') as HTMLButtonElement;
+  const btnAutoFire = $('btn-autofire') as HTMLButtonElement;
+
+  const elScore = $('hud-score');
+  const elBest = $('hud-best');
+  const elWave = $('hud-wave');
+  const elCombo = $('hud-combo');
+  const elHullPips = $('hud-hull-pips');
+
+  const elSectorBanner = $('sector-banner');
+  const elSectorBannerCode = $('sector-banner-code');
+  const elSectorBannerName = $('sector-banner-name');
+
+  const elShieldCard = $('meter-shield-card');
+  const elShieldFill = $('meter-shield-fill');
+  const elShieldLabel = $('meter-shield-label');
+  const elSpreadCard = $('meter-spread-card');
+  const elSpreadLabel = $('meter-spread-label');
+  const elSpreadValue = $('meter-spread-value');
+  const elSpreadFill = $('meter-spread-fill');
+  const elRailFill = $('meter-rail-fill');
+  const elRailLabel = $('meter-rail-label');
+  const elDodgeBadge = $('meter-dodge-badge');
+
+  const elBossPanel = $('boss-panel');
+  const elBossName = $('boss-name');
+  const elBossTimer = $('boss-timer');
+  const elBossTimerFill = $('boss-timer-fill');
+  const elBossPorts = $('boss-ports');
+
+  const elGoScore = $('go-score');
+  const elGoBest = $('go-best');
+  const elGoWave = $('go-wave');
+  const elGoReason = $('go-reason');
+  const elTitleBest = $('title-best');
+
+  const touchControls = $('touch-controls');
+  const hudBottomRow = $('hud-bottom-row');
+  const touchJoypadZone = $('touch-joypad-zone');
+  const touchJoypad = $('touch-joypad');
+  const touchJoypadKnob = $('touch-joypad-knob');
+  const joypadUp = $('joypad-up');
+  const joypadDown = $('joypad-down');
+  const joypadLeft = $('joypad-left');
+  const joypadRight = $('joypad-right');
+  const touchAimpadZone = $('touch-aimpad-zone');
+  const touchAimpad = $('touch-aimpad');
+  const touchAimpadKnob = $('touch-aimpad-knob');
+  const aimpadUp = $('aimpad-up');
+  const aimpadDown = $('aimpad-down');
+  const aimpadLeft = $('aimpad-left');
+  const aimpadRight = $('aimpad-right');
+  const aimpadHeatArc = document.getElementById('aimpad-heat-arc') as SVGCircleElement | null;
+  const aimpadCooldownText = $('aimpad-cooldown-text');
+  const aimpadLabel = $('aimpad-label');
+  const btnTouchPulse = $('btn-touch-pulse') as HTMLButtonElement;
+  const btnTouchDodge = $('btn-touch-dodge') as HTMLButtonElement;
+  const btnTouchRail = $('btn-touch-rail') as HTMLButtonElement;
+
+  const AIM_RING_CIRCUMFERENCE = 2 * Math.PI * 51;
+  const computeHeatPalette = (heat: number): { hex: string; glow: string; tint: string } => {
+    const t = Math.max(0, Math.min(1, heat));
+    let r: number;
+    let g: number;
+    let b: number;
+    if (t < 0.5) {
+      // Cyan (#00f0ff) -> Amber/Orange (#ff9a1f)
+      const u = t / 0.5;
+      r = Math.round(0 + (255 - 0) * u);
+      g = Math.round(240 + (154 - 240) * u);
+      b = Math.round(255 + (31 - 255) * u);
+    } else {
+      // Amber/Orange (#ff9a1f) -> Hot Red (#ff2248)
+      const u = (t - 0.5) / 0.5;
+      r = 255;
+      g = Math.round(154 + (34 - 154) * u);
+      b = Math.round(31 + (72 - 31) * u);
+    }
+    return {
+      hex: `rgb(${r}, ${g}, ${b})`,
+      glow: `rgba(${r}, ${g}, ${b}, 0.58)`,
+      tint: `rgba(${r}, ${g}, ${b}, 0.18)`,
+    };
+  };
+
+  const isTouchCapable = (): boolean =>
+    (window.matchMedia?.('(pointer: coarse)').matches ?? false) ||
+    navigator.maxTouchPoints > 0 ||
+    'ontouchstart' in window;
+  let touchDetected = isTouchCapable();
+
+  // Wait briefly for fonts & load 3D models + textures
+  btnStart.disabled = true;
+  btnStart.textContent = 'LOADING...';
+
+  const audio = new ArcadeAudio(false);
+  const deviceType = await detectDeviceType();
+  const [assets, deviceLevelPack] = await Promise.all([
+    loadGameAssets(),
+    loadDeviceLevelPack(deviceType),
+  ]);
+  if (document.fonts?.ready) {
+    await Promise.race([document.fonts.ready, new Promise((r) => setTimeout(r, 800))]);
+  }
+
+  let latestState: GameStateSnapshot | null = null;
+  let resetJoypadVisuals = (): void => {};
+  let wasTouchShown = false;
+  let lastUpgradeKey = '';
+  let gameRef: TitanDriftGame | null = null;
+
+  const renderHud = (s: GameStateSnapshot): void => {
+    latestState = s;
+
+    // Screens
+    titleOverlay.classList.toggle('hidden', s.screen !== 'title');
+    upgradeOverlay.classList.toggle('hidden', s.screen !== 'upgrade');
+    pauseOverlay.classList.toggle('hidden', s.screen !== 'paused');
+    gameoverOverlay.classList.toggle('hidden', s.screen !== 'gameover');
+    hudRoot.classList.toggle('hidden', s.screen === 'title');
+
+    // Render Overclock Upgrade cards only when choices change
+    if (s.screen === 'upgrade' && s.pendingUpgrades.length > 0) {
+      const key = s.pendingUpgrades.map((u) => u.id).join('|');
+      if (key !== lastUpgradeKey) {
+        lastUpgradeKey = key;
+        upgradeGrid.innerHTML = '';
+        s.pendingUpgrades.forEach((u, idx) => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'upgrade-card';
+          btn.innerHTML = `
+            <span class="upgrade-tag">[${idx + 1}] ${u.tag}</span>
+            <span class="upgrade-name">${u.name}</span>
+            <span class="upgrade-desc">${u.description}</span>
+          `;
+          btn.addEventListener('click', () => {
+            gameRef?.selectUpgrade(u.id);
+          });
+          upgradeGrid.appendChild(btn);
+        });
+      }
+    } else if (s.screen !== 'upgrade') {
+      lastUpgradeKey = '';
+    }
+
+    const showTouch = s.screen === 'playing' && touchDetected;
+    touchControls.classList.toggle('hidden', !showTouch);
+    hudBottomRow.classList.toggle('touch-active', showTouch);
+    if (!showTouch && wasTouchShown) {
+      resetJoypadVisuals();
+    }
+    wasTouchShown = showTouch;
+
+    // Sector Sky-Banner (5-second intro per sector, hidden during boss)
+    const showBanner = s.screen === 'playing' && s.sectorBannerTimer > 0 && !s.bossActive;
+    elSectorBanner.classList.toggle('hidden', !showBanner);
+    if (showBanner) {
+      elSectorBannerCode.textContent = s.sectorCode;
+      elSectorBannerName.textContent = s.sectorName;
+    }
+
+    // Update upper-right aim pad heat ring & 10s overheat cooldown indicator directly on the pad
+    const overheated = s.player.spreadOverheated;
+    const heat = s.player.spreadHeat;
+    const ventReady = s.player.spreadVentReady;
+    touchAimpad.classList.toggle('overheated', overheated);
+    if (overheated) {
+      const coolRatio = Math.max(0, Math.min(1, s.player.spreadCooldownLeft / Math.max(s.player.spreadCooldownMax, 0.1)));
+      if (aimpadHeatArc) {
+        aimpadHeatArc.style.strokeDashoffset = `${(AIM_RING_CIRCUMFERENCE * (1 - coolRatio)).toFixed(2)}`;
+      }
+      aimpadCooldownText.textContent = `${Math.ceil(s.player.spreadCooldownLeft)}s`;
+      aimpadCooldownText.classList.remove('hidden');
+      aimpadLabel.textContent = 'COOLING';
+      touchAimpad.style.removeProperty('--aim-color');
+      touchAimpad.style.removeProperty('--aim-glow');
+      touchAimpad.style.removeProperty('--aim-tint');
+    } else {
+      const palette = computeHeatPalette(heat);
+      touchAimpad.style.setProperty('--aim-color', palette.hex);
+      touchAimpad.style.setProperty('--aim-glow', palette.glow);
+      touchAimpad.style.setProperty('--aim-tint', palette.tint);
+      if (aimpadHeatArc) {
+        aimpadHeatArc.style.strokeDashoffset = `${(AIM_RING_CIRCUMFERENCE * (1 - heat)).toFixed(2)}`;
+      }
+      aimpadCooldownText.classList.add('hidden');
+      aimpadLabel.textContent = ventReady ? 'VENT!' : s.player.spreadActive ? 'SPREAD' : 'AIM';
+    }
+
+    elTitleBest.textContent = s.highScore > 0 ? `BEST SCORE ${s.highScore.toLocaleString()}` : 'DREADNOUGHT ASSAULT';
+
+    // Top-left stats
+    elScore.textContent = s.score.toLocaleString();
+    elBest.textContent = s.highScore.toLocaleString();
+    elWave.textContent = s.endlessOverdrive
+      ? `OD W${String(s.wave).padStart(2, '0')}`
+      : `S${s.sector} W${s.waveInSector}`;
+    if (s.combo > 1) {
+      elCombo.textContent = `x${s.combo}`;
+      elCombo.classList.remove('hidden');
+    } else {
+      elCombo.classList.add('hidden');
+    }
+
+    // Hull integrity pips
+    let pipsHtml = '';
+    for (let i = 0; i < s.maxLives; i++) {
+      pipsHtml += `<span class="hull-pip ${i < s.lives ? 'active' : ''}"></span>`;
+    }
+    elHullPips.innerHTML = pipsHtml;
+
+    // Buttons state
+    btnMute.textContent = s.muted ? 'AUDIO OFF' : 'AUDIO ON';
+    btnMute.classList.toggle('dim', s.muted);
+    btnAutoFire.textContent = s.autoFire ? 'AUTO ON' : 'AUTO OFF';
+    btnAutoFire.classList.toggle('dim', !s.autoFire);
+
+    // Shield meter & active pulse feedback
+    const shieldPct = Math.round(s.player.shieldCooldownPct * 100);
+    elShieldFill.style.width = `${shieldPct}%`;
+    const shieldFull = s.player.shieldReady && s.player.shieldCharges >= s.player.shieldMaxCharges;
+    const shieldPartial =
+      s.player.shieldReady && s.player.shieldCharges > 0 && s.player.shieldCharges < s.player.shieldMaxCharges;
+    elShieldFill.classList.toggle('ready', shieldFull);
+    elShieldFill.classList.toggle('partial', shieldPartial);
+    elShieldCard.classList.toggle('shield-pulsing', s.player.shieldPulseActive);
+    elShieldLabel.textContent = s.player.shieldPulseActive
+      ? 'DEFLECT PULSE!'
+      : s.player.shieldReady
+        ? `SHIELD ${s.player.shieldCharges}/${s.player.shieldMaxCharges} [C]`
+        : `RECHARGE ${shieldPct}%`;
+
+    // Desktop Wide-Spread Heat, Active Vent-Ready & Overheat Cooldown meter
+    elSpreadCard.classList.toggle('overheated', overheated);
+    elSpreadCard.classList.toggle('vent-ready', ventReady && !overheated);
+    elSpreadFill.classList.toggle('overheated', overheated);
+    if (overheated) {
+      const coolRatio = Math.max(0, Math.min(1, s.player.spreadCooldownLeft / Math.max(s.player.spreadCooldownMax, 0.1)));
+      elSpreadFill.style.width = `${Math.round(coolRatio * 100)}%`;
+      elSpreadFill.style.removeProperty('background');
+      elSpreadFill.style.removeProperty('box-shadow');
+      elSpreadCard.style.removeProperty('border-color');
+      elSpreadCard.style.removeProperty('box-shadow');
+      elSpreadValue.style.removeProperty('color');
+      elSpreadLabel.textContent = 'OVERHEAT';
+      elSpreadValue.textContent = `${s.player.spreadCooldownLeft.toFixed(1)}s`;
+    } else {
+      const heatPct = Math.round(heat * 100);
+      const palette = computeHeatPalette(heat);
+      elSpreadFill.style.width = `${heatPct}%`;
+      elSpreadFill.style.background = palette.hex;
+      elSpreadFill.style.boxShadow = heatPct > 2 ? `0 0 12px ${palette.glow}` : 'none';
+      if (ventReady) {
+        elSpreadLabel.textContent = 'TAP DODGE/V: VENT!';
+        elSpreadValue.textContent = `${heatPct}%`;
+        elSpreadValue.style.color = '#ffd426';
+      } else {
+        if (s.player.spreadActive || heatPct > 2) {
+          elSpreadCard.style.borderColor = palette.hex;
+          elSpreadCard.style.boxShadow = `0 0 14px ${palette.glow}`;
+          elSpreadValue.style.color = palette.hex;
+        } else {
+          elSpreadCard.style.removeProperty('border-color');
+          elSpreadCard.style.removeProperty('box-shadow');
+          elSpreadValue.style.removeProperty('color');
+        }
+        elSpreadLabel.textContent = s.player.spreadActive ? 'SPREAD ACTIVE' : 'SPREAD LMB';
+        elSpreadValue.textContent = heatPct > 0 ? `${heatPct}%` : 'READY';
+      }
+    }
+
+    // Rail gun charge meter
+    const railPct = Math.round(s.player.railCharge * 100);
+    elRailFill.style.width = `${railPct}%`;
+    const railFull = s.player.railCharge >= 0.85;
+    elRailFill.classList.toggle('charged', railFull);
+    elRailLabel.textContent = railFull ? 'RAIL ARMED!' : railPct > 0 ? `CHARGING ${railPct}%` : 'RAIL GUN';
+
+    // Dodge ready badge
+    elDodgeBadge.textContent = ventReady
+      ? 'VENT READY!'
+      : s.player.dodging
+        ? 'THRUSTING'
+        : s.player.dodgeReady
+          ? 'DODGE READY'
+          : 'COOLING';
+    elDodgeBadge.classList.toggle('ready', (s.player.dodgeReady && !s.player.dodging) || ventReady);
+    elDodgeBadge.classList.toggle('active', s.player.dodging);
+
+    // Boss panel
+    if (s.bossActive && !s.bossDying) {
+      elBossPanel.classList.remove('hidden');
+      elBossName.textContent = s.bossName;
+      elBossTimer.textContent = `${s.bossTimeLeft.toFixed(1)}s`;
+      elBossTimer.classList.toggle('urgent', s.bossTimeLeft < 10);
+      const timerPct = Math.max(0, Math.min(100, (s.bossTimeLeft / Math.max(s.bossMaxTime, 1)) * 100));
+      elBossTimerFill.style.width = `${timerPct}%`;
+      elBossPorts.textContent = `THERMAL PORTS ${s.bossPortsRemaining}/${s.bossPortsTotal}`;
+    } else {
+      elBossPanel.classList.add('hidden');
+    }
+
+    // Game Over stats
+    if (s.screen === 'gameover') {
+      elGoScore.textContent = s.score.toLocaleString();
+      elGoBest.textContent = s.highScore.toLocaleString();
+      elGoWave.textContent = `S${s.sector} // WAVE ${String(s.wave).padStart(2, '0')}`;
+      elGoReason.textContent = s.gameOverReason || 'FLIGHT SUIT CRITICAL';
+    }
+  };
+
+  const game = new TitanDriftGame(canvas, assets, audio, renderHud, deviceLevelPack);
+  gameRef = game;
+
+  // Expose deterministic window.game handle for playtesting & debugging
+  window.game = {
+    get state() {
+      return latestState ?? game.getSnapshot();
+    },
+    sim(seconds: number) {
+      game.sim(seconds);
+    },
+    startGame() {
+      game.startGame();
+    },
+    pause() {
+      game.pause();
+    },
+    resume() {
+      game.resume();
+    },
+    skipToBoss() {
+      game.skipToBoss();
+    },
+    triggerShieldHit(source?: 'projectile' | 'obstacle') {
+      game.triggerShieldHit(source);
+    },
+    triggerShieldPulse() {
+      game.triggerShieldPulse();
+    },
+    triggerThermalVent() {
+      return game.triggerThermalVent();
+    },
+    spawnHazard(kind) {
+      game.spawnHazard(kind);
+    },
+    spawnRusher() {
+      game.spawnRusher();
+    },
+    selectUpgrade(id) {
+      game.selectUpgrade(id);
+    },
+    setTouchAimOffset(nx: number, ny: number, active: boolean) {
+      game.setTouchAimOffset(nx, ny, active);
+    },
+    getTelemetry() {
+      return game.getTelemetry();
+    },
+    getPoolStats() {
+      return game.getPoolStats();
+    },
+    getDeviceType() {
+      return game.getDeviceType();
+    },
+  };
+
+  // Ready to play!
+  btnStart.disabled = false;
+  btnStart.textContent = 'LAUNCH SORTIE';
+
+  // --- UI Button Listeners ---
+  btnStart.addEventListener('click', () => game.startGame());
+  btnResume.addEventListener('click', () => game.resume());
+  btnRestart.addEventListener('click', () => game.startGame());
+  btnPause.addEventListener('click', () => {
+    const st = game.getSnapshot().screen;
+    if (st === 'playing') game.pause();
+    else if (st === 'paused') game.resume();
+  });
+  btnMute.addEventListener('click', () => {
+    audio.unlock();
+    game.toggleMute();
+  });
+  btnAutoFire.addEventListener('click', () => {
+    audio.unlock();
+    game.toggleAutoFire();
+  });
+  btnTouchPulse.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    audio.unlock();
+    game.triggerShieldPulse();
+  });
+
+  // Activate touch UI dynamically if a touch pointer interacts on hybrid devices
+  window.addEventListener(
+    'pointerdown',
+    (e) => {
+      if (e.pointerType === 'touch' && !touchDetected) {
+        touchDetected = true;
+        renderHud(game.getSnapshot());
+      }
+    },
+    { passive: true },
+  );
+
+  // Allow Enter/Space on title or gameover to start immediately; 1/2/3 on upgrade overlay
+  window.addEventListener('keydown', (e) => {
+    if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown'].includes(e.code)) {
+      e.preventDefault();
+    }
+    const snap = game.getSnapshot();
+    const st = snap.screen;
+    if ((st === 'title' || st === 'gameover') && (e.code === 'Enter' || e.code === 'Space')) {
+      game.startGame();
+      return;
+    }
+    if (st === 'upgrade') {
+      const idx = e.code === 'Digit1' ? 0 : e.code === 'Digit2' ? 1 : e.code === 'Digit3' ? 2 : -1;
+      if (idx >= 0 && snap.pendingUpgrades[idx]) {
+        game.selectUpgrade(snap.pendingUpgrades[idx].id);
+      }
+      return;
+    }
+    game.setKey(e.code, true);
+  });
+
+  window.addEventListener('keyup', (e) => {
+    game.setKey(e.code, false);
+  });
+
+  // Mouse aiming & firing
+  canvas.addEventListener('pointermove', (e) => {
+    if (e.pointerType === 'mouse') {
+      game.setPointerAim(e.clientX, e.clientY);
+    }
+  });
+  canvas.addEventListener('pointerdown', (e) => {
+    audio.unlock();
+    if (e.pointerType === 'mouse') {
+      game.setPointerAim(e.clientX, e.clientY);
+      game.setMouseButton(e.button, true);
+    }
+  });
+  window.addEventListener('pointerup', (e) => {
+    if (e.pointerType === 'mouse') {
+      game.setMouseButton(e.button, false);
+    }
+  });
+  window.addEventListener('blur', () => {
+    game.setMouseButton(0, false);
+    game.setMouseButton(2, false);
+  });
+  canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+
+  // --- Touch-First 4-Way Virtual Joypad (Left / Right / Up / Down) ---
+  let activeJoypadPointerId: number | null = null;
+  let activeAimPadPointerId: number | null = null;
+  let activeRailPointerId: number | null = null;
+
+  const setJoypadDirectionVisuals = (kx: number, ky: number, outX: number, outY: number, active: boolean): void => {
+    touchJoypad.classList.toggle('active', active);
+    touchJoypadKnob.style.transform = `translate3d(${kx.toFixed(1)}px, ${ky.toFixed(1)}px, 0)`;
+    joypadUp.classList.toggle('lit', outY > 0.25);
+    joypadDown.classList.toggle('lit', outY < -0.25);
+    joypadLeft.classList.toggle('lit', outX < -0.25);
+    joypadRight.classList.toggle('lit', outX > 0.25);
+  };
+
+  const setAimPadVisuals = (kx: number, ky: number, outX: number, outY: number, active: boolean): void => {
+    touchAimpad.classList.toggle('active', active);
+    touchAimpadKnob.style.transform = `translate3d(${kx.toFixed(1)}px, ${ky.toFixed(1)}px, 0)`;
+    aimpadUp.classList.toggle('lit', outY > 0.2);
+    aimpadDown.classList.toggle('lit', outY < -0.2);
+    aimpadLeft.classList.toggle('lit', outX < -0.2);
+    aimpadRight.classList.toggle('lit', outX > 0.2);
+  };
+
+  const resetMoveJoypad = (): void => {
+    activeJoypadPointerId = null;
+    setJoypadDirectionVisuals(0, 0, 0, 0, false);
+    game.setTouchMove(0, 0);
+  };
+
+  const resetAimPad = (): void => {
+    activeAimPadPointerId = null;
+    setAimPadVisuals(0, 0, 0, 0, false);
+    game.setTouchAimOffset(0, 0, false);
+  };
+
+  resetJoypadVisuals = (): void => {
+    resetMoveJoypad();
+    resetAimPad();
+    if (activeRailPointerId !== null) {
+      activeRailPointerId = null;
+      game.setTouchRail(false);
+      btnTouchRail.classList.remove('charging');
+    }
+  };
+
+  const updateJoypadFromPoint = (clientX: number, clientY: number): void => {
+    const rect = touchJoypad.getBoundingClientRect();
+    const centerX = rect.left + rect.width * 0.5;
+    const centerY = rect.top + rect.height * 0.5;
+    const maxRadius = Math.max(rect.width * 0.34, 30);
+
+    const dx = clientX - centerX;
+    const dy = clientY - centerY;
+    const dist = Math.hypot(dx, dy);
+    const clampedDist = Math.min(dist, maxRadius);
+    const angle = Math.atan2(dy, dx);
+
+    const kx = dist > 0.001 ? Math.cos(angle) * clampedDist : 0;
+    const ky = dist > 0.001 ? Math.sin(angle) * clampedDist : 0;
+
+    // Screen Y is downward, flight altitude Y is upward -> invert ky
+    const rawMag = clampedDist / maxRadius;
+    const deadzone = 0.12;
+    let outX = 0;
+    let outY = 0;
+    if (rawMag > deadzone) {
+      const scaledMag = (rawMag - deadzone) / (1 - deadzone);
+      outX = Math.cos(angle) * scaledMag;
+      outY = -Math.sin(angle) * scaledMag;
+    }
+
+    setJoypadDirectionVisuals(kx, ky, outX, outY, true);
+    game.setTouchMove(outX, outY);
+  };
+
+  touchJoypadZone.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    audio.unlock();
+    if (activeJoypadPointerId !== null && activeJoypadPointerId !== e.pointerId) return;
+    activeJoypadPointerId = e.pointerId;
+    try {
+      touchJoypadZone.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore if synthetic event has no active pointer capture
+    }
+    updateJoypadFromPoint(e.clientX, e.clientY);
+  });
+
+  touchJoypadZone.addEventListener('pointermove', (e) => {
+    if (e.pointerId !== activeJoypadPointerId) return;
+    e.preventDefault();
+    updateJoypadFromPoint(e.clientX, e.clientY);
+  });
+
+  const endJoypad = (e: PointerEvent): void => {
+    if (e.pointerId !== activeJoypadPointerId) return;
+    resetMoveJoypad();
+  };
+  touchJoypadZone.addEventListener('pointerup', endJoypad);
+  touchJoypadZone.addEventListener('pointercancel', endJoypad);
+
+  // --- Upper-Right Fine-Tune Aim Thumb Pad (Multi-Touch) ---
+  const updateAimPadFromPoint = (clientX: number, clientY: number): void => {
+    const rect = touchAimpad.getBoundingClientRect();
+    const centerX = rect.left + rect.width * 0.5;
+    const centerY = rect.top + rect.height * 0.5;
+    const maxRadius = Math.max(rect.width * 0.35, 24);
+
+    const dx = clientX - centerX;
+    const dy = clientY - centerY;
+    const dist = Math.hypot(dx, dy);
+    const clampedDist = Math.min(dist, maxRadius);
+    const angle = Math.atan2(dy, dx);
+
+    const kx = dist > 0.001 ? Math.cos(angle) * clampedDist : 0;
+    const ky = dist > 0.001 ? Math.sin(angle) * clampedDist : 0;
+
+    // Low deadzone for responsive fine-tuning; invert screen Y -> world Y
+    const rawMag = clampedDist / maxRadius;
+    const deadzone = 0.06;
+    let outX = 0;
+    let outY = 0;
+    if (rawMag > deadzone) {
+      const scaledMag = (rawMag - deadzone) / (1 - deadzone);
+      outX = Math.cos(angle) * scaledMag;
+      outY = -Math.sin(angle) * scaledMag;
+    }
+
+    setAimPadVisuals(kx, ky, outX, outY, true);
+    game.setTouchAimOffset(outX, outY, true);
+  };
+
+  touchAimpadZone.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    audio.unlock();
+    if (activeAimPadPointerId !== null && activeAimPadPointerId !== e.pointerId) return;
+    activeAimPadPointerId = e.pointerId;
+    try {
+      touchAimpadZone.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore if synthetic event has no active pointer capture
+    }
+    updateAimPadFromPoint(e.clientX, e.clientY);
+  });
+
+  touchAimpadZone.addEventListener('pointermove', (e) => {
+    if (e.pointerId !== activeAimPadPointerId) return;
+    e.preventDefault();
+    updateAimPadFromPoint(e.clientX, e.clientY);
+  });
+
+  const endAimPad = (e: PointerEvent): void => {
+    if (e.pointerId !== activeAimPadPointerId) return;
+    resetAimPad();
+  };
+  touchAimpadZone.addEventListener('pointerup', endAimPad);
+  touchAimpadZone.addEventListener('pointercancel', endAimPad);
+
+  btnTouchDodge.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    audio.unlock();
+    game.triggerDodge();
+  });
+
+  btnTouchRail.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    audio.unlock();
+    activeRailPointerId = e.pointerId;
+    try {
+      btnTouchRail.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore if synthetic event has no active pointer capture
+    }
+    game.setTouchRail(true);
+    btnTouchRail.classList.add('charging');
+  });
+  const endRail = (e: PointerEvent) => {
+    if (activeRailPointerId !== null && e.pointerId !== activeRailPointerId) return;
+    e.preventDefault();
+    activeRailPointerId = null;
+    game.setTouchRail(false);
+    btnTouchRail.classList.remove('charging');
+  };
+  btnTouchRail.addEventListener('pointerup', endRail);
+  btnTouchRail.addEventListener('pointercancel', endRail);
+}
+
+boot().catch((err) => {
+  console.error('Titan Drift boot error:', err);
+});

@@ -1,0 +1,30 @@
+import type { LevelPoolCapacities } from '../src/types';
+import { LevelPoolBundle, type PoolBuildContext } from './poolCore';
+
+export const POOL_CAPACITIES_SECTOR2_AR: LevelPoolCapacities = {
+  turrets: 7,
+  drones: 7,
+  rushers: 2,
+  missiles: 6,
+  bosses: 1,
+  playerBolts: 31,
+  spreadBolts: 42,
+  deflectedLances: 10,
+  enemyBolts: 24,
+  flankProps: 12,
+  midgroundTowers: 14,
+  cargoBarges: 4,
+  hazardHorizontal: 2,
+  hazardOverhead: 2,
+  hazardVertical: 2,
+};
+
+export function createPool_sector2_ar(ctx: PoolBuildContext): LevelPoolBundle {
+  return new LevelPoolBundle(
+    'sector2',
+    'ar',
+    'pools/pool_sector2_ar.ts',
+    POOL_CAPACITIES_SECTOR2_AR,
+    ctx,
+  );
+}

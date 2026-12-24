@@ -1,0 +1,1215 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="pillowfort:mobile-ready" content="any">
+  <title>TITAN DRIFT</title>
+  
+  <script type="importmap">
+  {"imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.186.1/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.186.1/examples/jsm/",
+    "@dimforge/rapier3d-compat": "https://cdn.jsdelivr.net/npm/@dimforge/rapier3d-compat@0.21.0/dist/rapier.mjs"
+  }}
+  </script>
+  <style>
+    @font-face {
+      font-family: 'Audiowide';
+      src: url('assets/fonts/Audiowide-Regular.ttf') format('truetype');
+      font-weight: 400;
+      font-display: swap;
+    }
+    @font-face {
+      font-family: 'ChakraPetch';
+      src: url('assets/fonts/ChakraPetch-Regular.ttf') format('truetype');
+      font-weight: 400;
+      font-display: swap;
+    }
+    @font-face {
+      font-family: 'ChakraPetch';
+      src: url('assets/fonts/ChakraPetch-Bold.ttf') format('truetype');
+      font-weight: 700;
+      font-display: swap;
+    }
+
+    :root {
+      --cyan: #00f0ff;
+      --magenta: #ff1f8e;
+      --gold: #ffd426;
+      --bg-dark: rgba(8, 14, 28, 0.78);
+      --border-cyan: rgba(0, 240, 255, 0.55);
+      --text-main: #eef7ff;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    html, body {
+      width: 100vw;
+      height: 100dvh;
+      overflow: hidden;
+      background: #070c1a;
+      color: var(--text-main);
+      font-family: 'ChakraPetch', sans-serif;
+    }
+
+    #viewport {
+      position: relative;
+      width: 100vw;
+      height: 100dvh;
+      overflow: hidden;
+    }
+
+    #game-canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      touch-action: none;
+      cursor: crosshair;
+    }
+
+    .hidden {
+      display: none !important;
+    }
+
+    /* --- HUD Overlay --- */
+    #hud-root {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      padding: max(14px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(14px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+
+    .hud-top-row {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .hud-plate {
+      background: var(--bg-dark);
+      border: 1.5px solid var(--border-cyan);
+      clip-path: polygon(0 0, calc(100% - 12px) 0, 100% 12px, 100% 100%, 12px 100%, 0 calc(100% - 12px));
+      padding: 8px 14px;
+      box-shadow: 0 0 18px rgba(0, 240, 255, 0.16);
+    }
+
+    .hud-score-block {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+
+    .wave-pill {
+      font-family: 'Audiowide', sans-serif;
+      font-size: 16px;
+      color: #070c1a;
+      background: var(--cyan);
+      padding: 4px 10px;
+      clip-path: polygon(0 0, calc(100% - 6px) 0, 100% 6px, 100% 100%, 6px 100%, 0 calc(100% - 6px));
+      letter-spacing: 0.06em;
+    }
+
+    .stat-col {
+      display: flex;
+      flex-direction: column;
+      line-height: 1.1;
+    }
+
+    .stat-label {
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.12em;
+      color: rgba(180, 225, 255, 0.72);
+    }
+
+    .stat-val {
+      font-family: 'Audiowide', sans-serif;
+      font-size: 20px;
+      color: var(--text-main);
+      text-shadow: 0 0 10px rgba(0, 240, 255, 0.45);
+    }
+
+    .stat-val.sub {
+      font-size: 14px;
+      color: var(--gold);
+    }
+
+    .combo-badge {
+      font-family: 'Audiowide', sans-serif;
+      font-size: 18px;
+      color: var(--gold);
+      border: 1.5px solid var(--gold);
+      background: rgba(255, 212, 38, 0.14);
+      padding: 3px 9px;
+      text-shadow: 0 0 10px rgba(255, 212, 38, 0.6);
+    }
+
+    /* Top-right hull & controls */
+    .hud-right-block {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+    }
+
+    .hull-box {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .hull-pips {
+      display: flex;
+      gap: 5px;
+    }
+
+    .hull-pip {
+      width: 18px;
+      height: 10px;
+      border: 1.5px solid var(--cyan);
+      background: rgba(0, 240, 255, 0.12);
+      transform: skewX(-18deg);
+    }
+
+    .hull-pip.active {
+      background: var(--cyan);
+      box-shadow: 0 0 10px var(--cyan);
+    }
+
+    .hud-btn {
+      pointer-events: auto;
+      font-family: 'ChakraPetch', sans-serif;
+      font-weight: 700;
+      font-size: 12px;
+      letter-spacing: 0.08em;
+      color: var(--cyan);
+      background: var(--bg-dark);
+      border: 1.5px solid var(--border-cyan);
+      padding: 7px 11px;
+      cursor: pointer;
+      min-height: 34px;
+      clip-path: polygon(0 0, calc(100% - 7px) 0, 100% 7px, 100% 100%, 7px 100%, 0 calc(100% - 7px));
+      transition: background 0.15s, color 0.15s;
+    }
+
+    .hud-btn:hover, .hud-btn:active {
+      background: rgba(0, 240, 255, 0.22);
+      color: #ffffff;
+    }
+
+    .hud-btn.dim {
+      color: rgba(180, 210, 240, 0.55);
+      border-color: rgba(140, 180, 220, 0.35);
+    }
+
+    /* Boss Panel */
+    #boss-panel {
+      align-self: center;
+      margin-top: 6px;
+      margin-bottom: auto;
+      width: min(460px, 86vw);
+      background: rgba(20, 8, 28, 0.85);
+      border: 1.5px solid var(--magenta);
+      padding: 8px 14px;
+      clip-path: polygon(0 0, calc(100% - 12px) 0, 100% 12px, 100% 100%, 12px 100%, 0 calc(100% - 12px));
+      box-shadow: 0 0 22px rgba(255, 31, 142, 0.32);
+    }
+
+    .boss-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 10px;
+      margin-bottom: 5px;
+    }
+
+    #boss-name {
+      font-family: 'Audiowide', sans-serif;
+      font-size: 14px;
+      color: #ff62b0;
+      letter-spacing: 0.06em;
+    }
+
+    #boss-timer {
+      font-family: 'Audiowide', sans-serif;
+      font-size: 18px;
+      color: var(--gold);
+    }
+
+    #boss-timer.urgent {
+      color: #ff3b5c;
+      text-shadow: 0 0 12px rgba(255, 59, 92, 0.8);
+    }
+
+    .boss-bar-track {
+      height: 7px;
+      background: rgba(255, 255, 255, 0.12);
+      overflow: hidden;
+      margin-bottom: 4px;
+    }
+
+    #boss-timer-fill {
+      height: 100%;
+      width: 100%;
+      background: linear-gradient(90deg, var(--magenta), var(--gold));
+      transition: width 0.08s linear;
+    }
+
+    #boss-ports {
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.1em;
+      color: var(--gold);
+      text-align: center;
+    }
+
+    /* Bottom Meters Bar */
+    .hud-bottom-row {
+      display: flex;
+      justify-content: center;
+      align-items: flex-end;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .meter-card {
+      width: 170px;
+      background: var(--bg-dark);
+      border: 1.5px solid var(--border-cyan);
+      padding: 6px 10px;
+      clip-path: polygon(0 0, calc(100% - 8px) 0, 100% 8px, 100% 100%, 8px 100%, 0 calc(100% - 8px));
+    }
+
+    .meter-label {
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.1em;
+      margin-bottom: 4px;
+      color: #cdeaff;
+    }
+
+    .meter-label-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 6px;
+    }
+
+    .meter-value {
+      font-family: 'Audiowide', sans-serif;
+      font-size: 11px;
+      letter-spacing: 0.04em;
+      color: var(--cyan);
+    }
+
+    .meter-card.spread-card {
+      width: 184px;
+      transition: border-color 0.12s, box-shadow 0.12s, background 0.12s;
+    }
+
+    .meter-card.spread-card.overheated {
+      border-color: #ff2b4a;
+      background: rgba(34, 8, 18, 0.88);
+      animation: spreadCardOverheatPulse 0.85s ease-in-out infinite;
+    }
+
+    .meter-card.spread-card.overheated .meter-label,
+    .meter-card.spread-card.overheated .meter-value {
+      color: #ff5c78;
+      text-shadow: 0 0 8px rgba(255, 43, 74, 0.8);
+    }
+
+    @keyframes spreadCardOverheatPulse {
+      0%, 100% {
+        box-shadow: 0 0 12px rgba(255, 43, 74, 0.35);
+      }
+      50% {
+        box-shadow: 0 0 24px rgba(255, 43, 74, 0.82);
+      }
+    }
+
+    .hud-bottom-row.touch-active .spread-card {
+      display: none;
+    }
+
+    .meter-track {
+      height: 8px;
+      background: rgba(255, 255, 255, 0.12);
+      overflow: hidden;
+    }
+
+    .meter-fill {
+      height: 100%;
+      width: 0%;
+      transition: width 0.05s linear;
+    }
+
+    .meter-fill.shield {
+      background: #38a8ff;
+    }
+    .meter-fill.shield.ready {
+      background: var(--cyan);
+      box-shadow: 0 0 12px var(--cyan);
+    }
+    .meter-fill.shield.partial {
+      background: var(--gold);
+      box-shadow: 0 0 10px var(--gold);
+    }
+
+    .meter-fill.rail {
+      background: linear-gradient(90deg, var(--cyan), #72f6ff);
+    }
+    .meter-fill.rail.charged {
+      background: linear-gradient(90deg, var(--gold), #ffffff);
+      box-shadow: 0 0 14px var(--gold);
+    }
+
+    .meter-fill.spread {
+      background: var(--cyan);
+    }
+    .meter-fill.spread.overheated {
+      background: linear-gradient(90deg, #ff2248, #ff6b81);
+      box-shadow: 0 0 14px rgba(255, 43, 74, 0.85);
+    }
+
+    .dodge-badge {
+      font-family: 'Audiowide', sans-serif;
+      font-size: 12px;
+      letter-spacing: 0.08em;
+      padding: 9px 14px;
+      background: var(--bg-dark);
+      border: 1.5px solid rgba(140, 180, 220, 0.4);
+      color: rgba(180, 210, 240, 0.65);
+      clip-path: polygon(0 0, calc(100% - 8px) 0, 100% 8px, 100% 100%, 8px 100%, 0 calc(100% - 8px));
+    }
+
+    .dodge-badge.ready {
+      border-color: var(--cyan);
+      color: var(--cyan);
+      box-shadow: 0 0 14px rgba(0, 240, 255, 0.28);
+    }
+
+    .dodge-badge.active {
+      background: var(--cyan);
+      color: #070c1a;
+      border-color: #ffffff;
+    }
+
+    /* --- Full-Screen Title / Pause / Game Over Overlays --- */
+    .screen-overlay {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      pointer-events: auto;
+      background: radial-gradient(circle at 50% 45%, rgba(8, 16, 36, 0.25) 0%, rgba(5, 9, 20, 0.72) 100%);
+    }
+
+    .title-frame {
+      text-align: center;
+      max-width: 620px;
+      width: 100%;
+      padding: 26px 28px;
+      background: rgba(7, 13, 28, 0.76);
+      border: 2px solid var(--cyan);
+      clip-path: polygon(0 0, calc(100% - 22px) 0, 100% 22px, 100% 100%, 22px 100%, 0 calc(100% - 22px));
+      box-shadow: 0 0 40px rgba(0, 240, 255, 0.22);
+    }
+
+    .eyebrow {
+      font-size: 13px;
+      font-weight: 700;
+      letter-spacing: 0.26em;
+      color: var(--gold);
+      margin-bottom: 6px;
+    }
+
+    .game-title {
+      font-family: 'Audiowide', sans-serif;
+      font-size: clamp(34px, 7vw, 60px);
+      line-height: 1.05;
+      letter-spacing: 0.08em;
+      color: #ffffff;
+      text-shadow: 0 0 22px rgba(0, 240, 255, 0.8), 0 0 4px var(--magenta);
+      margin-bottom: 22px;
+    }
+
+    .cta-btn {
+      font-family: 'Audiowide', sans-serif;
+      font-size: 18px;
+      letter-spacing: 0.1em;
+      color: #070c1a;
+      background: linear-gradient(90deg, var(--cyan), #72f6ff);
+      border: none;
+      padding: 14px 36px;
+      min-height: 48px;
+      cursor: pointer;
+      clip-path: polygon(0 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 14px 100%, 0 calc(100% - 14px));
+      box-shadow: 0 0 24px rgba(0, 240, 255, 0.55);
+      transition: transform 0.12s, box-shadow 0.12s;
+    }
+
+    .cta-btn:hover {
+      transform: scale(1.03);
+      box-shadow: 0 0 34px rgba(0, 240, 255, 0.85);
+    }
+
+    .cta-btn:active {
+      transform: scale(0.98);
+    }
+
+    .cta-btn:disabled {
+      opacity: 0.65;
+      cursor: wait;
+    }
+
+    .go-stats {
+      display: flex;
+      justify-content: center;
+      gap: 24px;
+      margin: 16px 0 22px;
+      flex-wrap: wrap;
+    }
+
+    .go-stat-box {
+      padding: 10px 18px;
+      background: rgba(0, 240, 255, 0.08);
+      border: 1px solid rgba(0, 240, 255, 0.4);
+      min-width: 120px;
+    }
+
+    /* --- Touch-First 4-Way Joypad & Action Controls --- */
+    #touch-controls {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      z-index: 12;
+    }
+
+    #touch-joypad-zone {
+      position: absolute;
+      left: max(10px, env(safe-area-inset-left));
+      bottom: max(10px, env(safe-area-inset-bottom));
+      width: 176px;
+      height: 176px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      pointer-events: auto;
+      touch-action: none;
+    }
+
+    #touch-joypad {
+      position: relative;
+      width: 136px;
+      height: 136px;
+      border-radius: 50%;
+      background: radial-gradient(circle at center, rgba(0, 240, 255, 0.14) 0%, rgba(7, 14, 30, 0.78) 72%);
+      border: 2px solid rgba(0, 240, 255, 0.65);
+      box-shadow: 0 0 22px rgba(0, 240, 255, 0.24), inset 0 0 18px rgba(0, 240, 255, 0.14);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: border-color 0.12s, box-shadow 0.12s;
+    }
+
+    #touch-joypad.active {
+      border-color: var(--cyan);
+      box-shadow: 0 0 28px rgba(0, 240, 255, 0.48), inset 0 0 22px rgba(0, 240, 255, 0.25);
+    }
+
+    .joypad-ring-inner {
+      position: absolute;
+      inset: 16px;
+      border-radius: 50%;
+      border: 1px dashed rgba(0, 240, 255, 0.32);
+      pointer-events: none;
+    }
+
+    .joypad-dir {
+      position: absolute;
+      font-family: 'Audiowide', sans-serif;
+      font-size: 13px;
+      line-height: 1;
+      color: rgba(155, 225, 255, 0.55);
+      text-shadow: 0 0 6px rgba(0, 240, 255, 0.3);
+      pointer-events: none;
+      transition: color 0.08s, transform 0.08s, text-shadow 0.08s;
+    }
+
+    .joypad-dir.up { top: 8px; left: 50%; transform: translateX(-50%); }
+    .joypad-dir.down { bottom: 8px; left: 50%; transform: translateX(-50%); }
+    .joypad-dir.left { left: 10px; top: 50%; transform: translateY(-50%); }
+    .joypad-dir.right { right: 10px; top: 50%; transform: translateY(-50%); }
+
+    .joypad-dir.lit {
+      color: #ffffff;
+      text-shadow: 0 0 12px var(--cyan), 0 0 4px #ffffff;
+    }
+
+    .joypad-dir.up.lit { transform: translateX(-50%) scale(1.22); }
+    .joypad-dir.down.lit { transform: translateX(-50%) scale(1.22); }
+    .joypad-dir.left.lit { transform: translateY(-50%) scale(1.22); }
+    .joypad-dir.right.lit { transform: translateY(-50%) scale(1.22); }
+
+    #touch-joypad-knob {
+      width: 52px;
+      height: 52px;
+      border-radius: 50%;
+      background: radial-gradient(circle at 35% 35%, #b8fbff 0%, var(--cyan) 52%, #007ca8 100%);
+      border: 2px solid #ffffff;
+      box-shadow: 0 0 18px rgba(0, 240, 255, 0.72);
+      pointer-events: none;
+      transform: translate3d(0, 0, 0);
+      will-change: transform;
+    }
+
+    .touch-action-cluster {
+      position: absolute;
+      right: max(16px, env(safe-area-inset-right));
+      bottom: max(18px, env(safe-area-inset-bottom));
+      display: flex;
+      gap: 12px;
+      pointer-events: auto;
+    }
+
+    /* Upper-Right Wide-Spread Aim Thumb Pad */
+    #touch-aimpad-zone {
+      position: absolute;
+      right: max(12px, env(safe-area-inset-right));
+      top: max(68px, calc(env(safe-area-inset-top) + 60px));
+      width: 136px;
+      height: 136px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      pointer-events: auto;
+      touch-action: none;
+    }
+
+    #touch-aimpad {
+      --aim-color: #00f0ff;
+      --aim-glow: rgba(0, 240, 255, 0.45);
+      --aim-tint: rgba(0, 240, 255, 0.14);
+      position: relative;
+      width: 108px;
+      height: 108px;
+      border-radius: 50%;
+      background: radial-gradient(circle at center, var(--aim-tint) 0%, rgba(7, 14, 30, 0.82) 72%);
+      border: 2px solid var(--aim-color);
+      box-shadow: 0 0 18px var(--aim-glow), inset 0 0 14px var(--aim-tint);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: border-color 0.12s, box-shadow 0.12s, background 0.12s;
+    }
+
+    #touch-aimpad.active {
+      box-shadow: 0 0 28px var(--aim-glow), inset 0 0 22px var(--aim-tint);
+    }
+
+    #touch-aimpad.overheated {
+      --aim-color: #ff2b4a;
+      --aim-glow: rgba(255, 43, 74, 0.6);
+      --aim-tint: rgba(255, 43, 74, 0.22);
+      background: radial-gradient(circle at center, rgba(255, 43, 74, 0.24) 0%, rgba(28, 8, 16, 0.88) 74%);
+      animation: aimpadOverheatPulse 0.85s ease-in-out infinite;
+    }
+
+    @keyframes aimpadOverheatPulse {
+      0%, 100% {
+        box-shadow: 0 0 18px rgba(255, 43, 74, 0.45), inset 0 0 14px rgba(255, 43, 74, 0.2);
+      }
+      50% {
+        box-shadow: 0 0 30px rgba(255, 43, 74, 0.82), inset 0 0 22px rgba(255, 43, 74, 0.36);
+      }
+    }
+
+    .aimpad-heat-svg {
+      position: absolute;
+      inset: -6px;
+      width: calc(100% + 12px);
+      height: calc(100% + 12px);
+      pointer-events: none;
+      transform: rotate(-90deg);
+      overflow: visible;
+    }
+
+    .aimpad-heat-track {
+      fill: none;
+      stroke: rgba(160, 210, 255, 0.16);
+      stroke-width: 4.5;
+    }
+
+    .aimpad-heat-arc {
+      fill: none;
+      stroke: var(--aim-color);
+      stroke-width: 5;
+      stroke-linecap: round;
+      stroke-dasharray: 320.44;
+      stroke-dashoffset: 320.44;
+      filter: drop-shadow(0 0 5px var(--aim-glow));
+    }
+
+    .aimpad-ring-inner {
+      position: absolute;
+      inset: 14px;
+      border-radius: 50%;
+      border: 1px dashed var(--aim-color);
+      opacity: 0.42;
+      pointer-events: none;
+    }
+
+    .aimpad-cross-h,
+    .aimpad-cross-v {
+      position: absolute;
+      background: var(--aim-color);
+      opacity: 0.24;
+      pointer-events: none;
+    }
+
+    .aimpad-cross-h {
+      width: 72%;
+      height: 1px;
+    }
+
+    .aimpad-cross-v {
+      width: 1px;
+      height: 72%;
+    }
+
+    .aimpad-tick {
+      position: absolute;
+      font-family: 'Audiowide', sans-serif;
+      font-size: 10px;
+      line-height: 1;
+      color: var(--aim-color);
+      opacity: 0.62;
+      text-shadow: 0 0 5px var(--aim-glow);
+      pointer-events: none;
+      transition: color 0.08s, transform 0.08s, text-shadow 0.08s, opacity 0.08s;
+    }
+
+    .aimpad-tick.up { top: 6px; left: 50%; transform: translateX(-50%); }
+    .aimpad-tick.down { bottom: 6px; left: 50%; transform: translateX(-50%); }
+    .aimpad-tick.left { left: 7px; top: 50%; transform: translateY(-50%); }
+    .aimpad-tick.right { right: 7px; top: 50%; transform: translateY(-50%); }
+
+    .aimpad-tick.lit {
+      color: #ffffff;
+      opacity: 1;
+      text-shadow: 0 0 10px var(--aim-color), 0 0 4px #ffffff;
+    }
+
+    .aimpad-tick.up.lit { transform: translateX(-50%) scale(1.22); }
+    .aimpad-tick.down.lit { transform: translateX(-50%) scale(1.22); }
+    .aimpad-tick.left.lit { transform: translateY(-50%) scale(1.22); }
+    .aimpad-tick.right.lit { transform: translateY(-50%) scale(1.22); }
+
+    #touch-aimpad.overheated .aimpad-tick {
+      opacity: 0.3;
+    }
+
+    .aimpad-label {
+      position: absolute;
+      bottom: -18px;
+      left: 50%;
+      transform: translateX(-50%);
+      font-family: 'Audiowide', sans-serif;
+      font-size: 9px;
+      letter-spacing: 0.14em;
+      color: var(--aim-color);
+      background: rgba(7, 12, 26, 0.72);
+      padding: 1px 6px;
+      border-radius: 3px;
+      text-shadow: 0 0 6px #070c1a, 0 1px 2px #070c1a;
+      pointer-events: none;
+      white-space: nowrap;
+    }
+
+    #touch-aimpad-knob {
+      position: relative;
+      width: 40px;
+      height: 40px;
+      border-radius: 50%;
+      background: radial-gradient(circle at 35% 35%, #e6ffff 0%, var(--aim-color) 55%, rgba(7, 14, 30, 0.92) 100%);
+      border: 2px solid #ffffff;
+      box-shadow: 0 0 16px var(--aim-glow);
+      pointer-events: none;
+      transform: translate3d(0, 0, 0);
+      will-change: transform;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: opacity 0.12s, background 0.12s, box-shadow 0.12s;
+    }
+
+    #touch-aimpad-knob::after {
+      content: '';
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      border: 1.5px solid #070c1a;
+      background: rgba(255, 255, 255, 0.85);
+    }
+
+    #touch-aimpad.overheated #touch-aimpad-knob {
+      opacity: 0.28;
+      border-color: rgba(255, 130, 145, 0.65);
+    }
+
+    .aimpad-cooldown-text {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: 'Audiowide', sans-serif;
+      font-size: 20px;
+      letter-spacing: 0.04em;
+      color: #ffdfe6;
+      text-shadow: 0 0 12px rgba(255, 43, 74, 0.95), 0 0 4px #070c1a;
+      pointer-events: none;
+      z-index: 2;
+    }
+
+    .touch-btn {
+      min-width: 68px;
+      min-height: 68px;
+      padding: 8px 12px;
+      font-family: 'Audiowide', sans-serif;
+      font-size: 12px;
+      letter-spacing: 0.06em;
+      border-radius: 0;
+      clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 10px 100%, 0 calc(100% - 10px));
+      cursor: pointer;
+      touch-action: none;
+    }
+
+    .touch-btn.dodge {
+      color: var(--cyan);
+      background: rgba(0, 32, 54, 0.82);
+      border: 2px solid var(--cyan);
+      box-shadow: 0 0 16px rgba(0, 240, 255, 0.35);
+    }
+
+    .touch-btn.rail {
+      color: var(--gold);
+      background: rgba(48, 34, 8, 0.84);
+      border: 2px solid var(--gold);
+      box-shadow: 0 0 16px rgba(255, 212, 38, 0.35);
+    }
+
+    .touch-btn.rail.charging {
+      background: var(--gold);
+      color: #070c1a;
+    }
+
+    /* Compact Phone Landscape Adjustments */
+    @media (max-height: 460px), (max-width: 720px) {
+      .hud-plate {
+        padding: 5px 10px;
+      }
+      .stat-val {
+        font-size: 16px;
+      }
+      .meter-card {
+        width: 124px;
+        padding: 4px 8px;
+      }
+      .dodge-badge {
+        padding: 6px 9px;
+        font-size: 11px;
+      }
+      .title-frame {
+        padding: 16px 20px;
+      }
+      #touch-joypad-zone {
+        width: 146px;
+        height: 146px;
+        left: max(8px, env(safe-area-inset-left));
+        bottom: max(6px, env(safe-area-inset-bottom));
+      }
+      #touch-joypad {
+        width: 116px;
+        height: 116px;
+      }
+      #touch-joypad-knob {
+        width: 44px;
+        height: 44px;
+      }
+      #touch-aimpad-zone {
+        width: 118px;
+        height: 118px;
+        right: max(10px, env(safe-area-inset-right));
+        top: max(58px, calc(env(safe-area-inset-top) + 52px));
+      }
+      #touch-aimpad {
+        width: 96px;
+        height: 96px;
+      }
+      #touch-aimpad-knob {
+        width: 34px;
+        height: 34px;
+      }
+      .touch-btn {
+        min-width: 62px;
+        min-height: 62px;
+        font-size: 11px;
+      }
+      .touch-action-cluster {
+        right: max(12px, env(safe-area-inset-right));
+        bottom: max(12px, env(safe-area-inset-bottom));
+        gap: 10px;
+      }
+    }
+
+    /* Portrait Phone Safe Clearance above Joypad & Action Buttons and below wrapped top-right HUD */
+    @media (max-width: 600px) and (orientation: portrait) {
+      .hud-bottom-row.touch-active {
+        margin-bottom: 150px;
+      }
+      #touch-aimpad-zone {
+        top: max(108px, calc(env(safe-area-inset-top) + 98px));
+      }
+    }
+
+    /* --- Holographic Sector Sky-Banner (5s non-blocking intro) --- */
+    #sector-banner {
+      position: absolute;
+      top: max(76px, calc(env(safe-area-inset-top) + 64px));
+      left: 50%;
+      transform: translateX(-50%);
+      pointer-events: none;
+      text-align: center;
+      padding: 8px 26px;
+      background: linear-gradient(90deg, rgba(0, 240, 255, 0) 0%, rgba(4, 14, 34, 0.84) 18%, rgba(4, 14, 34, 0.84) 82%, rgba(0, 240, 255, 0) 100%);
+      border-top: 1.5px solid rgba(0, 240, 255, 0.75);
+      border-bottom: 1.5px solid rgba(0, 240, 255, 0.45);
+      z-index: 8;
+      white-space: nowrap;
+      animation: bannerFadePulse 0.4s ease-out;
+    }
+
+    @keyframes bannerFadePulse {
+      from { opacity: 0; transform: translateX(-50%) scale(0.92); }
+      to { opacity: 1; transform: translateX(-50%) scale(1); }
+    }
+
+    #sector-banner-code {
+      font-family: 'Audiowide', sans-serif;
+      font-size: 11px;
+      letter-spacing: 0.28em;
+      color: var(--cyan);
+      text-shadow: 0 0 10px rgba(0, 240, 255, 0.75);
+    }
+
+    #sector-banner-name {
+      font-family: 'Audiowide', sans-serif;
+      font-size: clamp(16px, 2.8vw, 24px);
+      letter-spacing: 0.14em;
+      color: #ffffff;
+      text-shadow: 0 0 16px rgba(0, 240, 255, 0.7);
+    }
+
+    /* --- Vent-Ready & Shield Pulse HUD highlights --- */
+    .meter-card.spread-card.vent-ready {
+      border-color: #ff9e00;
+      box-shadow: 0 0 18px rgba(255, 158, 0, 0.72);
+      animation: ventPulse 0.45s ease-in-out infinite;
+    }
+
+    @keyframes ventPulse {
+      0%, 100% { box-shadow: 0 0 12px rgba(255, 158, 0, 0.45); }
+      50% { box-shadow: 0 0 24px rgba(255, 196, 38, 0.92); }
+    }
+
+    .meter-card.shield-pulsing {
+      border-color: #ffffff;
+      box-shadow: 0 0 22px rgba(0, 240, 255, 0.92);
+    }
+
+    .touch-btn.pulse {
+      color: #7cff3b;
+      background: rgba(12, 38, 22, 0.84);
+      border: 2px solid #7cff3b;
+      box-shadow: 0 0 14px rgba(124, 255, 59, 0.35);
+    }
+
+    /* --- Between-Sector Overclock Upgrade Overlay --- */
+    .upgrade-frame {
+      max-width: 780px;
+      width: 100%;
+      padding: 22px 24px;
+      background: rgba(6, 12, 26, 0.9);
+      border: 2px solid var(--cyan);
+      clip-path: polygon(0 0, calc(100% - 20px) 0, 100% 20px, 100% 100%, 20px 100%, 0 calc(100% - 20px));
+      box-shadow: 0 0 42px rgba(0, 240, 255, 0.25);
+      text-align: center;
+    }
+
+    .upgrade-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+      gap: 14px;
+      margin-top: 16px;
+    }
+
+    .upgrade-card {
+      pointer-events: auto;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      text-align: left;
+      gap: 8px;
+      padding: 14px 16px;
+      background: rgba(12, 22, 46, 0.86);
+      border: 1.5px solid rgba(0, 240, 255, 0.55);
+      color: var(--text-main);
+      cursor: pointer;
+      clip-path: polygon(0 0, calc(100% - 12px) 0, 100% 12px, 100% 100%, 12px 100%, 0 calc(100% - 12px));
+      transition: transform 0.12s, border-color 0.12s, box-shadow 0.12s, background 0.12s;
+    }
+
+    .upgrade-card:hover, .upgrade-card:focus-visible {
+      transform: translateY(-2px);
+      border-color: var(--gold);
+      background: rgba(20, 36, 70, 0.94);
+      box-shadow: 0 0 22px rgba(255, 212, 38, 0.35);
+      outline: none;
+    }
+
+    .upgrade-tag {
+      font-family: 'Audiowide', sans-serif;
+      font-size: 10px;
+      letter-spacing: 0.16em;
+      color: #070c1a;
+      background: var(--cyan);
+      padding: 2px 8px;
+    }
+
+    .upgrade-name {
+      font-family: 'Audiowide', sans-serif;
+      font-size: 15px;
+      letter-spacing: 0.06em;
+      color: #ffffff;
+    }
+
+    .upgrade-desc {
+      font-size: 13px;
+      line-height: 1.35;
+      color: rgba(210, 234, 255, 0.88);
+    }
+  </style>
+</head>
+<body>
+  <div id="viewport">
+    <canvas id="game-canvas"></canvas>
+
+    <!-- Live Gameplay HUD -->
+    <div id="hud-root" class="hidden">
+      <div class="hud-top-row">
+        <div class="hud-plate hud-score-block">
+          <span id="hud-wave" class="wave-pill">W01</span>
+          <div class="stat-col">
+            <span class="stat-label">SCORE</span>
+            <span id="hud-score" class="stat-val">0</span>
+          </div>
+          <div class="stat-col">
+            <span class="stat-label">BEST</span>
+            <span id="hud-best" class="stat-val sub">0</span>
+          </div>
+          <span id="hud-combo" class="combo-badge hidden">x2</span>
+        </div>
+
+        <div class="hud-right-block">
+          <div class="hud-plate hull-box">
+            <span class="stat-label">HULL</span>
+            <div id="hud-hull-pips" class="hull-pips"></div>
+          </div>
+          <button id="btn-autofire" class="hud-btn" type="button">AUTO ON</button>
+          <button id="btn-mute" class="hud-btn" type="button">AUDIO ON</button>
+          <button id="btn-pause" class="hud-btn" type="button">PAUSE</button>
+        </div>
+      </div>
+
+      <div id="sector-banner" class="hidden">
+        <div id="sector-banner-code">SECTOR 01</div>
+        <div id="sector-banner-name">OUTER CAUSEWAY</div>
+      </div>
+
+      <div id="boss-panel" class="hidden">
+        <div class="boss-header">
+          <span id="boss-name">AEGIS DREADNOUGHT MK-1</span>
+          <span id="boss-timer">45.0s</span>
+        </div>
+        <div class="boss-bar-track">
+          <div id="boss-timer-fill"></div>
+        </div>
+        <div id="boss-ports">THERMAL PORTS 4/4</div>
+      </div>
+
+      <div id="hud-bottom-row" class="hud-bottom-row">
+        <div id="meter-shield-card" class="meter-card">
+          <div id="meter-shield-label" class="meter-label">SHIELD 2/2</div>
+          <div class="meter-track">
+            <div id="meter-shield-fill" class="meter-fill shield ready" style="width: 100%"></div>
+          </div>
+        </div>
+
+        <div id="meter-dodge-badge" class="dodge-badge ready">DODGE READY</div>
+
+        <div id="meter-spread-card" class="meter-card spread-card">
+          <div class="meter-label-row">
+            <span id="meter-spread-label" class="meter-label">SPREAD LMB</span>
+            <span id="meter-spread-value" class="meter-value">READY</span>
+          </div>
+          <div class="meter-track">
+            <div id="meter-spread-fill" class="meter-fill spread" style="width: 0%"></div>
+          </div>
+        </div>
+
+        <div class="meter-card">
+          <div id="meter-rail-label" class="meter-label">RAIL GUN</div>
+          <div class="meter-track">
+            <div id="meter-rail-fill" class="meter-fill rail" style="width: 0%"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Touch Controls (4-Way Virtual Joypad + Action Buttons on mobile/touch during gameplay) -->
+    <div id="touch-controls" class="hidden">
+      <div id="touch-joypad-zone" aria-label="4-way flight joypad: Left, Right, Up, Down">
+        <div id="touch-joypad">
+          <div class="joypad-ring-inner"></div>
+          <span id="joypad-up" class="joypad-dir up" aria-hidden="true">▲</span>
+          <span id="joypad-down" class="joypad-dir down" aria-hidden="true">▼</span>
+          <span id="joypad-left" class="joypad-dir left" aria-hidden="true">◀</span>
+          <span id="joypad-right" class="joypad-dir right" aria-hidden="true">▶</span>
+          <div id="touch-joypad-knob"></div>
+        </div>
+      </div>
+      <div id="touch-aimpad-zone" aria-label="Wide-spread weapon aim thumb pad">
+        <div id="touch-aimpad">
+          <svg class="aimpad-heat-svg" viewBox="0 0 108 108" aria-hidden="true">
+            <circle class="aimpad-heat-track" cx="54" cy="54" r="51"></circle>
+            <circle id="aimpad-heat-arc" class="aimpad-heat-arc" cx="54" cy="54" r="51"></circle>
+          </svg>
+          <div class="aimpad-ring-inner"></div>
+          <div class="aimpad-cross-h" aria-hidden="true"></div>
+          <div class="aimpad-cross-v" aria-hidden="true"></div>
+          <span id="aimpad-up" class="aimpad-tick up" aria-hidden="true">▲</span>
+          <span id="aimpad-down" class="aimpad-tick down" aria-hidden="true">▼</span>
+          <span id="aimpad-left" class="aimpad-tick left" aria-hidden="true">◀</span>
+          <span id="aimpad-right" class="aimpad-tick right" aria-hidden="true">▶</span>
+          <div id="touch-aimpad-knob"></div>
+          <span id="aimpad-cooldown-text" class="aimpad-cooldown-text hidden" aria-hidden="true">10s</span>
+          <span id="aimpad-label" class="aimpad-label" aria-hidden="true">AIM</span>
+        </div>
+      </div>
+      <div class="touch-action-cluster">
+        <button id="btn-touch-pulse" class="touch-btn pulse" type="button">PULSE</button>
+        <button id="btn-touch-dodge" class="touch-btn dodge" type="button">DODGE</button>
+        <button id="btn-touch-rail" class="touch-btn rail" type="button">RAIL</button>
+      </div>
+    </div>
+
+    <!-- Title Overlay over live 3D Dreadnought -->
+    <div id="title-overlay" class="screen-overlay">
+      <div class="title-frame">
+        <div id="title-best" class="eyebrow">DREADNOUGHT ASSAULT</div>
+        <h1 class="game-title">TITAN DRIFT</h1>
+        <button id="btn-start" class="cta-btn" type="button">LAUNCH SORTIE</button>
+      </div>
+    </div>
+
+    <!-- Between-Sector Overclock Upgrade Overlay -->
+    <div id="upgrade-overlay" class="screen-overlay hidden">
+      <div class="upgrade-frame">
+        <div class="eyebrow">SECTOR CLEARED // SELECT OVERCLOCK</div>
+        <h2 class="game-title" style="font-size: clamp(24px, 4.5vw, 36px); margin-bottom: 6px;">FLIGHT SUIT OVERCLOCK</h2>
+        <div id="upgrade-grid" class="upgrade-grid"></div>
+      </div>
+    </div>
+
+    <!-- Pause Overlay -->
+    <div id="pause-overlay" class="screen-overlay hidden">
+      <div class="title-frame">
+        <div class="eyebrow">SYSTEM PAUSED</div>
+        <h2 class="game-title" style="font-size: 36px;">SORTIE ON HOLD</h2>
+        <button id="btn-resume" class="cta-btn" type="button">RESUME</button>
+      </div>
+    </div>
+
+    <!-- Game Over Overlay -->
+    <div id="gameover-overlay" class="screen-overlay hidden">
+      <div class="title-frame">
+        <div id="go-reason" class="eyebrow">FLIGHT SUIT CRITICAL</div>
+        <h2 class="game-title" style="font-size: 40px;">SORTIE ENDED</h2>
+        <div class="go-stats">
+          <div class="go-stat-box">
+            <div class="stat-label">FINAL SCORE</div>
+            <div id="go-score" class="stat-val">0</div>
+          </div>
+          <div class="go-stat-box">
+            <div class="stat-label">BEST SCORE</div>
+            <div id="go-best" class="stat-val sub">0</div>
+          </div>
+          <div class="go-stat-box">
+            <div class="stat-label">REACHED</div>
+            <div id="go-wave" class="stat-val" style="color: var(--cyan);">WAVE 01</div>
+          </div>
+        </div>
+        <button id="btn-restart" class="cta-btn" type="button">RETRY SORTIE</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (function detectTitanDriftDevice() {
+      var valid = { desktop: true, mobile: true, vr: true, ar: true };
+      var detected = 'desktop';
+      try {
+        var params = new URLSearchParams(window.location.search);
+        var override = (params.get('device') || '').toLowerCase();
+        if (valid[override]) {
+          detected = override;
+        } else {
+          var ua = navigator.userAgent || '';
+          if (/HoloLens|MagicLeap|Rokid|XREAL|Nreal/i.test(ua)) {
+            detected = 'ar';
+          } else if (/Oculus|Quest|Pico|Vive|Valve Index|WebVR|VRBrowser/i.test(ua)) {
+            detected = 'vr';
+          } else {
+            var coarse = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
+            var mobileUa = /Android|iPhone|iPad|iPod|Mobile/i.test(ua);
+            var narrow = window.innerWidth <= 900 || window.innerHeight <= 460;
+            detected = (mobileUa || (coarse && narrow)) ? 'mobile' : 'desktop';
+          }
+        }
+      } catch (_) {
+        detected = 'desktop';
+      }
+      window.__TITAN_DRIFT_DEVICE__ = detected;
+      document.documentElement.dataset.deviceType = detected;
+    })();
+  </script>
+  <script type="module" src="dist/bundle.js"></script>
+</body>
+</html>

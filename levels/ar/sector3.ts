@@ -1,3 +1,4 @@
+import { createHologramPoolConfig, HOLOGRAM_POOL_FILE } from '../../pools/hologramPool';
 import { POOL_CAPACITIES_SECTOR3_AR } from '../../pools/pool_sector3_ar';
 import { SECTORS } from '../../src/sectors';
 import type { DeviceLevelDefinition } from '../levelTypes';
@@ -10,6 +11,7 @@ export const LEVEL_SECTOR3_AR: DeviceLevelDefinition = {
   sectorIndex: 3,
   deviceType: 'ar',
   poolFile: 'pools/pool_sector3_ar.ts',
+  hologramPoolFile: HOLOGRAM_POOL_FILE,
   imagesDir: 'levels/ar/images_sector3_ar',
   sector: {
     ...baseSector,
@@ -40,4 +42,5 @@ export const LEVEL_SECTOR3_AR: DeviceLevelDefinition = {
   },
   images: IMAGES_SECTOR3_AR,
   poolCapacities: POOL_CAPACITIES_SECTOR3_AR,
+  hologramPool: createHologramPoolConfig('ar', baseSector.code),
 };

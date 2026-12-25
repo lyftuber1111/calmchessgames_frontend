@@ -137,8 +137,1107 @@ var init_sectors = __esm({
   }
 });
 
-// src/gunship.ts
+// src/sectorHologram.ts
 import * as THREE from "three";
+function ensureCcw(pts) {
+  const vecs = pts.map((p) => new THREE.Vector2(p.x, p.y));
+  return THREE.ShapeUtils.isClockWise(vecs) ? [...pts].reverse() : pts;
+}
+function ensureCw(pts) {
+  const vecs = pts.map((p) => new THREE.Vector2(p.x, p.y));
+  return THREE.ShapeUtils.isClockWise(vecs) ? pts : [...pts].reverse();
+}
+function shapeFromPts(pts, holes) {
+  const ccw = ensureCcw(pts);
+  const s = new THREE.Shape();
+  s.moveTo(ccw[0].x, ccw[0].y);
+  for (let i = 1; i < ccw.length; i++) {
+    s.lineTo(ccw[i].x, ccw[i].y);
+  }
+  s.closePath();
+  if (holes) {
+    for (const hPts of holes) {
+      const cw = ensureCw(hPts);
+      const hole = new THREE.Path();
+      hole.moveTo(cw[0].x, cw[0].y);
+      for (let i = 1; i < cw.length; i++) {
+        hole.lineTo(cw[i].x, cw[i].y);
+      }
+      hole.closePath();
+      s.holes.push(hole);
+    }
+  }
+  return s;
+}
+function rectShape(x, y, w, h) {
+  return shapeFromPts([
+    { x, y },
+    { x: x + w, y },
+    { x: x + w, y: y + h },
+    { x, y: y + h }
+  ]);
+}
+function sampleArc(cx, cy, rx, ry, a0, a1, segs) {
+  const pts = [];
+  for (let i = 0; i <= segs; i++) {
+    const t = i / segs;
+    const a = a0 + (a1 - a0) * t;
+    pts.push({ x: cx + Math.cos(a) * rx, y: cy + Math.sin(a) * ry });
+  }
+  return pts;
+}
+function ribbonShape(spine, halfW = HALF_S) {
+  const n = spine.length;
+  const left = [];
+  const right = [];
+  for (let i = 0; i < n; i++) {
+    let tx = 0;
+    let ty = 0;
+    if (i > 0) {
+      const dx = spine[i].x - spine[i - 1].x;
+      const dy = spine[i].y - spine[i - 1].y;
+      const len = Math.hypot(dx, dy) || 1;
+      tx += dx / len;
+      ty += dy / len;
+    }
+    if (i < n - 1) {
+      const dx = spine[i + 1].x - spine[i].x;
+      const dy = spine[i + 1].y - spine[i].y;
+      const len = Math.hypot(dx, dy) || 1;
+      tx += dx / len;
+      ty += dy / len;
+    }
+    const tLen = Math.hypot(tx, ty) || 1;
+    tx /= tLen;
+    ty /= tLen;
+    const nx = -ty;
+    const ny = tx;
+    let miterScale = 1;
+    if (i > 0 && i < n - 1) {
+      const dx = spine[i + 1].x - spine[i].x;
+      const dy = spine[i + 1].y - spine[i].y;
+      const len = Math.hypot(dx, dy) || 1;
+      const segNx = -dy / len;
+      const segNy = dx / len;
+      const dot = nx * segNx + ny * segNy;
+      if (dot > 0.45) {
+        miterScale = Math.min(1.45, 1 / dot);
+      }
+    }
+    const off = halfW * miterScale;
+    left.push({ x: spine[i].x + nx * off, y: spine[i].y + ny * off });
+    right.push({ x: spine[i].x - nx * off, y: spine[i].y - ny * off });
+  }
+  return shapeFromPts([...left, ...right.reverse()]);
+}
+function stadiumContour(x0, y0, x1, y1, rx, ry, segs = 10) {
+  const pts = [];
+  pts.push(...sampleArc(x1 - rx, y0 + ry, rx, ry, -Math.PI * 0.5, 0, segs));
+  pts.push(...sampleArc(x1 - rx, y1 - ry, rx, ry, 0, Math.PI * 0.5, segs));
+  pts.push(...sampleArc(x0 + rx, y1 - ry, rx, ry, Math.PI * 0.5, Math.PI, segs));
+  pts.push(...sampleArc(x0 + rx, y0 + ry, rx, ry, Math.PI, Math.PI * 1.5, segs));
+  return pts;
+}
+function buildDContour(w, h, s) {
+  const r = Math.min(w * 0.52, h * 0.5);
+  const outer = [
+    { x: 0, y: 0 },
+    ...sampleArc(w - r, r, r, r, -Math.PI * 0.5, 0, 10),
+    ...sampleArc(w - r, h - r, r, r, 0, Math.PI * 0.5, 10),
+    { x: 0, y: h }
+  ];
+  const ir = Math.max(0.05, r - s);
+  const inner = [
+    { x: s, y: s },
+    ...sampleArc(w - s - ir, s + ir, ir, ir, -Math.PI * 0.5, 0, 10),
+    ...sampleArc(w - s - ir, h - s - ir, ir, ir, 0, Math.PI * 0.5, 10),
+    { x: s, y: h - s }
+  ];
+  return shapeFromPts(outer, [inner]);
+}
+function buildOvalRing(w, h, s) {
+  const rx = w * 0.5;
+  const ry = Math.min(h * 0.36, rx);
+  const outer = stadiumContour(0, 0, w, h, rx, ry, 10);
+  const irx = Math.max(0.05, rx - s);
+  const iry = Math.max(0.05, ry - s);
+  const inner = stadiumContour(s, s, w - s, h - s, irx, iry, 10);
+  return shapeFromPts(outer, [inner]);
+}
+function buildLoopBowl(x0, y0, x1, y1, s) {
+  const h = y1 - y0;
+  const w = x1 - x0;
+  const r = Math.min(h * 0.5, w * 0.55);
+  const outer = [
+    { x: x0, y: y0 },
+    ...sampleArc(x1 - r, y0 + r, r, r, -Math.PI * 0.5, 0, 9),
+    ...sampleArc(x1 - r, y1 - r, r, r, 0, Math.PI * 0.5, 9),
+    { x: x0, y: y1 }
+  ];
+  const ir = Math.max(0.04, r - s);
+  const inner = [
+    { x: x0 + s, y: y0 + s },
+    ...sampleArc(x1 - s - ir, y0 + s + ir, ir, ir, -Math.PI * 0.5, 0, 9),
+    ...sampleArc(x1 - s - ir, y1 - s - ir, ir, ir, 0, Math.PI * 0.5, 9),
+    { x: x0 + s, y: y1 - s }
+  ];
+  return shapeFromPts(outer, [inner]);
+}
+function buildS() {
+  const w = 0.68;
+  const rx = (w - STROKE) * 0.5;
+  const ry = (0.5 - HALF_S) * 0.5;
+  const cx = w * 0.5;
+  const topCy = 0.5 + ry;
+  const botCy = 0.5 - ry;
+  const upper = sampleArc(cx, topCy, rx, ry, 0.34, Math.PI * 1.5, 16);
+  const lower = sampleArc(cx, botCy, rx, ry, Math.PI * 0.5, -Math.PI * 0.88, 16);
+  return [ribbonShape([...upper, ...lower.slice(1)])];
+}
+function buildC() {
+  const w = 0.7;
+  const cx = w * 0.52;
+  const rx = w * 0.52 - HALF_S;
+  const ry = 0.5 - HALF_S;
+  const pts = sampleArc(cx, 0.5, rx, ry, 0.45, Math.PI * 2 - 0.45, 22);
+  return [ribbonShape(pts)];
+}
+function buildG() {
+  const w = 0.74;
+  const cx = w * 0.5;
+  const rx = w * 0.5 - HALF_S;
+  const ry = 0.5 - HALF_S;
+  const arcPts = sampleArc(cx, 0.5, rx, ry, 0.48, Math.PI * 1.94, 22);
+  const rightX = cx + rx;
+  const midY = 0.46;
+  return [
+    ribbonShape(arcPts),
+    rectShape(cx - 0.02, midY - HALF_S, rightX + HALF_S - (cx - 0.02), STROKE),
+    rectShape(rightX - HALF_S, 0.14, STROKE, midY - 0.14)
+  ];
+}
+function buildU() {
+  const w = 0.72;
+  const rx = (w - STROKE) * 0.5;
+  const cx = w * 0.5;
+  const cy = rx + HALF_S;
+  const pts = [
+    { x: HALF_S, y: 1 },
+    ...sampleArc(cx, cy, rx, rx, Math.PI, Math.PI * 2, 16),
+    { x: w - HALF_S, y: 1 }
+  ];
+  return [ribbonShape(pts)];
+}
+function buildJ() {
+  const w = 0.58;
+  const rx = (w - STROKE) * 0.5;
+  const cx = w * 0.5;
+  const cy = rx + HALF_S;
+  const pts = [
+    { x: w - HALF_S, y: 1 },
+    ...sampleArc(cx, cy, rx, rx, 0, -Math.PI * 0.92, 14)
+  ];
+  return [ribbonShape(pts)];
+}
+function build2() {
+  const w = 0.68;
+  const cx = w * 0.5;
+  const rx = (w - STROKE) * 0.5;
+  const ry = 0.22;
+  const cy = 1 - HALF_S - ry;
+  const arc = sampleArc(cx, cy, rx, ry, Math.PI * 0.96, -0.32, 16);
+  const diag = [
+    ...arc,
+    { x: HALF_S + 0.02, y: HALF_S + 0.02 }
+  ];
+  return [
+    ribbonShape(diag),
+    rectShape(0, 0, w, STROKE)
+  ];
+}
+function build3() {
+  const w = 0.68;
+  const cx = w * 0.48;
+  const rxTop = w * 0.5 - HALF_S;
+  const rxBot = w * 0.52 - HALF_S;
+  const ryTop = 0.21;
+  const ryBot = 0.23;
+  const topCy = 1 - HALF_S - ryTop;
+  const botCy = HALF_S + ryBot;
+  const upper = sampleArc(cx, topCy, rxTop, ryTop, Math.PI * 0.88, -Math.PI * 0.5, 14);
+  const lower = sampleArc(cx, botCy, rxBot, ryBot, Math.PI * 0.5, -Math.PI * 0.92, 14);
+  return [ribbonShape(upper), ribbonShape(lower)];
+}
+function build5() {
+  const w = 0.68;
+  const cx = w * 0.48;
+  const rx = w * 0.52 - HALF_S;
+  const ry = 0.25;
+  const cy = HALF_S + ry;
+  const arc = sampleArc(cx, cy, rx, ry, Math.PI * 0.72, -Math.PI * 0.92, 16);
+  return [
+    rectShape(0.04, 1 - STROKE, w - 0.08, STROKE),
+    rectShape(0.04, 0.52, STROKE, 0.48),
+    ribbonShape([{ x: 0.04 + HALF_S, y: 0.56 }, ...arc])
+  ];
+}
+function build6() {
+  const w = 0.68;
+  const bowlH = 0.58;
+  const bowl = buildOvalRing(w, bowlH, STROKE * 0.92);
+  const spine = [
+    { x: HALF_S, y: bowlH * 0.5 },
+    ...sampleArc(w * 0.52, 0.64, w * 0.52 - HALF_S, 0.36 - HALF_S, Math.PI, 0.28, 14)
+  ];
+  return [bowl, ribbonShape(spine)];
+}
+function build8() {
+  const w = 0.68;
+  const topBowl = buildOvalRing(w - 0.04, 0.53, STROKE * 0.9);
+  const shiftShape = (shape, dx, dy) => {
+    const outer = shape.getPoints(1).map((p) => ({ x: p.x + dx, y: p.y + dy }));
+    const holes = shape.holes.map((h) => h.getPoints(1).map((p) => ({ x: p.x + dx, y: p.y + dy })));
+    return shapeFromPts(outer, holes);
+  };
+  const botBowl = buildOvalRing(w, 0.56, STROKE * 0.92);
+  return [botBowl, shiftShape(topBowl, 0.02, 0.47)];
+}
+function build9() {
+  const w = 0.68;
+  const bowlH = 0.58;
+  const rawBowl = buildOvalRing(w, bowlH, STROKE * 0.92);
+  const outer = rawBowl.getPoints(1).map((p) => ({ x: p.x, y: p.y + (1 - bowlH) }));
+  const holes = rawBowl.holes.map((h) => h.getPoints(1).map((p) => ({ x: p.x, y: p.y + (1 - bowlH) })));
+  const topBowl = shapeFromPts(outer, holes);
+  const spine = [
+    { x: w - HALF_S, y: 1 - bowlH * 0.5 },
+    ...sampleArc(w * 0.48, 0.36, w * 0.52 - HALF_S, 0.36 - HALF_S, 0, -Math.PI + 0.28, 14)
+  ];
+  return [topBowl, ribbonShape(spine)];
+}
+function build3DSansSerifTextGeometry(label, letterHeight = 1.65, depth = 0.26, options) {
+  const lh = options?.letterHeight ?? letterHeight;
+  const d = options?.depth ?? depth;
+  const bevelSegments = options?.bevelSegments ?? 2;
+  const upper = label.toUpperCase();
+  const tracking = 0.13;
+  const shapes = [];
+  let cursorX = 0;
+  for (let i = 0; i < upper.length; i++) {
+    const ch = upper[i];
+    const def = GLYPHS[ch] ?? GLYPHS[" "];
+    const glyphShapes = def.build();
+    for (const s of glyphShapes) {
+      const outer = s.getPoints(1).map((p) => ({
+        x: (p.x + cursorX) * lh,
+        y: p.y * lh
+      }));
+      const holes = s.holes.map(
+        (h) => h.getPoints(1).map((p) => ({
+          x: (p.x + cursorX) * lh,
+          y: p.y * lh
+        }))
+      );
+      shapes.push(shapeFromPts(outer, holes));
+    }
+    cursorX += def.width + (i < upper.length - 1 ? tracking : 0);
+  }
+  const geo = new THREE.ExtrudeGeometry(shapes, {
+    depth: d,
+    bevelEnabled: true,
+    bevelThickness: 0.028,
+    bevelSize: 0.022,
+    bevelSegments,
+    curveSegments: 1
+  });
+  geo.computeBoundingBox();
+  if (geo.boundingBox) {
+    const cx = (geo.boundingBox.min.x + geo.boundingBox.max.x) * 0.5;
+    const cy = (geo.boundingBox.min.y + geo.boundingBox.max.y) * 0.5;
+    const cz = (geo.boundingBox.min.z + geo.boundingBox.max.z) * 0.5;
+    geo.translate(-cx, -cy, -cz);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+function createHologramMaterials(cyanHex = HOLOGRAM_CYAN_HEX) {
+  const holoFaceMat = new THREE.ShaderMaterial({
+    uniforms: {
+      uColor: { value: new THREE.Color(cyanHex) },
+      uOpacity: { value: 0 },
+      uTime: { value: 0 }
+    },
+    vertexShader: (
+      /* glsl */
+      `
+      varying vec3 vNormalView;
+      varying vec3 vViewDir;
+      varying vec3 vLocalPos;
+      void main() {
+        vLocalPos = position;
+        vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+        vNormalView = normalize(normalMatrix * normal);
+        vViewDir = normalize(-mvPos.xyz);
+        gl_Position = projectionMatrix * mvPos;
+      }
+    `
+    ),
+    fragmentShader: (
+      /* glsl */
+      `
+      uniform vec3 uColor;
+      uniform float uOpacity;
+      uniform float uTime;
+      varying vec3 vNormalView;
+      varying vec3 vViewDir;
+      varying vec3 vLocalPos;
+      void main() {
+        float ndv = abs(dot(normalize(vNormalView), normalize(vViewDir)));
+        float fresnel = pow(1.0 - clamp(ndv, 0.0, 1.0), 1.8);
+        float scan = 0.84 + 0.16 * sin(vLocalPos.y * 26.0 - uTime * 9.0);
+        vec3 col = mix(uColor * 0.92, vec3(0.55, 1.25, 1.38), fresnel * 0.72) * scan;
+        float alpha = uOpacity * (0.72 + fresnel * 0.26) * scan;
+        gl_FragColor = vec4(col, alpha);
+      }
+    `
+    ),
+    transparent: true,
+    depthWrite: false,
+    side: THREE.FrontSide,
+    fog: false
+  });
+  const holoEdgeMat = new THREE.LineBasicMaterial({
+    color: new THREE.Color(0, 1.32, 1.48),
+    transparent: true,
+    depthWrite: false,
+    opacity: 0,
+    fog: false
+  });
+  const ringPrimaryMat = new THREE.MeshBasicMaterial({
+    color: cyanHex,
+    transparent: true,
+    depthWrite: false,
+    opacity: 0,
+    fog: false
+  });
+  const ringSecondaryMat = new THREE.MeshBasicMaterial({
+    color: 6486271,
+    transparent: true,
+    depthWrite: false,
+    opacity: 0,
+    fog: false
+  });
+  return { holoFaceMat, holoEdgeMat, ringPrimaryMat, ringSecondaryMat };
+}
+var HOLOGRAM_HOLD_SECONDS, HOLOGRAM_FADE_SECONDS, HOLOGRAM_TOTAL_SECONDS, HOLOGRAM_SPIN_RATE_SCALE, HOLOGRAM_CAMERA_Z_DIST, HOLOGRAM_CYAN_HEX, HOLOGRAM_PARK_Y, STROKE, HALF_S, GLYPHS;
+var init_sectorHologram = __esm({
+  "src/sectorHologram.ts"() {
+    HOLOGRAM_HOLD_SECONDS = 2.5;
+    HOLOGRAM_FADE_SECONDS = 0.5;
+    HOLOGRAM_TOTAL_SECONDS = HOLOGRAM_HOLD_SECONDS + HOLOGRAM_FADE_SECONDS;
+    HOLOGRAM_SPIN_RATE_SCALE = 0.97;
+    HOLOGRAM_CAMERA_Z_DIST = 4;
+    HOLOGRAM_CYAN_HEX = 61695;
+    HOLOGRAM_PARK_Y = -1e4;
+    STROKE = 0.175;
+    HALF_S = STROKE * 0.5;
+    GLYPHS = {
+      " ": { width: 0.36, build: () => [] },
+      "-": { width: 0.48, build: () => [rectShape(0.04, 0.5 - HALF_S, 0.4, STROKE)] },
+      "/": {
+        width: 0.52,
+        build: () => [
+          shapeFromPts([
+            { x: 0, y: 0 },
+            { x: 0.16, y: 0 },
+            { x: 0.52, y: 1 },
+            { x: 0.36, y: 1 }
+          ])
+        ]
+      },
+      A: {
+        width: 0.76,
+        build: () => [
+          shapeFromPts(
+            [
+              { x: 0, y: 0 },
+              { x: 0.18, y: 0 },
+              { x: 0.25, y: 0.22 },
+              { x: 0.51, y: 0.22 },
+              { x: 0.58, y: 0 },
+              { x: 0.76, y: 0 },
+              { x: 0.47, y: 1 },
+              { x: 0.29, y: 1 }
+            ],
+            [
+              [
+                { x: 0.3, y: 0.38 },
+                { x: 0.46, y: 0.38 },
+                { x: 0.38, y: 0.74 }
+              ]
+            ]
+          )
+        ]
+      },
+      B: {
+        width: 0.7,
+        build: () => [
+          buildLoopBowl(0, 0, 0.7, 0.55, STROKE * 0.9),
+          buildLoopBowl(0, 0.44, 0.66, 1, STROKE * 0.9)
+        ]
+      },
+      C: { width: 0.7, build: buildC },
+      D: { width: 0.72, build: () => [buildDContour(0.72, 1, STROKE)] },
+      E: {
+        width: 0.64,
+        build: () => [
+          rectShape(0, 0, STROKE, 1),
+          rectShape(0, 1 - STROKE, 0.64, STROKE),
+          rectShape(0, 0.5 - HALF_S, 0.54, STROKE),
+          rectShape(0, 0, 0.64, STROKE)
+        ]
+      },
+      F: {
+        width: 0.62,
+        build: () => [
+          rectShape(0, 0, STROKE, 1),
+          rectShape(0, 1 - STROKE, 0.62, STROKE),
+          rectShape(0, 0.5 - HALF_S, 0.52, STROKE)
+        ]
+      },
+      G: { width: 0.74, build: buildG },
+      H: {
+        width: 0.72,
+        build: () => [
+          rectShape(0, 0, STROKE, 1),
+          rectShape(0.72 - STROKE, 0, STROKE, 1),
+          rectShape(0, 0.5 - HALF_S, 0.72, STROKE)
+        ]
+      },
+      I: { width: 0.24, build: () => [rectShape(0.03, 0, STROKE, 1)] },
+      J: { width: 0.58, build: buildJ },
+      K: {
+        width: 0.7,
+        build: () => [
+          rectShape(0, 0, STROKE, 1),
+          shapeFromPts([
+            { x: STROKE * 0.75, y: 0.44 },
+            { x: 0.5, y: 1 },
+            { x: 0.7, y: 1 },
+            { x: STROKE * 0.95, y: 0.36 }
+          ]),
+          shapeFromPts([
+            { x: 0.22, y: 0.54 },
+            { x: 0.36, y: 0.64 },
+            { x: 0.7, y: 0 },
+            { x: 0.5, y: 0 }
+          ])
+        ]
+      },
+      L: {
+        width: 0.6,
+        build: () => [
+          rectShape(0, 0, STROKE, 1),
+          rectShape(0, 0, 0.6, STROKE)
+        ]
+      },
+      M: {
+        width: 0.86,
+        build: () => [
+          rectShape(0, 0, STROKE, 1),
+          rectShape(0.86 - STROKE, 0, STROKE, 1),
+          shapeFromPts([
+            { x: 0, y: 1 },
+            { x: 0.18, y: 1 },
+            { x: 0.43, y: 0.34 },
+            { x: 0.68, y: 1 },
+            { x: 0.86, y: 1 },
+            { x: 0.51, y: 0.16 },
+            { x: 0.35, y: 0.16 }
+          ])
+        ]
+      },
+      N: {
+        width: 0.74,
+        build: () => [
+          rectShape(0, 0, STROKE, 1),
+          rectShape(0.74 - STROKE, 0, STROKE, 1),
+          shapeFromPts([
+            { x: 0, y: 1 },
+            { x: 0.19, y: 1 },
+            { x: 0.74, y: 0 },
+            { x: 0.55, y: 0 }
+          ])
+        ]
+      },
+      O: { width: 0.76, build: () => [buildOvalRing(0.76, 1, STROKE)] },
+      P: {
+        width: 0.68,
+        build: () => [
+          rectShape(0, 0, STROKE, 1),
+          buildLoopBowl(0, 0.42, 0.68, 1, STROKE * 0.92)
+        ]
+      },
+      Q: {
+        width: 0.78,
+        build: () => [
+          buildOvalRing(0.76, 1, STROKE),
+          shapeFromPts([
+            { x: 0.46, y: 0.24 },
+            { x: 0.58, y: 0.32 },
+            { x: 0.8, y: -0.04 },
+            { x: 0.66, y: -0.04 }
+          ])
+        ]
+      },
+      R: {
+        width: 0.7,
+        build: () => [
+          rectShape(0, 0, STROKE, 1),
+          buildLoopBowl(0, 0.43, 0.68, 1, STROKE * 0.92),
+          shapeFromPts([
+            { x: 0.34, y: 0.48 },
+            { x: 0.51, y: 0.48 },
+            { x: 0.72, y: 0 },
+            { x: 0.53, y: 0 }
+          ])
+        ]
+      },
+      S: { width: 0.68, build: buildS },
+      T: {
+        width: 0.68,
+        build: () => [
+          rectShape(0, 1 - STROKE, 0.68, STROKE),
+          rectShape(0.34 - HALF_S, 0, STROKE, 1)
+        ]
+      },
+      U: { width: 0.72, build: buildU },
+      V: {
+        width: 0.74,
+        build: () => [
+          shapeFromPts([
+            { x: 0, y: 1 },
+            { x: 0.19, y: 1 },
+            { x: 0.37, y: 0.26 },
+            { x: 0.55, y: 1 },
+            { x: 0.74, y: 1 },
+            { x: 0.46, y: 0 },
+            { x: 0.28, y: 0 }
+          ])
+        ]
+      },
+      W: {
+        width: 0.96,
+        build: () => [
+          shapeFromPts([
+            { x: 0, y: 1 },
+            { x: 0.17, y: 1 },
+            { x: 0.28, y: 0.3 },
+            { x: 0.41, y: 1 },
+            { x: 0.55, y: 1 },
+            { x: 0.68, y: 0.3 },
+            { x: 0.79, y: 1 },
+            { x: 0.96, y: 1 },
+            { x: 0.77, y: 0 },
+            { x: 0.6, y: 0 },
+            { x: 0.48, y: 0.64 },
+            { x: 0.36, y: 0 },
+            { x: 0.19, y: 0 }
+          ])
+        ]
+      },
+      X: {
+        width: 0.72,
+        build: () => [
+          shapeFromPts([
+            { x: 0, y: 1 },
+            { x: 0.2, y: 1 },
+            { x: 0.72, y: 0 },
+            { x: 0.52, y: 0 }
+          ]),
+          shapeFromPts([
+            { x: 0.52, y: 1 },
+            { x: 0.72, y: 1 },
+            { x: 0.2, y: 0 },
+            { x: 0, y: 0 }
+          ])
+        ]
+      },
+      Y: {
+        width: 0.72,
+        build: () => [
+          rectShape(0.36 - HALF_S, 0, STROKE, 0.52),
+          shapeFromPts([
+            { x: 0, y: 1 },
+            { x: 0.2, y: 1 },
+            { x: 0.36, y: 0.56 },
+            { x: 0.52, y: 1 },
+            { x: 0.72, y: 1 },
+            { x: 0.44, y: 0.42 },
+            { x: 0.28, y: 0.42 }
+          ])
+        ]
+      },
+      Z: {
+        width: 0.66,
+        build: () => [
+          rectShape(0, 1 - STROKE, 0.66, STROKE),
+          rectShape(0, 0, 0.66, STROKE),
+          shapeFromPts([
+            { x: 0.46, y: 1 - STROKE * 0.2 },
+            { x: 0.66, y: 1 - STROKE * 0.2 },
+            { x: 0.2, y: STROKE * 0.2 },
+            { x: 0, y: STROKE * 0.2 }
+          ])
+        ]
+      },
+      "0": { width: 0.66, build: () => [buildOvalRing(0.66, 1, STROKE)] },
+      "1": {
+        width: 0.44,
+        build: () => [
+          rectShape(0.22, 0, STROKE, 1),
+          shapeFromPts([
+            { x: 0.04, y: 0.74 },
+            { x: 0.24, y: 1 },
+            { x: 0.34, y: 1 },
+            { x: 0.14, y: 0.66 }
+          ])
+        ]
+      },
+      "2": { width: 0.68, build: build2 },
+      "3": { width: 0.68, build: build3 },
+      "4": {
+        width: 0.72,
+        build: () => [
+          rectShape(0.44, 0, STROKE, 1),
+          rectShape(0, 0.26, 0.72, STROKE),
+          shapeFromPts([
+            { x: 0, y: 0.26 },
+            { x: 0.18, y: 0.26 },
+            { x: 0.56, y: 1 },
+            { x: 0.4, y: 1 }
+          ])
+        ]
+      },
+      "5": { width: 0.68, build: build5 },
+      "6": { width: 0.68, build: build6 },
+      "7": {
+        width: 0.66,
+        build: () => [
+          rectShape(0, 1 - STROKE, 0.66, STROKE),
+          shapeFromPts([
+            { x: 0.46, y: 1 - STROKE * 0.2 },
+            { x: 0.66, y: 1 - STROKE * 0.2 },
+            { x: 0.3, y: 0 },
+            { x: 0.11, y: 0 }
+          ])
+        ]
+      },
+      "8": { width: 0.68, build: build8 },
+      "9": { width: 0.68, build: build9 }
+    };
+  }
+});
+
+// pools/hologramPool.ts
+import * as THREE2 from "three";
+function createHologramPoolConfig(deviceType, label) {
+  const profile = DEVICE_HOLOGRAM_PROFILES[deviceType] ?? DEVICE_HOLOGRAM_PROFILES.desktop;
+  return {
+    poolFile: HOLOGRAM_POOL_FILE,
+    label,
+    prewarmSectors: DEFAULT_SECTOR_HOLOGRAM_LABELS,
+    overdriveSlotCount: profile.overdriveSlotCount,
+    bevelSegments: profile.bevelSegments,
+    ringSegments: profile.ringSegments,
+    cameraZDist: profile.cameraZDist,
+    spinRateScale: profile.spinRateScale,
+    holdSeconds: profile.holdSeconds,
+    fadeSeconds: profile.fadeSeconds,
+    cyanHex: profile.cyanHex
+  };
+}
+function createHologramPoolForDevice(scene, deviceType, initialConfig) {
+  return new HologramAnimationPool(scene, deviceType, initialConfig);
+}
+var HOLOGRAM_POOL_FILE, HOLOGRAM_POOL_PARK_Y, DEFAULT_SECTOR_HOLOGRAM_LABELS, DEVICE_HOLOGRAM_PROFILES, HologramAnimationPool;
+var init_hologramPool = __esm({
+  "pools/hologramPool.ts"() {
+    init_sectorHologram();
+    HOLOGRAM_POOL_FILE = "pools/hologramPool.ts";
+    HOLOGRAM_POOL_PARK_Y = HOLOGRAM_PARK_Y;
+    DEFAULT_SECTOR_HOLOGRAM_LABELS = [
+      "SECTOR 01",
+      "SECTOR 02",
+      "SECTOR 03",
+      "SECTOR 04",
+      "SECTOR 05"
+    ];
+    DEVICE_HOLOGRAM_PROFILES = {
+      desktop: {
+        bevelSegments: 2,
+        ringSegments: 48,
+        cameraZDist: HOLOGRAM_CAMERA_Z_DIST,
+        spinRateScale: HOLOGRAM_SPIN_RATE_SCALE,
+        holdSeconds: HOLOGRAM_HOLD_SECONDS,
+        fadeSeconds: HOLOGRAM_FADE_SECONDS,
+        cyanHex: HOLOGRAM_CYAN_HEX,
+        overdriveSlotCount: 1
+      },
+      mobile: {
+        bevelSegments: 1,
+        ringSegments: 32,
+        cameraZDist: 4,
+        spinRateScale: HOLOGRAM_SPIN_RATE_SCALE,
+        holdSeconds: HOLOGRAM_HOLD_SECONDS,
+        fadeSeconds: HOLOGRAM_FADE_SECONDS,
+        cyanHex: HOLOGRAM_CYAN_HEX,
+        overdriveSlotCount: 1
+      },
+      vr: {
+        bevelSegments: 2,
+        ringSegments: 48,
+        cameraZDist: 4.2,
+        spinRateScale: HOLOGRAM_SPIN_RATE_SCALE,
+        holdSeconds: HOLOGRAM_HOLD_SECONDS,
+        fadeSeconds: HOLOGRAM_FADE_SECONDS,
+        cyanHex: HOLOGRAM_CYAN_HEX,
+        overdriveSlotCount: 1
+      },
+      ar: {
+        bevelSegments: 1,
+        ringSegments: 32,
+        cameraZDist: 4,
+        spinRateScale: HOLOGRAM_SPIN_RATE_SCALE,
+        holdSeconds: HOLOGRAM_HOLD_SECONDS,
+        fadeSeconds: HOLOGRAM_FADE_SECONDS,
+        cyanHex: HOLOGRAM_CYAN_HEX,
+        overdriveSlotCount: 1
+      }
+    };
+    HologramAnimationPool = class {
+      poolFile = HOLOGRAM_POOL_FILE;
+      deviceType;
+      poolRoot = new THREE2.Group();
+      materials;
+      sharedBandGeo;
+      sharedHaloGeo;
+      slotsByLabel = /* @__PURE__ */ new Map();
+      allSlots = [];
+      bevelSegments;
+      activeSlot = null;
+      viewportAspect = 16 / 9;
+      targetCamDist;
+      holdSeconds;
+      fadeSeconds;
+      totalSeconds;
+      spinRateScale;
+      spinSpeed;
+      elapsed = 0;
+      // Zero-GC scratch math objects reused every frame
+      scratchForward = new THREE2.Vector3();
+      scratchWorldPos = new THREE2.Vector3();
+      scratchToCam = new THREE2.Vector3();
+      scratchCamForward = new THREE2.Vector3();
+      scratchCamUp = new THREE2.Vector3();
+      scratchWorldQuat = new THREE2.Quaternion();
+      constructor(scene, deviceType, initialConfig) {
+        this.deviceType = deviceType;
+        this.bevelSegments = initialConfig.bevelSegments;
+        this.targetCamDist = initialConfig.cameraZDist;
+        this.holdSeconds = initialConfig.holdSeconds;
+        this.fadeSeconds = initialConfig.fadeSeconds;
+        this.totalSeconds = initialConfig.holdSeconds + initialConfig.fadeSeconds;
+        this.spinRateScale = initialConfig.spinRateScale;
+        this.spinSpeed = Math.PI * 2 / this.totalSeconds * this.spinRateScale;
+        this.poolRoot.name = `HologramAnimationPool_${deviceType}`;
+        scene.add(this.poolRoot);
+        this.materials = createHologramMaterials(initialConfig.cyanHex);
+        const ringSegs = initialConfig.ringSegments;
+        this.sharedBandGeo = new THREE2.TorusGeometry(6.4, 0.045, 6, ringSegs);
+        this.sharedHaloGeo = new THREE2.TorusGeometry(7.1, 0.028, 6, ringSegs);
+        for (const label of initialConfig.prewarmSectors) {
+          this.allocateSlot(label);
+        }
+      }
+      allocateSlot(rawLabel) {
+        const key = rawLabel.trim().toUpperCase();
+        const existing = this.slotsByLabel.get(key);
+        if (existing) return existing;
+        const textGeo = build3DSansSerifTextGeometry(key, 1.65, 0.28, {
+          bevelSegments: this.bevelSegments
+        });
+        const edgesGeo = new THREE2.EdgesGeometry(textGeo, 24);
+        textGeo.computeBoundingBox();
+        const width = textGeo.boundingBox ? textGeo.boundingBox.max.x - textGeo.boundingBox.min.x : 10;
+        const posAttr = textGeo.getAttribute("position");
+        const triCount = textGeo.index ? Math.floor(textGeo.index.count / 3) : posAttr ? Math.floor(posAttr.count / 3) : 0;
+        const root = new THREE2.Group();
+        root.name = `PooledHologram_${key.replace(/\s+/g, "_")}`;
+        const spinGroup = new THREE2.Group();
+        const frontGroup = new THREE2.Group();
+        const backGroup = new THREE2.Group();
+        const ringGroup = new THREE2.Group();
+        const frontMesh = new THREE2.Mesh(textGeo, this.materials.holoFaceMat);
+        const frontEdges = new THREE2.LineSegments(edgesGeo, this.materials.holoEdgeMat);
+        frontMesh.frustumCulled = false;
+        frontEdges.frustumCulled = false;
+        frontGroup.add(frontMesh, frontEdges);
+        const backMesh = new THREE2.Mesh(textGeo, this.materials.holoFaceMat);
+        const backEdges = new THREE2.LineSegments(edgesGeo, this.materials.holoEdgeMat);
+        backMesh.frustumCulled = false;
+        backEdges.frustumCulled = false;
+        backGroup.add(backMesh, backEdges);
+        frontGroup.rotation.y = 0;
+        backGroup.rotation.y = Math.PI;
+        backGroup.visible = false;
+        const topRing = new THREE2.Mesh(this.sharedBandGeo, this.materials.ringPrimaryMat);
+        topRing.rotation.x = Math.PI * 0.5;
+        topRing.position.y = 1.42;
+        const bottomRing = new THREE2.Mesh(this.sharedBandGeo, this.materials.ringPrimaryMat);
+        bottomRing.rotation.x = Math.PI * 0.5;
+        bottomRing.position.y = -1.42;
+        const outerHalo = new THREE2.Mesh(this.sharedHaloGeo, this.materials.ringSecondaryMat);
+        outerHalo.rotation.x = Math.PI * 0.5;
+        outerHalo.position.y = 0;
+        const targetRadius = Math.max(4.8, width * 0.56);
+        const ringScale = targetRadius / 6.4;
+        const outerRingRadius = 7.1 * ringScale;
+        topRing.scale.setScalar(ringScale);
+        bottomRing.scale.setScalar(ringScale);
+        outerHalo.scale.setScalar(ringScale);
+        ringGroup.add(topRing, bottomRing, outerHalo);
+        spinGroup.add(frontGroup, backGroup, ringGroup);
+        root.add(spinGroup);
+        const slot = {
+          label: key,
+          active: false,
+          animationSuspended: true,
+          root,
+          spinGroup,
+          frontGroup,
+          backGroup,
+          ringGroup,
+          topRing,
+          bottomRing,
+          outerHalo,
+          textGeo,
+          edgesGeo,
+          width,
+          outerRingRadius,
+          triangles: triCount
+        };
+        this.parkSlot(slot);
+        this.poolRoot.add(root);
+        this.slotsByLabel.set(key, slot);
+        this.allSlots.push(slot);
+        return slot;
+      }
+      parkSlot(slot) {
+        slot.active = false;
+        slot.animationSuspended = true;
+        slot.root.visible = false;
+        slot.root.position.set(0, HOLOGRAM_POOL_PARK_Y, 0);
+        slot.root.rotation.set(0, 0, 0);
+        slot.root.scale.setScalar(1);
+        slot.spinGroup.position.set(0, 0, 0);
+        slot.spinGroup.rotation.set(0, 0, 0);
+        slot.frontGroup.visible = true;
+        slot.backGroup.visible = false;
+      }
+      applyOpacity(alpha) {
+        const a = THREE2.MathUtils.clamp(alpha, 0, 1);
+        this.materials.holoFaceMat.uniforms.uOpacity.value = a;
+        this.materials.holoEdgeMat.opacity = a * 0.92;
+        this.materials.ringPrimaryMat.opacity = a * 0.42;
+        this.materials.ringSecondaryMat.opacity = a * 0.24;
+      }
+      /**
+       * One-time GPU shader & geometry upload warmup at startup so triggering a hologram
+       * mid-gameplay causes zero shader compilation or VBO upload frame spikes.
+       */
+      prewarmGpu(renderer, camera) {
+        if (this.allSlots.length === 0) return;
+        const first = this.allSlots[0];
+        const prevVis = first.root.visible;
+        const prevPos = first.root.position.clone();
+        first.root.visible = true;
+        first.root.position.set(0, 0, -20);
+        this.applyOpacity(1e-3);
+        try {
+          renderer.compile(this.poolRoot, camera);
+        } catch {
+        }
+        first.root.position.copy(prevPos);
+        first.root.visible = prevVis;
+        this.applyOpacity(0);
+      }
+      setViewportFit(aspect, config) {
+        this.viewportAspect = aspect > 0 ? aspect : 16 / 9;
+        if (config) {
+          this.applyConfig(config);
+        }
+      }
+      applyConfig(config) {
+        this.targetCamDist = config.cameraZDist;
+        this.holdSeconds = config.holdSeconds;
+        this.fadeSeconds = config.fadeSeconds;
+        this.totalSeconds = config.holdSeconds + config.fadeSeconds;
+        this.spinRateScale = config.spinRateScale;
+        this.spinSpeed = Math.PI * 2 / this.totalSeconds * this.spinRateScale;
+        this.materials.holoFaceMat.uniforms.uColor.value.setHex(config.cyanHex);
+        this.materials.ringPrimaryMat.color.setHex(config.cyanHex);
+      }
+      /**
+       * Pulls a pre-allocated holographic level animation from the separate HologramAnimationPool.
+       * Parks any previous active slot back at y = -10000 with animation suspended.
+       */
+      acquire(label, config) {
+        if (config) {
+          this.applyConfig(config);
+        }
+        if (this.activeSlot) {
+          this.parkSlot(this.activeSlot);
+          this.activeSlot = null;
+        }
+        const key = label.trim().toUpperCase();
+        const slot = this.slotsByLabel.get(key) ?? this.allocateSlot(key);
+        this.activeSlot = slot;
+        slot.active = true;
+        slot.animationSuspended = false;
+        slot.spinGroup.position.set(0, 0, 0);
+        slot.spinGroup.rotation.set(0, 0, 0);
+        slot.outerHalo.rotation.z = 0;
+        slot.frontGroup.visible = true;
+        slot.backGroup.visible = false;
+        slot.root.visible = true;
+        this.elapsed = 0;
+        this.materials.holoFaceMat.uniforms.uTime.value = 0;
+        this.applyOpacity(1);
+      }
+      releaseActive() {
+        if (this.activeSlot) {
+          this.parkSlot(this.activeSlot);
+          this.activeSlot = null;
+        }
+        this.elapsed = this.totalSeconds;
+        this.applyOpacity(0);
+      }
+      suspendVisual() {
+        if (this.activeSlot) {
+          this.activeSlot.root.visible = false;
+        }
+      }
+      getRemainingSeconds() {
+        if (!this.activeSlot || !this.activeSlot.active) return 0;
+        return Math.max(0, this.totalSeconds - this.elapsed);
+      }
+      update(dt, camera, suppressed) {
+        const slot = this.activeSlot;
+        if (!slot || !slot.active || slot.animationSuspended) {
+          return;
+        }
+        this.elapsed += dt;
+        if (this.elapsed >= this.totalSeconds) {
+          this.releaseActive();
+          return;
+        }
+        if (suppressed) {
+          slot.root.visible = false;
+          return;
+        }
+        slot.root.visible = true;
+        slot.spinGroup.rotation.y += this.spinSpeed * dt;
+        slot.outerHalo.rotation.z -= dt * 0.9 * this.spinRateScale;
+        this.materials.holoFaceMat.uniforms.uTime.value = this.elapsed;
+        slot.spinGroup.position.y = Math.sin(this.elapsed * 2.8) * 0.14;
+        const perspCam = camera;
+        const fovDeg = typeof perspCam.fov === "number" ? perspCam.fov : 54;
+        const aspect = typeof perspCam.aspect === "number" && perspCam.aspect > 0 ? perspCam.aspect : this.viewportAspect;
+        const near = typeof perspCam.near === "number" ? perspCam.near : 0.4;
+        const dist = this.targetCamDist;
+        const tanHalfV = Math.tan(THREE2.MathUtils.degToRad(fovDeg * 0.5));
+        const tanHalfH = tanHalfV * aspect;
+        const kHoriz = 0.9 * tanHalfH;
+        const rMaxHoriz = dist * (kHoriz / Math.sqrt(1 + kHoriz * kHoriz));
+        const halfTextW = Math.max(0.5, slot.width * 0.5);
+        const ringRatio = Math.max(1, slot.outerRingRadius / halfTextW);
+        const rMaxNear = Math.max(0.4, (dist - (near + 0.45)) / ringRatio);
+        const halfTextH = 0.825;
+        const rMaxVert = halfTextW * (0.36 * dist * tanHalfV / halfTextH);
+        const fittedHalfW = Math.min(rMaxHoriz, rMaxNear, rMaxVert);
+        const baseScale = fittedHalfW / halfTextW;
+        camera.getWorldDirection(this.scratchCamForward);
+        this.scratchCamUp.set(0, 1, 0).applyQuaternion(camera.quaternion);
+        const verticalOffset = dist * tanHalfV * 0.12;
+        slot.root.position.copy(camera.position).addScaledVector(this.scratchCamForward, dist).addScaledVector(this.scratchCamUp, verticalOffset);
+        slot.root.rotation.set(0, 0, 0);
+        slot.root.scale.setScalar(baseScale);
+        slot.root.updateMatrixWorld(true);
+        slot.spinGroup.getWorldQuaternion(this.scratchWorldQuat);
+        this.scratchForward.set(0, 0, 1).applyQuaternion(this.scratchWorldQuat);
+        slot.spinGroup.getWorldPosition(this.scratchWorldPos);
+        this.scratchToCam.subVectors(camera.position, this.scratchWorldPos);
+        const facingFront = this.scratchForward.dot(this.scratchToCam) >= 0;
+        slot.frontGroup.visible = facingFront;
+        slot.backGroup.visible = !facingFront;
+        const alpha = this.elapsed <= this.holdSeconds ? 1 : Math.max(0, 1 - (this.elapsed - this.holdSeconds) / this.fadeSeconds);
+        this.applyOpacity(alpha);
+      }
+      getStats() {
+        let active = 0;
+        let parked = 0;
+        let parkedAtYMinus10000 = 0;
+        let totalTriangles = 0;
+        const prewarmedLabels = [];
+        for (const slot of this.allSlots) {
+          prewarmedLabels.push(slot.label);
+          totalTriangles += slot.triangles;
+          if (slot.active) {
+            active++;
+          } else {
+            parked++;
+            if (slot.animationSuspended && slot.root.position.y === HOLOGRAM_POOL_PARK_Y) {
+              parkedAtYMinus10000++;
+            }
+          }
+        }
+        return {
+          poolFile: this.poolFile,
+          deviceType: this.deviceType,
+          parkY: HOLOGRAM_POOL_PARK_Y,
+          separateFromGraphicsPool: true,
+          total: this.allSlots.length,
+          active,
+          parked,
+          parkedAtYMinus10000,
+          activeLabel: this.activeSlot?.active ? this.activeSlot.label : null,
+          prewarmedLabels,
+          totalTriangles
+        };
+      }
+      dispose() {
+        this.releaseActive();
+        for (const slot of this.allSlots) {
+          slot.textGeo.dispose();
+          slot.edgesGeo.dispose();
+        }
+        this.allSlots.length = 0;
+        this.slotsByLabel.clear();
+        this.sharedBandGeo.dispose();
+        this.sharedHaloGeo.dispose();
+        this.materials.holoFaceMat.dispose();
+        this.materials.holoEdgeMat.dispose();
+        this.materials.ringPrimaryMat.dispose();
+        this.materials.ringSecondaryMat.dispose();
+        this.poolRoot.parent?.remove(this.poolRoot);
+      }
+    };
+  }
+});
+
+// src/gunship.ts
+import * as THREE3 from "three";
 function createCarbonTextures() {
   const size = 256;
   const albedoCanvas = document.createElement("canvas");
@@ -184,11 +1283,11 @@ function createCarbonTextures() {
   bctx.lineWidth = 3;
   bctx.strokeRect(2, 2, size - 4, size - 4);
   const setup = (canvas, isSRGB) => {
-    const tex = new THREE.CanvasTexture(canvas);
-    tex.wrapS = THREE.RepeatWrapping;
-    tex.wrapT = THREE.RepeatWrapping;
+    const tex = new THREE3.CanvasTexture(canvas);
+    tex.wrapS = THREE3.RepeatWrapping;
+    tex.wrapT = THREE3.RepeatWrapping;
     tex.repeat.set(3, 3);
-    if (isSRGB) tex.colorSpace = THREE.SRGBColorSpace;
+    if (isSRGB) tex.colorSpace = THREE3.SRGBColorSpace;
     return tex;
   };
   return {
@@ -215,7 +1314,7 @@ function setGunshipEnvMap(envMap) {
 function getSharedResources() {
   if (cachedResources) return cachedResources;
   const { albedo, roughness, bump } = createCarbonTextures();
-  const armorMat = new THREE.MeshPhysicalMaterial({
+  const armorMat = new THREE3.MeshPhysicalMaterial({
     color: 7307164,
     map: albedo,
     roughnessMap: roughness,
@@ -227,7 +1326,7 @@ function getSharedResources() {
     clearcoatRoughness: 0.16,
     envMapIntensity: 2.35
   });
-  const armorDarkMat = new THREE.MeshPhysicalMaterial({
+  const armorDarkMat = new THREE3.MeshPhysicalMaterial({
     color: 4937840,
     map: albedo,
     roughnessMap: roughness,
@@ -239,27 +1338,27 @@ function getSharedResources() {
     clearcoatRoughness: 0.22,
     envMapIntensity: 2
   });
-  const frameMetalMat = new THREE.MeshStandardMaterial({
+  const frameMetalMat = new THREE3.MeshStandardMaterial({
     color: 8820920,
     metalness: 0.88,
     roughness: 0.22,
     envMapIntensity: 2.2
   });
-  const gunMetalMat = new THREE.MeshStandardMaterial({
+  const gunMetalMat = new THREE3.MeshStandardMaterial({
     color: 6583439,
     metalness: 0.86,
     roughness: 0.24,
     envMapIntensity: 2.1
   });
-  const intakeVentMat = new THREE.MeshStandardMaterial({
+  const intakeVentMat = new THREE3.MeshStandardMaterial({
     color: 1383206,
     metalness: 0.55,
     roughness: 0.55
   });
-  const cyanNeonMat = new THREE.MeshBasicMaterial({ color: 2552575 });
-  const violetNeonMat = new THREE.MeshBasicMaterial({ color: 12741631 });
-  const redTipMat = new THREE.MeshBasicMaterial({ color: 16726876 });
-  const lensCyanMat = new THREE.MeshPhysicalMaterial({
+  const cyanNeonMat = new THREE3.MeshBasicMaterial({ color: 2552575 });
+  const violetNeonMat = new THREE3.MeshBasicMaterial({ color: 12741631 });
+  const redTipMat = new THREE3.MeshBasicMaterial({ color: 16726876 });
+  const lensCyanMat = new THREE3.MeshPhysicalMaterial({
     color: 5107967,
     emissive: 54527,
     emissiveIntensity: 1.65,
@@ -268,7 +1367,7 @@ function getSharedResources() {
     clearcoat: 1,
     clearcoatRoughness: 0.05
   });
-  const lensDeepMat = new THREE.MeshPhysicalMaterial({
+  const lensDeepMat = new THREE3.MeshPhysicalMaterial({
     color: 7044351,
     emissive: 3689727,
     emissiveIntensity: 1.1,
@@ -276,23 +1375,23 @@ function getSharedResources() {
     roughness: 0.1,
     clearcoat: 1
   });
-  const lensRimMat = new THREE.MeshBasicMaterial({ color: 9239295 });
-  const flameOuterMat = new THREE.MeshBasicMaterial({
+  const lensRimMat = new THREE3.MeshBasicMaterial({ color: 9239295 });
+  const flameOuterMat = new THREE3.MeshBasicMaterial({
     color: 1894655,
     transparent: true,
     opacity: 0.78,
-    blending: THREE.AdditiveBlending,
+    blending: THREE3.AdditiveBlending,
     depthWrite: false,
-    side: THREE.DoubleSide
+    side: THREE3.DoubleSide
   });
-  const flameInnerMat = new THREE.MeshBasicMaterial({
+  const flameInnerMat = new THREE3.MeshBasicMaterial({
     color: 15138815,
     transparent: true,
     opacity: 0.95,
-    blending: THREE.AdditiveBlending,
+    blending: THREE3.AdditiveBlending,
     depthWrite: false
   });
-  const edgeHighlightMat = new THREE.LineBasicMaterial({
+  const edgeHighlightMat = new THREE3.LineBasicMaterial({
     color: 10148095,
     transparent: true,
     opacity: 0.32
@@ -319,13 +1418,13 @@ function getSharedResources() {
   return cachedResources;
 }
 function makeBeveledHull(points, depth, bevelThickness = 0.05, bevelSize = 0.04) {
-  const shape = new THREE.Shape();
+  const shape = new THREE3.Shape();
   shape.moveTo(points[0][0], points[0][1]);
   for (let i = 1; i < points.length; i++) {
     shape.lineTo(points[i][0], points[i][1]);
   }
   shape.closePath();
-  const geo = new THREE.ExtrudeGeometry(shape, {
+  const geo = new THREE3.ExtrudeGeometry(shape, {
     depth,
     bevelEnabled: true,
     bevelThickness,
@@ -340,15 +1439,15 @@ function makeBeveledHull(points, depth, bevelThickness = 0.05, bevelSize = 0.04)
 function addCrispBevelEdges(mesh, edgeMat, threshold = 34) {
   mesh.castShadow = true;
   mesh.receiveShadow = true;
-  const edges = new THREE.EdgesGeometry(mesh.geometry, threshold);
-  const lines = new THREE.LineSegments(edges, edgeMat);
+  const edges = new THREE3.EdgesGeometry(mesh.geometry, threshold);
+  const lines = new THREE3.LineSegments(edges, edgeMat);
   mesh.add(lines);
 }
 function createGunshipModel() {
   const res = getSharedResources();
-  const root = new THREE.Group();
+  const root = new THREE3.Group();
   root.name = "procedural_gunship";
-  const body = new THREE.Group();
+  const body = new THREE3.Group();
   body.position.set(0, 0.72, 0);
   root.add(body);
   const mainHullGeo = makeBeveledHull(
@@ -364,7 +1463,7 @@ function createGunshipModel() {
     0.09,
     0.07
   );
-  const mainHull = new THREE.Mesh(mainHullGeo, res.armorMat);
+  const mainHull = new THREE3.Mesh(mainHullGeo, res.armorMat);
   addCrispBevelEdges(mainHull, res.edgeHighlightMat, 38);
   body.add(mainHull);
   const dorsalGeo = makeBeveledHull(
@@ -378,7 +1477,7 @@ function createGunshipModel() {
     0.06,
     0.05
   );
-  const dorsalPlate = new THREE.Mesh(dorsalGeo, res.armorMat);
+  const dorsalPlate = new THREE3.Mesh(dorsalGeo, res.armorMat);
   dorsalPlate.position.set(0, 0.44, -0.08);
   dorsalPlate.rotation.x = 0.09;
   addCrispBevelEdges(dorsalPlate, res.edgeHighlightMat, 36);
@@ -394,140 +1493,140 @@ function createGunshipModel() {
     0.05,
     0.04
   );
-  const noseBrow = new THREE.Mesh(noseBrowGeo, res.armorMat);
+  const noseBrow = new THREE3.Mesh(noseBrowGeo, res.armorMat);
   noseBrow.position.set(0, 0.24, 1.06);
   noseBrow.rotation.x = 0.36;
   addCrispBevelEdges(noseBrow, res.edgeHighlightMat, 36);
   body.add(noseBrow);
-  const rearDeck = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.22, 0.78), res.armorDarkMat);
+  const rearDeck = new THREE3.Mesh(new THREE3.BoxGeometry(0.92, 0.22, 0.78), res.armorDarkMat);
   rearDeck.position.set(0, 0.34, -1.12);
   rearDeck.rotation.x = -0.14;
   addCrispBevelEdges(rearDeck, res.edgeHighlightMat, 36);
   body.add(rearDeck);
   for (let i = 0; i < 4; i++) {
-    const louver = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.04, 0.08), res.intakeVentMat);
+    const louver = new THREE3.Mesh(new THREE3.BoxGeometry(0.54, 0.04, 0.08), res.intakeVentMat);
     louver.position.set(0, 0.46 - i * 0.015, -0.92 - i * 0.15);
     body.add(louver);
   }
-  const keel = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.22, 1.75), res.armorDarkMat);
+  const keel = new THREE3.Mesh(new THREE3.BoxGeometry(0.76, 0.22, 1.75), res.armorDarkMat);
   keel.position.set(0, -0.34, -0.05);
   body.add(keel);
   for (const side of [-1, 1]) {
-    const scoop = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.22, 0.56), res.armorDarkMat);
+    const scoop = new THREE3.Mesh(new THREE3.BoxGeometry(0.28, 0.22, 0.56), res.armorDarkMat);
     scoop.position.set(side * 0.56, 0.34, -0.22);
     scoop.rotation.z = -side * 0.22;
     addCrispBevelEdges(scoop, res.edgeHighlightMat, 36);
     body.add(scoop);
-    const scoopVent = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.14, 0.06), res.intakeVentMat);
+    const scoopVent = new THREE3.Mesh(new THREE3.BoxGeometry(0.2, 0.14, 0.06), res.intakeVentMat);
     scoopVent.position.set(side * 0.56, 0.34, 0.06);
     body.add(scoopVent);
-    const tubeCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(side * 0.48, 0.32, 0.75),
-      new THREE.Vector3(side * 0.6, 0.37, 0.35),
-      new THREE.Vector3(side * 0.58, 0.36, -0.08)
+    const tubeCurve = new THREE3.CatmullRomCurve3([
+      new THREE3.Vector3(side * 0.48, 0.32, 0.75),
+      new THREE3.Vector3(side * 0.6, 0.37, 0.35),
+      new THREE3.Vector3(side * 0.58, 0.36, -0.08)
     ]);
-    const tube = new THREE.Mesh(new THREE.TubeGeometry(tubeCurve, 10, 0.038, 6, false), res.frameMetalMat);
+    const tube = new THREE3.Mesh(new THREE3.TubeGeometry(tubeCurve, 10, 0.038, 6, false), res.frameMetalMat);
     body.add(tube);
-    const cheek = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.34, 0.44), res.armorMat);
+    const cheek = new THREE3.Mesh(new THREE3.BoxGeometry(0.38, 0.34, 0.44), res.armorMat);
     cheek.position.set(side * 0.58, -0.02, 1.06);
     cheek.rotation.y = side * 0.24;
     addCrispBevelEdges(cheek, res.edgeHighlightMat, 36);
     body.add(cheek);
-    const cheekGrille = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.22, 0.06), res.intakeVentMat);
+    const cheekGrille = new THREE3.Mesh(new THREE3.BoxGeometry(0.26, 0.22, 0.06), res.intakeVentMat);
     cheekGrille.position.set(side * 0.61, -0.02, 1.27);
     cheekGrille.rotation.y = side * 0.24;
     body.add(cheekGrille);
-    const cheekCyan = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.032, 0.04), res.cyanNeonMat);
+    const cheekCyan = new THREE3.Mesh(new THREE3.BoxGeometry(0.32, 0.032, 0.04), res.cyanNeonMat);
     cheekCyan.position.set(side * 0.6, 0.14, 1.27);
     cheekCyan.rotation.y = side * 0.24;
     body.add(cheekCyan);
-    const cheekViolet = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.28, 0.04), res.violetNeonMat);
+    const cheekViolet = new THREE3.Mesh(new THREE3.BoxGeometry(0.032, 0.28, 0.04), res.violetNeonMat);
     cheekViolet.position.set(side * 0.76, -0.01, 1.23);
     cheekViolet.rotation.y = side * 0.24;
     body.add(cheekViolet);
-    const seamCyan = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.032, 0.72), res.cyanNeonMat);
+    const seamCyan = new THREE3.Mesh(new THREE3.BoxGeometry(0.036, 0.032, 0.72), res.cyanNeonMat);
     seamCyan.position.set(side * 0.48, 0.43, 0.52);
     seamCyan.rotation.x = 0.16;
     body.add(seamCyan);
-    const seamViolet = new THREE.Mesh(new THREE.BoxGeometry(0.034, 0.03, 0.62), res.violetNeonMat);
+    const seamViolet = new THREE3.Mesh(new THREE3.BoxGeometry(0.034, 0.03, 0.62), res.violetNeonMat);
     seamViolet.position.set(side * 0.65, 0.26, -0.62);
     seamViolet.rotation.z = -side * 0.3;
     body.add(seamViolet);
   }
-  const browTrim = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.034, 0.045), res.cyanNeonMat);
+  const browTrim = new THREE3.Mesh(new THREE3.BoxGeometry(0.76, 0.034, 0.045), res.cyanNeonMat);
   browTrim.position.set(0, 0.46, 0.74);
   body.add(browTrim);
-  const sensorBay = new THREE.Group();
+  const sensorBay = new THREE3.Group();
   sensorBay.position.set(0, -0.02, 1.26);
   body.add(sensorBay);
-  const bayHousing = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.48, 0.22), res.intakeVentMat);
+  const bayHousing = new THREE3.Mesh(new THREE3.BoxGeometry(0.68, 0.48, 0.22), res.intakeVentMat);
   sensorBay.add(bayHousing);
-  const mainBezel = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.175, 0.14, 16), res.frameMetalMat);
+  const mainBezel = new THREE3.Mesh(new THREE3.CylinderGeometry(0.16, 0.175, 0.14, 16), res.frameMetalMat);
   mainBezel.rotation.x = Math.PI / 2;
   mainBezel.position.set(-0.06, 0.06, 0.08);
   sensorBay.add(mainBezel);
-  const mainLensGlass = new THREE.Mesh(new THREE.SphereGeometry(0.125, 14, 10), res.lensCyanMat);
+  const mainLensGlass = new THREE3.Mesh(new THREE3.SphereGeometry(0.125, 14, 10), res.lensCyanMat);
   mainLensGlass.scale.set(1, 1, 0.45);
   mainLensGlass.position.set(-0.06, 0.06, 0.14);
   sensorBay.add(mainLensGlass);
-  const mainLensRing = new THREE.Mesh(new THREE.TorusGeometry(0.132, 0.016, 8, 20), res.lensRimMat);
+  const mainLensRing = new THREE3.Mesh(new THREE3.TorusGeometry(0.132, 0.016, 8, 20), res.lensRimMat);
   mainLensRing.position.set(-0.06, 0.06, 0.155);
   sensorBay.add(mainLensRing);
-  const secBezel = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.072, 0.12, 12), res.frameMetalMat);
+  const secBezel = new THREE3.Mesh(new THREE3.CylinderGeometry(0.065, 0.072, 0.12, 12), res.frameMetalMat);
   secBezel.rotation.x = Math.PI / 2;
   secBezel.position.set(0.16, 0.09, 0.07);
   sensorBay.add(secBezel);
-  const secLens = new THREE.Mesh(new THREE.SphereGeometry(0.048, 10, 8), res.cyanNeonMat);
+  const secLens = new THREE3.Mesh(new THREE3.SphereGeometry(0.048, 10, 8), res.cyanNeonMat);
   secLens.position.set(0.16, 0.09, 0.13);
   sensorBay.add(secLens);
-  const lowBezel = new THREE.Mesh(new THREE.CylinderGeometry(0.105, 0.115, 0.12, 14), res.frameMetalMat);
+  const lowBezel = new THREE3.Mesh(new THREE3.CylinderGeometry(0.105, 0.115, 0.12, 14), res.frameMetalMat);
   lowBezel.rotation.x = Math.PI / 2;
   lowBezel.position.set(-0.02, -0.15, 0.07);
   sensorBay.add(lowBezel);
-  const lowLens = new THREE.Mesh(new THREE.SphereGeometry(0.082, 12, 8), res.lensDeepMat);
+  const lowLens = new THREE3.Mesh(new THREE3.SphereGeometry(0.082, 12, 8), res.lensDeepMat);
   lowLens.scale.set(1, 1, 0.45);
   lowLens.position.set(-0.02, -0.15, 0.125);
   sensorBay.add(lowLens);
-  const microOptic = new THREE.Mesh(new THREE.SphereGeometry(0.036, 8, 8), res.violetNeonMat);
+  const microOptic = new THREE3.Mesh(new THREE3.SphereGeometry(0.036, 8, 8), res.violetNeonMat);
   microOptic.position.set(0.14, -0.07, 0.12);
   sensorBay.add(microOptic);
-  const gunGroup = new THREE.Group();
+  const gunGroup = new THREE3.Group();
   gunGroup.position.set(0, -0.46, 0.72);
   body.add(gunGroup);
-  const yoke = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.24, 0.36), res.frameMetalMat);
+  const yoke = new THREE3.Mesh(new THREE3.BoxGeometry(0.28, 0.24, 0.36), res.frameMetalMat);
   yoke.position.set(0, 0.12, -0.12);
   gunGroup.add(yoke);
-  const receiver = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.2, 0.92), res.gunMetalMat);
+  const receiver = new THREE3.Mesh(new THREE3.BoxGeometry(0.22, 0.2, 0.92), res.gunMetalMat);
   receiver.position.set(0, -0.04, 0.24);
   addCrispBevelEdges(receiver, res.edgeHighlightMat, 36);
   gunGroup.add(receiver);
-  const topRail = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.055, 0.72), res.armorDarkMat);
+  const topRail = new THREE3.Mesh(new THREE3.BoxGeometry(0.12, 0.055, 0.72), res.armorDarkMat);
   topRail.position.set(0, 0.08, 0.32);
   gunGroup.add(topRail);
   for (const side of [-1, 1]) {
-    const gunGlow = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.026, 0.48), res.cyanNeonMat);
+    const gunGlow = new THREE3.Mesh(new THREE3.BoxGeometry(0.022, 0.026, 0.48), res.cyanNeonMat);
     gunGlow.position.set(side * 0.115, -0.02, 0.44);
     gunGroup.add(gunGlow);
   }
-  const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.06, 0.72, 12), res.frameMetalMat);
+  const barrel = new THREE3.Mesh(new THREE3.CylinderGeometry(0.052, 0.06, 0.72, 12), res.frameMetalMat);
   barrel.rotation.x = Math.PI / 2;
   barrel.position.set(0, -0.01, 0.96);
   gunGroup.add(barrel);
-  const gasTube = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.036, 0.56, 10), res.armorDarkMat);
+  const gasTube = new THREE3.Mesh(new THREE3.CylinderGeometry(0.032, 0.036, 0.56, 10), res.armorDarkMat);
   gasTube.rotation.x = Math.PI / 2;
   gasTube.position.set(0, -0.1, 0.76);
   gunGroup.add(gasTube);
-  const muzzleBrake = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.064, 0.2, 12), res.gunMetalMat);
+  const muzzleBrake = new THREE3.Mesh(new THREE3.CylinderGeometry(0.068, 0.064, 0.2, 12), res.gunMetalMat);
   muzzleBrake.rotation.x = Math.PI / 2;
   muzzleBrake.position.set(0, -0.01, 1.34);
   gunGroup.add(muzzleBrake);
-  const muzzleFlash = new THREE.Mesh(
-    new THREE.OctahedronGeometry(0.24, 0),
-    new THREE.MeshBasicMaterial({
+  const muzzleFlash = new THREE3.Mesh(
+    new THREE3.OctahedronGeometry(0.24, 0),
+    new THREE3.MeshBasicMaterial({
       color: 8255999,
       transparent: true,
       opacity: 0.95,
-      blending: THREE.AdditiveBlending,
+      blending: THREE3.AdditiveBlending,
       depthWrite: false
     })
   );
@@ -537,29 +1636,29 @@ function createGunshipModel() {
   muzzleFlash.visible = false;
   gunGroup.add(muzzleFlash);
   const createThrusterNozzle = (scale = 1) => {
-    const nozzleGroup = new THREE.Group();
-    const bell = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.18 * scale, 0.23 * scale, 0.24 * scale, 14),
+    const nozzleGroup = new THREE3.Group();
+    const bell = new THREE3.Mesh(
+      new THREE3.CylinderGeometry(0.18 * scale, 0.23 * scale, 0.24 * scale, 14),
       res.frameMetalMat
     );
     nozzleGroup.add(bell);
-    const ledRing = new THREE.Mesh(
-      new THREE.TorusGeometry(0.215 * scale, 0.024 * scale, 8, 18),
+    const ledRing = new THREE3.Mesh(
+      new THREE3.TorusGeometry(0.215 * scale, 0.024 * scale, 8, 18),
       res.cyanNeonMat
     );
     ledRing.rotation.x = Math.PI / 2;
     ledRing.position.y = -0.06 * scale;
     nozzleGroup.add(ledRing);
-    const flameOuter = new THREE.Mesh(
-      new THREE.ConeGeometry(0.19 * scale, 0.92 * scale, 10, 1, true),
+    const flameOuter = new THREE3.Mesh(
+      new THREE3.ConeGeometry(0.19 * scale, 0.92 * scale, 10, 1, true),
       res.flameOuterMat
     );
     flameOuter.name = "thruster_flame";
     flameOuter.rotation.x = Math.PI;
     flameOuter.position.y = -0.56 * scale;
     nozzleGroup.add(flameOuter);
-    const flameInner = new THREE.Mesh(
-      new THREE.ConeGeometry(0.1 * scale, 0.56 * scale, 8),
+    const flameInner = new THREE3.Mesh(
+      new THREE3.ConeGeometry(0.1 * scale, 0.56 * scale, 8),
       res.flameInnerMat
     );
     flameInner.rotation.x = Math.PI;
@@ -568,15 +1667,15 @@ function createGunshipModel() {
     return nozzleGroup;
   };
   for (const side of [-1, 1]) {
-    const frontPodGroup = new THREE.Group();
+    const frontPodGroup = new THREE3.Group();
     frontPodGroup.position.set(side * 1.18, 0.02, 0.16);
     body.add(frontPodGroup);
-    const wingRoot = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.2, 0.72), res.armorMat);
+    const wingRoot = new THREE3.Mesh(new THREE3.BoxGeometry(0.68, 0.2, 0.72), res.armorMat);
     wingRoot.position.set(-side * 0.34, 0.04, -0.06);
     wingRoot.rotation.z = -side * 0.12;
     addCrispBevelEdges(wingRoot, res.edgeHighlightMat, 36);
     frontPodGroup.add(wingRoot);
-    const rootGlow = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.028, 0.04), res.cyanNeonMat);
+    const rootGlow = new THREE3.Mesh(new THREE3.BoxGeometry(0.42, 0.028, 0.04), res.cyanNeonMat);
     rootGlow.position.set(-side * 0.32, 0.15, 0.24);
     frontPodGroup.add(rootGlow);
     const frontNacelleGeo = makeBeveledHull(
@@ -590,25 +1689,25 @@ function createGunshipModel() {
       0.05,
       0.04
     );
-    const frontNacelle = new THREE.Mesh(frontNacelleGeo, res.armorMat);
+    const frontNacelle = new THREE3.Mesh(frontNacelleGeo, res.armorMat);
     addCrispBevelEdges(frontNacelle, res.edgeHighlightMat, 36);
     frontPodGroup.add(frontNacelle);
-    const frontIntake = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.2, 0.06), res.intakeVentMat);
+    const frontIntake = new THREE3.Mesh(new THREE3.BoxGeometry(0.32, 0.2, 0.06), res.intakeVentMat);
     frontIntake.position.set(0, 0, 0.46);
     frontPodGroup.add(frontIntake);
-    const podCyan = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.028, 0.04), res.cyanNeonMat);
+    const podCyan = new THREE3.Mesh(new THREE3.BoxGeometry(0.32, 0.028, 0.04), res.cyanNeonMat);
     podCyan.position.set(0, 0.22, -0.32);
     frontPodGroup.add(podCyan);
-    const podViolet = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.18, 0.04), res.violetNeonMat);
+    const podViolet = new THREE3.Mesh(new THREE3.BoxGeometry(0.028, 0.18, 0.04), res.violetNeonMat);
     podViolet.position.set(side * 0.24, -0.02, 0.4);
     frontPodGroup.add(podViolet);
-    const wingShape = new THREE.Shape();
+    const wingShape = new THREE3.Shape();
     wingShape.moveTo(0, 0.26);
     wingShape.lineTo(side * 0.88, -0.16);
     wingShape.lineTo(side * 0.78, -0.36);
     wingShape.lineTo(0, -0.24);
     wingShape.closePath();
-    const wingGeo = new THREE.ExtrudeGeometry(wingShape, {
+    const wingGeo = new THREE3.ExtrudeGeometry(wingShape, {
       depth: 0.07,
       bevelEnabled: true,
       bevelThickness: 0.015,
@@ -616,29 +1715,29 @@ function createGunshipModel() {
       bevelSegments: 1
     });
     wingGeo.rotateX(Math.PI / 2);
-    const winglet = new THREE.Mesh(wingGeo, res.armorMat);
+    const winglet = new THREE3.Mesh(wingGeo, res.armorMat);
     winglet.position.set(side * 0.22, 0.06, -0.04);
     winglet.rotation.z = -side * 0.14;
     addCrispBevelEdges(winglet, res.edgeHighlightMat, 36);
     frontPodGroup.add(winglet);
-    const wingTrim = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.028, 0.036), res.cyanNeonMat);
+    const wingTrim = new THREE3.Mesh(new THREE3.BoxGeometry(0.76, 0.028, 0.036), res.cyanNeonMat);
     wingTrim.position.set(side * 0.6, 0.02, 0.02);
     wingTrim.rotation.y = side * 0.44;
     wingTrim.rotation.z = -side * 0.14;
     frontPodGroup.add(wingTrim);
-    const wingTip = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.035, 0.12), res.redTipMat);
+    const wingTip = new THREE3.Mesh(new THREE3.BoxGeometry(0.08, 0.035, 0.12), res.redTipMat);
     wingTip.position.set(side * 1.03, -0.05, -0.24);
     frontPodGroup.add(wingTip);
     const frontNozzle = createThrusterNozzle(1);
     frontNozzle.position.set(0, -0.26, -0.04);
     frontNozzle.rotation.x = 0.24;
     frontPodGroup.add(frontNozzle);
-    const rearPodGroup = new THREE.Group();
+    const rearPodGroup = new THREE3.Group();
     rearPodGroup.position.set(side * 1.04, 0.22, -1.06);
     rearPodGroup.rotation.z = -side * 0.26;
     rearPodGroup.rotation.y = -side * 0.14;
     body.add(rearPodGroup);
-    const strut = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.09, 0.56, 8), res.frameMetalMat);
+    const strut = new THREE3.Mesh(new THREE3.CylinderGeometry(0.08, 0.09, 0.56, 8), res.frameMetalMat);
     strut.rotation.z = Math.PI / 2;
     strut.position.set(-side * 0.34, -0.04, 0.12);
     rearPodGroup.add(strut);
@@ -653,13 +1752,13 @@ function createGunshipModel() {
       0.05,
       0.04
     );
-    const rearCowling = new THREE.Mesh(rearCowlingGeo, res.armorMat);
+    const rearCowling = new THREE3.Mesh(rearCowlingGeo, res.armorMat);
     addCrispBevelEdges(rearCowling, res.edgeHighlightMat, 36);
     rearPodGroup.add(rearCowling);
-    const rearCyan = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.03, 0.04), res.cyanNeonMat);
+    const rearCyan = new THREE3.Mesh(new THREE3.BoxGeometry(0.36, 0.03, 0.04), res.cyanNeonMat);
     rearCyan.position.set(0, 0.22, -0.44);
     rearPodGroup.add(rearCyan);
-    const rearViolet = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.03, 0.62), res.violetNeonMat);
+    const rearViolet = new THREE3.Mesh(new THREE3.BoxGeometry(0.03, 0.03, 0.62), res.violetNeonMat);
     rearViolet.position.set(side * 0.24, 0.06, -0.14);
     rearPodGroup.add(rearViolet);
     const rearNozzle = createThrusterNozzle(0.95);
@@ -747,8 +1846,8 @@ function attachGunshipHullRipple(group) {
   const uniforms = {
     uRippleOrigin: { value: group.position.clone() },
     uRippleScale: { value: Math.max(group.scale.x, 1e-3) },
-    uRippleDir: { value: new THREE.Vector3(0, 0, 1) },
-    uRippleCenter: { value: new THREE.Vector3(0, 0, 0) },
+    uRippleDir: { value: new THREE3.Vector3(0, 0, 1) },
+    uRippleCenter: { value: new THREE3.Vector3(0, 0, 0) },
     uRippleMode: { value: 0 },
     uRippleProgress: { value: 0 },
     uRippleIntensity: { value: 0 },
@@ -859,7 +1958,7 @@ var init_gunship = __esm({
 });
 
 // src/textures.ts
-import * as THREE2 from "three";
+import * as THREE4 from "three";
 function makeCanvas(size) {
   const c = document.createElement("canvas");
   c.width = size;
@@ -868,11 +1967,11 @@ function makeCanvas(size) {
   return [c, ctx];
 }
 function configureTex(canvas, repeatX, repeatY, isSRGB) {
-  const tex = new THREE2.CanvasTexture(canvas);
-  tex.wrapS = THREE2.RepeatWrapping;
-  tex.wrapT = THREE2.RepeatWrapping;
+  const tex = new THREE4.CanvasTexture(canvas);
+  tex.wrapS = THREE4.RepeatWrapping;
+  tex.wrapT = THREE4.RepeatWrapping;
   tex.repeat.set(repeatX, repeatY);
-  if (isSRGB) tex.colorSpace = THREE2.SRGBColorSpace;
+  if (isSRGB) tex.colorSpace = THREE4.SRGBColorSpace;
   tex.needsUpdate = true;
   return tex;
 }
@@ -1038,7 +2137,7 @@ function createProceduralPbrPack() {
   };
 }
 function applyFresnelRim(mat, rimColorHex = 5105919, power = 3.5, intensity = 0.35, cacheKey = "fresnel_rim_v1") {
-  const rimCol = new THREE2.Color(rimColorHex);
+  const rimCol = new THREE4.Color(rimColorHex);
   mat.customProgramCacheKey = () => cacheKey;
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uFresnelColor = { value: rimCol };
@@ -1066,10 +2165,10 @@ var init_textures = __esm({
 });
 
 // src/models.ts
-import * as THREE3 from "three";
+import * as THREE5 from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 function enhanceModelMaterials(root, key, pbr) {
-  const lineMat = new THREE3.LineBasicMaterial({
+  const lineMat = new THREE5.LineBasicMaterial({
     color: EDGE_COLORS[key],
     transparent: true,
     opacity: key === "boss" ? 0.3 : key === "mech" ? 0.42 : 0.34
@@ -1085,7 +2184,7 @@ function enhanceModelMaterials(root, key, pbr) {
     mesh.receiveShadow = true;
     const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
     for (const m of mats) {
-      if (m instanceof THREE3.MeshStandardMaterial || m instanceof THREE3.MeshPhysicalMaterial) {
+      if (m instanceof THREE5.MeshStandardMaterial || m instanceof THREE5.MeshPhysicalMaterial) {
         if (key === "mech") {
           if (!m.emissive || m.emissive.r + m.emissive.g + m.emissive.b < 0.35) {
             m.color.setHex(1976120);
@@ -1097,7 +2196,7 @@ function enhanceModelMaterials(root, key, pbr) {
           }
         } else if (key === "turret" || key === "boss") {
           if (!m.emissive || m.emissive.r + m.emissive.g + m.emissive.b < 0.35) {
-            m.color.multiply(new THREE3.Color(7240596));
+            m.color.multiply(new THREE5.Color(7240596));
             m.normalMap = pbr.titaniumNormal;
             m.roughnessMap = pbr.titaniumRoughness;
             m.metalness = Math.max(m.metalness, 0.72);
@@ -1106,15 +2205,15 @@ function enhanceModelMaterials(root, key, pbr) {
         applyFresnelRim(m, FRESNEL_COLORS[key], 3.5, 0.35, `fresnel_${key}`);
       }
     }
-    const edges = new THREE3.EdgesGeometry(mesh.geometry, 32);
-    const lines = new THREE3.LineSegments(edges, lineMat);
+    const edges = new THREE5.EdgesGeometry(mesh.geometry, 32);
+    const lines = new THREE5.LineSegments(edges, lineMat);
     lines.renderOrder = 1;
     mesh.add(lines);
   }
 }
 function makeFallbackModel(key, pbr) {
-  const g = new THREE3.Group();
-  const mat = new THREE3.MeshStandardMaterial({
+  const g = new THREE5.Group();
+  const mat = new THREE5.MeshStandardMaterial({
     color: key === "mech" ? 1449e3 : 1976122,
     map: pbr.titaniumAlbedo,
     normalMap: pbr.titaniumNormal,
@@ -1122,24 +2221,24 @@ function makeFallbackModel(key, pbr) {
     metalness: 0.75,
     roughness: 0.32
   });
-  const geo = key === "boss" ? new THREE3.BoxGeometry(16, 8, 8) : key === "missile" ? new THREE3.ConeGeometry(0.35, 1.8, 6) : new THREE3.BoxGeometry(1.4, 1.6, 1.4);
-  const mesh = new THREE3.Mesh(geo, mat);
+  const geo = key === "boss" ? new THREE5.BoxGeometry(16, 8, 8) : key === "missile" ? new THREE5.ConeGeometry(0.35, 1.8, 6) : new THREE5.BoxGeometry(1.4, 1.6, 1.4);
+  const mesh = new THREE5.Mesh(geo, mat);
   mesh.position.y = key === "boss" ? 4 : 0.8;
   g.add(mesh);
   enhanceModelMaterials(g, key, pbr);
   return g;
 }
 function normalizeGrounded(scene, targetHeight) {
-  const wrapper = new THREE3.Group();
+  const wrapper = new THREE5.Group();
   wrapper.add(scene);
-  const box = new THREE3.Box3().setFromObject(scene);
-  const size = new THREE3.Vector3();
+  const box = new THREE5.Box3().setFromObject(scene);
+  const size = new THREE5.Vector3();
   box.getSize(size);
   const h = Math.max(size.y, 1e-3);
   const scale = targetHeight / h;
   scene.scale.setScalar(scale);
-  const box2 = new THREE3.Box3().setFromObject(scene);
-  const center = new THREE3.Vector3();
+  const box2 = new THREE5.Box3().setFromObject(scene);
+  const center = new THREE5.Vector3();
   box2.getCenter(center);
   scene.position.x -= center.x;
   scene.position.z -= center.z;
@@ -1148,16 +2247,16 @@ function normalizeGrounded(scene, targetHeight) {
 }
 async function loadGameAssets() {
   const gltfLoader = new GLTFLoader();
-  const texLoader = new THREE3.TextureLoader();
+  const texLoader = new THREE5.TextureLoader();
   const pbr = createProceduralPbrPack();
   const loadTex = (url, isSRGB) => new Promise((resolve) => {
     texLoader.load(
       url,
       (tex) => {
-        tex.wrapS = THREE3.RepeatWrapping;
-        tex.wrapT = THREE3.RepeatWrapping;
+        tex.wrapS = THREE5.RepeatWrapping;
+        tex.wrapT = THREE5.RepeatWrapping;
         tex.repeat.set(4, 14);
-        if (isSRGB) tex.colorSpace = THREE3.SRGBColorSpace;
+        if (isSRGB) tex.colorSpace = THREE5.SRGBColorSpace;
         resolve(tex);
       },
       void 0,
@@ -1241,15 +2340,15 @@ var init_models = __esm({
 });
 
 // pools/poolCore.ts
-import * as THREE4 from "three";
+import * as THREE6 from "three";
 function createHexLatticeGateMaterial() {
-  return new THREE4.ShaderMaterial({
+  return new THREE6.ShaderMaterial({
     transparent: true,
     depthWrite: false,
-    side: THREE4.DoubleSide,
-    blending: THREE4.AdditiveBlending,
+    side: THREE6.DoubleSide,
+    blending: THREE6.AdditiveBlending,
     uniforms: {
-      uColor: { value: new THREE4.Color(16719502) },
+      uColor: { value: new THREE6.Color(16719502) },
       uBaseOpacity: { value: 0.42 }
     },
     vertexShader: (
@@ -1302,15 +2401,15 @@ function createHexLatticeGateMaterial() {
   });
 }
 function createCyanChevronBracket(dir) {
-  const g = new THREE4.Group();
-  const mat = new THREE4.MeshBasicMaterial({
-    color: new THREE4.Color(61695).multiplyScalar(1.6),
+  const g = new THREE6.Group();
+  const mat = new THREE6.MeshBasicMaterial({
+    color: new THREE6.Color(61695).multiplyScalar(1.6),
     toneMapped: false
   });
-  const topArm = new THREE4.Mesh(new THREE4.BoxGeometry(0.65, 0.11, 0.14), mat);
+  const topArm = new THREE6.Mesh(new THREE6.BoxGeometry(0.65, 0.11, 0.14), mat);
   topArm.position.set(0, 0.24, 0);
   topArm.rotation.z = dir * -0.58;
-  const botArm = new THREE4.Mesh(new THREE4.BoxGeometry(0.65, 0.11, 0.14), mat);
+  const botArm = new THREE6.Mesh(new THREE6.BoxGeometry(0.65, 0.11, 0.14), mat);
   botArm.position.set(0, -0.24, 0);
   botArm.rotation.z = dir * 0.58;
   g.add(topArm, botArm);
@@ -1456,8 +2555,8 @@ var init_poolCore = __esm({
               hp: 4,
               maxHp: 4,
               shieldHp: 0,
-              vel: new THREE4.Vector3(),
-              sepVel: new THREE4.Vector3(),
+              vel: new THREE6.Vector3(),
+              sepVel: new THREE6.Vector3(),
               baseY: 0,
               targetZ: 18,
               fireTimer: 99,
@@ -1484,8 +2583,8 @@ var init_poolCore = __esm({
             hp: 3,
             maxHp: 3,
             shieldHp: kind === "drone" ? 4 : 0,
-            vel: new THREE4.Vector3(),
-            sepVel: new THREE4.Vector3(),
+            vel: new THREE6.Vector3(),
+            sepVel: new THREE6.Vector3(),
             baseY: 2,
             targetZ: -12,
             fireTimer: 99,
@@ -1520,9 +2619,9 @@ var init_poolCore = __esm({
           capacities.missiles,
           () => {
             const group = cloneAssetModel(assets, "missile");
-            const warnRing = new THREE4.Mesh(
-              new THREE4.RingGeometry(0.85, 1, 4),
-              new THREE4.MeshBasicMaterial({ color: 16733474, side: THREE4.DoubleSide })
+            const warnRing = new THREE6.Mesh(
+              new THREE6.RingGeometry(0.85, 1, 4),
+              new THREE6.MeshBasicMaterial({ color: 16733474, side: THREE6.DoubleSide })
             );
             warnRing.position.set(0, 0.3, 0);
             group.add(warnRing);
@@ -1537,8 +2636,8 @@ var init_poolCore = __esm({
               hp: 2,
               maxHp: 2,
               shieldHp: 0,
-              vel: new THREE4.Vector3(),
-              sepVel: new THREE4.Vector3(),
+              vel: new THREE6.Vector3(),
+              sepVel: new THREE6.Vector3(),
               baseY: 2,
               targetZ: 8.4,
               fireTimer: 99,
@@ -1562,22 +2661,22 @@ var init_poolCore = __esm({
             group.scale.setScalar(1.25);
             scene.add(group);
             const maxPortOffsets = [
-              new THREE4.Vector3(-6.2, 4.3, 4.4),
-              new THREE4.Vector3(6.2, 4.3, 4.4),
-              new THREE4.Vector3(-3, 2.8, 3.9),
-              new THREE4.Vector3(3, 2.8, 3.9),
-              new THREE4.Vector3(0, 7.8, 2.6)
+              new THREE6.Vector3(-6.2, 4.3, 4.4),
+              new THREE6.Vector3(6.2, 4.3, 4.4),
+              new THREE6.Vector3(-3, 2.8, 3.9),
+              new THREE6.Vector3(3, 2.8, 3.9),
+              new THREE6.Vector3(0, 7.8, 2.6)
             ];
             const ports = maxPortOffsets.map((offset, index) => {
-              const pg = new THREE4.Group();
+              const pg = new THREE6.Group();
               pg.position.copy(offset);
-              const coreMesh = new THREE4.Mesh(
-                new THREE4.OctahedronGeometry(0.95, 1),
-                new THREE4.MeshBasicMaterial({ color: 16752128 })
+              const coreMesh = new THREE6.Mesh(
+                new THREE6.OctahedronGeometry(0.95, 1),
+                new THREE6.MeshBasicMaterial({ color: 16752128 })
               );
-              const ringMesh = new THREE4.Mesh(
-                new THREE4.RingGeometry(1.25, 1.5, 6),
-                new THREE4.MeshBasicMaterial({ color: 8191803, side: THREE4.DoubleSide })
+              const ringMesh = new THREE6.Mesh(
+                new THREE6.RingGeometry(1.25, 1.5, 6),
+                new THREE6.MeshBasicMaterial({ color: 8191803, side: THREE6.DoubleSide })
               );
               ringMesh.position.z = 0.55;
               pg.add(coreMesh, ringMesh);
@@ -1629,7 +2728,7 @@ var init_poolCore = __esm({
         this.blasterBoltPool = new ObjectPool(
           capacities.playerBolts,
           () => {
-            const mesh = new THREE4.Mesh(ctx.boltGeo, ctx.boltMat);
+            const mesh = new THREE6.Mesh(ctx.boltGeo, ctx.boltMat);
             scene.add(mesh);
             return {
               active: false,
@@ -1637,7 +2736,7 @@ var init_poolCore = __esm({
               object3d: mesh,
               kind: "blaster",
               mesh,
-              vel: new THREE4.Vector3(),
+              vel: new THREE6.Vector3(),
               life: 0,
               damage: 1
             };
@@ -1647,7 +2746,7 @@ var init_poolCore = __esm({
         this.spreadBoltPool = new ObjectPool(
           capacities.spreadBolts,
           () => {
-            const mesh = new THREE4.Mesh(ctx.spreadBoltGeo, ctx.spreadBoltMat);
+            const mesh = new THREE6.Mesh(ctx.spreadBoltGeo, ctx.spreadBoltMat);
             scene.add(mesh);
             return {
               active: false,
@@ -1655,7 +2754,7 @@ var init_poolCore = __esm({
               object3d: mesh,
               kind: "spread",
               mesh,
-              vel: new THREE4.Vector3(),
+              vel: new THREE6.Vector3(),
               life: 0,
               damage: 1.15,
               isSpread: true
@@ -1666,7 +2765,7 @@ var init_poolCore = __esm({
         this.lanceBoltPool = new ObjectPool(
           capacities.deflectedLances,
           () => {
-            const mesh = new THREE4.Mesh(ctx.lanceGeo, ctx.lanceMat);
+            const mesh = new THREE6.Mesh(ctx.lanceGeo, ctx.lanceMat);
             scene.add(mesh);
             return {
               active: false,
@@ -1674,7 +2773,7 @@ var init_poolCore = __esm({
               object3d: mesh,
               kind: "lance",
               mesh,
-              vel: new THREE4.Vector3(),
+              vel: new THREE6.Vector3(),
               life: 0,
               damage: 5.5,
               isDeflectedLance: true
@@ -1685,10 +2784,10 @@ var init_poolCore = __esm({
         this.enemyBoltPool = new ObjectPool(
           capacities.enemyBolts,
           () => {
-            const group = new THREE4.Group();
-            const core = new THREE4.Mesh(ctx.enemyBoltCoreGeo, ctx.enemyBoltCoreMat);
-            const inner = new THREE4.Mesh(ctx.enemyBoltInnerGeo, ctx.enemyBoltInnerMat);
-            const ring = new THREE4.Mesh(ctx.enemyBoltRingGeo, ctx.enemyBoltRingMat);
+            const group = new THREE6.Group();
+            const core = new THREE6.Mesh(ctx.enemyBoltCoreGeo, ctx.enemyBoltCoreMat);
+            const inner = new THREE6.Mesh(ctx.enemyBoltInnerGeo, ctx.enemyBoltInnerMat);
+            const ring = new THREE6.Mesh(ctx.enemyBoltRingGeo, ctx.enemyBoltRingMat);
             group.add(core, inner, ring);
             scene.add(group);
             return {
@@ -1697,7 +2796,7 @@ var init_poolCore = __esm({
               object3d: group,
               group,
               ring,
-              vel: new THREE4.Vector3(),
+              vel: new THREE6.Vector3(),
               speed: 18,
               turnRate: 0.92,
               homingActive: false,
@@ -1712,7 +2811,7 @@ var init_poolCore = __esm({
             b.homingActive = false;
           }
         );
-        const pylonMat = new THREE4.MeshStandardMaterial({
+        const pylonMat = new THREE6.MeshStandardMaterial({
           color: 1779002,
           map: pbr.titaniumAlbedo,
           normalMap: pbr.titaniumNormal,
@@ -1720,45 +2819,45 @@ var init_poolCore = __esm({
           metalness: 0.78,
           roughness: 0.32
         });
-        const pylonEdgeMat = new THREE4.LineBasicMaterial({ color: 55551, transparent: true, opacity: 0.34 });
-        const archGlowMat = new THREE4.MeshBasicMaterial({ color: 61695, transparent: true, opacity: 0.62 });
-        const railMatCyan = new THREE4.MeshBasicMaterial({ color: 61695 });
-        const beaconMat = new THREE4.MeshBasicMaterial({ color: 16752128 });
+        const pylonEdgeMat = new THREE6.LineBasicMaterial({ color: 55551, transparent: true, opacity: 0.34 });
+        const archGlowMat = new THREE6.MeshBasicMaterial({ color: 61695, transparent: true, opacity: 0.62 });
+        const railMatCyan = new THREE6.MeshBasicMaterial({ color: 61695 });
+        const beaconMat = new THREE6.MeshBasicMaterial({ color: 16752128 });
         ctx.sectorAccentMats.push(archGlowMat, railMatCyan);
         let flankBuildIdx = 0;
         this.flankPropPool = new ObjectPool(
           capacities.flankProps,
           () => {
             const i = flankBuildIdx++;
-            const chunk = new THREE4.Group();
+            const chunk = new THREE6.Group();
             for (const side of [-1, 1]) {
               const h = 6.5 + (i * 5 + (side > 0 ? 2 : 0)) % 4 * 1.8;
-              const legGeo = new THREE4.BoxGeometry(2, h, 2.4);
-              const leg = new THREE4.Mesh(legGeo, pylonMat);
+              const legGeo = new THREE6.BoxGeometry(2, h, 2.4);
+              const leg = new THREE6.Mesh(legGeo, pylonMat);
               leg.position.set(side * 16.6, h * 0.5, 0);
               leg.rotation.z = side * 0.14;
-              leg.add(new THREE4.LineSegments(new THREE4.EdgesGeometry(legGeo), pylonEdgeMat));
+              leg.add(new THREE6.LineSegments(new THREE6.EdgesGeometry(legGeo), pylonEdgeMat));
               chunk.add(leg);
               if (i % 2 === 0) {
-                const arm = new THREE4.Mesh(new THREE4.BoxGeometry(4.2, 0.55, 0.8), pylonMat);
+                const arm = new THREE6.Mesh(new THREE6.BoxGeometry(4.2, 0.55, 0.8), pylonMat);
                 arm.position.set(side * 14.4, h - 0.6, 0);
                 chunk.add(arm);
-                const tipBeacon = new THREE4.Mesh(new THREE4.BoxGeometry(0.35, 0.35, 0.35), beaconMat);
+                const tipBeacon = new THREE6.Mesh(new THREE6.BoxGeometry(0.35, 0.35, 0.35), beaconMat);
                 tipBeacon.position.set(side * 12.4, h - 0.9, 0);
                 chunk.add(tipBeacon);
               }
-              const strip = new THREE4.Mesh(
-                new THREE4.BoxGeometry(0.14, h * 0.65, 0.28),
+              const strip = new THREE6.Mesh(
+                new THREE6.BoxGeometry(0.14, h * 0.65, 0.28),
                 i % 2 === 0 ? railMatCyan : beaconMat
               );
               strip.position.set(side * 15.4, h * 0.52, 0);
               chunk.add(strip);
             }
             if (i % 3 === 0) {
-              const archFrame = new THREE4.Mesh(new THREE4.TorusGeometry(15.8, 0.32, 6, 20, Math.PI), pylonMat);
+              const archFrame = new THREE6.Mesh(new THREE6.TorusGeometry(15.8, 0.32, 6, 20, Math.PI), pylonMat);
               archFrame.position.set(0, 0.5, 0);
               chunk.add(archFrame);
-              const archNeon = new THREE4.Mesh(new THREE4.TorusGeometry(15.2, 0.12, 6, 24, Math.PI), archGlowMat);
+              const archNeon = new THREE6.Mesh(new THREE6.TorusGeometry(15.2, 0.12, 6, 24, Math.PI), archGlowMat);
               archNeon.position.set(0, 0.5, 0.28);
               chunk.add(archNeon);
             }
@@ -1773,16 +2872,16 @@ var init_poolCore = __esm({
             };
           }
         );
-        const arcologyMat = new THREE4.MeshStandardMaterial({
+        const arcologyMat = new THREE6.MeshStandardMaterial({
           color: 1054504,
           map: pbr.arcologyWindows,
-          emissive: new THREE4.Color(5626111),
+          emissive: new THREE6.Color(5626111),
           emissiveMap: pbr.arcologyWindows,
           emissiveIntensity: 0.72,
           metalness: 0.65,
           roughness: 0.45
         });
-        const skybridgeMat = new THREE4.MeshStandardMaterial({
+        const skybridgeMat = new THREE6.MeshStandardMaterial({
           color: 1383988,
           metalness: 0.75,
           roughness: 0.38
@@ -1794,18 +2893,18 @@ var init_poolCore = __esm({
             const idx = towerBuildIdx++;
             const i = Math.floor(idx / 2);
             const side = idx % 2 === 0 ? -1 : 1;
-            const towerGroup = new THREE4.Group();
+            const towerGroup = new THREE6.Group();
             const w = 7 + (i * 3 + (side > 0 ? 1 : 0)) % 4 * 2.2;
             const h = 24 + (i * 7 + (side > 0 ? 3 : 0)) % 5 * 8.5;
             const d = 8 + i % 3 * 2.5;
-            const tower = new THREE4.Mesh(new THREE4.BoxGeometry(w, h, d), arcologyMat);
+            const tower = new THREE6.Mesh(new THREE6.BoxGeometry(w, h, d), arcologyMat);
             tower.position.y = h * 0.5 - 8;
             towerGroup.add(tower);
-            const crown = new THREE4.Mesh(new THREE4.BoxGeometry(w * 0.55, h * 0.25, d * 0.55), pylonMat);
+            const crown = new THREE6.Mesh(new THREE6.BoxGeometry(w * 0.55, h * 0.25, d * 0.55), pylonMat);
             crown.position.y = h - 8 + h * 0.12;
             towerGroup.add(crown);
             if (i % 2 === 1) {
-              const bridge = new THREE4.Mesh(new THREE4.BoxGeometry(14, 0.9, 1.8), skybridgeMat);
+              const bridge = new THREE6.Mesh(new THREE6.BoxGeometry(14, 0.9, 1.8), skybridgeMat);
               bridge.position.set(side * 6, h * 0.45 - 6, 0);
               bridge.rotation.z = side * 0.16;
               towerGroup.add(bridge);
@@ -1821,17 +2920,17 @@ var init_poolCore = __esm({
             };
           }
         );
-        const bargeMat = new THREE4.MeshStandardMaterial({ color: 1581366, metalness: 0.72, roughness: 0.38 });
+        const bargeMat = new THREE6.MeshStandardMaterial({ color: 1581366, metalness: 0.72, roughness: 0.38 });
         let bargeBuildIdx = 0;
         this.bargePropPool = new ObjectPool(
           capacities.cargoBarges,
           () => {
             const i = bargeBuildIdx++;
-            const barge = new THREE4.Group();
-            const hull = new THREE4.Mesh(new THREE4.BoxGeometry(3.4, 1.4, 10.5), bargeMat);
+            const barge = new THREE6.Group();
+            const hull = new THREE6.Mesh(new THREE6.BoxGeometry(3.4, 1.4, 10.5), bargeMat);
             barge.add(hull);
-            const navLight = new THREE4.Mesh(
-              new THREE4.SphereGeometry(0.24, 6, 6),
+            const navLight = new THREE6.Mesh(
+              new THREE6.SphereGeometry(0.24, 6, 6),
               i % 2 === 0 ? beaconMat : railMatCyan
             );
             navLight.position.set(0, 0.95, 4.8);
@@ -1847,7 +2946,7 @@ var init_poolCore = __esm({
             };
           }
         );
-        const frameMat = new THREE4.MeshStandardMaterial({
+        const frameMat = new THREE6.MeshStandardMaterial({
           color: 1449780,
           map: pbr.titaniumAlbedo,
           normalMap: pbr.titaniumNormal,
@@ -1855,9 +2954,9 @@ var init_poolCore = __esm({
           metalness: 0.78,
           roughness: 0.32
         });
-        const chevronMat = new THREE4.MeshStandardMaterial({
+        const chevronMat = new THREE6.MeshStandardMaterial({
           map: pbr.chevronWarning,
-          emissive: new THREE4.Color(16752128),
+          emissive: new THREE6.Color(16752128),
           emissiveMap: pbr.chevronWarning,
           emissiveIntensity: 0.65,
           metalness: 0.65,
@@ -1874,41 +2973,41 @@ var init_poolCore = __esm({
         this.hazardHorizontalPool = new ObjectPool(
           capacities.hazardHorizontal,
           () => {
-            const group = new THREE4.Group();
+            const group = new THREE6.Group();
             const beams = [];
             const warnLines = [];
-            const warn = new THREE4.Mesh(
-              new THREE4.BoxGeometry(26.4, 0.14, 0.16),
-              new THREE4.MeshBasicMaterial({ color: 16765990, transparent: true, opacity: 0.55 })
+            const warn = new THREE6.Mesh(
+              new THREE6.BoxGeometry(26.4, 0.14, 0.16),
+              new THREE6.MeshBasicMaterial({ color: 16765990, transparent: true, opacity: 0.55 })
             );
             warn.position.set(0, 1.25, -48);
             group.add(warn);
             warnLines.push(warn);
-            const movingRoot = new THREE4.Group();
+            const movingRoot = new THREE6.Group();
             movingRoot.position.set(0, 0, -48);
             movingRoot.visible = false;
-            const postGeo = new THREE4.BoxGeometry(0.95, 2.35, 1.15);
-            const emitterCoreMat = new THREE4.MeshBasicMaterial({ color: 16719482 });
-            const postEdgeMat = new THREE4.LineBasicMaterial({ color: 61695, transparent: true, opacity: 0.7 });
+            const postGeo = new THREE6.BoxGeometry(0.95, 2.35, 1.15);
+            const emitterCoreMat = new THREE6.MeshBasicMaterial({ color: 16719482 });
+            const postEdgeMat = new THREE6.LineBasicMaterial({ color: 61695, transparent: true, opacity: 0.7 });
             for (const side of [-1, 1]) {
-              const post = new THREE4.Mesh(postGeo, frameMat);
+              const post = new THREE6.Mesh(postGeo, frameMat);
               post.position.set(side * 13.4, 1.18, 0);
-              post.add(new THREE4.LineSegments(new THREE4.EdgesGeometry(postGeo), postEdgeMat));
+              post.add(new THREE6.LineSegments(new THREE6.EdgesGeometry(postGeo), postEdgeMat));
               movingRoot.add(post);
               for (const ey of [0.55, 1.25, 1.95]) {
-                const node = new THREE4.Mesh(new THREE4.CylinderGeometry(0.18, 0.22, 0.35, 8), emitterCoreMat);
+                const node = new THREE6.Mesh(new THREE6.CylinderGeometry(0.18, 0.22, 0.35, 8), emitterCoreMat);
                 node.rotation.z = Math.PI / 2;
                 node.position.set(side * 12.85, ey, 0);
                 movingRoot.add(node);
               }
             }
-            const groundStrip = new THREE4.Mesh(
-              new THREE4.PlaneGeometry(26.2, 2.4),
-              new THREE4.MeshBasicMaterial({
+            const groundStrip = new THREE6.Mesh(
+              new THREE6.PlaneGeometry(26.2, 2.4),
+              new THREE6.MeshBasicMaterial({
                 color: 61695,
                 transparent: true,
                 opacity: 0.18,
-                side: THREE4.DoubleSide,
+                side: THREE6.DoubleSide,
                 depthWrite: false
               })
             );
@@ -1916,9 +3015,9 @@ var init_poolCore = __esm({
             groundStrip.position.set(0, 0.04, 0);
             movingRoot.add(groundStrip);
             for (const barY of [0.55, 1.25, 1.95]) {
-              const bar = new THREE4.Mesh(
-                new THREE4.CylinderGeometry(barY === 1.95 ? 0.11 : 0.08, barY === 1.95 ? 0.11 : 0.08, 26.2, 8),
-                new THREE4.MeshBasicMaterial({ color: 16719482, transparent: true, opacity: 0.92 })
+              const bar = new THREE6.Mesh(
+                new THREE6.CylinderGeometry(barY === 1.95 ? 0.11 : 0.08, barY === 1.95 ? 0.11 : 0.08, 26.2, 8),
+                new THREE6.MeshBasicMaterial({ color: 16719482, transparent: true, opacity: 0.92 })
               );
               bar.rotation.z = Math.PI / 2;
               bar.position.set(0, barY, 0);
@@ -1950,58 +3049,58 @@ var init_poolCore = __esm({
         this.hazardOverheadPool = new ObjectPool(
           capacities.hazardOverhead,
           () => {
-            const group = new THREE4.Group();
+            const group = new THREE6.Group();
             const beams = [];
             const warnLines = [];
-            const warn = new THREE4.Mesh(
-              new THREE4.BoxGeometry(26.6, 0.18, 0.2),
-              new THREE4.MeshBasicMaterial({ color: 16752128, transparent: true, opacity: 0.68 })
+            const warn = new THREE6.Mesh(
+              new THREE6.BoxGeometry(26.6, 0.18, 0.2),
+              new THREE6.MeshBasicMaterial({ color: 16752128, transparent: true, opacity: 0.68 })
             );
             warn.position.set(0, 2.35, -50);
             group.add(warn);
             warnLines.push(warn);
-            const movingRoot = new THREE4.Group();
+            const movingRoot = new THREE6.Group();
             movingRoot.position.set(0, 0, -50);
             movingRoot.visible = false;
-            const stanchionGeo = new THREE4.BoxGeometry(1.1, 7.6, 1.45);
-            const cyanEdgeMat = new THREE4.LineBasicMaterial({ color: 61695, transparent: true, opacity: 0.72 });
-            const amberEdgeMat = new THREE4.LineBasicMaterial({ color: 16752128, transparent: true, opacity: 0.9 });
+            const stanchionGeo = new THREE6.BoxGeometry(1.1, 7.6, 1.45);
+            const cyanEdgeMat = new THREE6.LineBasicMaterial({ color: 61695, transparent: true, opacity: 0.72 });
+            const amberEdgeMat = new THREE6.LineBasicMaterial({ color: 16752128, transparent: true, opacity: 0.9 });
             for (const side of [-1, 1]) {
-              const stanchion = new THREE4.Mesh(stanchionGeo, frameMat);
+              const stanchion = new THREE6.Mesh(stanchionGeo, frameMat);
               stanchion.position.set(side * 13.7, 3.8, 0);
-              stanchion.add(new THREE4.LineSegments(new THREE4.EdgesGeometry(stanchionGeo), cyanEdgeMat));
+              stanchion.add(new THREE6.LineSegments(new THREE6.EdgesGeometry(stanchionGeo), cyanEdgeMat));
               movingRoot.add(stanchion);
-              const clearMarker = new THREE4.Mesh(
-                new THREE4.BoxGeometry(0.22, 1.75, 0.28),
-                new THREE4.MeshBasicMaterial({ color: 61695 })
+              const clearMarker = new THREE6.Mesh(
+                new THREE6.BoxGeometry(0.22, 1.75, 0.28),
+                new THREE6.MeshBasicMaterial({ color: 61695 })
               );
               clearMarker.position.set(side * 13.05, 0.9, 0.62);
               movingRoot.add(clearMarker);
             }
-            const trussGeo = new THREE4.BoxGeometry(27.6, 1.6, 1.55);
-            const truss = new THREE4.Mesh(trussGeo, chevronMat);
+            const trussGeo = new THREE6.BoxGeometry(27.6, 1.6, 1.55);
+            const truss = new THREE6.Mesh(trussGeo, chevronMat);
             truss.position.set(0, 4.15, 0);
-            truss.add(new THREE4.LineSegments(new THREE4.EdgesGeometry(trussGeo), amberEdgeMat));
+            truss.add(new THREE6.LineSegments(new THREE6.EdgesGeometry(trussGeo), amberEdgeMat));
             movingRoot.add(truss);
-            const cutoffBeam = new THREE4.Mesh(
-              new THREE4.CylinderGeometry(0.14, 0.14, 26.6, 8),
-              new THREE4.MeshBasicMaterial({ color: 16758820 })
+            const cutoffBeam = new THREE6.Mesh(
+              new THREE6.CylinderGeometry(0.14, 0.14, 26.6, 8),
+              new THREE6.MeshBasicMaterial({ color: 16758820 })
             );
             cutoffBeam.rotation.z = Math.PI / 2;
             cutoffBeam.position.set(0, 2.25, 0);
             movingRoot.add(cutoffBeam);
             beams.push(cutoffBeam);
-            const coneGeo = new THREE4.ConeGeometry(1.7, 2.2, 10, 1, true);
-            const coneMat = new THREE4.MeshBasicMaterial({
+            const coneGeo = new THREE6.ConeGeometry(1.7, 2.2, 10, 1, true);
+            const coneMat = new THREE6.MeshBasicMaterial({
               color: 16752128,
               transparent: true,
               opacity: 0.12,
-              side: THREE4.DoubleSide,
-              blending: THREE4.AdditiveBlending,
+              side: THREE6.DoubleSide,
+              blending: THREE6.AdditiveBlending,
               depthWrite: false
             });
             for (const cx of [-8.5, -2.8, 2.8, 8.5]) {
-              const lightCone = new THREE4.Mesh(coneGeo, coneMat);
+              const lightCone = new THREE6.Mesh(coneGeo, coneMat);
               lightCone.position.set(cx, 1.15, 0);
               movingRoot.add(lightCone);
             }
@@ -2028,46 +3127,46 @@ var init_poolCore = __esm({
           parkHazard
         );
         const hexLatticeMat = createHexLatticeGateMaterial();
-        const magentaEdgeBeamMat = new THREE4.MeshBasicMaterial({
-          color: new THREE4.Color(16719502).multiplyScalar(1.65),
+        const magentaEdgeBeamMat = new THREE6.MeshBasicMaterial({
+          color: new THREE6.Color(16719502).multiplyScalar(1.65),
           toneMapped: false
         });
         this.hazardVerticalPool = new ObjectPool(
           capacities.hazardVertical,
           () => {
-            const group = new THREE4.Group();
+            const group = new THREE6.Group();
             const beams = [];
             const warnLines = [];
             for (let i = 0; i < 3; i++) {
-              const warn = new THREE4.Mesh(
-                new THREE4.BoxGeometry(0.24, 0.08, 72),
-                new THREE4.MeshBasicMaterial({ color: 16765990, transparent: true, opacity: 0.55 })
+              const warn = new THREE6.Mesh(
+                new THREE6.BoxGeometry(0.24, 0.08, 72),
+                new THREE6.MeshBasicMaterial({ color: 16765990, transparent: true, opacity: 0.55 })
               );
               warn.position.set(0, 0.08, -24);
               group.add(warn);
               warnLines.push(warn);
-              const laneGroup = new THREE4.Mesh(
-                new THREE4.BoxGeometry(0.14, 0.16, 72),
+              const laneGroup = new THREE6.Mesh(
+                new THREE6.BoxGeometry(0.14, 0.16, 72),
                 magentaEdgeBeamMat
               );
               laneGroup.position.set(0, 0.16, -24);
               laneGroup.visible = false;
-              const topBeam = new THREE4.Mesh(
-                new THREE4.BoxGeometry(0.14, 0.16, 72),
+              const topBeam = new THREE6.Mesh(
+                new THREE6.BoxGeometry(0.14, 0.16, 72),
                 magentaEdgeBeamMat
               );
               topBeam.position.set(0, 2.75, 0);
               laneGroup.add(topBeam);
               for (const pz of [-24, 0, 24]) {
-                const pylon = new THREE4.Mesh(new THREE4.BoxGeometry(0.55, 2.95, 0.72), frameMat);
+                const pylon = new THREE6.Mesh(new THREE6.BoxGeometry(0.55, 2.95, 0.72), frameMat);
                 pylon.position.set(0, 1.38, pz);
-                const emitRing = new THREE4.Mesh(new THREE4.BoxGeometry(0.62, 0.14, 0.76), magentaEdgeBeamMat);
+                const emitRing = new THREE6.Mesh(new THREE6.BoxGeometry(0.62, 0.14, 0.76), magentaEdgeBeamMat);
                 emitRing.position.set(0, 1.25, 0);
                 pylon.add(emitRing);
                 laneGroup.add(pylon);
               }
-              const hexGrid = new THREE4.Mesh(
-                new THREE4.PlaneGeometry(72, 2.7),
+              const hexGrid = new THREE6.Mesh(
+                new THREE6.PlaneGeometry(72, 2.7),
                 hexLatticeMat
               );
               hexGrid.rotation.y = Math.PI / 2;
@@ -2143,6 +3242,7 @@ var init_poolCore = __esm({
           levelName: this.levelName,
           deviceType: this.deviceType,
           poolFile: this.poolFile,
+          hologramPoolFile: "pools/hologramPool.ts",
           parkY: POOL_PARK_Y,
           characters: sumStats([
             this.turretPool.getStats(),
@@ -2245,6 +3345,7 @@ var init_manifest = __esm({
 var baseSector, LEVEL_SECTOR1_MOBILE;
 var init_sector1 = __esm({
   "levels/mobile/sector1.ts"() {
+    init_hologramPool();
     init_pool_sector1_mobile();
     init_sectors();
     init_manifest();
@@ -2254,6 +3355,7 @@ var init_sector1 = __esm({
       sectorIndex: 1,
       deviceType: "mobile",
       poolFile: "pools/pool_sector1_mobile.ts",
+      hologramPoolFile: HOLOGRAM_POOL_FILE,
       imagesDir: "levels/mobile/images_sector1_mobile",
       sector: {
         ...baseSector,
@@ -2283,7 +3385,8 @@ var init_sector1 = __esm({
         }
       },
       images: IMAGES_SECTOR1_MOBILE,
-      poolCapacities: POOL_CAPACITIES_SECTOR1_MOBILE
+      poolCapacities: POOL_CAPACITIES_SECTOR1_MOBILE,
+      hologramPool: createHologramPoolConfig("mobile", baseSector.code)
     };
   }
 });
@@ -2362,6 +3465,7 @@ var init_manifest2 = __esm({
 var baseSector2, LEVEL_SECTOR2_MOBILE;
 var init_sector2 = __esm({
   "levels/mobile/sector2.ts"() {
+    init_hologramPool();
     init_pool_sector2_mobile();
     init_sectors();
     init_manifest2();
@@ -2371,6 +3475,7 @@ var init_sector2 = __esm({
       sectorIndex: 2,
       deviceType: "mobile",
       poolFile: "pools/pool_sector2_mobile.ts",
+      hologramPoolFile: HOLOGRAM_POOL_FILE,
       imagesDir: "levels/mobile/images_sector2_mobile",
       sector: {
         ...baseSector2,
@@ -2400,7 +3505,8 @@ var init_sector2 = __esm({
         }
       },
       images: IMAGES_SECTOR2_MOBILE,
-      poolCapacities: POOL_CAPACITIES_SECTOR2_MOBILE
+      poolCapacities: POOL_CAPACITIES_SECTOR2_MOBILE,
+      hologramPool: createHologramPoolConfig("mobile", baseSector2.code)
     };
   }
 });
@@ -2479,6 +3585,7 @@ var init_manifest3 = __esm({
 var baseSector3, LEVEL_SECTOR3_MOBILE;
 var init_sector3 = __esm({
   "levels/mobile/sector3.ts"() {
+    init_hologramPool();
     init_pool_sector3_mobile();
     init_sectors();
     init_manifest3();
@@ -2488,6 +3595,7 @@ var init_sector3 = __esm({
       sectorIndex: 3,
       deviceType: "mobile",
       poolFile: "pools/pool_sector3_mobile.ts",
+      hologramPoolFile: HOLOGRAM_POOL_FILE,
       imagesDir: "levels/mobile/images_sector3_mobile",
       sector: {
         ...baseSector3,
@@ -2517,7 +3625,8 @@ var init_sector3 = __esm({
         }
       },
       images: IMAGES_SECTOR3_MOBILE,
-      poolCapacities: POOL_CAPACITIES_SECTOR3_MOBILE
+      poolCapacities: POOL_CAPACITIES_SECTOR3_MOBILE,
+      hologramPool: createHologramPoolConfig("mobile", baseSector3.code)
     };
   }
 });
@@ -2596,6 +3705,7 @@ var init_manifest4 = __esm({
 var baseSector4, LEVEL_SECTOR4_MOBILE;
 var init_sector4 = __esm({
   "levels/mobile/sector4.ts"() {
+    init_hologramPool();
     init_pool_sector4_mobile();
     init_sectors();
     init_manifest4();
@@ -2605,6 +3715,7 @@ var init_sector4 = __esm({
       sectorIndex: 4,
       deviceType: "mobile",
       poolFile: "pools/pool_sector4_mobile.ts",
+      hologramPoolFile: HOLOGRAM_POOL_FILE,
       imagesDir: "levels/mobile/images_sector4_mobile",
       sector: {
         ...baseSector4,
@@ -2634,7 +3745,8 @@ var init_sector4 = __esm({
         }
       },
       images: IMAGES_SECTOR4_MOBILE,
-      poolCapacities: POOL_CAPACITIES_SECTOR4_MOBILE
+      poolCapacities: POOL_CAPACITIES_SECTOR4_MOBILE,
+      hologramPool: createHologramPoolConfig("mobile", baseSector4.code)
     };
   }
 });
@@ -2713,6 +3825,7 @@ var init_manifest5 = __esm({
 var baseSector5, LEVEL_SECTOR5_MOBILE;
 var init_sector5 = __esm({
   "levels/mobile/sector5.ts"() {
+    init_hologramPool();
     init_pool_sector5_mobile();
     init_sectors();
     init_manifest5();
@@ -2722,6 +3835,7 @@ var init_sector5 = __esm({
       sectorIndex: 5,
       deviceType: "mobile",
       poolFile: "pools/pool_sector5_mobile.ts",
+      hologramPoolFile: HOLOGRAM_POOL_FILE,
       imagesDir: "levels/mobile/images_sector5_mobile",
       sector: {
         ...baseSector5,
@@ -2751,7 +3865,8 @@ var init_sector5 = __esm({
         }
       },
       images: IMAGES_SECTOR5_MOBILE,
-      poolCapacities: POOL_CAPACITIES_SECTOR5_MOBILE
+      poolCapacities: POOL_CAPACITIES_SECTOR5_MOBILE,
+      hologramPool: createHologramPoolConfig("mobile", baseSector5.code)
     };
   }
 });
@@ -2792,6 +3907,10 @@ var init_mobile = __esm({
           sector: {
             ...overdriveSector,
             fogDensity: Number((overdriveSector.fogDensity * base.tuning.fogDensityScale).toFixed(5))
+          },
+          hologramPool: {
+            ...base.hologramPool,
+            label: overdriveSector.code
           }
         };
       }
@@ -2873,6 +3992,7 @@ var init_manifest6 = __esm({
 var baseSector6, LEVEL_SECTOR1_VR;
 var init_sector12 = __esm({
   "levels/vr/sector1.ts"() {
+    init_hologramPool();
     init_pool_sector1_vr();
     init_sectors();
     init_manifest6();
@@ -2882,6 +4002,7 @@ var init_sector12 = __esm({
       sectorIndex: 1,
       deviceType: "vr",
       poolFile: "pools/pool_sector1_vr.ts",
+      hologramPoolFile: HOLOGRAM_POOL_FILE,
       imagesDir: "levels/vr/images_sector1_vr",
       sector: {
         ...baseSector6,
@@ -2911,7 +4032,8 @@ var init_sector12 = __esm({
         }
       },
       images: IMAGES_SECTOR1_VR,
-      poolCapacities: POOL_CAPACITIES_SECTOR1_VR
+      poolCapacities: POOL_CAPACITIES_SECTOR1_VR,
+      hologramPool: createHologramPoolConfig("vr", baseSector6.code)
     };
   }
 });
@@ -2990,6 +4112,7 @@ var init_manifest7 = __esm({
 var baseSector7, LEVEL_SECTOR2_VR;
 var init_sector22 = __esm({
   "levels/vr/sector2.ts"() {
+    init_hologramPool();
     init_pool_sector2_vr();
     init_sectors();
     init_manifest7();
@@ -2999,6 +4122,7 @@ var init_sector22 = __esm({
       sectorIndex: 2,
       deviceType: "vr",
       poolFile: "pools/pool_sector2_vr.ts",
+      hologramPoolFile: HOLOGRAM_POOL_FILE,
       imagesDir: "levels/vr/images_sector2_vr",
       sector: {
         ...baseSector7,
@@ -3028,7 +4152,8 @@ var init_sector22 = __esm({
         }
       },
       images: IMAGES_SECTOR2_VR,
-      poolCapacities: POOL_CAPACITIES_SECTOR2_VR
+      poolCapacities: POOL_CAPACITIES_SECTOR2_VR,
+      hologramPool: createHologramPoolConfig("vr", baseSector7.code)
     };
   }
 });
@@ -3107,6 +4232,7 @@ var init_manifest8 = __esm({
 var baseSector8, LEVEL_SECTOR3_VR;
 var init_sector32 = __esm({
   "levels/vr/sector3.ts"() {
+    init_hologramPool();
     init_pool_sector3_vr();
     init_sectors();
     init_manifest8();
@@ -3116,6 +4242,7 @@ var init_sector32 = __esm({
       sectorIndex: 3,
       deviceType: "vr",
       poolFile: "pools/pool_sector3_vr.ts",
+      hologramPoolFile: HOLOGRAM_POOL_FILE,
       imagesDir: "levels/vr/images_sector3_vr",
       sector: {
         ...baseSector8,
@@ -3145,7 +4272,8 @@ var init_sector32 = __esm({
         }
       },
       images: IMAGES_SECTOR3_VR,
-      poolCapacities: POOL_CAPACITIES_SECTOR3_VR
+      poolCapacities: POOL_CAPACITIES_SECTOR3_VR,
+      hologramPool: createHologramPoolConfig("vr", baseSector8.code)
     };
   }
 });
@@ -3224,6 +4352,7 @@ var init_manifest9 = __esm({
 var baseSector9, LEVEL_SECTOR4_VR;
 var init_sector42 = __esm({
   "levels/vr/sector4.ts"() {
+    init_hologramPool();
     init_pool_sector4_vr();
     init_sectors();
     init_manifest9();
@@ -3233,6 +4362,7 @@ var init_sector42 = __esm({
       sectorIndex: 4,
       deviceType: "vr",
       poolFile: "pools/pool_sector4_vr.ts",
+      hologramPoolFile: HOLOGRAM_POOL_FILE,
       imagesDir: "levels/vr/images_sector4_vr",
       sector: {
         ...baseSector9,
@@ -3262,7 +4392,8 @@ var init_sector42 = __esm({
         }
       },
       images: IMAGES_SECTOR4_VR,
-      poolCapacities: POOL_CAPACITIES_SECTOR4_VR
+      poolCapacities: POOL_CAPACITIES_SECTOR4_VR,
+      hologramPool: createHologramPoolConfig("vr", baseSector9.code)
     };
   }
 });
@@ -3341,6 +4472,7 @@ var init_manifest10 = __esm({
 var baseSector10, LEVEL_SECTOR5_VR;
 var init_sector52 = __esm({
   "levels/vr/sector5.ts"() {
+    init_hologramPool();
     init_pool_sector5_vr();
     init_sectors();
     init_manifest10();
@@ -3350,6 +4482,7 @@ var init_sector52 = __esm({
       sectorIndex: 5,
       deviceType: "vr",
       poolFile: "pools/pool_sector5_vr.ts",
+      hologramPoolFile: HOLOGRAM_POOL_FILE,
       imagesDir: "levels/vr/images_sector5_vr",
       sector: {
         ...baseSector10,
@@ -3379,7 +4512,8 @@ var init_sector52 = __esm({
         }
       },
       images: IMAGES_SECTOR5_VR,
-      poolCapacities: POOL_CAPACITIES_SECTOR5_VR
+      poolCapacities: POOL_CAPACITIES_SECTOR5_VR,
+      hologramPool: createHologramPoolConfig("vr", baseSector10.code)
     };
   }
 });
@@ -3420,6 +4554,10 @@ var init_vr = __esm({
           sector: {
             ...overdriveSector,
             fogDensity: Number((overdriveSector.fogDensity * base.tuning.fogDensityScale).toFixed(5))
+          },
+          hologramPool: {
+            ...base.hologramPool,
+            label: overdriveSector.code
           }
         };
       }
@@ -3501,6 +4639,7 @@ var init_manifest11 = __esm({
 var baseSector11, LEVEL_SECTOR1_AR;
 var init_sector13 = __esm({
   "levels/ar/sector1.ts"() {
+    init_hologramPool();
     init_pool_sector1_ar();
     init_sectors();
     init_manifest11();
@@ -3510,6 +4649,7 @@ var init_sector13 = __esm({
       sectorIndex: 1,
       deviceType: "ar",
       poolFile: "pools/pool_sector1_ar.ts",
+      hologramPoolFile: HOLOGRAM_POOL_FILE,
       imagesDir: "levels/ar/images_sector1_ar",
       sector: {
         ...baseSector11,
@@ -3539,7 +4679,8 @@ var init_sector13 = __esm({
         }
       },
       images: IMAGES_SECTOR1_AR,
-      poolCapacities: POOL_CAPACITIES_SECTOR1_AR
+      poolCapacities: POOL_CAPACITIES_SECTOR1_AR,
+      hologramPool: createHologramPoolConfig("ar", baseSector11.code)
     };
   }
 });
@@ -3618,6 +4759,7 @@ var init_manifest12 = __esm({
 var baseSector12, LEVEL_SECTOR2_AR;
 var init_sector23 = __esm({
   "levels/ar/sector2.ts"() {
+    init_hologramPool();
     init_pool_sector2_ar();
     init_sectors();
     init_manifest12();
@@ -3627,6 +4769,7 @@ var init_sector23 = __esm({
       sectorIndex: 2,
       deviceType: "ar",
       poolFile: "pools/pool_sector2_ar.ts",
+      hologramPoolFile: HOLOGRAM_POOL_FILE,
       imagesDir: "levels/ar/images_sector2_ar",
       sector: {
         ...baseSector12,
@@ -3656,7 +4799,8 @@ var init_sector23 = __esm({
         }
       },
       images: IMAGES_SECTOR2_AR,
-      poolCapacities: POOL_CAPACITIES_SECTOR2_AR
+      poolCapacities: POOL_CAPACITIES_SECTOR2_AR,
+      hologramPool: createHologramPoolConfig("ar", baseSector12.code)
     };
   }
 });
@@ -3735,6 +4879,7 @@ var init_manifest13 = __esm({
 var baseSector13, LEVEL_SECTOR3_AR;
 var init_sector33 = __esm({
   "levels/ar/sector3.ts"() {
+    init_hologramPool();
     init_pool_sector3_ar();
     init_sectors();
     init_manifest13();
@@ -3744,6 +4889,7 @@ var init_sector33 = __esm({
       sectorIndex: 3,
       deviceType: "ar",
       poolFile: "pools/pool_sector3_ar.ts",
+      hologramPoolFile: HOLOGRAM_POOL_FILE,
       imagesDir: "levels/ar/images_sector3_ar",
       sector: {
         ...baseSector13,
@@ -3773,7 +4919,8 @@ var init_sector33 = __esm({
         }
       },
       images: IMAGES_SECTOR3_AR,
-      poolCapacities: POOL_CAPACITIES_SECTOR3_AR
+      poolCapacities: POOL_CAPACITIES_SECTOR3_AR,
+      hologramPool: createHologramPoolConfig("ar", baseSector13.code)
     };
   }
 });
@@ -3852,6 +4999,7 @@ var init_manifest14 = __esm({
 var baseSector14, LEVEL_SECTOR4_AR;
 var init_sector43 = __esm({
   "levels/ar/sector4.ts"() {
+    init_hologramPool();
     init_pool_sector4_ar();
     init_sectors();
     init_manifest14();
@@ -3861,6 +5009,7 @@ var init_sector43 = __esm({
       sectorIndex: 4,
       deviceType: "ar",
       poolFile: "pools/pool_sector4_ar.ts",
+      hologramPoolFile: HOLOGRAM_POOL_FILE,
       imagesDir: "levels/ar/images_sector4_ar",
       sector: {
         ...baseSector14,
@@ -3890,7 +5039,8 @@ var init_sector43 = __esm({
         }
       },
       images: IMAGES_SECTOR4_AR,
-      poolCapacities: POOL_CAPACITIES_SECTOR4_AR
+      poolCapacities: POOL_CAPACITIES_SECTOR4_AR,
+      hologramPool: createHologramPoolConfig("ar", baseSector14.code)
     };
   }
 });
@@ -3969,6 +5119,7 @@ var init_manifest15 = __esm({
 var baseSector15, LEVEL_SECTOR5_AR;
 var init_sector53 = __esm({
   "levels/ar/sector5.ts"() {
+    init_hologramPool();
     init_pool_sector5_ar();
     init_sectors();
     init_manifest15();
@@ -3978,6 +5129,7 @@ var init_sector53 = __esm({
       sectorIndex: 5,
       deviceType: "ar",
       poolFile: "pools/pool_sector5_ar.ts",
+      hologramPoolFile: HOLOGRAM_POOL_FILE,
       imagesDir: "levels/ar/images_sector5_ar",
       sector: {
         ...baseSector15,
@@ -4007,7 +5159,8 @@ var init_sector53 = __esm({
         }
       },
       images: IMAGES_SECTOR5_AR,
-      poolCapacities: POOL_CAPACITIES_SECTOR5_AR
+      poolCapacities: POOL_CAPACITIES_SECTOR5_AR,
+      hologramPool: createHologramPoolConfig("ar", baseSector15.code)
     };
   }
 });
@@ -4048,6 +5201,10 @@ var init_ar = __esm({
           sector: {
             ...overdriveSector,
             fogDensity: Number((overdriveSector.fogDensity * base.tuning.fogDensityScale).toFixed(5))
+          },
+          hologramPool: {
+            ...base.hologramPool,
+            label: overdriveSector.code
           }
         };
       }
@@ -4129,6 +5286,7 @@ var init_manifest16 = __esm({
 var baseSector16, LEVEL_SECTOR1_DESKTOP;
 var init_sector14 = __esm({
   "levels/desktop/sector1.ts"() {
+    init_hologramPool();
     init_pool_sector1_desktop();
     init_sectors();
     init_manifest16();
@@ -4138,6 +5296,7 @@ var init_sector14 = __esm({
       sectorIndex: 1,
       deviceType: "desktop",
       poolFile: "pools/pool_sector1_desktop.ts",
+      hologramPoolFile: HOLOGRAM_POOL_FILE,
       imagesDir: "levels/desktop/images_sector1_desktop",
       sector: {
         ...baseSector16,
@@ -4167,7 +5326,8 @@ var init_sector14 = __esm({
         }
       },
       images: IMAGES_SECTOR1_DESKTOP,
-      poolCapacities: POOL_CAPACITIES_SECTOR1_DESKTOP
+      poolCapacities: POOL_CAPACITIES_SECTOR1_DESKTOP,
+      hologramPool: createHologramPoolConfig("desktop", baseSector16.code)
     };
   }
 });
@@ -4246,6 +5406,7 @@ var init_manifest17 = __esm({
 var baseSector17, LEVEL_SECTOR2_DESKTOP;
 var init_sector24 = __esm({
   "levels/desktop/sector2.ts"() {
+    init_hologramPool();
     init_pool_sector2_desktop();
     init_sectors();
     init_manifest17();
@@ -4255,6 +5416,7 @@ var init_sector24 = __esm({
       sectorIndex: 2,
       deviceType: "desktop",
       poolFile: "pools/pool_sector2_desktop.ts",
+      hologramPoolFile: HOLOGRAM_POOL_FILE,
       imagesDir: "levels/desktop/images_sector2_desktop",
       sector: {
         ...baseSector17,
@@ -4284,7 +5446,8 @@ var init_sector24 = __esm({
         }
       },
       images: IMAGES_SECTOR2_DESKTOP,
-      poolCapacities: POOL_CAPACITIES_SECTOR2_DESKTOP
+      poolCapacities: POOL_CAPACITIES_SECTOR2_DESKTOP,
+      hologramPool: createHologramPoolConfig("desktop", baseSector17.code)
     };
   }
 });
@@ -4363,6 +5526,7 @@ var init_manifest18 = __esm({
 var baseSector18, LEVEL_SECTOR3_DESKTOP;
 var init_sector34 = __esm({
   "levels/desktop/sector3.ts"() {
+    init_hologramPool();
     init_pool_sector3_desktop();
     init_sectors();
     init_manifest18();
@@ -4372,6 +5536,7 @@ var init_sector34 = __esm({
       sectorIndex: 3,
       deviceType: "desktop",
       poolFile: "pools/pool_sector3_desktop.ts",
+      hologramPoolFile: HOLOGRAM_POOL_FILE,
       imagesDir: "levels/desktop/images_sector3_desktop",
       sector: {
         ...baseSector18,
@@ -4401,7 +5566,8 @@ var init_sector34 = __esm({
         }
       },
       images: IMAGES_SECTOR3_DESKTOP,
-      poolCapacities: POOL_CAPACITIES_SECTOR3_DESKTOP
+      poolCapacities: POOL_CAPACITIES_SECTOR3_DESKTOP,
+      hologramPool: createHologramPoolConfig("desktop", baseSector18.code)
     };
   }
 });
@@ -4480,6 +5646,7 @@ var init_manifest19 = __esm({
 var baseSector19, LEVEL_SECTOR4_DESKTOP;
 var init_sector44 = __esm({
   "levels/desktop/sector4.ts"() {
+    init_hologramPool();
     init_pool_sector4_desktop();
     init_sectors();
     init_manifest19();
@@ -4489,6 +5656,7 @@ var init_sector44 = __esm({
       sectorIndex: 4,
       deviceType: "desktop",
       poolFile: "pools/pool_sector4_desktop.ts",
+      hologramPoolFile: HOLOGRAM_POOL_FILE,
       imagesDir: "levels/desktop/images_sector4_desktop",
       sector: {
         ...baseSector19,
@@ -4518,7 +5686,8 @@ var init_sector44 = __esm({
         }
       },
       images: IMAGES_SECTOR4_DESKTOP,
-      poolCapacities: POOL_CAPACITIES_SECTOR4_DESKTOP
+      poolCapacities: POOL_CAPACITIES_SECTOR4_DESKTOP,
+      hologramPool: createHologramPoolConfig("desktop", baseSector19.code)
     };
   }
 });
@@ -4597,6 +5766,7 @@ var init_manifest20 = __esm({
 var baseSector20, LEVEL_SECTOR5_DESKTOP;
 var init_sector54 = __esm({
   "levels/desktop/sector5.ts"() {
+    init_hologramPool();
     init_pool_sector5_desktop();
     init_sectors();
     init_manifest20();
@@ -4606,6 +5776,7 @@ var init_sector54 = __esm({
       sectorIndex: 5,
       deviceType: "desktop",
       poolFile: "pools/pool_sector5_desktop.ts",
+      hologramPoolFile: HOLOGRAM_POOL_FILE,
       imagesDir: "levels/desktop/images_sector5_desktop",
       sector: {
         ...baseSector20,
@@ -4635,7 +5806,8 @@ var init_sector54 = __esm({
         }
       },
       images: IMAGES_SECTOR5_DESKTOP,
-      poolCapacities: POOL_CAPACITIES_SECTOR5_DESKTOP
+      poolCapacities: POOL_CAPACITIES_SECTOR5_DESKTOP,
+      hologramPool: createHologramPoolConfig("desktop", baseSector20.code)
     };
   }
 });
@@ -4676,6 +5848,10 @@ var init_desktop = __esm({
           sector: {
             ...overdriveSector,
             fogDensity: Number((overdriveSector.fogDensity * base.tuning.fogDensityScale).toFixed(5))
+          },
+          hologramPool: {
+            ...base.hologramPool,
+            label: overdriveSector.code
           }
         };
       }
@@ -6375,7 +7551,7 @@ var ArcadeAudio = class {
 };
 
 // src/game.ts
-import * as THREE7 from "three";
+import * as THREE8 from "three";
 import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
 import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
@@ -6404,6 +7580,7 @@ init_pool_sector3_ar();
 init_pool_sector4_ar();
 init_pool_sector5_ar();
 init_poolCore();
+init_hologramPool();
 var POOL_FACTORIES = {
   "sector1_desktop": createPool_sector1_desktop,
   "sector2_desktop": createPool_sector2_desktop,
@@ -6513,64 +7690,64 @@ function registerAutoSave(getSnapshot) {
 }
 
 // src/proceduralCharacters.ts
-import * as THREE5 from "three";
-var obsidianArmorMat = new THREE5.MeshStandardMaterial({
+import * as THREE7 from "three";
+var obsidianArmorMat = new THREE7.MeshStandardMaterial({
   color: 1581104,
   metalness: 0.85,
   roughness: 0.28,
   emissive: 462104,
   emissiveIntensity: 0.28
 });
-var gunmetalMat = new THREE5.MeshStandardMaterial({
+var gunmetalMat = new THREE7.MeshStandardMaterial({
   color: 2371136,
   metalness: 0.86,
   roughness: 0.32
 });
-var treadMat = new THREE5.MeshStandardMaterial({
+var treadMat = new THREE7.MeshStandardMaterial({
   color: 1053724,
   metalness: 0.72,
   roughness: 0.55
 });
-var cyanTrimHdr = new THREE5.MeshBasicMaterial({
-  color: new THREE5.Color(61695).multiplyScalar(1.55),
+var cyanTrimHdr = new THREE7.MeshBasicMaterial({
+  color: new THREE7.Color(61695).multiplyScalar(1.55),
   toneMapped: false
 });
-var emeraldTrimHdr = new THREE5.MeshBasicMaterial({
-  color: new THREE5.Color(65450).multiplyScalar(1.55),
+var emeraldTrimHdr = new THREE7.MeshBasicMaterial({
+  color: new THREE7.Color(65450).multiplyScalar(1.55),
   toneMapped: false
 });
-var solarAmberHdr = new THREE5.MeshBasicMaterial({
-  color: new THREE5.Color(16755200).multiplyScalar(1.6),
+var solarAmberHdr = new THREE7.MeshBasicMaterial({
+  color: new THREE7.Color(16755200).multiplyScalar(1.6),
   toneMapped: false
 });
-var iceRimHdr = new THREE5.MeshBasicMaterial({
-  color: new THREE5.Color(7531263).multiplyScalar(1.4),
+var iceRimHdr = new THREE7.MeshBasicMaterial({
+  color: new THREE7.Color(7531263).multiplyScalar(1.4),
   toneMapped: false
 });
-var magentaBeamHdr = new THREE5.MeshBasicMaterial({
-  color: new THREE5.Color(16719482).multiplyScalar(1.8),
+var magentaBeamHdr = new THREE7.MeshBasicMaterial({
+  color: new THREE7.Color(16719482).multiplyScalar(1.8),
   toneMapped: false,
   transparent: true,
   opacity: 0.9,
-  blending: THREE5.AdditiveBlending,
+  blending: THREE7.AdditiveBlending,
   depthWrite: false
 });
 function buildRailStriderSkimmer(side) {
-  const group = new THREE5.Group();
-  const hullGeo = new THREE5.ConeGeometry(0.92, 2.7, 5);
+  const group = new THREE7.Group();
+  const hullGeo = new THREE7.ConeGeometry(0.92, 2.7, 5);
   hullGeo.rotateX(Math.PI / 2);
-  const hull = new THREE5.Mesh(hullGeo, obsidianArmorMat);
-  hull.add(new THREE5.LineSegments(new THREE5.EdgesGeometry(hullGeo), new THREE5.LineBasicMaterial({ color: 61695, transparent: true, opacity: 0.72 })));
+  const hull = new THREE7.Mesh(hullGeo, obsidianArmorMat);
+  hull.add(new THREE7.LineSegments(new THREE7.EdgesGeometry(hullGeo), new THREE7.LineBasicMaterial({ color: 61695, transparent: true, opacity: 0.72 })));
   group.add(hull);
-  const tail = new THREE5.Mesh(new THREE5.BoxGeometry(1.12, 0.56, 1), gunmetalMat);
+  const tail = new THREE7.Mesh(new THREE7.BoxGeometry(1.12, 0.56, 1), gunmetalMat);
   tail.position.set(0, 0.08, -1.05);
-  const tailTrim = new THREE5.Mesh(new THREE5.BoxGeometry(1.16, 0.07, 0.7), cyanTrimHdr);
+  const tailTrim = new THREE7.Mesh(new THREE7.BoxGeometry(1.16, 0.07, 0.7), cyanTrimHdr);
   tailTrim.position.set(0, 0.29, 0);
   tail.add(tailTrim);
   group.add(tail);
-  const barrel = new THREE5.Mesh(new THREE5.CylinderGeometry(0.17, 0.23, 1.3, 6).rotateX(Math.PI / 2), gunmetalMat);
+  const barrel = new THREE7.Mesh(new THREE7.CylinderGeometry(0.17, 0.23, 1.3, 6).rotateX(Math.PI / 2), gunmetalMat);
   barrel.position.set(0, -0.04, 1.3);
-  const barrelGlow = new THREE5.Mesh(new THREE5.BoxGeometry(0.08, 0.13, 1), magentaBeamHdr);
+  const barrelGlow = new THREE7.Mesh(new THREE7.BoxGeometry(0.08, 0.13, 1), magentaBeamHdr);
   barrelGlow.position.set(0, 0.04, 0.05);
   barrel.add(barrelGlow);
   group.add(barrel);
@@ -6582,29 +7759,29 @@ function buildRailStriderSkimmer(side) {
     [0.78, -0.08, -0.62]
   ];
   for (const [lx, ly, lz] of legPositions) {
-    const legPivot = new THREE5.Group();
+    const legPivot = new THREE7.Group();
     legPivot.position.set(lx, ly, lz);
     const s = Math.sign(lx);
-    const upper = new THREE5.Mesh(new THREE5.BoxGeometry(0.82, 0.14, 0.17), gunmetalMat);
+    const upper = new THREE7.Mesh(new THREE7.BoxGeometry(0.82, 0.14, 0.17), gunmetalMat);
     upper.position.set(s * 0.4, 0.1, 0);
     upper.rotation.z = s * 0.35;
-    const blade = new THREE5.Mesh(new THREE5.ConeGeometry(0.13, 1.15, 4), obsidianArmorMat);
+    const blade = new THREE7.Mesh(new THREE7.ConeGeometry(0.13, 1.15, 4), obsidianArmorMat);
     blade.position.set(s * 0.8, -0.42, 0);
     blade.rotation.z = s * -0.25;
-    const trim = new THREE5.Mesh(new THREE5.BoxGeometry(0.55, 0.05, 0.05), cyanTrimHdr);
+    const trim = new THREE7.Mesh(new THREE7.BoxGeometry(0.55, 0.05, 0.05), cyanTrimHdr);
     trim.position.set(s * 0.38, 0.18, 0.08);
     legPivot.add(upper, blade, trim);
     group.add(legPivot);
     legs.push(legPivot);
   }
-  const beamGeo = new THREE5.CylinderGeometry(0.13, 0.17, 13.5, 8);
+  const beamGeo = new THREE7.CylinderGeometry(0.13, 0.17, 13.5, 8);
   beamGeo.rotateZ(Math.PI / 2);
-  const beamMesh = new THREE5.Mesh(beamGeo, magentaBeamHdr.clone());
+  const beamMesh = new THREE7.Mesh(beamGeo, magentaBeamHdr.clone());
   beamMesh.position.set(-side * 6.8, 0.1, 2);
   beamMesh.rotation.y = side * 0.3;
   beamMesh.visible = false;
   group.add(beamMesh);
-  group.rotation.z = side * THREE5.MathUtils.degToRad(70);
+  group.rotation.z = side * THREE7.MathUtils.degToRad(70);
   return {
     group,
     side,
@@ -6618,38 +7795,38 @@ function buildRailStriderSkimmer(side) {
   };
 }
 function buildObsidianTwinValkyriesBoss() {
-  const root = new THREE5.Group();
+  const root = new THREE7.Group();
   const buildValkyrie = (side) => {
-    const g = new THREE5.Group();
-    const fuseGeo = new THREE5.ConeGeometry(1.25, 4.8, 5);
+    const g = new THREE7.Group();
+    const fuseGeo = new THREE7.ConeGeometry(1.25, 4.8, 5);
     fuseGeo.rotateX(Math.PI / 2);
-    const fuse = new THREE5.Mesh(fuseGeo, obsidianArmorMat);
+    const fuse = new THREE7.Mesh(fuseGeo, obsidianArmorMat);
     fuse.scale.set(1.15, 0.56, 1);
-    fuse.add(new THREE5.LineSegments(new THREE5.EdgesGeometry(fuseGeo), new THREE5.LineBasicMaterial({ color: 7531263, transparent: true, opacity: 0.65 })));
+    fuse.add(new THREE7.LineSegments(new THREE7.EdgesGeometry(fuseGeo), new THREE7.LineBasicMaterial({ color: 7531263, transparent: true, opacity: 0.65 })));
     g.add(fuse);
     for (const wSide of [-1, 1]) {
-      const wing = new THREE5.Mesh(new THREE5.BoxGeometry(2.4, 0.15, 1.7), gunmetalMat);
+      const wing = new THREE7.Mesh(new THREE7.BoxGeometry(2.4, 0.15, 1.7), gunmetalMat);
       wing.position.set(wSide * 1.8, 0, -0.32);
       wing.rotation.y = wSide * -0.32;
       wing.rotation.z = wSide * -0.06;
-      const trim = new THREE5.Mesh(new THREE5.BoxGeometry(2.35, 0.05, 0.08), iceRimHdr);
+      const trim = new THREE7.Mesh(new THREE7.BoxGeometry(2.35, 0.05, 0.08), iceRimHdr);
       trim.position.set(0, 0.08, 0.8);
       wing.add(trim);
       g.add(wing);
-      const fin = new THREE5.Mesh(new THREE5.BoxGeometry(0.11, 1.25, 1), obsidianArmorMat);
+      const fin = new THREE7.Mesh(new THREE7.BoxGeometry(0.11, 1.25, 1), obsidianArmorMat);
       fin.position.set(wSide * 0.88, 0.66, -1.5);
       fin.rotation.z = wSide * -0.36;
-      const finTip = new THREE5.Mesh(new THREE5.BoxGeometry(0.13, 0.22, 0.16), iceRimHdr);
+      const finTip = new THREE7.Mesh(new THREE7.BoxGeometry(0.13, 0.22, 0.16), iceRimHdr);
       finTip.position.set(0, 0.58, 0);
       fin.add(finTip);
       g.add(fin);
-      const intake = new THREE5.Mesh(new THREE5.BoxGeometry(0.5, 0.24, 0.6), solarAmberHdr);
+      const intake = new THREE7.Mesh(new THREE7.BoxGeometry(0.5, 0.24, 0.6), solarAmberHdr);
       intake.position.set(wSide * 0.66, 0.38, -0.32);
       g.add(intake);
     }
-    const emitter = new THREE5.Mesh(new THREE5.CylinderGeometry(0.17, 0.22, 1.55, 6).rotateX(Math.PI / 2), gunmetalMat);
+    const emitter = new THREE7.Mesh(new THREE7.CylinderGeometry(0.17, 0.22, 1.55, 6).rotateX(Math.PI / 2), gunmetalMat);
     emitter.position.set(-side * 2.8, -0.08, 0.72);
-    const tipGlow = new THREE5.Mesh(new THREE5.OctahedronGeometry(0.3, 0), magentaBeamHdr);
+    const tipGlow = new THREE7.Mesh(new THREE7.OctahedronGeometry(0.3, 0), magentaBeamHdr);
     tipGlow.position.set(0, 0, 0.78);
     emitter.add(tipGlow);
     g.add(emitter);
@@ -6660,65 +7837,65 @@ function buildObsidianTwinValkyriesBoss() {
   leftShip.position.set(-6, 3.3, 0);
   rightShip.position.set(6, 3.3, 0);
   root.add(leftShip, rightShip);
-  const tetherGeo = new THREE5.CylinderGeometry(0.2, 0.2, 1, 8);
+  const tetherGeo = new THREE7.CylinderGeometry(0.2, 0.2, 1, 8);
   tetherGeo.rotateZ(Math.PI / 2);
-  const tetherMesh = new THREE5.Mesh(tetherGeo, magentaBeamHdr.clone());
-  const core = new THREE5.Mesh(
-    new THREE5.CylinderGeometry(0.08, 0.08, 1, 6).rotateZ(Math.PI / 2),
-    new THREE5.MeshBasicMaterial({ color: new THREE5.Color(16777215).multiplyScalar(2), toneMapped: false })
+  const tetherMesh = new THREE7.Mesh(tetherGeo, magentaBeamHdr.clone());
+  const core = new THREE7.Mesh(
+    new THREE7.CylinderGeometry(0.08, 0.08, 1, 6).rotateZ(Math.PI / 2),
+    new THREE7.MeshBasicMaterial({ color: new THREE7.Color(16777215).multiplyScalar(2), toneMapped: false })
   );
   tetherMesh.add(core);
   root.add(tetherMesh);
   return { root, leftShip, rightShip, tetherMesh };
 }
 function buildAegis04GroundTank() {
-  const group = new THREE5.Group();
+  const group = new THREE7.Group();
   for (const side of [-1, 1]) {
-    const tread = new THREE5.Mesh(new THREE5.BoxGeometry(0.78, 0.76, 4.4), treadMat);
+    const tread = new THREE7.Mesh(new THREE7.BoxGeometry(0.78, 0.76, 4.4), treadMat);
     tread.position.set(side * 1.52, 0.4, 0);
     group.add(tread);
-    const fender = new THREE5.Mesh(new THREE5.BoxGeometry(0.88, 0.72, 4.55), gunmetalMat);
+    const fender = new THREE7.Mesh(new THREE7.BoxGeometry(0.88, 0.72, 4.55), gunmetalMat);
     fender.position.set(side * 1.58, 0.92, 0);
-    const rimFront = new THREE5.Mesh(new THREE5.BoxGeometry(0.12, 0.54, 0.14), emeraldTrimHdr);
+    const rimFront = new THREE7.Mesh(new THREE7.BoxGeometry(0.12, 0.54, 0.14), emeraldTrimHdr);
     rimFront.position.set(side * 0.42, -0.02, 2.24);
-    const rimSide = new THREE5.Mesh(new THREE5.BoxGeometry(0.08, 0.08, 3.6), emeraldTrimHdr);
+    const rimSide = new THREE7.Mesh(new THREE7.BoxGeometry(0.08, 0.08, 3.6), emeraldTrimHdr);
     rimSide.position.set(side * 0.45, 0.24, 0);
     fender.add(rimFront, rimSide);
     group.add(fender);
   }
-  const hull = new THREE5.Mesh(new THREE5.BoxGeometry(2.55, 0.88, 4.2), obsidianArmorMat);
+  const hull = new THREE7.Mesh(new THREE7.BoxGeometry(2.55, 0.88, 4.2), obsidianArmorMat);
   hull.position.set(0, 0.95, 0);
-  const glacis = new THREE5.Mesh(new THREE5.BoxGeometry(2.4, 0.42, 1.55), gunmetalMat);
+  const glacis = new THREE7.Mesh(new THREE7.BoxGeometry(2.4, 0.42, 1.55), gunmetalMat);
   glacis.position.set(0, 1.12, 1.85);
   glacis.rotation.x = 0.34;
   for (const side of [-1, 1]) {
-    const hullStripe = new THREE5.Mesh(new THREE5.BoxGeometry(0.09, 0.08, 1.25), emeraldTrimHdr);
+    const hullStripe = new THREE7.Mesh(new THREE7.BoxGeometry(0.09, 0.08, 1.25), emeraldTrimHdr);
     hullStripe.position.set(side * 0.92, 1.42, 1.3);
     group.add(hullStripe);
   }
   group.add(hull, glacis);
-  const turretPivot = new THREE5.Group();
+  const turretPivot = new THREE7.Group();
   turretPivot.position.set(0, 1.55, -0.15);
-  const turretGeo = new THREE5.CylinderGeometry(1.15, 1.48, 0.85, 6);
-  const turretBody = new THREE5.Mesh(turretGeo, gunmetalMat);
+  const turretGeo = new THREE7.CylinderGeometry(1.15, 1.48, 0.85, 6);
+  const turretBody = new THREE7.Mesh(turretGeo, gunmetalMat);
   turretBody.position.y = 0.32;
-  turretBody.add(new THREE5.LineSegments(new THREE5.EdgesGeometry(turretGeo), new THREE5.LineBasicMaterial({ color: 65450, transparent: true, opacity: 0.55 })));
+  turretBody.add(new THREE7.LineSegments(new THREE7.EdgesGeometry(turretGeo), new THREE7.LineBasicMaterial({ color: 65450, transparent: true, opacity: 0.55 })));
   turretPivot.add(turretBody);
-  const mainBarrel = new THREE5.Mesh(new THREE5.CylinderGeometry(0.18, 0.24, 3.1, 8).rotateX(Math.PI / 2), obsidianArmorMat);
+  const mainBarrel = new THREE7.Mesh(new THREE7.CylinderGeometry(0.18, 0.24, 3.1, 8).rotateX(Math.PI / 2), obsidianArmorMat);
   mainBarrel.position.set(0, 0.36, 2.2);
-  const muzzleBrake = new THREE5.Mesh(new THREE5.BoxGeometry(0.42, 0.38, 0.55), gunmetalMat);
+  const muzzleBrake = new THREE7.Mesh(new THREE7.BoxGeometry(0.42, 0.38, 0.55), gunmetalMat);
   muzzleBrake.position.set(0, 0.36, 3.65);
   turretPivot.add(mainBarrel, muzzleBrake);
   for (const side of [-1, 1]) {
-    const emitter = new THREE5.Mesh(new THREE5.BoxGeometry(0.24, 0.24, 1.45), gunmetalMat);
+    const emitter = new THREE7.Mesh(new THREE7.BoxGeometry(0.24, 0.24, 1.45), gunmetalMat);
     emitter.position.set(side * 0.65, 0.36, 1.55);
-    const glow = new THREE5.Mesh(new THREE5.BoxGeometry(0.12, 0.12, 1.2), emeraldTrimHdr);
+    const glow = new THREE7.Mesh(new THREE7.BoxGeometry(0.12, 0.12, 1.2), emeraldTrimHdr);
     glow.position.set(0, 0, 0.14);
     emitter.add(glow);
     turretPivot.add(emitter);
   }
   const floatingHexPlates = [];
-  const hexGeo = new THREE5.CylinderGeometry(0.5, 0.5, 0.12, 6);
+  const hexGeo = new THREE7.CylinderGeometry(0.5, 0.5, 0.12, 6);
   hexGeo.rotateX(Math.PI / 2);
   const plateOffsets = [
     [-1.45, 1.22, -0.4],
@@ -6729,23 +7906,23 @@ function buildAegis04GroundTank() {
     [0, 1.3, -1.2]
   ];
   for (const [px, py, pz] of plateOffsets) {
-    const plate = new THREE5.Mesh(hexGeo, obsidianArmorMat);
+    const plate = new THREE7.Mesh(hexGeo, obsidianArmorMat);
     plate.position.set(px, py, pz);
     plate.rotation.y = -px * 0.28;
     plate.rotation.x = -0.25;
-    plate.add(new THREE5.LineSegments(new THREE5.EdgesGeometry(hexGeo), new THREE5.LineBasicMaterial({ color: 65450 })));
+    plate.add(new THREE7.LineSegments(new THREE7.EdgesGeometry(hexGeo), new THREE7.LineBasicMaterial({ color: 65450 })));
     turretPivot.add(plate);
     floatingHexPlates.push(plate);
   }
-  const shieldArcMesh = new THREE5.Mesh(
-    new THREE5.RingGeometry(1.9, 2.35, 6, 1, -Math.PI * 0.38, Math.PI * 0.76),
-    new THREE5.MeshBasicMaterial({
-      color: new THREE5.Color(65450).multiplyScalar(1.35),
+  const shieldArcMesh = new THREE7.Mesh(
+    new THREE7.RingGeometry(1.9, 2.35, 6, 1, -Math.PI * 0.38, Math.PI * 0.76),
+    new THREE7.MeshBasicMaterial({
+      color: new THREE7.Color(65450).multiplyScalar(1.35),
       toneMapped: false,
       transparent: true,
       opacity: 0.45,
-      side: THREE5.DoubleSide,
-      blending: THREE5.AdditiveBlending,
+      side: THREE7.DoubleSide,
+      blending: THREE7.AdditiveBlending,
       depthWrite: false
     })
   );
@@ -6769,51 +7946,51 @@ function buildAegis04GroundTank() {
   };
 }
 function buildHelios09ArtilleryPiece() {
-  const group = new THREE5.Group();
-  const baseLower = new THREE5.Mesh(new THREE5.CylinderGeometry(1.85, 2.15, 0.48, 10), gunmetalMat);
+  const group = new THREE7.Group();
+  const baseLower = new THREE7.Mesh(new THREE7.CylinderGeometry(1.85, 2.15, 0.48, 10), gunmetalMat);
   baseLower.position.y = 0.26;
-  const baseUpper = new THREE5.Mesh(new THREE5.CylinderGeometry(1.32, 1.65, 0.42, 8), obsidianArmorMat);
+  const baseUpper = new THREE7.Mesh(new THREE7.CylinderGeometry(1.32, 1.65, 0.42, 8), obsidianArmorMat);
   baseUpper.position.y = 0.68;
   group.add(baseLower, baseUpper);
   for (let i = 0; i < 6; i++) {
     const ang = i / 6 * Math.PI * 2;
-    const clamp = new THREE5.Mesh(new THREE5.BoxGeometry(0.38, 0.44, 0.52), obsidianArmorMat);
+    const clamp = new THREE7.Mesh(new THREE7.BoxGeometry(0.38, 0.44, 0.52), obsidianArmorMat);
     clamp.position.set(Math.cos(ang) * 1.92, 0.24, Math.sin(ang) * 1.92);
     clamp.rotation.y = -ang;
     group.add(clamp);
   }
-  const turretPivot = new THREE5.Group();
+  const turretPivot = new THREE7.Group();
   turretPivot.position.set(0, 1.05, 0);
   for (const side of [-1, 1]) {
-    const strut = new THREE5.Mesh(new THREE5.BoxGeometry(0.28, 1.15, 0.9), gunmetalMat);
+    const strut = new THREE7.Mesh(new THREE7.BoxGeometry(0.28, 1.15, 0.9), gunmetalMat);
     strut.position.set(side * 0.68, 0.55, -0.1);
     strut.rotation.x = 0.25;
     turretPivot.add(strut);
   }
-  const housing = new THREE5.Mesh(new THREE5.BoxGeometry(1.55, 1.15, 2.3), obsidianArmorMat);
+  const housing = new THREE7.Mesh(new THREE7.BoxGeometry(1.55, 1.15, 2.3), obsidianArmorMat);
   housing.position.set(0, 1.28, -0.35);
   turretPivot.add(housing);
   for (const side of [-1, 1]) {
-    const sideVent = new THREE5.Mesh(new THREE5.BoxGeometry(0.08, 0.52, 0.85), cyanTrimHdr);
+    const sideVent = new THREE7.Mesh(new THREE7.BoxGeometry(0.08, 0.52, 0.85), cyanTrimHdr);
     sideVent.position.set(side * 0.8, 1.28, -0.15);
-    const rearVent = new THREE5.Mesh(new THREE5.BoxGeometry(0.08, 0.46, 0.72), cyanTrimHdr);
+    const rearVent = new THREE7.Mesh(new THREE7.BoxGeometry(0.08, 0.46, 0.72), cyanTrimHdr);
     rearVent.position.set(side * 0.72, 1.22, -1.25);
-    const amberCheek = new THREE5.Mesh(new THREE5.BoxGeometry(0.14, 0.62, 0.14), solarAmberHdr);
+    const amberCheek = new THREE7.Mesh(new THREE7.BoxGeometry(0.14, 0.62, 0.14), solarAmberHdr);
     amberCheek.position.set(side * 0.82, 1.32, 0.76);
     turretPivot.add(sideVent, rearVent, amberCheek);
   }
-  const topVent = new THREE5.Mesh(new THREE5.BoxGeometry(0.62, 0.1, 0.75), cyanTrimHdr);
+  const topVent = new THREE7.Mesh(new THREE7.BoxGeometry(0.62, 0.1, 0.75), cyanTrimHdr);
   topVent.position.set(0, 1.88, -0.55);
   turretPivot.add(topVent);
-  const twinBarrels = new THREE5.Group();
+  const twinBarrels = new THREE7.Group();
   twinBarrels.position.set(0, 1.38, 0.75);
   const chargeGlowMat = solarAmberHdr.clone();
   for (const yOff of [-0.3, 0.3]) {
-    const barrel = new THREE5.Mesh(new THREE5.BoxGeometry(0.32, 0.26, 3.2), gunmetalMat);
+    const barrel = new THREE7.Mesh(new THREE7.BoxGeometry(0.32, 0.26, 3.2), gunmetalMat);
     barrel.position.set(0, yOff, 1.55);
-    const amberStrip = new THREE5.Mesh(new THREE5.BoxGeometry(0.36, 0.08, 2.2), chargeGlowMat);
+    const amberStrip = new THREE7.Mesh(new THREE7.BoxGeometry(0.36, 0.08, 2.2), chargeGlowMat);
     amberStrip.position.set(0, yOff, 1.85);
-    const cyanCoil = new THREE5.Mesh(new THREE5.CylinderGeometry(0.18, 0.18, 0.58, 8).rotateX(Math.PI / 2), cyanTrimHdr);
+    const cyanCoil = new THREE7.Mesh(new THREE7.CylinderGeometry(0.18, 0.18, 0.58, 8).rotateX(Math.PI / 2), cyanTrimHdr);
     cyanCoil.position.set(0, yOff, 0.52);
     twinBarrels.add(barrel, amberStrip, cyanCoil);
   }
@@ -6838,894 +8015,7 @@ function buildHelios09ArtilleryPiece() {
 
 // src/game.ts
 init_sectors();
-
-// src/sectorHologram.ts
-import * as THREE6 from "three";
-var HOLOGRAM_HOLD_SECONDS = 2.5;
-var HOLOGRAM_FADE_SECONDS = 0.5;
-var HOLOGRAM_TOTAL_SECONDS = HOLOGRAM_HOLD_SECONDS + HOLOGRAM_FADE_SECONDS;
-var HOLOGRAM_SPIN_RATE_SCALE = 0.97;
-var HOLOGRAM_CAMERA_Z_DIST = 4;
-var HOLOGRAM_CYAN_HEX = 61695;
-var STROKE = 0.175;
-var HALF_S = STROKE * 0.5;
-function ensureCcw(pts) {
-  const vecs = pts.map((p) => new THREE6.Vector2(p.x, p.y));
-  return THREE6.ShapeUtils.isClockWise(vecs) ? [...pts].reverse() : pts;
-}
-function ensureCw(pts) {
-  const vecs = pts.map((p) => new THREE6.Vector2(p.x, p.y));
-  return THREE6.ShapeUtils.isClockWise(vecs) ? pts : [...pts].reverse();
-}
-function shapeFromPts(pts, holes) {
-  const ccw = ensureCcw(pts);
-  const s = new THREE6.Shape();
-  s.moveTo(ccw[0].x, ccw[0].y);
-  for (let i = 1; i < ccw.length; i++) {
-    s.lineTo(ccw[i].x, ccw[i].y);
-  }
-  s.closePath();
-  if (holes) {
-    for (const hPts of holes) {
-      const cw = ensureCw(hPts);
-      const hole = new THREE6.Path();
-      hole.moveTo(cw[0].x, cw[0].y);
-      for (let i = 1; i < cw.length; i++) {
-        hole.lineTo(cw[i].x, cw[i].y);
-      }
-      hole.closePath();
-      s.holes.push(hole);
-    }
-  }
-  return s;
-}
-function rectShape(x, y, w, h) {
-  return shapeFromPts([
-    { x, y },
-    { x: x + w, y },
-    { x: x + w, y: y + h },
-    { x, y: y + h }
-  ]);
-}
-function sampleArc(cx, cy, rx, ry, a0, a1, segs) {
-  const pts = [];
-  for (let i = 0; i <= segs; i++) {
-    const t = i / segs;
-    const a = a0 + (a1 - a0) * t;
-    pts.push({ x: cx + Math.cos(a) * rx, y: cy + Math.sin(a) * ry });
-  }
-  return pts;
-}
-function ribbonShape(spine, halfW = HALF_S) {
-  const n = spine.length;
-  const left = [];
-  const right = [];
-  for (let i = 0; i < n; i++) {
-    let tx = 0;
-    let ty = 0;
-    if (i > 0) {
-      const dx = spine[i].x - spine[i - 1].x;
-      const dy = spine[i].y - spine[i - 1].y;
-      const len = Math.hypot(dx, dy) || 1;
-      tx += dx / len;
-      ty += dy / len;
-    }
-    if (i < n - 1) {
-      const dx = spine[i + 1].x - spine[i].x;
-      const dy = spine[i + 1].y - spine[i].y;
-      const len = Math.hypot(dx, dy) || 1;
-      tx += dx / len;
-      ty += dy / len;
-    }
-    const tLen = Math.hypot(tx, ty) || 1;
-    tx /= tLen;
-    ty /= tLen;
-    const nx = -ty;
-    const ny = tx;
-    let miterScale = 1;
-    if (i > 0 && i < n - 1) {
-      const dx = spine[i + 1].x - spine[i].x;
-      const dy = spine[i + 1].y - spine[i].y;
-      const len = Math.hypot(dx, dy) || 1;
-      const segNx = -dy / len;
-      const segNy = dx / len;
-      const dot = nx * segNx + ny * segNy;
-      if (dot > 0.45) {
-        miterScale = Math.min(1.45, 1 / dot);
-      }
-    }
-    const off = halfW * miterScale;
-    left.push({ x: spine[i].x + nx * off, y: spine[i].y + ny * off });
-    right.push({ x: spine[i].x - nx * off, y: spine[i].y - ny * off });
-  }
-  return shapeFromPts([...left, ...right.reverse()]);
-}
-function stadiumContour(x0, y0, x1, y1, rx, ry, segs = 10) {
-  const pts = [];
-  pts.push(...sampleArc(x1 - rx, y0 + ry, rx, ry, -Math.PI * 0.5, 0, segs));
-  pts.push(...sampleArc(x1 - rx, y1 - ry, rx, ry, 0, Math.PI * 0.5, segs));
-  pts.push(...sampleArc(x0 + rx, y1 - ry, rx, ry, Math.PI * 0.5, Math.PI, segs));
-  pts.push(...sampleArc(x0 + rx, y0 + ry, rx, ry, Math.PI, Math.PI * 1.5, segs));
-  return pts;
-}
-function buildDContour(w, h, s) {
-  const r = Math.min(w * 0.52, h * 0.5);
-  const outer = [
-    { x: 0, y: 0 },
-    ...sampleArc(w - r, r, r, r, -Math.PI * 0.5, 0, 10),
-    ...sampleArc(w - r, h - r, r, r, 0, Math.PI * 0.5, 10),
-    { x: 0, y: h }
-  ];
-  const ir = Math.max(0.05, r - s);
-  const inner = [
-    { x: s, y: s },
-    ...sampleArc(w - s - ir, s + ir, ir, ir, -Math.PI * 0.5, 0, 10),
-    ...sampleArc(w - s - ir, h - s - ir, ir, ir, 0, Math.PI * 0.5, 10),
-    { x: s, y: h - s }
-  ];
-  return shapeFromPts(outer, [inner]);
-}
-function buildOvalRing(w, h, s) {
-  const rx = w * 0.5;
-  const ry = Math.min(h * 0.36, rx);
-  const outer = stadiumContour(0, 0, w, h, rx, ry, 10);
-  const irx = Math.max(0.05, rx - s);
-  const iry = Math.max(0.05, ry - s);
-  const inner = stadiumContour(s, s, w - s, h - s, irx, iry, 10);
-  return shapeFromPts(outer, [inner]);
-}
-function buildLoopBowl(x0, y0, x1, y1, s) {
-  const h = y1 - y0;
-  const w = x1 - x0;
-  const r = Math.min(h * 0.5, w * 0.55);
-  const outer = [
-    { x: x0, y: y0 },
-    ...sampleArc(x1 - r, y0 + r, r, r, -Math.PI * 0.5, 0, 9),
-    ...sampleArc(x1 - r, y1 - r, r, r, 0, Math.PI * 0.5, 9),
-    { x: x0, y: y1 }
-  ];
-  const ir = Math.max(0.04, r - s);
-  const inner = [
-    { x: x0 + s, y: y0 + s },
-    ...sampleArc(x1 - s - ir, y0 + s + ir, ir, ir, -Math.PI * 0.5, 0, 9),
-    ...sampleArc(x1 - s - ir, y1 - s - ir, ir, ir, 0, Math.PI * 0.5, 9),
-    { x: x0 + s, y: y1 - s }
-  ];
-  return shapeFromPts(outer, [inner]);
-}
-function buildS() {
-  const w = 0.68;
-  const rx = (w - STROKE) * 0.5;
-  const ry = (0.5 - HALF_S) * 0.5;
-  const cx = w * 0.5;
-  const topCy = 0.5 + ry;
-  const botCy = 0.5 - ry;
-  const upper = sampleArc(cx, topCy, rx, ry, 0.34, Math.PI * 1.5, 16);
-  const lower = sampleArc(cx, botCy, rx, ry, Math.PI * 0.5, -Math.PI * 0.88, 16);
-  return [ribbonShape([...upper, ...lower.slice(1)])];
-}
-function buildC() {
-  const w = 0.7;
-  const cx = w * 0.52;
-  const rx = w * 0.52 - HALF_S;
-  const ry = 0.5 - HALF_S;
-  const pts = sampleArc(cx, 0.5, rx, ry, 0.45, Math.PI * 2 - 0.45, 22);
-  return [ribbonShape(pts)];
-}
-function buildG() {
-  const w = 0.74;
-  const cx = w * 0.5;
-  const rx = w * 0.5 - HALF_S;
-  const ry = 0.5 - HALF_S;
-  const arcPts = sampleArc(cx, 0.5, rx, ry, 0.48, Math.PI * 1.94, 22);
-  const rightX = cx + rx;
-  const midY = 0.46;
-  return [
-    ribbonShape(arcPts),
-    rectShape(cx - 0.02, midY - HALF_S, rightX + HALF_S - (cx - 0.02), STROKE),
-    rectShape(rightX - HALF_S, 0.14, STROKE, midY - 0.14)
-  ];
-}
-function buildU() {
-  const w = 0.72;
-  const rx = (w - STROKE) * 0.5;
-  const cx = w * 0.5;
-  const cy = rx + HALF_S;
-  const pts = [
-    { x: HALF_S, y: 1 },
-    ...sampleArc(cx, cy, rx, rx, Math.PI, Math.PI * 2, 16),
-    { x: w - HALF_S, y: 1 }
-  ];
-  return [ribbonShape(pts)];
-}
-function buildJ() {
-  const w = 0.58;
-  const rx = (w - STROKE) * 0.5;
-  const cx = w * 0.5;
-  const cy = rx + HALF_S;
-  const pts = [
-    { x: w - HALF_S, y: 1 },
-    ...sampleArc(cx, cy, rx, rx, 0, -Math.PI * 0.92, 14)
-  ];
-  return [ribbonShape(pts)];
-}
-function build2() {
-  const w = 0.68;
-  const cx = w * 0.5;
-  const rx = (w - STROKE) * 0.5;
-  const ry = 0.22;
-  const cy = 1 - HALF_S - ry;
-  const arc = sampleArc(cx, cy, rx, ry, Math.PI * 0.96, -0.32, 16);
-  const diag = [
-    ...arc,
-    { x: HALF_S + 0.02, y: HALF_S + 0.02 }
-  ];
-  return [
-    ribbonShape(diag),
-    rectShape(0, 0, w, STROKE)
-  ];
-}
-function build3() {
-  const w = 0.68;
-  const cx = w * 0.48;
-  const rxTop = w * 0.5 - HALF_S;
-  const rxBot = w * 0.52 - HALF_S;
-  const ryTop = 0.21;
-  const ryBot = 0.23;
-  const topCy = 1 - HALF_S - ryTop;
-  const botCy = HALF_S + ryBot;
-  const upper = sampleArc(cx, topCy, rxTop, ryTop, Math.PI * 0.88, -Math.PI * 0.5, 14);
-  const lower = sampleArc(cx, botCy, rxBot, ryBot, Math.PI * 0.5, -Math.PI * 0.92, 14);
-  return [ribbonShape(upper), ribbonShape(lower)];
-}
-function build5() {
-  const w = 0.68;
-  const cx = w * 0.48;
-  const rx = w * 0.52 - HALF_S;
-  const ry = 0.25;
-  const cy = HALF_S + ry;
-  const arc = sampleArc(cx, cy, rx, ry, Math.PI * 0.72, -Math.PI * 0.92, 16);
-  return [
-    rectShape(0.04, 1 - STROKE, w - 0.08, STROKE),
-    rectShape(0.04, 0.52, STROKE, 0.48),
-    ribbonShape([{ x: 0.04 + HALF_S, y: 0.56 }, ...arc])
-  ];
-}
-function build6() {
-  const w = 0.68;
-  const bowlH = 0.58;
-  const bowl = buildOvalRing(w, bowlH, STROKE * 0.92);
-  const spine = [
-    { x: HALF_S, y: bowlH * 0.5 },
-    ...sampleArc(w * 0.52, 0.64, w * 0.52 - HALF_S, 0.36 - HALF_S, Math.PI, 0.28, 14)
-  ];
-  return [bowl, ribbonShape(spine)];
-}
-function build8() {
-  const w = 0.68;
-  const topBowl = buildOvalRing(w - 0.04, 0.53, STROKE * 0.9);
-  const shiftShape = (shape, dx, dy) => {
-    const outer = shape.getPoints(24).map((p) => ({ x: p.x + dx, y: p.y + dy }));
-    const holes = shape.holes.map((h) => h.getPoints(20).map((p) => ({ x: p.x + dx, y: p.y + dy })));
-    return shapeFromPts(outer, holes);
-  };
-  const botBowl = buildOvalRing(w, 0.56, STROKE * 0.92);
-  return [botBowl, shiftShape(topBowl, 0.02, 0.47)];
-}
-function build9() {
-  const w = 0.68;
-  const bowlH = 0.58;
-  const rawBowl = buildOvalRing(w, bowlH, STROKE * 0.92);
-  const outer = rawBowl.getPoints(24).map((p) => ({ x: p.x, y: p.y + (1 - bowlH) }));
-  const holes = rawBowl.holes.map((h) => h.getPoints(20).map((p) => ({ x: p.x, y: p.y + (1 - bowlH) })));
-  const topBowl = shapeFromPts(outer, holes);
-  const spine = [
-    { x: w - HALF_S, y: 1 - bowlH * 0.5 },
-    ...sampleArc(w * 0.48, 0.36, w * 0.52 - HALF_S, 0.36 - HALF_S, 0, -Math.PI + 0.28, 14)
-  ];
-  return [topBowl, ribbonShape(spine)];
-}
-var GLYPHS = {
-  " ": { width: 0.36, build: () => [] },
-  "-": { width: 0.48, build: () => [rectShape(0.04, 0.5 - HALF_S, 0.4, STROKE)] },
-  "/": {
-    width: 0.52,
-    build: () => [
-      shapeFromPts([
-        { x: 0, y: 0 },
-        { x: 0.16, y: 0 },
-        { x: 0.52, y: 1 },
-        { x: 0.36, y: 1 }
-      ])
-    ]
-  },
-  A: {
-    width: 0.76,
-    build: () => [
-      shapeFromPts(
-        [
-          { x: 0, y: 0 },
-          { x: 0.18, y: 0 },
-          { x: 0.25, y: 0.22 },
-          { x: 0.51, y: 0.22 },
-          { x: 0.58, y: 0 },
-          { x: 0.76, y: 0 },
-          { x: 0.47, y: 1 },
-          { x: 0.29, y: 1 }
-        ],
-        [
-          [
-            { x: 0.3, y: 0.38 },
-            { x: 0.46, y: 0.38 },
-            { x: 0.38, y: 0.74 }
-          ]
-        ]
-      )
-    ]
-  },
-  B: {
-    width: 0.7,
-    build: () => [
-      buildLoopBowl(0, 0, 0.7, 0.55, STROKE * 0.9),
-      buildLoopBowl(0, 0.44, 0.66, 1, STROKE * 0.9)
-    ]
-  },
-  C: { width: 0.7, build: buildC },
-  D: { width: 0.72, build: () => [buildDContour(0.72, 1, STROKE)] },
-  E: {
-    width: 0.64,
-    build: () => [
-      rectShape(0, 0, STROKE, 1),
-      rectShape(0, 1 - STROKE, 0.64, STROKE),
-      rectShape(0, 0.5 - HALF_S, 0.54, STROKE),
-      rectShape(0, 0, 0.64, STROKE)
-    ]
-  },
-  F: {
-    width: 0.62,
-    build: () => [
-      rectShape(0, 0, STROKE, 1),
-      rectShape(0, 1 - STROKE, 0.62, STROKE),
-      rectShape(0, 0.5 - HALF_S, 0.52, STROKE)
-    ]
-  },
-  G: { width: 0.74, build: buildG },
-  H: {
-    width: 0.72,
-    build: () => [
-      rectShape(0, 0, STROKE, 1),
-      rectShape(0.72 - STROKE, 0, STROKE, 1),
-      rectShape(0, 0.5 - HALF_S, 0.72, STROKE)
-    ]
-  },
-  I: { width: 0.24, build: () => [rectShape(0.03, 0, STROKE, 1)] },
-  J: { width: 0.58, build: buildJ },
-  K: {
-    width: 0.7,
-    build: () => [
-      rectShape(0, 0, STROKE, 1),
-      shapeFromPts([
-        { x: STROKE * 0.75, y: 0.44 },
-        { x: 0.5, y: 1 },
-        { x: 0.7, y: 1 },
-        { x: STROKE * 0.95, y: 0.36 }
-      ]),
-      shapeFromPts([
-        { x: 0.22, y: 0.54 },
-        { x: 0.36, y: 0.64 },
-        { x: 0.7, y: 0 },
-        { x: 0.5, y: 0 }
-      ])
-    ]
-  },
-  L: {
-    width: 0.6,
-    build: () => [
-      rectShape(0, 0, STROKE, 1),
-      rectShape(0, 0, 0.6, STROKE)
-    ]
-  },
-  M: {
-    width: 0.86,
-    build: () => [
-      rectShape(0, 0, STROKE, 1),
-      rectShape(0.86 - STROKE, 0, STROKE, 1),
-      shapeFromPts([
-        { x: 0, y: 1 },
-        { x: 0.18, y: 1 },
-        { x: 0.43, y: 0.34 },
-        { x: 0.68, y: 1 },
-        { x: 0.86, y: 1 },
-        { x: 0.51, y: 0.16 },
-        { x: 0.35, y: 0.16 }
-      ])
-    ]
-  },
-  N: {
-    width: 0.74,
-    build: () => [
-      rectShape(0, 0, STROKE, 1),
-      rectShape(0.74 - STROKE, 0, STROKE, 1),
-      shapeFromPts([
-        { x: 0, y: 1 },
-        { x: 0.19, y: 1 },
-        { x: 0.74, y: 0 },
-        { x: 0.55, y: 0 }
-      ])
-    ]
-  },
-  O: { width: 0.76, build: () => [buildOvalRing(0.76, 1, STROKE)] },
-  P: {
-    width: 0.68,
-    build: () => [
-      rectShape(0, 0, STROKE, 1),
-      buildLoopBowl(0, 0.42, 0.68, 1, STROKE * 0.92)
-    ]
-  },
-  Q: {
-    width: 0.78,
-    build: () => [
-      buildOvalRing(0.76, 1, STROKE),
-      shapeFromPts([
-        { x: 0.46, y: 0.24 },
-        { x: 0.58, y: 0.32 },
-        { x: 0.8, y: -0.04 },
-        { x: 0.66, y: -0.04 }
-      ])
-    ]
-  },
-  R: {
-    width: 0.7,
-    build: () => [
-      rectShape(0, 0, STROKE, 1),
-      buildLoopBowl(0, 0.43, 0.68, 1, STROKE * 0.92),
-      shapeFromPts([
-        { x: 0.34, y: 0.48 },
-        { x: 0.51, y: 0.48 },
-        { x: 0.72, y: 0 },
-        { x: 0.53, y: 0 }
-      ])
-    ]
-  },
-  S: { width: 0.68, build: buildS },
-  T: {
-    width: 0.68,
-    build: () => [
-      rectShape(0, 1 - STROKE, 0.68, STROKE),
-      rectShape(0.34 - HALF_S, 0, STROKE, 1)
-    ]
-  },
-  U: { width: 0.72, build: buildU },
-  V: {
-    width: 0.74,
-    build: () => [
-      shapeFromPts([
-        { x: 0, y: 1 },
-        { x: 0.19, y: 1 },
-        { x: 0.37, y: 0.26 },
-        { x: 0.55, y: 1 },
-        { x: 0.74, y: 1 },
-        { x: 0.46, y: 0 },
-        { x: 0.28, y: 0 }
-      ])
-    ]
-  },
-  W: {
-    width: 0.96,
-    build: () => [
-      shapeFromPts([
-        { x: 0, y: 1 },
-        { x: 0.17, y: 1 },
-        { x: 0.28, y: 0.3 },
-        { x: 0.41, y: 1 },
-        { x: 0.55, y: 1 },
-        { x: 0.68, y: 0.3 },
-        { x: 0.79, y: 1 },
-        { x: 0.96, y: 1 },
-        { x: 0.77, y: 0 },
-        { x: 0.6, y: 0 },
-        { x: 0.48, y: 0.64 },
-        { x: 0.36, y: 0 },
-        { x: 0.19, y: 0 }
-      ])
-    ]
-  },
-  X: {
-    width: 0.72,
-    build: () => [
-      shapeFromPts([
-        { x: 0, y: 1 },
-        { x: 0.2, y: 1 },
-        { x: 0.72, y: 0 },
-        { x: 0.52, y: 0 }
-      ]),
-      shapeFromPts([
-        { x: 0.52, y: 1 },
-        { x: 0.72, y: 1 },
-        { x: 0.2, y: 0 },
-        { x: 0, y: 0 }
-      ])
-    ]
-  },
-  Y: {
-    width: 0.72,
-    build: () => [
-      rectShape(0.36 - HALF_S, 0, STROKE, 0.52),
-      shapeFromPts([
-        { x: 0, y: 1 },
-        { x: 0.2, y: 1 },
-        { x: 0.36, y: 0.56 },
-        { x: 0.52, y: 1 },
-        { x: 0.72, y: 1 },
-        { x: 0.44, y: 0.42 },
-        { x: 0.28, y: 0.42 }
-      ])
-    ]
-  },
-  Z: {
-    width: 0.66,
-    build: () => [
-      rectShape(0, 1 - STROKE, 0.66, STROKE),
-      rectShape(0, 0, 0.66, STROKE),
-      shapeFromPts([
-        { x: 0.46, y: 1 - STROKE * 0.2 },
-        { x: 0.66, y: 1 - STROKE * 0.2 },
-        { x: 0.2, y: STROKE * 0.2 },
-        { x: 0, y: STROKE * 0.2 }
-      ])
-    ]
-  },
-  "0": { width: 0.66, build: () => [buildOvalRing(0.66, 1, STROKE)] },
-  "1": {
-    width: 0.44,
-    build: () => [
-      rectShape(0.22, 0, STROKE, 1),
-      shapeFromPts([
-        { x: 0.04, y: 0.74 },
-        { x: 0.24, y: 1 },
-        { x: 0.34, y: 1 },
-        { x: 0.14, y: 0.66 }
-      ])
-    ]
-  },
-  "2": { width: 0.68, build: build2 },
-  "3": { width: 0.68, build: build3 },
-  "4": {
-    width: 0.72,
-    build: () => [
-      rectShape(0.44, 0, STROKE, 1),
-      rectShape(0, 0.26, 0.72, STROKE),
-      shapeFromPts([
-        { x: 0, y: 0.26 },
-        { x: 0.18, y: 0.26 },
-        { x: 0.56, y: 1 },
-        { x: 0.4, y: 1 }
-      ])
-    ]
-  },
-  "5": { width: 0.68, build: build5 },
-  "6": { width: 0.68, build: build6 },
-  "7": {
-    width: 0.66,
-    build: () => [
-      rectShape(0, 1 - STROKE, 0.66, STROKE),
-      shapeFromPts([
-        { x: 0.46, y: 1 - STROKE * 0.2 },
-        { x: 0.66, y: 1 - STROKE * 0.2 },
-        { x: 0.3, y: 0 },
-        { x: 0.11, y: 0 }
-      ])
-    ]
-  },
-  "8": { width: 0.68, build: build8 },
-  "9": { width: 0.68, build: build9 }
-};
-function build3DSansSerifTextGeometry(label, letterHeight = 1.65, depth = 0.26) {
-  const upper = label.toUpperCase();
-  const tracking = 0.13;
-  const shapes = [];
-  let cursorX = 0;
-  for (let i = 0; i < upper.length; i++) {
-    const ch = upper[i];
-    const def = GLYPHS[ch] ?? GLYPHS[" "];
-    const glyphShapes = def.build();
-    for (const s of glyphShapes) {
-      const outer = s.getPoints(18).map((p) => ({
-        x: (p.x + cursorX) * letterHeight,
-        y: p.y * letterHeight
-      }));
-      const holes = s.holes.map(
-        (h) => h.getPoints(14).map((p) => ({
-          x: (p.x + cursorX) * letterHeight,
-          y: p.y * letterHeight
-        }))
-      );
-      shapes.push(shapeFromPts(outer, holes));
-    }
-    cursorX += def.width + (i < upper.length - 1 ? tracking : 0);
-  }
-  const geo = new THREE6.ExtrudeGeometry(shapes, {
-    depth,
-    bevelEnabled: true,
-    bevelThickness: 0.028,
-    bevelSize: 0.022,
-    bevelSegments: 2,
-    curveSegments: 10
-  });
-  geo.computeBoundingBox();
-  if (geo.boundingBox) {
-    const cx = (geo.boundingBox.min.x + geo.boundingBox.max.x) * 0.5;
-    const cy = (geo.boundingBox.min.y + geo.boundingBox.max.y) * 0.5;
-    const cz = (geo.boundingBox.min.z + geo.boundingBox.max.z) * 0.5;
-    geo.translate(-cx, -cy, -cz);
-  }
-  geo.computeVertexNormals();
-  return geo;
-}
-var SectorHologram = class {
-  root = new THREE6.Group();
-  spinGroup = new THREE6.Group();
-  frontGroup = new THREE6.Group();
-  backGroup = new THREE6.Group();
-  ringGroup = new THREE6.Group();
-  holoFaceMat;
-  holoEdgeMat;
-  ringPrimaryMat;
-  ringSecondaryMat;
-  topRing;
-  bottomRing;
-  outerHalo;
-  frontMesh = null;
-  frontEdges = null;
-  backMesh = null;
-  backEdges = null;
-  cache = /* @__PURE__ */ new Map();
-  currentLabel = "";
-  currentWidth = 11;
-  currentOuterRingRadius = 6.83;
-  viewportAspect = 16 / 9;
-  targetCamDist = HOLOGRAM_CAMERA_Z_DIST;
-  elapsed = 0;
-  active = false;
-  baseScale = 1;
-  // Horizontal spin rate slowed by 3% from the previous 1-rev / 3.0s rate
-  spinSpeed = Math.PI * 2 / HOLOGRAM_TOTAL_SECONDS * HOLOGRAM_SPIN_RATE_SCALE;
-  // Scratch vectors (zero GC allocations inside render loop)
-  scratchForward = new THREE6.Vector3();
-  scratchWorldPos = new THREE6.Vector3();
-  scratchToCam = new THREE6.Vector3();
-  scratchCamForward = new THREE6.Vector3();
-  scratchCamUp = new THREE6.Vector3();
-  scratchWorldQuat = new THREE6.Quaternion();
-  constructor() {
-    this.holoFaceMat = new THREE6.ShaderMaterial({
-      uniforms: {
-        uColor: { value: new THREE6.Color(HOLOGRAM_CYAN_HEX) },
-        uOpacity: { value: 0 },
-        uTime: { value: 0 }
-      },
-      vertexShader: (
-        /* glsl */
-        `
-        varying vec3 vNormalView;
-        varying vec3 vViewDir;
-        varying vec3 vLocalPos;
-        void main() {
-          vLocalPos = position;
-          vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-          vNormalView = normalize(normalMatrix * normal);
-          vViewDir = normalize(-mvPos.xyz);
-          gl_Position = projectionMatrix * mvPos;
-        }
-      `
-      ),
-      fragmentShader: (
-        /* glsl */
-        `
-        uniform vec3 uColor;
-        uniform float uOpacity;
-        uniform float uTime;
-        varying vec3 vNormalView;
-        varying vec3 vViewDir;
-        varying vec3 vLocalPos;
-        void main() {
-          float ndv = abs(dot(normalize(vNormalView), normalize(vViewDir)));
-          float fresnel = pow(1.0 - clamp(ndv, 0.0, 1.0), 1.8);
-          float scan = 0.84 + 0.16 * sin(vLocalPos.y * 26.0 - uTime * 9.0);
-          vec3 col = mix(uColor * 0.92, vec3(0.55, 1.25, 1.38), fresnel * 0.72) * scan;
-          float alpha = uOpacity * (0.72 + fresnel * 0.26) * scan;
-          gl_FragColor = vec4(col, alpha);
-        }
-      `
-      ),
-      transparent: true,
-      depthWrite: false,
-      side: THREE6.FrontSide,
-      fog: false
-    });
-    this.holoEdgeMat = new THREE6.LineBasicMaterial({
-      color: new THREE6.Color(0, 1.32, 1.48),
-      transparent: true,
-      depthWrite: false,
-      opacity: 0,
-      fog: false
-    });
-    this.ringPrimaryMat = new THREE6.MeshBasicMaterial({
-      color: HOLOGRAM_CYAN_HEX,
-      transparent: true,
-      depthWrite: false,
-      opacity: 0,
-      fog: false
-    });
-    this.ringSecondaryMat = new THREE6.MeshBasicMaterial({
-      color: 6486271,
-      transparent: true,
-      depthWrite: false,
-      opacity: 0,
-      fog: false
-    });
-    const bandGeo = new THREE6.TorusGeometry(6.4, 0.045, 6, 48);
-    this.topRing = new THREE6.Mesh(bandGeo, this.ringPrimaryMat);
-    this.topRing.rotation.x = Math.PI * 0.5;
-    this.topRing.position.y = 1.42;
-    this.bottomRing = new THREE6.Mesh(bandGeo, this.ringPrimaryMat);
-    this.bottomRing.rotation.x = Math.PI * 0.5;
-    this.bottomRing.position.y = -1.42;
-    const haloGeo = new THREE6.TorusGeometry(7.1, 0.028, 6, 48);
-    this.outerHalo = new THREE6.Mesh(haloGeo, this.ringSecondaryMat);
-    this.outerHalo.rotation.x = Math.PI * 0.5;
-    this.outerHalo.position.y = 0;
-    this.ringGroup.add(this.topRing, this.bottomRing, this.outerHalo);
-    this.frontGroup.rotation.y = 0;
-    this.backGroup.rotation.y = Math.PI;
-    this.backGroup.visible = false;
-    this.spinGroup.add(this.frontGroup, this.backGroup, this.ringGroup);
-    this.root.add(this.spinGroup);
-    this.root.position.set(0, 2.3, 10.2);
-    this.root.visible = false;
-  }
-  setViewportFit(aspect, deviceType) {
-    this.viewportAspect = aspect > 0 ? aspect : 16 / 9;
-    if (deviceType === "vr") {
-      this.targetCamDist = 4.2;
-    } else if (deviceType === "ar") {
-      this.targetCamDist = 4;
-    } else if (deviceType === "mobile") {
-      this.targetCamDist = 4;
-    } else {
-      this.targetCamDist = HOLOGRAM_CAMERA_Z_DIST;
-    }
-  }
-  getOrCreateLabelSet(label) {
-    const key = label.trim().toUpperCase();
-    const existing = this.cache.get(key);
-    if (existing) return existing;
-    const textGeo = build3DSansSerifTextGeometry(key, 1.65, 0.28);
-    const edgesGeo = new THREE6.EdgesGeometry(textGeo, 24);
-    textGeo.computeBoundingBox();
-    const width = textGeo.boundingBox ? textGeo.boundingBox.max.x - textGeo.boundingBox.min.x : 10;
-    const entry = { textGeo, edgesGeo, width };
-    this.cache.set(key, entry);
-    return entry;
-  }
-  setLabel(label) {
-    const key = label.trim().toUpperCase();
-    if (key === this.currentLabel && this.frontMesh && this.backMesh) return;
-    this.currentLabel = key;
-    const entry = this.getOrCreateLabelSet(key);
-    if (this.frontMesh) this.frontGroup.remove(this.frontMesh);
-    if (this.frontEdges) this.frontGroup.remove(this.frontEdges);
-    if (this.backMesh) this.backGroup.remove(this.backMesh);
-    if (this.backEdges) this.backGroup.remove(this.backEdges);
-    this.frontMesh = new THREE6.Mesh(entry.textGeo, this.holoFaceMat);
-    this.frontEdges = new THREE6.LineSegments(entry.edgesGeo, this.holoEdgeMat);
-    this.frontGroup.add(this.frontMesh, this.frontEdges);
-    this.backMesh = new THREE6.Mesh(entry.textGeo, this.holoFaceMat);
-    this.backEdges = new THREE6.LineSegments(entry.edgesGeo, this.holoEdgeMat);
-    this.backGroup.add(this.backMesh, this.backEdges);
-    const targetRadius = Math.max(4.8, entry.width * 0.56);
-    const ringScale = targetRadius / 6.4;
-    this.currentWidth = entry.width;
-    this.currentOuterRingRadius = 7.1 * ringScale;
-    this.topRing.scale.setScalar(ringScale);
-    this.bottomRing.scale.setScalar(ringScale);
-    this.outerHalo.scale.setScalar(ringScale);
-  }
-  trigger(label) {
-    this.setLabel(label);
-    this.elapsed = 0;
-    this.active = true;
-    this.spinGroup.rotation.set(0, 0, 0);
-    this.frontGroup.visible = true;
-    this.backGroup.visible = false;
-    this.applyOpacity(1);
-    this.root.visible = true;
-  }
-  hide() {
-    this.active = false;
-    this.elapsed = HOLOGRAM_TOTAL_SECONDS;
-    this.root.visible = false;
-    this.applyOpacity(0);
-  }
-  getRemainingSeconds() {
-    if (!this.active) return 0;
-    return Math.max(0, HOLOGRAM_TOTAL_SECONDS - this.elapsed);
-  }
-  applyOpacity(alpha) {
-    const a = THREE6.MathUtils.clamp(alpha, 0, 1);
-    this.holoFaceMat.uniforms.uOpacity.value = a;
-    this.holoEdgeMat.opacity = a * 0.92;
-    this.ringPrimaryMat.opacity = a * 0.42;
-    this.ringSecondaryMat.opacity = a * 0.24;
-  }
-  update(dt, camera, suppressed) {
-    if (!this.active) {
-      this.root.visible = false;
-      return;
-    }
-    this.elapsed += dt;
-    if (this.elapsed >= HOLOGRAM_TOTAL_SECONDS) {
-      this.hide();
-      return;
-    }
-    if (suppressed) {
-      this.root.visible = false;
-      return;
-    }
-    this.root.visible = true;
-    this.spinGroup.rotation.y += this.spinSpeed * dt;
-    this.outerHalo.rotation.z -= dt * 0.9 * HOLOGRAM_SPIN_RATE_SCALE;
-    this.holoFaceMat.uniforms.uTime.value = this.elapsed;
-    this.spinGroup.position.y = Math.sin(this.elapsed * 2.8) * 0.14;
-    const perspCam = camera;
-    const fovDeg = typeof perspCam.fov === "number" ? perspCam.fov : 54;
-    const aspect = typeof perspCam.aspect === "number" && perspCam.aspect > 0 ? perspCam.aspect : this.viewportAspect;
-    const near = typeof perspCam.near === "number" ? perspCam.near : 0.4;
-    const dist = this.targetCamDist;
-    const tanHalfV = Math.tan(THREE6.MathUtils.degToRad(fovDeg * 0.5));
-    const tanHalfH = tanHalfV * aspect;
-    const kHoriz = 0.9 * tanHalfH;
-    const rMaxHoriz = dist * (kHoriz / Math.sqrt(1 + kHoriz * kHoriz));
-    const halfTextW = Math.max(0.5, this.currentWidth * 0.5);
-    const ringRatio = Math.max(1, this.currentOuterRingRadius / halfTextW);
-    const rMaxNear = Math.max(0.4, (dist - (near + 0.45)) / ringRatio);
-    const halfTextH = 0.825;
-    const rMaxVert = halfTextW * (0.36 * dist * tanHalfV / halfTextH);
-    const fittedHalfW = Math.min(rMaxHoriz, rMaxNear, rMaxVert);
-    this.baseScale = fittedHalfW / halfTextW;
-    camera.getWorldDirection(this.scratchCamForward);
-    this.scratchCamUp.set(0, 1, 0).applyQuaternion(camera.quaternion);
-    const verticalOffset = dist * tanHalfV * 0.12;
-    this.root.position.copy(camera.position).addScaledVector(this.scratchCamForward, dist).addScaledVector(this.scratchCamUp, verticalOffset);
-    this.root.rotation.set(0, 0, 0);
-    this.root.scale.setScalar(this.baseScale);
-    this.root.updateMatrixWorld(true);
-    this.spinGroup.getWorldQuaternion(this.scratchWorldQuat);
-    this.scratchForward.set(0, 0, 1).applyQuaternion(this.scratchWorldQuat);
-    this.spinGroup.getWorldPosition(this.scratchWorldPos);
-    this.scratchToCam.subVectors(camera.position, this.scratchWorldPos);
-    const facingFront = this.scratchForward.dot(this.scratchToCam) >= 0;
-    this.frontGroup.visible = facingFront;
-    this.backGroup.visible = !facingFront;
-    const alpha = this.elapsed <= HOLOGRAM_HOLD_SECONDS ? 1 : Math.max(0, 1 - (this.elapsed - HOLOGRAM_HOLD_SECONDS) / HOLOGRAM_FADE_SECONDS);
-    this.applyOpacity(alpha);
-  }
-  dispose() {
-    for (const entry of this.cache.values()) {
-      entry.textGeo.dispose();
-      entry.edgesGeo.dispose();
-    }
-    this.cache.clear();
-    this.holoFaceMat.dispose();
-    this.holoEdgeMat.dispose();
-    this.ringPrimaryMat.dispose();
-    this.ringSecondaryMat.dispose();
-    this.topRing.geometry.dispose();
-    this.outerHalo.geometry.dispose();
-  }
-};
-
-// src/game.ts
+init_sectorHologram();
 var DECK_HALF_WIDTH = 9.2;
 var PLAYER_Y_MIN = 0.22;
 var PLAYER_Y_MAX = 4.4;
@@ -7829,7 +8119,7 @@ var TitanDriftGame = class {
   bloomPass;
   chromaPass;
   chromaTimer = 0;
-  timer = new THREE7.Timer();
+  timer = new THREE8.Timer();
   assets;
   audio;
   onStateChange;
@@ -7848,7 +8138,7 @@ var TitanDriftGame = class {
   cargoBarges = [];
   dysonRings = [];
   sectorAccentMats = [];
-  sectorHologram;
+  hologramPool;
   skyDomeMat;
   starfield;
   ionStreaks;
@@ -7877,21 +8167,21 @@ var TitanDriftGame = class {
   wingmanGroups = [];
   wingmanFireTimer = 0;
   // Shared geometries & materials for projectiles/VFX
-  boltGeo = new THREE7.BoxGeometry(0.18, 0.18, 1.55);
-  boltMat = new THREE7.MeshBasicMaterial({ color: 62975 });
-  lanceGeo = new THREE7.BoxGeometry(0.28, 0.28, 2.8);
-  lanceMat = new THREE7.MeshBasicMaterial({ color: 10288383 });
-  spreadBoltGeo = new THREE7.BoxGeometry(0.22, 0.18, 1.85);
-  spreadBoltMat = new THREE7.MeshBasicMaterial({ color: 62975 });
-  enemyBoltCoreGeo = new THREE7.ConeGeometry(0.28, 1.18, 4).rotateX(Math.PI / 2);
-  enemyBoltCoreMat = new THREE7.MeshBasicMaterial({ color: 16719482 });
-  enemyBoltInnerGeo = new THREE7.OctahedronGeometry(0.2, 0);
-  enemyBoltInnerMat = new THREE7.MeshBasicMaterial({ color: 16773370 });
-  enemyBoltRingGeo = new THREE7.RingGeometry(0.42, 0.54, 4);
-  enemyBoltRingMat = new THREE7.MeshBasicMaterial({ color: 16762916, side: THREE7.DoubleSide });
-  sparkGeo = new THREE7.OctahedronGeometry(0.26, 0);
-  shockGeo = new THREE7.SphereGeometry(1, 14, 10);
-  hexRingGeo = new THREE7.RingGeometry(0.65, 1, 6);
+  boltGeo = new THREE8.BoxGeometry(0.18, 0.18, 1.55);
+  boltMat = new THREE8.MeshBasicMaterial({ color: 62975 });
+  lanceGeo = new THREE8.BoxGeometry(0.28, 0.28, 2.8);
+  lanceMat = new THREE8.MeshBasicMaterial({ color: 10288383 });
+  spreadBoltGeo = new THREE8.BoxGeometry(0.22, 0.18, 1.85);
+  spreadBoltMat = new THREE8.MeshBasicMaterial({ color: 62975 });
+  enemyBoltCoreGeo = new THREE8.ConeGeometry(0.28, 1.18, 4).rotateX(Math.PI / 2);
+  enemyBoltCoreMat = new THREE8.MeshBasicMaterial({ color: 16719482 });
+  enemyBoltInnerGeo = new THREE8.OctahedronGeometry(0.2, 0);
+  enemyBoltInnerMat = new THREE8.MeshBasicMaterial({ color: 16773370 });
+  enemyBoltRingGeo = new THREE8.RingGeometry(0.42, 0.54, 4);
+  enemyBoltRingMat = new THREE8.MeshBasicMaterial({ color: 16762916, side: THREE8.DoubleSide });
+  sparkGeo = new THREE8.OctahedronGeometry(0.26, 0);
+  shockGeo = new THREE8.SphereGeometry(1, 14, 10);
+  hexRingGeo = new THREE8.RingGeometry(0.65, 1, 6);
   // Simulation & 5-Sector progression state
   screen = "title";
   score = 0;
@@ -7916,16 +8206,16 @@ var TitanDriftGame = class {
   lastHazardKind = null;
   nextEntityId = 1;
   // Player state
-  playerPos = new THREE7.Vector3(0, 0, PLAYER_DEFAULT_Z);
-  playerVel = new THREE7.Vector3();
-  playerPitchRad = -THREE7.MathUtils.degToRad(8);
+  playerPos = new THREE8.Vector3(0, 0, PLAYER_DEFAULT_Z);
+  playerVel = new THREE8.Vector3();
+  playerPitchRad = -THREE8.MathUtils.degToRad(8);
   railRecoilTimer = 0;
-  playerTargetQuat = new THREE7.Quaternion();
-  playerTargetEuler = new THREE7.Euler(0, 0, 0, "YXZ");
+  playerTargetQuat = new THREE8.Quaternion();
+  playerTargetEuler = new THREE8.Euler(0, 0, 0, "YXZ");
   ducking = false;
   dodgeTimer = 0;
   dodgeCooldown = 0;
-  dodgeVec = new THREE7.Vector3(1, 0, 0);
+  dodgeVec = new THREE8.Vector3(1, 0, 0);
   invulnTimer = 0;
   shieldReady = true;
   shieldMaxCharges = SHIELD_BASE_MAX_CHARGES;
@@ -7940,8 +8230,8 @@ var TitanDriftGame = class {
   railCharging = false;
   railCharge = 0;
   autoFire = true;
-  aimWorld = new THREE7.Vector3(0, 1.5, -24);
-  aimNdc = new THREE7.Vector2(0, 0.08);
+  aimWorld = new THREE8.Vector3(0, 1.5, -24);
+  aimNdc = new THREE8.Vector2(0, 0.08);
   pointerActive = false;
   projectilesDestroyed = 0;
   deflectedBoltsCount = 0;
@@ -7977,11 +8267,11 @@ var TitanDriftGame = class {
   keys = /* @__PURE__ */ new Set();
   mouseLeftDown = false;
   mouseRightDown = false;
-  touchMoveVec = new THREE7.Vector2(0, 0);
-  touchAimInput = new THREE7.Vector2(0, 0);
+  touchMoveVec = new THREE8.Vector2(0, 0);
+  touchAimInput = new THREE8.Vector2(0, 0);
   touchAimActive = false;
-  aimFineOffset = new THREE7.Vector2(0, 0);
-  gamepadMoveVec = new THREE7.Vector2(0, 0);
+  aimFineOffset = new THREE8.Vector2(0, 0);
+  gamepadMoveVec = new THREE8.Vector2(0, 0);
   gamepadMoveZ = 0;
   touchRailHeld = false;
   touchFireHeld = false;
@@ -7995,10 +8285,10 @@ var TitanDriftGame = class {
   hudEmitAccum = 0;
   resizeHandler;
   // Reusable math objects
-  raycaster = new THREE7.Raycaster();
-  aimPlane = new THREE7.Plane(new THREE7.Vector3(0, 0, 1), 24);
-  tmpVec = new THREE7.Vector3();
-  tmpVec2 = new THREE7.Vector3();
+  raycaster = new THREE8.Raycaster();
+  aimPlane = new THREE8.Plane(new THREE8.Vector3(0, 0, 1), 24);
+  tmpVec = new THREE8.Vector3();
+  tmpVec2 = new THREE8.Vector3();
   constructor(canvas, assets, audio, onStateChange, deviceLevelPack) {
     this.canvas = canvas;
     this.assets = assets;
@@ -8011,21 +8301,21 @@ var TitanDriftGame = class {
     this.deckNormalTex = assets.deckNormal;
     this.deckRoughTex = assets.deckRoughness;
     this.hexCircuitTex = assets.pbr.hexCircuitEmissive;
-    this.renderer = new THREE7.WebGLRenderer({
+    this.renderer = new THREE8.WebGLRenderer({
       canvas,
       antialias: true,
       powerPreference: "high-performance"
     });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.activeLevelDef.tuning.dprCap));
-    this.renderer.outputColorSpace = THREE7.SRGBColorSpace;
-    this.renderer.toneMapping = THREE7.ACESFilmicToneMapping;
+    this.renderer.outputColorSpace = THREE8.SRGBColorSpace;
+    this.renderer.toneMapping = THREE8.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.14;
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE7.PCFShadowMap;
-    this.scene = new THREE7.Scene();
-    this.scene.background = new THREE7.Color(this.currentSectorCfg.bgColor);
-    this.scene.fog = new THREE7.FogExp2(this.currentSectorCfg.fogColor, this.currentSectorCfg.fogDensity);
-    this.camera = new THREE7.PerspectiveCamera(this.activeLevelDef.tuning.cameraFovLandscape, 16 / 9, 0.4, 280);
+    this.renderer.shadowMap.type = THREE8.PCFShadowMap;
+    this.scene = new THREE8.Scene();
+    this.scene.background = new THREE8.Color(this.currentSectorCfg.bgColor);
+    this.scene.fog = new THREE8.FogExp2(this.currentSectorCfg.fogColor, this.currentSectorCfg.fogDensity);
+    this.camera = new THREE8.PerspectiveCamera(this.activeLevelDef.tuning.cameraFovLandscape, 16 / 9, 0.4, 280);
     this.camera.position.set(
       0,
       this.activeLevelDef.tuning.cameraBaseHeight,
@@ -8035,7 +8325,7 @@ var TitanDriftGame = class {
     this.composer = new EffectComposer(this.renderer);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
     this.bloomPass = new UnrealBloomPass(
-      new THREE7.Vector2(1920, 1080),
+      new THREE8.Vector2(1920, 1080),
       Math.min(0.68, this.activeLevelDef.tuning.bloomStrength),
       0.28,
       1.18
@@ -8048,6 +8338,7 @@ var TitanDriftGame = class {
     this.buildLights();
     this.buildEnvironment();
     this.activateLevelPool(1);
+    this.buildHologramPool();
     this.buildPlayer();
     this.resizeHandler = () => this.handleResize();
     window.addEventListener("resize", this.resizeHandler);
@@ -8120,6 +8411,18 @@ var TitanDriftGame = class {
       this.cargoBarges.push(barge);
     }
   }
+  /**
+   * Instantiates the dedicated HologramAnimationPool completely separately from the
+   * gameplay graphics pools (characters, projectiles, environment) and pre-warms its GPU shaders.
+   */
+  buildHologramPool() {
+    this.hologramPool = createHologramPoolForDevice(
+      this.scene,
+      this.deviceLevelPack.deviceType,
+      this.activeLevelDef.hologramPool
+    );
+    this.hologramPool.prewarmGpu(this.renderer, this.camera);
+  }
   async hydrateSave() {
     const data = await loadSaveData();
     this.highScore = Math.max(this.highScore, data.highScore);
@@ -8144,43 +8447,43 @@ var TitanDriftGame = class {
     });
   }
   buildLights() {
-    const pmrem = new THREE7.PMREMGenerator(this.renderer);
-    const envScene = new THREE7.Scene();
-    envScene.background = new THREE7.Color(792107);
-    const overheadStripMat = new THREE7.MeshBasicMaterial({ color: 15136511 });
-    const cyanRimMat = new THREE7.MeshBasicMaterial({ color: 5433599 });
-    const violetRimMat = new THREE7.MeshBasicMaterial({ color: 10906879 });
-    const deckBounceMat = new THREE7.MeshBasicMaterial({ color: 2509688 });
-    const topStrip1 = new THREE7.Mesh(new THREE7.PlaneGeometry(24, 6), overheadStripMat);
+    const pmrem = new THREE8.PMREMGenerator(this.renderer);
+    const envScene = new THREE8.Scene();
+    envScene.background = new THREE8.Color(792107);
+    const overheadStripMat = new THREE8.MeshBasicMaterial({ color: 15136511 });
+    const cyanRimMat = new THREE8.MeshBasicMaterial({ color: 5433599 });
+    const violetRimMat = new THREE8.MeshBasicMaterial({ color: 10906879 });
+    const deckBounceMat = new THREE8.MeshBasicMaterial({ color: 2509688 });
+    const topStrip1 = new THREE8.Mesh(new THREE8.PlaneGeometry(24, 6), overheadStripMat);
     topStrip1.position.set(0, 14, 4);
     topStrip1.rotation.x = Math.PI / 2;
     envScene.add(topStrip1);
-    const topStrip2 = new THREE7.Mesh(new THREE7.PlaneGeometry(18, 4), cyanRimMat);
+    const topStrip2 = new THREE8.Mesh(new THREE8.PlaneGeometry(18, 4), cyanRimMat);
     topStrip2.position.set(-12, 10, 10);
     topStrip2.lookAt(0, 0, 0);
     envScene.add(topStrip2);
-    const sideStripR = new THREE7.Mesh(new THREE7.PlaneGeometry(18, 4.5), overheadStripMat);
+    const sideStripR = new THREE8.Mesh(new THREE8.PlaneGeometry(18, 4.5), overheadStripMat);
     sideStripR.position.set(14, 7, 8);
     sideStripR.lookAt(0, 0, 0);
     envScene.add(sideStripR);
-    const sideStripL = new THREE7.Mesh(new THREE7.PlaneGeometry(16, 4), violetRimMat);
+    const sideStripL = new THREE8.Mesh(new THREE8.PlaneGeometry(16, 4), violetRimMat);
     sideStripL.position.set(-15, 5, -6);
     sideStripL.lookAt(0, 0, 0);
     envScene.add(sideStripL);
-    const frontFill = new THREE7.Mesh(new THREE7.PlaneGeometry(20, 8), cyanRimMat);
+    const frontFill = new THREE8.Mesh(new THREE8.PlaneGeometry(20, 8), cyanRimMat);
     frontFill.position.set(0, 5, 16);
     frontFill.lookAt(0, 0, 0);
     envScene.add(frontFill);
-    const floorBounce = new THREE7.Mesh(new THREE7.PlaneGeometry(30, 30), deckBounceMat);
+    const floorBounce = new THREE8.Mesh(new THREE8.PlaneGeometry(30, 30), deckBounceMat);
     floorBounce.position.set(0, -10, 0);
     floorBounce.rotation.x = -Math.PI / 2;
     envScene.add(floorBounce);
     const envRT = pmrem.fromScene(envScene, 0.035);
     setGunshipEnvMap(envRT.texture);
     pmrem.dispose();
-    const hemi = new THREE7.HemisphereLight(9361151, 1450557, 1.85);
+    const hemi = new THREE8.HemisphereLight(9361151, 1450557, 1.85);
     this.scene.add(hemi);
-    this.dirLight = new THREE7.DirectionalLight(15660799, 2.35);
+    this.dirLight = new THREE8.DirectionalLight(15660799, 2.35);
     this.dirLight.position.set(12, 28, 18);
     this.dirLight.castShadow = true;
     this.dirLight.shadow.mapSize.set(1024, 1024);
@@ -8191,32 +8494,32 @@ var TitanDriftGame = class {
     this.dirLight.shadow.camera.top = 24;
     this.dirLight.shadow.camera.bottom = -24;
     this.scene.add(this.dirLight);
-    const rimLight = new THREE7.DirectionalLight(8378623, 0.72);
+    const rimLight = new THREE8.DirectionalLight(8378623, 0.72);
     rimLight.position.set(-14, 22, 16);
     this.scene.add(rimLight);
-    this.playerSpotTarget = new THREE7.Object3D();
+    this.playerSpotTarget = new THREE8.Object3D();
     this.playerSpotTarget.position.set(0, 1.05, PLAYER_DEFAULT_Z);
     this.scene.add(this.playerSpotTarget);
-    this.playerSpotLight = new THREE7.SpotLight(14218239, 1.5, 22, THREE7.MathUtils.degToRad(28), 0.75, 0.35);
+    this.playerSpotLight = new THREE8.SpotLight(14218239, 1.5, 22, THREE8.MathUtils.degToRad(28), 0.75, 0.35);
     this.playerSpotLight.position.set(1.5, 2.2, PLAYER_DEFAULT_Z + 1.8);
     this.playerSpotLight.target = this.playerSpotTarget;
     this.scene.add(this.playerSpotLight);
-    this.hoverBounceLight = new THREE7.PointLight(55551, 0.45, 4, 1.2);
+    this.hoverBounceLight = new THREE8.PointLight(55551, 0.45, 4, 1.2);
     this.hoverBounceLight.position.set(0, 0.14, PLAYER_DEFAULT_Z);
     this.scene.add(this.hoverBounceLight);
-    this.closeRangeRimLight = new THREE7.PointLight(15660799, 0, 34, 0.6);
+    this.closeRangeRimLight = new THREE8.PointLight(15660799, 0, 34, 0.6);
     this.closeRangeRimLight.position.set(0, 6.5, PLAYER_DEFAULT_Z - 12);
     this.scene.add(this.closeRangeRimLight);
   }
   buildEnvironment() {
     const pbr = this.assets.pbr;
-    this.skyDomeMat = new THREE7.ShaderMaterial({
-      side: THREE7.BackSide,
+    this.skyDomeMat = new THREE8.ShaderMaterial({
+      side: THREE8.BackSide,
       depthWrite: false,
       uniforms: {
-        uZenith: { value: new THREE7.Color(263956) },
-        uHorizon: { value: new THREE7.Color(793402) },
-        uAccent: { value: new THREE7.Color(61695) },
+        uZenith: { value: new THREE8.Color(263956) },
+        uHorizon: { value: new THREE8.Color(793402) },
+        uAccent: { value: new THREE8.Color(61695) },
         uTime: { value: 0 }
       },
       vertexShader: (
@@ -8249,29 +8552,29 @@ var TitanDriftGame = class {
       `
       )
     });
-    const skyDome = new THREE7.Mesh(new THREE7.SphereGeometry(235, 24, 16), this.skyDomeMat);
+    const skyDome = new THREE8.Mesh(new THREE8.SphereGeometry(235, 24, 16), this.skyDomeMat);
     this.scene.add(skyDome);
-    const deckGeo = new THREE7.PlaneGeometry(28, 170);
-    const deckMat = new THREE7.MeshStandardMaterial({
+    const deckGeo = new THREE8.PlaneGeometry(28, 170);
+    const deckMat = new THREE8.MeshStandardMaterial({
       map: this.deckColorTex,
       normalMap: this.deckNormalTex,
       roughnessMap: this.deckRoughTex,
-      emissive: new THREE7.Color(55551),
+      emissive: new THREE8.Color(55551),
       emissiveMap: this.hexCircuitTex,
       emissiveIntensity: 0.36,
       color: 10139864,
       metalness: 0.62,
       roughness: 0.38
     });
-    this.deckMesh = new THREE7.Mesh(deckGeo, deckMat);
+    this.deckMesh = new THREE8.Mesh(deckGeo, deckMat);
     this.deckMesh.rotation.x = -Math.PI / 2;
     this.deckMesh.position.set(0, 0, -56);
     this.deckMesh.receiveShadow = true;
     this.scene.add(this.deckMesh);
-    const railMatCyan = new THREE7.MeshBasicMaterial({ color: 61695 });
-    const railMatAccent = new THREE7.MeshBasicMaterial({ color: 16719758 });
+    const railMatCyan = new THREE8.MeshBasicMaterial({ color: 61695 });
+    const railMatAccent = new THREE8.MeshBasicMaterial({ color: 16719758 });
     this.sectorAccentMats.push(railMatCyan);
-    const guardMat = new THREE7.MeshStandardMaterial({
+    const guardMat = new THREE8.MeshStandardMaterial({
       color: 1449e3,
       map: pbr.titaniumAlbedo,
       normalMap: pbr.titaniumNormal,
@@ -8280,37 +8583,35 @@ var TitanDriftGame = class {
       roughness: 0.32
     });
     for (const side of [-1, 1]) {
-      const outerRail = new THREE7.Mesh(new THREE7.BoxGeometry(0.24, 0.3, 170), railMatCyan);
+      const outerRail = new THREE8.Mesh(new THREE8.BoxGeometry(0.24, 0.3, 170), railMatCyan);
       outerRail.position.set(side * 13.6, 0.16, -56);
       this.scene.add(outerRail);
-      const guardWall = new THREE7.Mesh(new THREE7.BoxGeometry(1.1, 1.15, 170), guardMat);
+      const guardWall = new THREE8.Mesh(new THREE8.BoxGeometry(1.1, 1.15, 170), guardMat);
       guardWall.position.set(side * 14.4, 0.58, -56);
       this.scene.add(guardWall);
-      const innerStrip = new THREE7.Mesh(new THREE7.BoxGeometry(0.08, 0.04, 170), railMatAccent);
+      const innerStrip = new THREE8.Mesh(new THREE8.BoxGeometry(0.08, 0.04, 170), railMatAccent);
       innerStrip.position.set(side * 6.2, 0.03, -56);
       this.scene.add(innerStrip);
     }
-    const centerStrip = new THREE7.Mesh(
-      new THREE7.BoxGeometry(0.09, 0.03, 170),
-      new THREE7.MeshBasicMaterial({ color: 51455, transparent: true, opacity: 0.45 })
+    const centerStrip = new THREE8.Mesh(
+      new THREE8.BoxGeometry(0.09, 0.03, 170),
+      new THREE8.MeshBasicMaterial({ color: 51455, transparent: true, opacity: 0.45 })
     );
     centerStrip.position.set(0, 0.025, -56);
     this.scene.add(centerStrip);
-    const dysonMat1 = new THREE7.MeshBasicMaterial({ color: 58879, transparent: true, opacity: 0.42 });
-    const dysonMat2 = new THREE7.MeshBasicMaterial({ color: 16752128, transparent: true, opacity: 0.28 });
+    const dysonMat1 = new THREE8.MeshBasicMaterial({ color: 58879, transparent: true, opacity: 0.42 });
+    const dysonMat2 = new THREE8.MeshBasicMaterial({ color: 16752128, transparent: true, opacity: 0.28 });
     this.sectorAccentMats.push(dysonMat1);
-    const dyson1 = new THREE7.Mesh(new THREE7.TorusGeometry(88, 0.65, 8, 72), dysonMat1);
+    const dyson1 = new THREE8.Mesh(new THREE8.TorusGeometry(88, 0.65, 8, 72), dysonMat1);
     dyson1.position.set(0, 4, -148);
     dyson1.rotation.set(0.32, 0.18, 0);
     this.scene.add(dyson1);
     this.dysonRings.push(dyson1);
-    const dyson2 = new THREE7.Mesh(new THREE7.TorusGeometry(112, 0.42, 8, 72), dysonMat2);
+    const dyson2 = new THREE8.Mesh(new THREE8.TorusGeometry(112, 0.42, 8, 72), dysonMat2);
     dyson2.position.set(8, -8, -168);
     dyson2.rotation.set(-0.24, -0.28, 0.12);
     this.scene.add(dyson2);
     this.dysonRings.push(dyson2);
-    this.sectorHologram = new SectorHologram();
-    this.scene.add(this.sectorHologram.root);
     const starCount = 720;
     const starPos = new Float32Array(starCount * 3);
     for (let i = 0; i < starCount; i++) {
@@ -8318,10 +8619,10 @@ var TitanDriftGame = class {
       starPos[i * 3 + 1] = 4 + Math.random() * 95;
       starPos[i * 3 + 2] = -25 - Math.random() * 195;
     }
-    const starGeo = new THREE7.BufferGeometry();
-    starGeo.setAttribute("position", new THREE7.BufferAttribute(starPos, 3));
-    const starMat = new THREE7.PointsMaterial({ color: 13955327, size: 0.55, transparent: true, opacity: 0.85 });
-    this.starfield = new THREE7.Points(starGeo, starMat);
+    const starGeo = new THREE8.BufferGeometry();
+    starGeo.setAttribute("position", new THREE8.BufferAttribute(starPos, 3));
+    const starMat = new THREE8.PointsMaterial({ color: 13955327, size: 0.55, transparent: true, opacity: 0.85 });
+    this.starfield = new THREE8.Points(starGeo, starMat);
     this.scene.add(this.starfield);
     const streakCount = 48;
     this.ionStreakData = new Float32Array(streakCount * 6);
@@ -8337,53 +8638,53 @@ var TitanDriftGame = class {
       this.ionStreakData[i * 6 + 4] = sy;
       this.ionStreakData[i * 6 + 5] = sz - 3.8;
     }
-    const streakGeo = new THREE7.BufferGeometry();
-    streakGeo.setAttribute("position", new THREE7.BufferAttribute(this.ionStreakData, 3));
-    const streakMat = new THREE7.LineBasicMaterial({
+    const streakGeo = new THREE8.BufferGeometry();
+    streakGeo.setAttribute("position", new THREE8.BufferAttribute(this.ionStreakData, 3));
+    const streakMat = new THREE8.LineBasicMaterial({
       color: 7534335,
       transparent: true,
       opacity: 0.34
     });
-    this.ionStreaks = new THREE7.LineSegments(streakGeo, streakMat);
+    this.ionStreaks = new THREE8.LineSegments(streakGeo, streakMat);
     this.scene.add(this.ionStreaks);
   }
   buildPlayer() {
-    this.playerGroup = new THREE7.Group();
+    this.playerGroup = new THREE8.Group();
     this.playerGroup.position.copy(this.playerPos);
     this.playerModel = cloneAssetModel(this.assets, "mech");
     this.playerGroup.add(this.playerModel);
-    const cyanTrimMat = new THREE7.MeshBasicMaterial({
-      color: new THREE7.Color(61695).multiplyScalar(1.65),
+    const cyanTrimMat = new THREE8.MeshBasicMaterial({
+      color: new THREE8.Color(61695).multiplyScalar(1.65),
       toneMapped: false
     });
     for (const side of [-1, 1]) {
-      const wingEdge = new THREE7.Mesh(new THREE7.BoxGeometry(0.62, 0.045, 0.1), cyanTrimMat);
+      const wingEdge = new THREE8.Mesh(new THREE8.BoxGeometry(0.62, 0.045, 0.1), cyanTrimMat);
       wingEdge.position.set(side * 0.78, 1.18, 0.08);
       wingEdge.rotation.y = side * 0.28;
       wingEdge.rotation.z = -side * 0.14;
       this.playerGroup.add(wingEdge);
-      const shoulderAccent = new THREE7.Mesh(new THREE7.BoxGeometry(0.06, 0.24, 0.28), cyanTrimMat);
+      const shoulderAccent = new THREE8.Mesh(new THREE8.BoxGeometry(0.06, 0.24, 0.28), cyanTrimMat);
       shoulderAccent.position.set(side * 0.44, 1.38, 0.12);
       this.playerGroup.add(shoulderAccent);
-      const latFlareGeo = new THREE7.ConeGeometry(0.11, 0.75, 6);
+      const latFlareGeo = new THREE8.ConeGeometry(0.11, 0.75, 6);
       latFlareGeo.rotateZ(side * (Math.PI / 2));
-      const latFlareMat = new THREE7.MeshBasicMaterial({
+      const latFlareMat = new THREE8.MeshBasicMaterial({
         color: 14221311,
         transparent: true,
         opacity: 0,
-        blending: THREE7.AdditiveBlending,
+        blending: THREE8.AdditiveBlending,
         depthWrite: false
       });
-      const latFlare = new THREE7.Mesh(latFlareGeo, latFlareMat);
+      const latFlare = new THREE8.Mesh(latFlareGeo, latFlareMat);
       latFlare.position.set(side * 1.15, 1.12, 0.22);
       this.playerGroup.add(latFlare);
       this.lateralThrusterFlares.push(latFlare);
-      const ventMat = new THREE7.MeshBasicMaterial({
+      const ventMat = new THREE8.MeshBasicMaterial({
         color: 16752128,
         transparent: true,
         opacity: 0.08
       });
-      const vent = new THREE7.Mesh(new THREE7.BoxGeometry(0.12, 0.22, 0.08), ventMat);
+      const vent = new THREE8.Mesh(new THREE8.BoxGeometry(0.12, 0.22, 0.08), ventMat);
       vent.position.set(side * 0.26, 0.92, 0.34);
       vent.rotation.z = side * 0.18;
       this.playerGroup.add(vent);
@@ -8400,81 +8701,81 @@ var TitanDriftGame = class {
         }
       }
     });
-    const flameGeo = new THREE7.ConeGeometry(0.11, 0.78, 6);
+    const flameGeo = new THREE8.ConeGeometry(0.11, 0.78, 6);
     flameGeo.rotateX(Math.PI / 2);
-    const flameMat = new THREE7.MeshBasicMaterial({ color: 46296, transparent: true, opacity: 0.34 });
+    const flameMat = new THREE8.MeshBasicMaterial({ color: 46296, transparent: true, opacity: 0.34 });
     for (const side of [-1, 1]) {
-      const f = new THREE7.Mesh(flameGeo, flameMat);
+      const f = new THREE8.Mesh(flameGeo, flameMat);
       f.position.set(side * 0.18, 1.06, 0.88);
       this.playerGroup.add(f);
       this.thrusterFlames.push(f);
     }
-    const shieldGeo = new THREE7.SphereGeometry(1.65, 40, 28);
+    const shieldGeo = new THREE8.SphereGeometry(1.65, 40, 28);
     this.shieldMaterial = this.createHexShieldMaterial();
-    this.shieldBubble = new THREE7.Mesh(shieldGeo, this.shieldMaterial);
+    this.shieldBubble = new THREE8.Mesh(shieldGeo, this.shieldMaterial);
     this.shieldBubble.position.y = 0.95;
     this.shieldBubble.renderOrder = 3;
     this.shieldBubble.visible = false;
     this.playerGroup.add(this.shieldBubble);
-    const ringGeo = new THREE7.TorusGeometry(1.18, 0.05, 8, 24);
-    const ringMat = new THREE7.MeshBasicMaterial({
+    const ringGeo = new THREE8.TorusGeometry(1.18, 0.05, 8, 24);
+    const ringMat = new THREE8.MeshBasicMaterial({
       color: 16765990,
       transparent: true,
       opacity: 0
     });
-    this.railChargeRing = new THREE7.Mesh(ringGeo, ringMat);
+    this.railChargeRing = new THREE8.Mesh(ringGeo, ringMat);
     this.railChargeRing.position.set(0, 1.05, -0.82);
     this.playerGroup.add(this.railChargeRing);
     this.scene.add(this.playerGroup);
-    const altRingGeo = new THREE7.RingGeometry(0.62, 0.8, 6);
+    const altRingGeo = new THREE8.RingGeometry(0.62, 0.8, 6);
     altRingGeo.rotateX(-Math.PI / 2);
-    const altRingMat = new THREE7.MeshBasicMaterial({
+    const altRingMat = new THREE8.MeshBasicMaterial({
       color: 61695,
-      side: THREE7.DoubleSide,
+      side: THREE8.DoubleSide,
       transparent: true,
       opacity: 0.45
     });
-    this.altitudeRing = new THREE7.Mesh(altRingGeo, altRingMat);
+    this.altitudeRing = new THREE8.Mesh(altRingGeo, altRingMat);
     this.altitudeRing.position.set(0, 0.05, PLAYER_DEFAULT_Z);
     this.scene.add(this.altitudeRing);
-    const tetherGeo = new THREE7.BufferGeometry().setFromPoints([
-      new THREE7.Vector3(0, 0.05, PLAYER_DEFAULT_Z),
-      new THREE7.Vector3(0, 0.05, PLAYER_DEFAULT_Z)
+    const tetherGeo = new THREE8.BufferGeometry().setFromPoints([
+      new THREE8.Vector3(0, 0.05, PLAYER_DEFAULT_Z),
+      new THREE8.Vector3(0, 0.05, PLAYER_DEFAULT_Z)
     ]);
-    this.altitudeTether = new THREE7.Line(
+    this.altitudeTether = new THREE8.Line(
       tetherGeo,
-      new THREE7.LineBasicMaterial({ color: 61695, transparent: true, opacity: 0.32 })
+      new THREE8.LineBasicMaterial({ color: 61695, transparent: true, opacity: 0.32 })
     );
     this.altitudeTether.visible = false;
     this.scene.add(this.altitudeTether);
-    this.aimReticleGroup = new THREE7.Group();
-    this.aimReticleOuter = new THREE7.Mesh(
-      new THREE7.RingGeometry(0.85, 0.98, 6),
-      new THREE7.MeshBasicMaterial({ color: 62975, side: THREE7.DoubleSide, transparent: true, opacity: 0.85 })
+    this.aimReticleGroup = new THREE8.Group();
+    this.aimReticleOuter = new THREE8.Mesh(
+      new THREE8.RingGeometry(0.85, 0.98, 6),
+      new THREE8.MeshBasicMaterial({ color: 62975, side: THREE8.DoubleSide, transparent: true, opacity: 0.85 })
     );
-    const innerR = new THREE7.Mesh(
-      new THREE7.RingGeometry(0.18, 0.26, 4),
-      new THREE7.MeshBasicMaterial({ color: 16765990, side: THREE7.DoubleSide })
+    const innerR = new THREE8.Mesh(
+      new THREE8.RingGeometry(0.18, 0.26, 4),
+      new THREE8.MeshBasicMaterial({ color: 16765990, side: THREE8.DoubleSide })
     );
     this.aimReticleGroup.add(this.aimReticleOuter, innerR);
     this.aimReticleGroup.position.copy(this.aimWorld);
     this.scene.add(this.aimReticleGroup);
-    const lineGeo = new THREE7.BufferGeometry().setFromPoints([
-      new THREE7.Vector3(0, 1.1, PLAYER_DEFAULT_Z),
-      new THREE7.Vector3(0, 1.5, -24)
+    const lineGeo = new THREE8.BufferGeometry().setFromPoints([
+      new THREE8.Vector3(0, 1.1, PLAYER_DEFAULT_Z),
+      new THREE8.Vector3(0, 1.5, -24)
     ]);
-    this.aimLine = new THREE7.Line(
+    this.aimLine = new THREE8.Line(
       lineGeo,
-      new THREE7.LineBasicMaterial({ color: 61695, transparent: true, opacity: 0.22 })
+      new THREE8.LineBasicMaterial({ color: 61695, transparent: true, opacity: 0.22 })
     );
     this.scene.add(this.aimLine);
   }
   createHexShieldMaterial() {
-    return new THREE7.ShaderMaterial({
+    return new THREE8.ShaderMaterial({
       uniforms: {
         uProgress: { value: 0 },
         uTime: { value: 0 },
-        uHitDir: { value: new THREE7.Vector3(0, 0.25, -1).normalize() }
+        uHitDir: { value: new THREE8.Vector3(0, 0.25, -1).normalize() }
       },
       vertexShader: (
         /* glsl */
@@ -8611,8 +8912,8 @@ var TitanDriftGame = class {
       ),
       transparent: true,
       depthWrite: false,
-      side: THREE7.DoubleSide,
-      blending: THREE7.AdditiveBlending
+      side: THREE8.DoubleSide,
+      blending: THREE8.AdditiveBlending
     });
   }
   handleResize() {
@@ -8630,7 +8931,7 @@ var TitanDriftGame = class {
     this.renderer.setSize(w, h, false);
     this.composer.setSize(w, h);
     this.bloomPass.setSize(w, h);
-    this.sectorHologram?.setViewportFit(aspect, this.deviceLevelPack.deviceType);
+    this.hologramPool?.setViewportFit(aspect, this.activeLevelDef.hologramPool);
   }
   applySectorAtmosphere(sectorNum) {
     const levelDef = this.deviceLevelPack.getLevel(sectorNum);
@@ -8639,20 +8940,21 @@ var TitanDriftGame = class {
     this.currentSectorCfg = cfg;
     this.activateLevelPool(sectorNum);
     this.bloomPass.strength = levelDef.tuning.bloomStrength;
-    this.scene.background = new THREE7.Color(cfg.bgColor);
-    if (this.scene.fog instanceof THREE7.FogExp2) {
+    this.scene.background = new THREE8.Color(cfg.bgColor);
+    if (this.scene.fog instanceof THREE8.FogExp2) {
       this.scene.fog.color.setHex(cfg.fogColor);
       this.scene.fog.density = cfg.fogDensity;
     }
     this.skyDomeMat.uniforms.uZenith.value.setHex(cfg.bgColor);
-    this.skyDomeMat.uniforms.uHorizon.value.setHex(cfg.fogColor).lerp(new THREE7.Color(cfg.accentColor), 0.16);
+    this.skyDomeMat.uniforms.uHorizon.value.setHex(cfg.fogColor).lerp(new THREE8.Color(cfg.accentColor), 0.16);
     this.skyDomeMat.uniforms.uAccent.value.setHex(cfg.accentColor);
     for (const m of this.sectorAccentMats) {
       m.color.setHex(cfg.accentColor);
     }
     this.deckMesh.material.emissive.setHex(cfg.accentColor);
-    this.sectorBannerTimer = HOLOGRAM_TOTAL_SECONDS;
-    this.sectorHologram.trigger(cfg.code);
+    const holoCfg = levelDef.hologramPool;
+    this.sectorBannerTimer = holoCfg.holdSeconds + holoCfg.fadeSeconds || HOLOGRAM_TOTAL_SECONDS;
+    this.hologramPool.acquire(holoCfg.label || cfg.code, holoCfg);
     this.handleResize();
   }
   rebuildWingmen() {
@@ -8661,18 +8963,18 @@ var TitanDriftGame = class {
     }
     this.wingmanGroups = [];
     if (!this.activeUpgrades.has("twin_wingman")) return;
-    const hullMat = new THREE7.MeshStandardMaterial({
+    const hullMat = new THREE8.MeshStandardMaterial({
       color: 1713466,
       metalness: 0.8,
       roughness: 0.25
     });
-    const glowMat = new THREE7.MeshBasicMaterial({ color: 62975 });
+    const glowMat = new THREE8.MeshBasicMaterial({ color: 62975 });
     for (const side of [-1, 1]) {
-      const wg = new THREE7.Group();
-      const body = new THREE7.Mesh(new THREE7.OctahedronGeometry(0.32, 0), hullMat);
+      const wg = new THREE8.Group();
+      const body = new THREE8.Mesh(new THREE8.OctahedronGeometry(0.32, 0), hullMat);
       body.scale.set(0.85, 0.55, 1.45);
       wg.add(body);
-      const wing = new THREE7.Mesh(new THREE7.BoxGeometry(0.75, 0.05, 0.28), glowMat);
+      const wing = new THREE8.Mesh(new THREE8.BoxGeometry(0.75, 0.05, 0.28), glowMat);
       wg.add(wing);
       wg.position.set(side * 2.05, 1.25, 0.25);
       this.playerGroup.add(wg);
@@ -8707,7 +9009,7 @@ var TitanDriftGame = class {
     this.lastHazardKind = null;
     this.playerPos.set(0, 0, PLAYER_DEFAULT_Z);
     this.playerVel.set(0, 0, 0);
-    this.playerPitchRad = -THREE7.MathUtils.degToRad(8);
+    this.playerPitchRad = -THREE8.MathUtils.degToRad(8);
     this.ducking = false;
     this.dodgeTimer = 0;
     this.dodgeCooldown = 0;
@@ -8811,7 +9113,7 @@ var TitanDriftGame = class {
       this.shieldRechargeTimer = 0;
     }
     this.hitPlayer(
-      new THREE7.Vector3(this.playerPos.x + 1.3, this.playerPos.y + 1.4, this.playerPos.z - 2.4),
+      new THREE8.Vector3(this.playerPos.x + 1.3, this.playerPos.y + 1.4, this.playerPos.z - 2.4),
       source
     );
   }
@@ -8835,17 +9137,17 @@ var TitanDriftGame = class {
     this.thermalVentsTriggered++;
     this.audio.playThermalVent();
     this.shakeIntensity = Math.max(this.shakeIntensity, 0.35);
-    const coneGeo = new THREE7.ConeGeometry(2.6, 8.5, 16, 1, true);
+    const coneGeo = new THREE8.ConeGeometry(2.6, 8.5, 16, 1, true);
     coneGeo.rotateX(-Math.PI / 2);
-    const coneMat = new THREE7.MeshBasicMaterial({
+    const coneMat = new THREE8.MeshBasicMaterial({
       color: 16757542,
       transparent: true,
       opacity: 0.65,
-      side: THREE7.DoubleSide,
-      blending: THREE7.AdditiveBlending,
+      side: THREE8.DoubleSide,
+      blending: THREE8.AdditiveBlending,
       depthWrite: false
     });
-    const cone = new THREE7.Mesh(coneGeo, coneMat);
+    const cone = new THREE8.Mesh(coneGeo, coneMat);
     cone.position.set(this.playerPos.x, this.playerPos.y + 1, this.playerPos.z - 4.4);
     this.scene.add(cone);
     this.expandingVfx.push({
@@ -8882,7 +9184,7 @@ var TitanDriftGame = class {
     if (cleared > 0) {
       this.addScore(cleared * 150);
     }
-    this.spawnBurst(this.playerPos.clone().add(new THREE7.Vector3(0, 1, -1.6)), 16755224, 12, 12);
+    this.spawnBurst(this.playerPos.clone().add(new THREE8.Vector3(0, 1, -1.6)), 16755224, 12, 12);
     if (navigator.vibrate) navigator.vibrate(20);
     this.emitState();
     return true;
@@ -8939,10 +9241,10 @@ var TitanDriftGame = class {
     if (button === 2) this.mouseRightDown = down;
   }
   setTouchMove(nx, ny) {
-    this.touchMoveVec.set(THREE7.MathUtils.clamp(nx, -1, 1), THREE7.MathUtils.clamp(ny, -1, 1));
+    this.touchMoveVec.set(THREE8.MathUtils.clamp(nx, -1, 1), THREE8.MathUtils.clamp(ny, -1, 1));
   }
   setTouchAimOffset(nx, ny, active) {
-    this.touchAimInput.set(THREE7.MathUtils.clamp(nx, -1, 1), THREE7.MathUtils.clamp(ny, -1, 1));
+    this.touchAimInput.set(THREE8.MathUtils.clamp(nx, -1, 1), THREE8.MathUtils.clamp(ny, -1, 1));
     this.touchAimActive = active;
     if (active) {
       this.pointerActive = false;
@@ -8980,26 +9282,26 @@ var TitanDriftGame = class {
     }
     this.audio.playDodge();
     this.audio.playKineticDriftWhoosh();
-    this.spawnBurst(this.playerPos.clone().add(new THREE7.Vector3(0, 1, 0)), 62975, 8, 9);
+    this.spawnBurst(this.playerPos.clone().add(new THREE8.Vector3(0, 1, 0)), 62975, 8, 9);
     if (navigator.vibrate) navigator.vibrate(15);
   }
   getMoveInputX() {
     let x = this.touchMoveVec.x + this.gamepadMoveVec.x;
     if (this.keys.has("KeyA") || this.keys.has("ArrowLeft")) x -= 1;
     if (this.keys.has("KeyD") || this.keys.has("ArrowRight")) x += 1;
-    return THREE7.MathUtils.clamp(x, -1, 1);
+    return THREE8.MathUtils.clamp(x, -1, 1);
   }
   getMoveInputY() {
     let y = this.touchMoveVec.y + this.gamepadMoveVec.y;
     if (this.keys.has("KeyW") || this.keys.has("ArrowUp")) y += 1;
     if (this.keys.has("KeyS") || this.keys.has("ArrowDown")) y -= 1;
-    return THREE7.MathUtils.clamp(y, -1, 1);
+    return THREE8.MathUtils.clamp(y, -1, 1);
   }
   getMoveInputZ() {
     let z = this.gamepadMoveZ;
     if (this.keys.has("KeyQ") || this.keys.has("PageUp")) z -= 1;
     if (this.keys.has("KeyX") || this.keys.has("PageDown")) z += 1;
-    return THREE7.MathUtils.clamp(z, -1, 1);
+    return THREE8.MathUtils.clamp(z, -1, 1);
   }
   // --- Deterministic Simulation Step ---
   sim(seconds) {
@@ -9093,7 +9395,7 @@ var TitanDriftGame = class {
       streakAttr.needsUpdate = true;
     }
     if (this.screen !== "playing") {
-      this.sectorHologram.root.visible = false;
+      this.hologramPool.suspendVisual();
     }
     if (this.screen === "title") {
       this.playerPos.x = Math.sin(this.elapsed * 0.9) * 3.2;
@@ -9101,7 +9403,7 @@ var TitanDriftGame = class {
       this.playerPos.z = PLAYER_DEFAULT_Z + Math.cos(this.elapsed * 0.6) * 0.6;
       this.playerGroup.position.copy(this.playerPos);
       this.playerGroup.rotation.z = -Math.cos(this.elapsed * 0.9) * 0.16;
-      this.playerGroup.rotation.x = -THREE7.MathUtils.degToRad(8) + Math.cos(this.elapsed * 1.1) * 0.06;
+      this.playerGroup.rotation.x = -THREE8.MathUtils.degToRad(8) + Math.cos(this.elapsed * 1.1) * 0.06;
       this.playerSpotTarget.position.set(this.playerPos.x, this.playerPos.y + 0.9, this.playerPos.z);
       this.playerSpotLight.position.set(this.playerPos.x, this.playerPos.y + 4.8, this.playerPos.z + 4);
       this.shieldBubble.visible = false;
@@ -9121,7 +9423,7 @@ var TitanDriftGame = class {
     if (this.hitstopTimer > 0) {
       this.hitstopTimer -= dt;
       this.updateCamera(dt);
-      this.sectorHologram.update(0, this.camera, Boolean(this.boss));
+      this.hologramPool.update(0, this.camera, Boolean(this.boss));
       return;
     }
     if (this.comboTimer > 0) {
@@ -9143,8 +9445,8 @@ var TitanDriftGame = class {
     this.updateDodgeGhosts(dt);
     this.updateExpandingVfx(dt);
     this.updateCamera(dt);
-    this.sectorHologram.update(dt, this.camera, Boolean(this.boss));
-    this.sectorBannerTimer = this.sectorHologram.getRemainingSeconds();
+    this.hologramPool.update(dt, this.camera, Boolean(this.boss));
+    this.sectorBannerTimer = this.hologramPool.getRemainingSeconds();
     this.hudEmitAccum += dt;
     if (this.hudEmitAccum >= 0.033) {
       this.hudEmitAccum = 0;
@@ -9167,8 +9469,8 @@ var TitanDriftGame = class {
     const ry = Math.abs(pad.axes[3] || 0) > 0.16 ? pad.axes[3] : 0;
     if (rx !== 0 || ry !== 0) {
       this.pointerActive = true;
-      this.aimNdc.x = THREE7.MathUtils.clamp(this.aimNdc.x + rx * dt * 2.2, -0.92, 0.92);
-      this.aimNdc.y = THREE7.MathUtils.clamp(this.aimNdc.y - ry * dt * 2.2, -0.75, 0.85);
+      this.aimNdc.x = THREE8.MathUtils.clamp(this.aimNdc.x + rx * dt * 2.2, -0.92, 0.92);
+      this.aimNdc.y = THREE8.MathUtils.clamp(this.aimNdc.y - ry * dt * 2.2, -0.75, 0.85);
     }
     const dodgeBtn = Boolean(pad.buttons[0]?.pressed || pad.buttons[4]?.pressed);
     if (dodgeBtn && !this.gamepadPrevDodge) {
@@ -9195,7 +9497,7 @@ var TitanDriftGame = class {
         this.shieldCharges = this.shieldMaxCharges;
         this.shieldRechargeTimer = 0;
         this.audio.playShieldRecharge();
-        this.spawnBurst(this.playerPos.clone().add(new THREE7.Vector3(0, 1, 0)), 62975, 10, 7);
+        this.spawnBurst(this.playerPos.clone().add(new THREE8.Vector3(0, 1, 0)), 62975, 10, 7);
       }
     }
     const ix = this.getMoveInputX();
@@ -9214,14 +9516,14 @@ var TitanDriftGame = class {
       const targetVx = ix * PLAYER_MOVE_SPEED;
       const targetVy = iy * PLAYER_VERTICAL_SPEED;
       const targetVz = iz * PLAYER_DEPTH_SPEED;
-      this.playerVel.x = THREE7.MathUtils.lerp(this.playerVel.x, targetVx, Math.min(1, dt * 16));
-      this.playerVel.y = THREE7.MathUtils.lerp(this.playerVel.y, targetVy, Math.min(1, dt * 15));
-      this.playerVel.z = THREE7.MathUtils.lerp(this.playerVel.z, targetVz, Math.min(1, dt * 15));
+      this.playerVel.x = THREE8.MathUtils.lerp(this.playerVel.x, targetVx, Math.min(1, dt * 16));
+      this.playerVel.y = THREE8.MathUtils.lerp(this.playerVel.y, targetVy, Math.min(1, dt * 15));
+      this.playerVel.z = THREE8.MathUtils.lerp(this.playerVel.z, targetVz, Math.min(1, dt * 15));
       this.playerPos.addScaledVector(this.playerVel, dt);
     }
-    this.playerPos.x = THREE7.MathUtils.clamp(this.playerPos.x, -DECK_HALF_WIDTH, DECK_HALF_WIDTH);
-    this.playerPos.y = THREE7.MathUtils.clamp(this.playerPos.y, PLAYER_Y_MIN, PLAYER_Y_MAX);
-    this.playerPos.z = THREE7.MathUtils.clamp(this.playerPos.z, PLAYER_Z_MIN, PLAYER_Z_MAX);
+    this.playerPos.x = THREE8.MathUtils.clamp(this.playerPos.x, -DECK_HALF_WIDTH, DECK_HALF_WIDTH);
+    this.playerPos.y = THREE8.MathUtils.clamp(this.playerPos.y, PLAYER_Y_MIN, PLAYER_Y_MAX);
+    this.playerPos.z = THREE8.MathUtils.clamp(this.playerPos.z, PLAYER_Z_MIN, PLAYER_Z_MAX);
     this.ducking = this.playerPos.y <= 0.35 && (iy < -0.35 || this.keys.has("ControlLeft") || this.keys.has("ControlRight"));
     if (this.railRecoilTimer > 0) {
       this.railRecoilTimer = Math.max(0, this.railRecoilTimer - dt);
@@ -9238,7 +9540,7 @@ var TitanDriftGame = class {
     } else if (this.playerVel.y < -1.2) {
       desiredForwardTiltDeg = PITCH_TILT_TABLE.diveTouchdown;
     }
-    const totalPitchRad = -THREE7.MathUtils.degToRad(desiredForwardTiltDeg + recoilKickDeg);
+    const totalPitchRad = -THREE8.MathUtils.degToRad(desiredForwardTiltDeg + recoilKickDeg);
     this.playerPitchRad = totalPitchRad;
     const duckSink = this.ducking ? -0.18 : 0;
     const hoverBob = Math.sin(this.elapsed * 9) * 0.04;
@@ -9247,8 +9549,8 @@ var TitanDriftGame = class {
       Math.max(PLAYER_Y_MIN, this.playerPos.y + hoverBob + duckSink),
       this.playerPos.z
     );
-    const bankDeg = this.dodgeTimer > 0 ? -Math.sign(this.dodgeVec.x || this.playerVel.x || 1) * BANK_TILT_TABLE.driftDeg : THREE7.MathUtils.clamp(-this.playerVel.x / PLAYER_MOVE_SPEED * BANK_TILT_TABLE.strafeMaxDeg, -BANK_TILT_TABLE.strafeMaxDeg, BANK_TILT_TABLE.strafeMaxDeg);
-    const targetRollRad = THREE7.MathUtils.degToRad(bankDeg);
+    const bankDeg = this.dodgeTimer > 0 ? -Math.sign(this.dodgeVec.x || this.playerVel.x || 1) * BANK_TILT_TABLE.driftDeg : THREE8.MathUtils.clamp(-this.playerVel.x / PLAYER_MOVE_SPEED * BANK_TILT_TABLE.strafeMaxDeg, -BANK_TILT_TABLE.strafeMaxDeg, BANK_TILT_TABLE.strafeMaxDeg);
+    const targetRollRad = THREE8.MathUtils.degToRad(bankDeg);
     this.playerTargetEuler.set(totalPitchRad, 0, targetRollRad, "YXZ");
     this.playerTargetQuat.setFromEuler(this.playerTargetEuler);
     const slerpAlpha = 1 - Math.exp(-(recoilT > 0.72 ? 28 : 14) * dt);
@@ -9257,14 +9559,14 @@ var TitanDriftGame = class {
     if (this.lateralThrusterFlares.length === 2) {
       const leftMat = this.lateralThrusterFlares[0].material;
       const rightMat = this.lateralThrusterFlares[1].material;
-      const leftIntensity = THREE7.MathUtils.clamp(latSpeed / 14, 0, 1) * (this.dodgeTimer > 0 ? 1.4 : 0.95);
-      const rightIntensity = THREE7.MathUtils.clamp(-latSpeed / 14, 0, 1) * (this.dodgeTimer > 0 ? 1.4 : 0.95);
+      const leftIntensity = THREE8.MathUtils.clamp(latSpeed / 14, 0, 1) * (this.dodgeTimer > 0 ? 1.4 : 0.95);
+      const rightIntensity = THREE8.MathUtils.clamp(-latSpeed / 14, 0, 1) * (this.dodgeTimer > 0 ? 1.4 : 0.95);
       leftMat.opacity = Math.min(1, leftIntensity);
       rightMat.opacity = Math.min(1, rightIntensity);
       this.lateralThrusterFlares[0].scale.setScalar(0.6 + leftIntensity * 0.9);
       this.lateralThrusterFlares[1].scale.setScalar(0.6 + rightIntensity * 0.9);
     }
-    const heatGlowT = this.spreadOverheated ? 1 : THREE7.MathUtils.clamp((this.spreadHeat - 0.6) / 0.4, 0, 1);
+    const heatGlowT = this.spreadOverheated ? 1 : THREE8.MathUtils.clamp((this.spreadHeat - 0.6) / 0.4, 0, 1);
     const ventBlink = this.spreadHeat >= SPREAD_VENT_MIN_HEAT && !this.spreadOverheated ? 0.7 + 0.3 * Math.sin(this.elapsed * 26) : 1;
     for (const v of this.dorsalHeatVents) {
       const vm = v.material;
@@ -9283,7 +9585,7 @@ var TitanDriftGame = class {
       if (this.wingmanFireTimer <= 0 && (this.enemies.length > 0 || this.boss && !this.boss.dying)) {
         this.wingmanFireTimer = 0.44;
         for (const wg of this.wingmanGroups) {
-          const origin = wg.getWorldPosition(new THREE7.Vector3());
+          const origin = wg.getWorldPosition(new THREE8.Vector3());
           const dir = this.aimWorld.clone().sub(origin).normalize();
           const bolt = this.levelPools.blasterBoltPool.acquire();
           bolt.mesh.position.copy(origin);
@@ -9344,26 +9646,26 @@ var TitanDriftGame = class {
       const bd = Math.abs(this.playerPos.z - this.boss.group.position.z);
       if (bd < closestDist) {
         closestDist = bd;
-        closestTargetPos = this.boss.group.position.clone().add(new THREE7.Vector3(0, 5.2, 4.5));
+        closestTargetPos = this.boss.group.position.clone().add(new THREE8.Vector3(0, 5.2, 4.5));
       }
     }
     for (const e of this.enemies) {
       const ed = this.playerPos.distanceTo(e.group.position);
       if (ed < closestDist) {
         closestDist = ed;
-        closestTargetPos = e.group.position.clone().add(new THREE7.Vector3(0, 2.4, 2.8));
+        closestTargetPos = e.group.position.clone().add(new THREE8.Vector3(0, 2.4, 2.8));
       }
     }
     if (closestTargetPos) {
-      const fade = THREE7.MathUtils.clamp((30 - closestDist) / 14, 0, 1);
+      const fade = THREE8.MathUtils.clamp((30 - closestDist) / 14, 0, 1);
       this.closeRangeRimLight.intensity = 0.8 * fade;
       this.closeRangeRimLight.position.lerp(closestTargetPos, Math.min(1, dt * 8));
     } else {
-      this.closeRangeRimLight.intensity = THREE7.MathUtils.lerp(this.closeRangeRimLight.intensity, 0, Math.min(1, dt * 6));
+      this.closeRangeRimLight.intensity = THREE8.MathUtils.lerp(this.closeRangeRimLight.intensity, 0, Math.min(1, dt * 6));
     }
   }
   getSpreadHeatColorHex(heat) {
-    const t = THREE7.MathUtils.clamp(heat, 0, 1);
+    const t = THREE8.MathUtils.clamp(heat, 0, 1);
     let r;
     let g;
     let b;
@@ -9392,17 +9694,17 @@ var TitanDriftGame = class {
     const targetOffsetX = aimPadActive ? curvedX * maxOffsetX : 0;
     const targetOffsetY = aimPadActive ? curvedY * maxOffsetY : 0;
     const offsetLerp = Math.min(1, dt * (aimPadActive ? 16 : 9));
-    this.aimFineOffset.x = THREE7.MathUtils.lerp(this.aimFineOffset.x, targetOffsetX, offsetLerp);
-    this.aimFineOffset.y = THREE7.MathUtils.lerp(this.aimFineOffset.y, targetOffsetY, offsetLerp);
+    this.aimFineOffset.x = THREE8.MathUtils.lerp(this.aimFineOffset.x, targetOffsetX, offsetLerp);
+    this.aimFineOffset.y = THREE8.MathUtils.lerp(this.aimFineOffset.y, targetOffsetY, offsetLerp);
     if (!aimPadActive && this.aimFineOffset.lengthSq() < 1e-4) {
       this.aimFineOffset.set(0, 0);
     }
     if (this.pointerActive && !mouseSpreadActive) {
       this.raycaster.setFromCamera(this.aimNdc, this.camera);
-      const hit = new THREE7.Vector3();
+      const hit = new THREE8.Vector3();
       if (this.raycaster.ray.intersectPlane(this.aimPlane, hit)) {
-        hit.x = THREE7.MathUtils.clamp(hit.x, -15, 15);
-        hit.y = THREE7.MathUtils.clamp(hit.y, 0.8, 11.5);
+        hit.x = THREE8.MathUtils.clamp(hit.x, -15, 15);
+        hit.y = THREE8.MathUtils.clamp(hit.y, 0.8, 11.5);
         this.aimWorld.lerp(hit, 0.42);
       }
     } else {
@@ -9433,16 +9735,16 @@ var TitanDriftGame = class {
             const score = dx + dy + Math.abs(e.group.position.z) * 0.12;
             if (score < bestDist) {
               bestDist = score;
-              bestTarget = e.group.position.clone().add(new THREE7.Vector3(0, 1.1, 0));
+              bestTarget = e.group.position.clone().add(new THREE8.Vector3(0, 1.1, 0));
             }
           }
         }
       }
-      const baseTarget = bestTarget ?? new THREE7.Vector3(this.playerPos.x, this.playerPos.y + 1.8, -24);
+      const baseTarget = bestTarget ?? new THREE8.Vector3(this.playerPos.x, this.playerPos.y + 1.8, -24);
       const desiredAim = baseTarget.clone();
       const offsetScale = bestTarget ? 0.42 : 1;
-      desiredAim.x = THREE7.MathUtils.clamp(desiredAim.x + this.aimFineOffset.x * offsetScale, -15.5, 15.5);
-      desiredAim.y = THREE7.MathUtils.clamp(desiredAim.y + this.aimFineOffset.y * offsetScale, 0.5, 11.5);
+      desiredAim.x = THREE8.MathUtils.clamp(desiredAim.x + this.aimFineOffset.x * offsetScale, -15.5, 15.5);
+      desiredAim.y = THREE8.MathUtils.clamp(desiredAim.y + this.aimFineOffset.y * offsetScale, 0.5, 11.5);
       const aimBlend = Math.min(1, dt * (aimPadActive || mouseSpreadActive ? 18 : 13));
       this.aimWorld.lerp(desiredAim, aimBlend);
     }
@@ -9492,7 +9794,7 @@ var TitanDriftGame = class {
     const spreadInputHeld = this.touchAimActive || this.mouseLeftDown;
     if (this.spreadOverheated) {
       this.spreadCooldownTimer = Math.max(0, this.spreadCooldownTimer - dt);
-      this.spreadHeat = THREE7.MathUtils.clamp(this.spreadCooldownTimer / SPREAD_COOLDOWN_DURATION, 0, 1);
+      this.spreadHeat = THREE8.MathUtils.clamp(this.spreadCooldownTimer / SPREAD_COOLDOWN_DURATION, 0, 1);
       if (this.spreadCooldownTimer <= 0) {
         this.spreadOverheated = false;
         this.spreadCooldownTimer = 0;
@@ -9507,7 +9809,7 @@ var TitanDriftGame = class {
         this.spreadOverheated = true;
         this.spreadCooldownTimer = SPREAD_COOLDOWN_DURATION;
         this.audio.playSpreadOverheat();
-        this.spawnBurst(this.playerPos.clone().add(new THREE7.Vector3(0, 1.4, -0.4)), 16729122, 10, 9);
+        this.spawnBurst(this.playerPos.clone().add(new THREE8.Vector3(0, 1.4, -0.4)), 16729122, 10, 9);
         if (navigator.vibrate) navigator.vibrate([30, 20, 40]);
         this.emitState();
       }
@@ -9529,11 +9831,11 @@ var TitanDriftGame = class {
     }
   }
   fireBlaster() {
-    const origin = new THREE7.Vector3(this.playerPos.x, this.playerPos.y + 1.1, this.playerPos.z - 0.95);
+    const origin = new THREE8.Vector3(this.playerPos.x, this.playerPos.y + 1.1, this.playerPos.z - 0.95);
     const dir = this.aimWorld.clone().sub(origin).normalize();
     for (const side of [-1, 1]) {
       const bolt = this.levelPools.blasterBoltPool.acquire();
-      bolt.mesh.position.copy(origin).add(new THREE7.Vector3(side * 0.54, 0, 0));
+      bolt.mesh.position.copy(origin).add(new THREE8.Vector3(side * 0.54, 0, 0));
       bolt.mesh.lookAt(bolt.mesh.position.clone().add(dir));
       bolt.vel.copy(dir).multiplyScalar(86);
       bolt.life = 1.4;
@@ -9545,21 +9847,21 @@ var TitanDriftGame = class {
     this.audio.playBlaster();
   }
   fireWideSpread() {
-    const origin = new THREE7.Vector3(this.playerPos.x, this.playerPos.y + 1.1, this.playerPos.z - 0.95);
+    const origin = new THREE8.Vector3(this.playerPos.x, this.playerPos.y + 1.1, this.playerPos.z - 0.95);
     const dir = this.aimWorld.clone().sub(origin).normalize();
-    const worldUp = new THREE7.Vector3(0, 1, 0);
-    const right = new THREE7.Vector3().crossVectors(dir, worldUp);
+    const worldUp = new THREE8.Vector3(0, 1, 0);
+    const right = new THREE8.Vector3().crossVectors(dir, worldUp);
     if (right.lengthSq() < 1e-5) {
       right.set(1, 0, 0);
     } else {
       right.normalize();
     }
-    const up = new THREE7.Vector3().crossVectors(right, dir).normalize();
+    const up = new THREE8.Vector3().crossVectors(right, dir).normalize();
     const coneTargets = [];
     if (this.boss && !this.boss.dying) {
       for (const port of this.boss.ports) {
         if (port.destroyed) continue;
-        const wp = port.group.getWorldPosition(new THREE7.Vector3());
+        const wp = port.group.getWorldPosition(new THREE8.Vector3());
         if (wp.z >= this.playerPos.z - 1.5) continue;
         const toTarget = wp.clone().sub(origin);
         const dist = toTarget.length();
@@ -9573,7 +9875,7 @@ var TitanDriftGame = class {
     for (const e of this.enemies) {
       if (e.kind === "missile") continue;
       if (e.group.position.z >= this.playerPos.z - 0.5) continue;
-      const pos = e.group.position.clone().add(new THREE7.Vector3(0, 0.95, 0));
+      const pos = e.group.position.clone().add(new THREE8.Vector3(0, 0.95, 0));
       const toTarget = pos.clone().sub(origin);
       const dist = toTarget.length();
       if (dist < 0.5) continue;
@@ -9620,35 +9922,35 @@ var TitanDriftGame = class {
     this.audio.playSpreadBlaster(this.spreadHeat);
   }
   fireRailGun() {
-    const origin = new THREE7.Vector3(this.playerPos.x, this.playerPos.y + 1.1, this.playerPos.z - 1);
+    const origin = new THREE8.Vector3(this.playerPos.x, this.playerPos.y + 1.1, this.playerPos.z - 1);
     const dir = this.aimWorld.clone().sub(origin).normalize();
     const beamLen = 95;
     const end = origin.clone().addScaledVector(dir, beamLen);
     const hasTriBeam = this.activeUpgrades.has("tri_beam");
-    const beamGroup = new THREE7.Group();
-    const coreMat = new THREE7.MeshBasicMaterial({
-      color: new THREE7.Color(16777215).multiplyScalar(2.1),
+    const beamGroup = new THREE8.Group();
+    const coreMat = new THREE8.MeshBasicMaterial({
+      color: new THREE8.Color(16777215).multiplyScalar(2.1),
       toneMapped: false,
       transparent: true,
       opacity: 0.98
     });
-    const haloMat = new THREE7.MeshBasicMaterial({
-      color: new THREE7.Color(62975).multiplyScalar(1.6),
+    const haloMat = new THREE8.MeshBasicMaterial({
+      color: new THREE8.Color(62975).multiplyScalar(1.6),
       toneMapped: false,
       transparent: true,
       opacity: 0.55
     });
     const offsets = hasTriBeam ? [-1.15, 0, 1.15] : [0];
     for (const ox of offsets) {
-      const core = new THREE7.Mesh(new THREE7.CylinderGeometry(0.28, 0.28, beamLen, 10), coreMat);
-      const halo = new THREE7.Mesh(new THREE7.CylinderGeometry(0.76, 0.76, beamLen, 12), haloMat);
+      const core = new THREE8.Mesh(new THREE8.CylinderGeometry(0.28, 0.28, beamLen, 10), coreMat);
+      const halo = new THREE8.Mesh(new THREE8.CylinderGeometry(0.76, 0.76, beamLen, 12), haloMat);
       core.position.x = ox;
       halo.position.x = ox;
       beamGroup.add(core, halo);
     }
     const mid = origin.clone().add(end).multiplyScalar(0.5);
     beamGroup.position.copy(mid);
-    beamGroup.quaternion.setFromUnitVectors(new THREE7.Vector3(0, 1, 0), dir);
+    beamGroup.quaternion.setFromUnitVectors(new THREE8.Vector3(0, 1, 0), dir);
     this.scene.add(beamGroup);
     this.railBeams.push({ group: beamGroup, life: 0.34, maxLife: 0.34 });
     let hitCount = 0;
@@ -9657,11 +9959,11 @@ var TitanDriftGame = class {
     for (let i = this.enemies.length - 1; i >= 0; i--) {
       const e = this.enemies[i];
       if (e.kind === "missile") continue;
-      const pos = e.group.position.clone().add(new THREE7.Vector3(0, 0.95, 0));
+      const pos = e.group.position.clone().add(new THREE8.Vector3(0, 0.95, 0));
       const dist = this.pointToSegmentDist(pos, origin, end);
       if (dist <= e.radius + beamRadius) {
         if (e.invulnerable) {
-          this.spawnBurst(pos.clone().add(new THREE7.Vector3(0, 0, 0.9)), 9103615, 8, 10);
+          this.spawnBurst(pos.clone().add(new THREE8.Vector3(0, 0, 0.9)), 9103615, 8, 10);
           this.audio.playArmorDeflect();
           continue;
         }
@@ -9680,7 +9982,7 @@ var TitanDriftGame = class {
     }
     for (let i = this.aegisTanks.length - 1; i >= 0; i--) {
       const tk = this.aegisTanks[i];
-      if (this.pointToSegmentDist(tk.group.position.clone().add(new THREE7.Vector3(0, 1.3, 0)), origin, end) <= 2.8 + beamRadius) {
+      if (this.pointToSegmentDist(tk.group.position.clone().add(new THREE8.Vector3(0, 1.3, 0)), origin, end) <= 2.8 + beamRadius) {
         hitCount++;
         tk.shieldCharges = 0;
         tk.hp -= railDmg;
@@ -9689,7 +9991,7 @@ var TitanDriftGame = class {
     }
     for (let i = this.heliosArtilleries.length - 1; i >= 0; i--) {
       const ha = this.heliosArtilleries[i];
-      if (this.pointToSegmentDist(ha.group.position.clone().add(new THREE7.Vector3(0, 1.5, 0)), origin, end) <= 2.4 + beamRadius) {
+      if (this.pointToSegmentDist(ha.group.position.clone().add(new THREE8.Vector3(0, 1.5, 0)), origin, end) <= 2.4 + beamRadius) {
         hitCount++;
         ha.hp = 0;
         this.destroyHeliosArtillery(i, true);
@@ -9723,7 +10025,7 @@ var TitanDriftGame = class {
     const ab = this.tmpVec2.subVectors(b, a);
     const lenSq = ab.lengthSq();
     if (lenSq < 1e-6) return p.distanceTo(a);
-    const t = THREE7.MathUtils.clamp(p.clone().sub(a).dot(ab) / lenSq, 0, 1);
+    const t = THREE8.MathUtils.clamp(p.clone().sub(a).dot(ab) / lenSq, 0, 1);
     const proj = a.clone().addScaledVector(ab, t);
     return p.distanceTo(proj);
   }
@@ -9800,16 +10102,16 @@ var TitanDriftGame = class {
     }
   }
   findClearSpawnPos(radius, minX, maxX, minY, maxY, minZ, maxZ) {
-    let bestPos = new THREE7.Vector3(
-      THREE7.MathUtils.lerp(minX, maxX, Math.random()),
-      THREE7.MathUtils.lerp(minY, maxY, Math.random()),
-      THREE7.MathUtils.lerp(minZ, maxZ, Math.random())
+    let bestPos = new THREE8.Vector3(
+      THREE8.MathUtils.lerp(minX, maxX, Math.random()),
+      THREE8.MathUtils.lerp(minY, maxY, Math.random()),
+      THREE8.MathUtils.lerp(minZ, maxZ, Math.random())
     );
     let bestClearance = -Infinity;
     for (let attempt = 0; attempt < 14; attempt++) {
-      const cx = THREE7.MathUtils.lerp(minX, maxX, Math.random());
-      const cy = THREE7.MathUtils.lerp(minY, maxY, Math.random());
-      const cz = THREE7.MathUtils.lerp(minZ, maxZ, Math.random());
+      const cx = THREE8.MathUtils.lerp(minX, maxX, Math.random());
+      const cy = THREE8.MathUtils.lerp(minY, maxY, Math.random());
+      const cz = THREE8.MathUtils.lerp(minZ, maxZ, Math.random());
       let minClearance = Infinity;
       for (const other of this.enemies) {
         const dx = cx - other.group.position.x;
@@ -9820,7 +10122,7 @@ var TitanDriftGame = class {
         if (clearance < minClearance) minClearance = clearance;
       }
       if (minClearance >= 0.4) {
-        return new THREE7.Vector3(cx, cy, cz);
+        return new THREE8.Vector3(cx, cy, cz);
       }
       if (minClearance > bestClearance) {
         bestClearance = minClearance;
@@ -9876,12 +10178,12 @@ var TitanDriftGame = class {
     const pos = this.findClearSpawnPos(radius, -9.4, 9.4, baseY, baseY, -54, -44);
     e.group.position.set(pos.x, baseY, pos.z);
     e.group.rotation.order = "YXZ";
-    const initialPitch = THREE7.MathUtils.degToRad(12);
+    const initialPitch = THREE8.MathUtils.degToRad(12);
     e.group.rotation.set(initialPitch, 0, 0);
     const initDistToCam = Math.max(8, this.camera.position.z - pos.z);
-    const initApproachT = THREE7.MathUtils.clamp((66 - initDistToCam) / (66 - 18), 0, 1);
+    const initApproachT = THREE8.MathUtils.clamp((66 - initDistToCam) / (66 - 18), 0, 1);
     const scaleMult = this.activeLevelDef.images.proceduralCharacters.gunshipScaleMult;
-    e.group.scale.setScalar(THREE7.MathUtils.lerp(0.68, 1.18, initApproachT) * scaleMult);
+    e.group.scale.setScalar(THREE8.MathUtils.lerp(0.68, 1.18, initApproachT) * scaleMult);
     e.hullRipple?.update(0, this.elapsed, e.group);
     const maxHp = 3 + Math.floor(this.wave * 0.3);
     e.id = id;
@@ -9915,13 +10217,13 @@ var TitanDriftGame = class {
     if (this.screen !== "playing") return;
     const e = this.levelPools.rusherPool.acquire();
     const id = this.nextEntityId++;
-    const startX = THREE7.MathUtils.clamp(this.playerPos.x + (Math.random() - 0.5) * 4.5, -7.5, 7.5);
-    const startY = THREE7.MathUtils.clamp(this.playerPos.y + 1.15, 1.3, 3.2);
+    const startX = THREE8.MathUtils.clamp(this.playerPos.x + (Math.random() - 0.5) * 4.5, -7.5, 7.5);
+    const startY = THREE8.MathUtils.clamp(this.playerPos.y + 1.15, 1.3, 3.2);
     const startZ = -44;
     const minDist = Math.max(2, this.activeLevelDef.tuning.rusherMinDist);
     e.group.position.set(startX, startY, startZ);
     e.group.rotation.order = "YXZ";
-    const rushPitch = THREE7.MathUtils.degToRad(10);
+    const rushPitch = THREE8.MathUtils.degToRad(10);
     e.group.rotation.set(rushPitch, 0, 0);
     e.group.scale.setScalar(0.68 * this.activeLevelDef.images.proceduralCharacters.gunshipScaleMult);
     e.hullRipple?.update(0, this.elapsed, e.group);
@@ -10028,7 +10330,7 @@ var TitanDriftGame = class {
         h.beams[i].position.set(lx, 1.35, -24);
         h.beams[i].visible = false;
       }
-      this.audio.playArtilleryHum(THREE7.MathUtils.clamp((h.laneXs[1] ?? 0) - this.playerPos.x, -8, 8));
+      this.audio.playArtilleryHum(THREE8.MathUtils.clamp((h.laneXs[1] ?? 0) - this.playerPos.x, -8, 8));
       this.laserHazards.push(h);
     }
   }
@@ -10094,7 +10396,7 @@ var TitanDriftGame = class {
     const count = this.enemies.length;
     const sepTargets = new Array(count);
     for (let i = 0; i < count; i++) {
-      sepTargets[i] = new THREE7.Vector3();
+      sepTargets[i] = new THREE8.Vector3();
     }
     for (let i = 0; i < count; i++) {
       const a = this.enemies[i];
@@ -10146,17 +10448,17 @@ var TitanDriftGame = class {
       }
       e.sepVel.lerp(steer, Math.min(1, dt * 9.5));
       if (e.kind === "turret") {
-        const forwardZ = THREE7.MathUtils.clamp(e.vel.z + e.sepVel.z * 0.55, 6.8, 17.5);
+        const forwardZ = THREE8.MathUtils.clamp(e.vel.z + e.sepVel.z * 0.55, 6.8, 17.5);
         e.group.position.z += forwardZ * dt;
         e.group.position.x += e.sepVel.x * dt;
-        e.group.position.x = THREE7.MathUtils.clamp(e.group.position.x, -DECK_HALF_WIDTH + 1.3, DECK_HALF_WIDTH - 1.3);
+        e.group.position.x = THREE8.MathUtils.clamp(e.group.position.x, -DECK_HALF_WIDTH + 1.3, DECK_HALF_WIDTH - 1.3);
         e.group.position.y = 0;
         const dx = this.playerPos.x - e.group.position.x;
         const dz = this.playerPos.z - e.group.position.z;
         e.group.rotation.y = Math.atan2(dx, dz) + Math.PI;
         e.fireTimer -= dt;
         if (e.fireTimer <= 0 && e.group.position.z > -48 && e.group.position.z < this.playerPos.z - 7) {
-          this.fireEnemyBolt(e.group.position.clone().add(new THREE7.Vector3(0, 1.15, 0)), 18, ENEMY_BOLT_TURN_RATE);
+          this.fireEnemyBolt(e.group.position.clone().add(new THREE8.Vector3(0, 1.15, 0)), 18, ENEMY_BOLT_TURN_RATE);
           e.fireTimer = Math.max(1.2, 2.1 - this.wave * 0.06);
         }
       } else if (e.kind === "drone") {
@@ -10167,17 +10469,17 @@ var TitanDriftGame = class {
         if (e.group.position.z < e.targetZ) {
           e.group.position.z += Math.min(e.targetZ - e.group.position.z, 15 * dt);
         }
-        e.group.position.z = THREE7.MathUtils.clamp(e.group.position.z + e.sepVel.z * 0.65 * dt, -48, -3.5);
+        e.group.position.z = THREE8.MathUtils.clamp(e.group.position.z + e.sepVel.z * 0.65 * dt, -48, -3.5);
         const strafeVx = Math.sin(e.age * 1.9 + e.phase) * (isVulnerable ? 2.4 : 6.4);
         e.group.position.x += (strafeVx + e.sepVel.x) * dt;
-        e.group.position.x = THREE7.MathUtils.clamp(e.group.position.x, -DECK_HALF_WIDTH + 1.5, DECK_HALF_WIDTH - 1.5);
+        e.group.position.x = THREE8.MathUtils.clamp(e.group.position.x, -DECK_HALF_WIDTH + 1.5, DECK_HALF_WIDTH - 1.5);
         const targetY = e.baseY + Math.sin(e.age * 3 + e.phase) * 0.42;
-        e.group.position.y = THREE7.MathUtils.lerp(e.group.position.y, targetY, Math.min(1, dt * 6));
-        e.group.position.y = THREE7.MathUtils.clamp(e.group.position.y + e.sepVel.y * 0.42 * dt, 1.5, 5.2);
+        e.group.position.y = THREE8.MathUtils.lerp(e.group.position.y, targetY, Math.min(1, dt * 6));
+        e.group.position.y = THREE8.MathUtils.clamp(e.group.position.y + e.sepVel.y * 0.42 * dt, 1.5, 5.2);
         const distToCam = Math.max(8, this.camera.position.z - e.group.position.z);
-        const approachT = THREE7.MathUtils.clamp((66 - distToCam) / (66 - 18), 0, 1);
-        const targetScale = THREE7.MathUtils.lerp(0.68, 1.18, approachT);
-        const curScale = THREE7.MathUtils.lerp(e.group.scale.x, targetScale, Math.min(1, dt * 8));
+        const approachT = THREE8.MathUtils.clamp((66 - distToCam) / (66 - 18), 0, 1);
+        const targetScale = THREE8.MathUtils.lerp(0.68, 1.18, approachT);
+        const curScale = THREE8.MathUtils.lerp(e.group.scale.x, targetScale, Math.min(1, dt * 8));
         e.group.scale.setScalar(curScale);
         if (e.firingLevelTimer && e.firingLevelTimer > 0) {
           e.firingLevelTimer = Math.max(0, e.firingLevelTimer - dt);
@@ -10187,19 +10489,19 @@ var TitanDriftGame = class {
         const chargingAttack = canFireRange && e.fireTimer <= 0.45 && e.fireTimer > 0;
         const levelingToFire = (e.firingLevelTimer ?? 0) > 0;
         const targetPitchDeg = isVulnerable ? -18 : levelingToFire ? 0 : chargingAttack ? 15 : 12;
-        e.pitchRad = THREE7.MathUtils.lerp(
-          e.pitchRad ?? THREE7.MathUtils.degToRad(12),
-          THREE7.MathUtils.degToRad(targetPitchDeg),
+        e.pitchRad = THREE8.MathUtils.lerp(
+          e.pitchRad ?? THREE8.MathUtils.degToRad(12),
+          THREE8.MathUtils.degToRad(targetPitchDeg),
           Math.min(1, dt * 13)
         );
         const dxToPlayer = this.playerPos.x - e.group.position.x;
         const dzToPlayer = Math.max(4, this.playerPos.z - e.group.position.z);
-        const targetYaw = THREE7.MathUtils.clamp(Math.atan2(dxToPlayer, dzToPlayer) * 0.16, -0.22, 0.22);
-        const targetRoll = THREE7.MathUtils.clamp(-strafeVx * 0.082, -0.58, 0.58);
+        const targetYaw = THREE8.MathUtils.clamp(Math.atan2(dxToPlayer, dzToPlayer) * 0.16, -0.22, 0.22);
+        const targetRoll = THREE8.MathUtils.clamp(-strafeVx * 0.082, -0.58, 0.58);
         e.group.rotation.order = "YXZ";
-        e.group.rotation.y = THREE7.MathUtils.lerp(e.group.rotation.y, targetYaw, Math.min(1, dt * 6));
+        e.group.rotation.y = THREE8.MathUtils.lerp(e.group.rotation.y, targetYaw, Math.min(1, dt * 6));
         e.group.rotation.x = e.pitchRad;
-        e.group.rotation.z = THREE7.MathUtils.lerp(e.group.rotation.z, targetRoll, Math.min(1, dt * 7));
+        e.group.rotation.z = THREE8.MathUtils.lerp(e.group.rotation.z, targetRoll, Math.min(1, dt * 7));
         if (e.chargeIndicators) {
           const chargeOp = chargingAttack ? 0.55 + 0.45 * Math.sin(this.elapsed * 28) : 0.12;
           for (const ci of e.chargeIndicators) {
@@ -10235,9 +10537,9 @@ var TitanDriftGame = class {
           let muzzleOrigin;
           if (e.muzzleFlash) {
             e.group.updateMatrixWorld(true);
-            muzzleOrigin = e.muzzleFlash.getWorldPosition(new THREE7.Vector3());
+            muzzleOrigin = e.muzzleFlash.getWorldPosition(new THREE8.Vector3());
           } else {
-            muzzleOrigin = e.group.position.clone().add(new THREE7.Vector3(0, 0.25, 1.5));
+            muzzleOrigin = e.group.position.clone().add(new THREE8.Vector3(0, 0.25, 1.5));
           }
           this.fireEnemyBolt(
             muzzleOrigin,
@@ -10251,8 +10553,8 @@ var TitanDriftGame = class {
         const retreatDist = Math.max(minDist + 1, this.activeLevelDef.tuning.rusherRetreatDist);
         const hoverZ = this.playerPos.z - minDist;
         const retreatZ = this.playerPos.z - retreatDist;
-        const targetX = THREE7.MathUtils.clamp(this.playerPos.x + Math.sin(e.age * 2.2) * 1.1, -9.5, 9.5);
-        const targetY = THREE7.MathUtils.clamp(this.playerPos.y + 1.15, 1.25, 3.8);
+        const targetX = THREE8.MathUtils.clamp(this.playerPos.x + Math.sin(e.age * 2.2) * 1.1, -9.5, 9.5);
+        const targetY = THREE8.MathUtils.clamp(this.playerPos.y + 1.15, 1.25, 3.8);
         let targetPitchDeg = 10;
         if (e.rusherPhase === "rush") {
           e.invulnerable = true;
@@ -10260,8 +10562,8 @@ var TitanDriftGame = class {
           const dz = hoverZ - e.group.position.z;
           const stepZ = Math.min(dz, 44 * dt);
           e.group.position.z = Math.min(hoverZ, e.group.position.z + Math.max(0, stepZ));
-          e.group.position.x = THREE7.MathUtils.lerp(e.group.position.x, targetX, Math.min(1, dt * 4.5));
-          e.group.position.y = THREE7.MathUtils.lerp(e.group.position.y, targetY, Math.min(1, dt * 4.5));
+          e.group.position.x = THREE8.MathUtils.lerp(e.group.position.x, targetX, Math.min(1, dt * 4.5));
+          e.group.position.y = THREE8.MathUtils.lerp(e.group.position.y, targetY, Math.min(1, dt * 4.5));
           if (e.group.position.z >= hoverZ - 0.08) {
             e.group.position.z = hoverZ;
             e.rusherPhase = "hover";
@@ -10270,9 +10572,9 @@ var TitanDriftGame = class {
         } else if (e.rusherPhase === "hover") {
           e.invulnerable = true;
           targetPitchDeg = 10;
-          e.group.position.z = Math.min(hoverZ, THREE7.MathUtils.lerp(e.group.position.z, hoverZ, Math.min(1, dt * 14)));
-          e.group.position.x = THREE7.MathUtils.lerp(e.group.position.x, targetX, Math.min(1, dt * 3.5));
-          e.group.position.y = THREE7.MathUtils.lerp(e.group.position.y, targetY + Math.sin(e.age * 10) * 0.08, Math.min(1, dt * 8));
+          e.group.position.z = Math.min(hoverZ, THREE8.MathUtils.lerp(e.group.position.z, hoverZ, Math.min(1, dt * 14)));
+          e.group.position.x = THREE8.MathUtils.lerp(e.group.position.x, targetX, Math.min(1, dt * 3.5));
+          e.group.position.y = THREE8.MathUtils.lerp(e.group.position.y, targetY + Math.sin(e.age * 10) * 0.08, Math.min(1, dt * 8));
           e.rusherHoverTimer = Math.max(0, (e.rusherHoverTimer ?? 1) - dt);
           if (e.rusherHoverTimer <= 0) {
             e.rusherPhase = "retreat";
@@ -10281,8 +10583,8 @@ var TitanDriftGame = class {
           e.invulnerable = true;
           targetPitchDeg = -18;
           e.group.position.z = Math.min(hoverZ, Math.max(retreatZ, e.group.position.z - 5.2 * dt));
-          e.group.position.x = THREE7.MathUtils.lerp(e.group.position.x, targetX, Math.min(1, dt * 2.5));
-          e.group.position.y = THREE7.MathUtils.lerp(e.group.position.y, targetY + 0.35, Math.min(1, dt * 5));
+          e.group.position.x = THREE8.MathUtils.lerp(e.group.position.x, targetX, Math.min(1, dt * 2.5));
+          e.group.position.y = THREE8.MathUtils.lerp(e.group.position.y, targetY + 0.35, Math.min(1, dt * 5));
           if (e.group.position.z <= retreatZ + 0.08) {
             e.group.position.z = retreatZ;
             e.rusherPhase = "vulnerable";
@@ -10293,21 +10595,21 @@ var TitanDriftGame = class {
           e.invulnerable = false;
           targetPitchDeg = -18;
           const holdZ = this.playerPos.z - (retreatDist + 0.3);
-          e.group.position.z = Math.min(hoverZ, THREE7.MathUtils.lerp(e.group.position.z, holdZ, Math.min(1, dt * 3.5)));
-          e.group.position.x = THREE7.MathUtils.lerp(
+          e.group.position.z = Math.min(hoverZ, THREE8.MathUtils.lerp(e.group.position.z, holdZ, Math.min(1, dt * 3.5)));
+          e.group.position.x = THREE8.MathUtils.lerp(
             e.group.position.x,
-            THREE7.MathUtils.clamp(this.playerPos.x + Math.sin(e.age * 2) * 2.2, -9.5, 9.5),
+            THREE8.MathUtils.clamp(this.playerPos.x + Math.sin(e.age * 2) * 2.2, -9.5, 9.5),
             Math.min(1, dt * 2.4)
           );
-          e.group.position.y = THREE7.MathUtils.lerp(e.group.position.y, targetY + 0.35, Math.min(1, dt * 5));
+          e.group.position.y = THREE8.MathUtils.lerp(e.group.position.y, targetY + 0.35, Math.min(1, dt * 5));
         }
         const distToPlayerZ = Math.max(minDist, this.playerPos.z - e.group.position.z);
-        const approachScaleT = THREE7.MathUtils.clamp((44 - distToPlayerZ) / (44 - minDist), 0, 1);
-        const targetScale = THREE7.MathUtils.lerp(0.48, 0.78, approachScaleT) * this.activeLevelDef.images.proceduralCharacters.gunshipScaleMult;
-        e.group.scale.setScalar(THREE7.MathUtils.lerp(e.group.scale.x, targetScale, Math.min(1, dt * 10)));
-        e.pitchRad = THREE7.MathUtils.lerp(
-          e.pitchRad ?? THREE7.MathUtils.degToRad(10),
-          THREE7.MathUtils.degToRad(targetPitchDeg),
+        const approachScaleT = THREE8.MathUtils.clamp((44 - distToPlayerZ) / (44 - minDist), 0, 1);
+        const targetScale = THREE8.MathUtils.lerp(0.48, 0.78, approachScaleT) * this.activeLevelDef.images.proceduralCharacters.gunshipScaleMult;
+        e.group.scale.setScalar(THREE8.MathUtils.lerp(e.group.scale.x, targetScale, Math.min(1, dt * 10)));
+        e.pitchRad = THREE8.MathUtils.lerp(
+          e.pitchRad ?? THREE8.MathUtils.degToRad(10),
+          THREE8.MathUtils.degToRad(targetPitchDeg),
           Math.min(1, dt * 12)
         );
         e.group.rotation.order = "YXZ";
@@ -10345,8 +10647,8 @@ var TitanDriftGame = class {
             e.homingActive = false;
           } else {
             const curDir = this.tmpVec2.copy(e.vel).normalize();
-            const desiredDir = new THREE7.Vector3().subVectors(playerTarget, e.group.position).normalize();
-            const dot = THREE7.MathUtils.clamp(curDir.dot(desiredDir), -1, 1);
+            const desiredDir = new THREE8.Vector3().subVectors(playerTarget, e.group.position).normalize();
+            const dot = THREE8.MathUtils.clamp(curDir.dot(desiredDir), -1, 1);
             if (dot < 0.42) {
               e.homingActive = false;
             } else {
@@ -10356,7 +10658,7 @@ var TitanDriftGame = class {
                 if (angle <= maxTurn) {
                   curDir.copy(desiredDir);
                 } else {
-                  const axis = new THREE7.Vector3().crossVectors(curDir, desiredDir);
+                  const axis = new THREE8.Vector3().crossVectors(curDir, desiredDir);
                   if (axis.lengthSq() > 1e-8) {
                     axis.normalize();
                     curDir.applyAxisAngle(axis, maxTurn).normalize();
@@ -10375,8 +10677,8 @@ var TitanDriftGame = class {
         }
         e.vel.z = Math.max(e.vel.z, 9.5);
         e.group.position.addScaledVector(e.vel, dt);
-        e.group.position.x = THREE7.MathUtils.clamp(e.group.position.x, -DECK_HALF_WIDTH + 1, DECK_HALF_WIDTH - 1);
-        e.group.position.y = THREE7.MathUtils.clamp(e.group.position.y, 0.9, 6.2);
+        e.group.position.x = THREE8.MathUtils.clamp(e.group.position.x, -DECK_HALF_WIDTH + 1, DECK_HALF_WIDTH - 1);
+        e.group.position.y = THREE8.MathUtils.clamp(e.group.position.y, 0.9, 6.2);
         e.group.lookAt(e.group.position.clone().add(e.vel));
         e.group.rotateY(Math.PI);
         if (Math.random() < (e.homingActive ? 0.45 : 0.22)) {
@@ -10413,15 +10715,15 @@ var TitanDriftGame = class {
           const px = dx * inv * overlap;
           const py = dy * inv * overlap;
           const pz = dz * inv * overlap;
-          a.group.position.x = THREE7.MathUtils.clamp(a.group.position.x + px, -DECK_HALF_WIDTH + 1.2, DECK_HALF_WIDTH - 1.2);
+          a.group.position.x = THREE8.MathUtils.clamp(a.group.position.x + px, -DECK_HALF_WIDTH + 1.2, DECK_HALF_WIDTH - 1.2);
           a.group.position.z += pz;
           if (a.kind !== "turret") {
-            a.group.position.y = THREE7.MathUtils.clamp(a.group.position.y + py, 1.35, 5.4);
+            a.group.position.y = THREE8.MathUtils.clamp(a.group.position.y + py, 1.35, 5.4);
           }
-          b.group.position.x = THREE7.MathUtils.clamp(b.group.position.x - px, -DECK_HALF_WIDTH + 1.2, DECK_HALF_WIDTH - 1.2);
+          b.group.position.x = THREE8.MathUtils.clamp(b.group.position.x - px, -DECK_HALF_WIDTH + 1.2, DECK_HALF_WIDTH - 1.2);
           b.group.position.z -= pz;
           if (b.kind !== "turret") {
-            b.group.position.y = THREE7.MathUtils.clamp(b.group.position.y - py, 1.35, 5.4);
+            b.group.position.y = THREE8.MathUtils.clamp(b.group.position.y - py, 1.35, 5.4);
           }
         }
       }
@@ -10453,7 +10755,7 @@ var TitanDriftGame = class {
   }
   fireEnemyBolt(origin, speed, turnRate = ENEMY_BOLT_TURN_RATE) {
     if (this.enemyBolts.length >= MAX_ENEMY_BOLTS) return;
-    const target = this.playerPos.clone().add(new THREE7.Vector3(0, 1.05, 0));
+    const target = this.playerPos.clone().add(new THREE8.Vector3(0, 1.05, 0));
     const dir = target.sub(origin).normalize();
     const b = this.levelPools.enemyBoltPool.acquire();
     b.group.position.copy(origin);
@@ -10502,7 +10804,7 @@ var TitanDriftGame = class {
             this.audio.playDopplerFlyBy(-this.playerPos.x * 0.45);
           }
           if (Math.abs(h.zPos - this.playerPos.z) < 0.76 && this.playerPos.y < 2) {
-            this.hitPlayer(new THREE7.Vector3(this.playerPos.x, 1.25, h.zPos - 0.8), "obstacle");
+            this.hitPlayer(new THREE8.Vector3(this.playerPos.x, 1.25, h.zPos - 0.8), "obstacle");
           }
           if (h.zPos > 16 || h.timer >= h.activeDur) {
             this.levelPools.releaseLaserHazard(h);
@@ -10519,7 +10821,7 @@ var TitanDriftGame = class {
           }
           const playerTop = this.playerPos.y + (this.ducking ? PLAYER_HEIGHT_DUCKING : PLAYER_HEIGHT_STANDING);
           if (Math.abs(h.zPos - this.playerPos.z) < 0.9 && playerTop > 2.15) {
-            this.hitPlayer(new THREE7.Vector3(this.playerPos.x, this.playerPos.y + 1.4, h.zPos - 0.8), "obstacle");
+            this.hitPlayer(new THREE8.Vector3(this.playerPos.x, this.playerPos.y + 1.4, h.zPos - 0.8), "obstacle");
           }
           if (h.zPos > 16 || h.timer >= h.activeDur) {
             this.levelPools.releaseLaserHazard(h);
@@ -10528,7 +10830,7 @@ var TitanDriftGame = class {
         } else {
           for (const lx of h.laneXs) {
             if (Math.abs(lx - this.playerPos.x) < 0.88) {
-              this.hitPlayer(new THREE7.Vector3(lx, this.playerPos.y + 1.1, this.playerPos.z - 0.6), "obstacle");
+              this.hitPlayer(new THREE8.Vector3(lx, this.playerPos.y + 1.1, this.playerPos.z - 0.6), "obstacle");
               break;
             }
           }
@@ -10551,7 +10853,7 @@ var TitanDriftGame = class {
         b.nextExplosionAt += 0.21;
         b.explosionStep++;
         const exPos = b.group.position.clone().add(
-          new THREE7.Vector3(
+          new THREE8.Vector3(
             (Math.random() - 0.5) * 16,
             1.5 + Math.random() * 7.5,
             (Math.random() - 0.5) * 6
@@ -10564,14 +10866,14 @@ var TitanDriftGame = class {
         this.shakeIntensity = Math.max(this.shakeIntensity, 0.75);
       }
       if (b.deathTimer >= 2.35) {
-        this.spawnExplosion(b.group.position.clone().add(new THREE7.Vector3(0, 4.5, 0)), 16777215, 9.5);
+        this.spawnExplosion(b.group.position.clone().add(new THREE8.Vector3(0, 4.5, 0)), 16777215, 9.5);
         const bonus = 5e3 * b.tier + Math.floor(b.timeLeft * 120);
         this.levelPools.bossPool.release(b);
         this.addScore(bonus);
         this.boss = null;
         this.audio.setBossIntensity(false);
         this.audio.playWaveClear();
-        this.sectorHologram.hide();
+        this.hologramPool.releaseActive();
         this.sectorBannerTimer = 0;
         this.pendingUpgrades = pickUpgradeChoices(this.activeUpgrades, 3);
         this.screen = "upgrade";
@@ -10580,28 +10882,28 @@ var TitanDriftGame = class {
       return;
     }
     if (this.twinValkyriesRig) {
-      b.group.position.set(0, 0, THREE7.MathUtils.lerp(b.group.position.z, b.targetZ, Math.min(1, dt * 2.8)));
+      b.group.position.set(0, 0, THREE8.MathUtils.lerp(b.group.position.z, b.targetZ, Math.min(1, dt * 2.8)));
       this.valkyrieSweepZ += dt * 11.5;
       if (this.valkyrieSweepZ > 16) {
         this.valkyrieSweepZ = -10;
         this.valkyrieSweepY = this.valkyrieSweepY < 2 ? 2.85 : 1.25;
       }
       const xSpan = 6.2 + Math.sin(this.elapsed * 1.9) * 0.85;
-      const yPos = THREE7.MathUtils.clamp(this.valkyrieSweepY + 1.2, 2.2, 4.6);
+      const yPos = THREE8.MathUtils.clamp(this.valkyrieSweepY + 1.2, 2.2, 4.6);
       const zOff = this.valkyrieSweepZ * 0.35;
       this.twinValkyriesRig.leftShip.position.set(-xSpan, yPos, zOff);
       this.twinValkyriesRig.rightShip.position.set(xSpan, yPos, zOff);
-      this.twinValkyriesRig.leftShip.rotation.z = -THREE7.MathUtils.degToRad(28);
-      this.twinValkyriesRig.rightShip.rotation.z = THREE7.MathUtils.degToRad(28);
+      this.twinValkyriesRig.leftShip.rotation.z = -THREE8.MathUtils.degToRad(28);
+      this.twinValkyriesRig.rightShip.rotation.z = THREE8.MathUtils.degToRad(28);
       const tetherSpan = Math.max(2, (xSpan - 2.6) * 2);
       this.twinValkyriesRig.tetherMesh.position.set(0, yPos - 0.1, zOff + 0.72);
       this.twinValkyriesRig.tetherMesh.scale.set(tetherSpan, 1 + 0.22 * Math.sin(this.elapsed * 30), 1);
       const portPos = [
-        new THREE7.Vector3(-xSpan + 0.8, yPos + 0.4, zOff + 1.2),
-        new THREE7.Vector3(xSpan - 0.8, yPos + 0.4, zOff + 1.2),
-        new THREE7.Vector3(-xSpan - 0.6, yPos - 0.4, zOff + 0.5),
-        new THREE7.Vector3(xSpan + 0.6, yPos - 0.4, zOff + 0.5),
-        new THREE7.Vector3(0, yPos + 0.6, zOff + 0.72)
+        new THREE8.Vector3(-xSpan + 0.8, yPos + 0.4, zOff + 1.2),
+        new THREE8.Vector3(xSpan - 0.8, yPos + 0.4, zOff + 1.2),
+        new THREE8.Vector3(-xSpan - 0.6, yPos - 0.4, zOff + 0.5),
+        new THREE8.Vector3(xSpan + 0.6, yPos - 0.4, zOff + 0.5),
+        new THREE8.Vector3(0, yPos + 0.6, zOff + 0.72)
       ];
       for (let pi = 0; pi < b.ports.length; pi++) {
         if (!b.ports[pi].destroyed) b.ports[pi].group.position.copy(portPos[pi]);
@@ -10634,7 +10936,7 @@ var TitanDriftGame = class {
       b.attackTimer -= dt;
       if (b.attackTimer <= 0) {
         for (const side of [-1, 1]) {
-          const origin = b.group.position.clone().add(new THREE7.Vector3(side * 6.2, 4.2, 5.2));
+          const origin = b.group.position.clone().add(new THREE8.Vector3(side * 6.2, 4.2, 5.2));
           this.fireEnemyBolt(
             origin,
             19.5 + Math.min(b.tier, 3) * 1,
@@ -10684,10 +10986,10 @@ var TitanDriftGame = class {
     }
   }
   updateProjectiles(dt) {
-    const boltCurDir = new THREE7.Vector3();
-    const boltDesiredDir = new THREE7.Vector3();
-    const boltAxis = new THREE7.Vector3();
-    const boltTargetPos = new THREE7.Vector3();
+    const boltCurDir = new THREE8.Vector3();
+    const boltDesiredDir = new THREE8.Vector3();
+    const boltAxis = new THREE8.Vector3();
+    const boltTargetPos = new THREE8.Vector3();
     for (let i = this.playerBolts.length - 1; i >= 0; i--) {
       const b = this.playerBolts[i];
       if (b.isSpread && b.homingRate) {
@@ -10767,7 +11069,7 @@ var TitanDriftGame = class {
             const dist = boltDesiredDir.length();
             if (dist > 0.05) {
               boltDesiredDir.divideScalar(dist);
-              const dot = THREE7.MathUtils.clamp(boltCurDir.dot(boltDesiredDir), -1, 1);
+              const dot = THREE8.MathUtils.clamp(boltCurDir.dot(boltDesiredDir), -1, 1);
               if (dot > 0.35) {
                 const angle = Math.acos(dot);
                 const maxTurn = b.homingRate * dt;
@@ -10849,7 +11151,7 @@ var TitanDriftGame = class {
       if (!hit) {
         for (let j = this.aegisTanks.length - 1; j >= 0; j--) {
           const tk = this.aegisTanks[j];
-          const tc = tk.group.position.clone().add(new THREE7.Vector3(0, 1.35, 0));
+          const tc = tk.group.position.clone().add(new THREE8.Vector3(0, 1.35, 0));
           if (b.mesh.position.distanceTo(tc) <= 2.6 + hitMargin) {
             if (tk.shieldCharges > 0 && !b.isDeflectedLance) {
               tk.shieldCharges--;
@@ -10870,7 +11172,7 @@ var TitanDriftGame = class {
       if (!hit) {
         for (let j = this.heliosArtilleries.length - 1; j >= 0; j--) {
           const ha = this.heliosArtilleries[j];
-          const hc = ha.group.position.clone().add(new THREE7.Vector3(0, 1.65, 0));
+          const hc = ha.group.position.clone().add(new THREE8.Vector3(0, 1.65, 0));
           if (b.mesh.position.distanceTo(hc) <= 2.3 + hitMargin) {
             ha.hp -= b.damage;
             this.spawnBurst(b.mesh.position.clone(), 16755200, 10, 12);
@@ -10896,8 +11198,8 @@ var TitanDriftGame = class {
           b.homingActive = false;
         } else {
           const curDir = this.tmpVec2.copy(b.vel).normalize();
-          const desiredDir = new THREE7.Vector3().subVectors(playerTarget, b.group.position).normalize();
-          const dot = THREE7.MathUtils.clamp(curDir.dot(desiredDir), -1, 1);
+          const desiredDir = new THREE8.Vector3().subVectors(playerTarget, b.group.position).normalize();
+          const dot = THREE8.MathUtils.clamp(curDir.dot(desiredDir), -1, 1);
           if (dot < 0.42) {
             b.homingActive = false;
           } else {
@@ -10907,7 +11209,7 @@ var TitanDriftGame = class {
               if (angle <= maxTurn) {
                 curDir.copy(desiredDir);
               } else {
-                const axis = new THREE7.Vector3().crossVectors(curDir, desiredDir);
+                const axis = new THREE8.Vector3().crossVectors(curDir, desiredDir);
                 if (axis.lengthSq() > 1e-8) {
                   axis.normalize();
                   curDir.applyAxisAngle(axis, maxTurn).normalize();
@@ -10970,13 +11272,13 @@ var TitanDriftGame = class {
       const d = e.group.position.distanceTo(origin);
       if (d < bestDist) {
         bestDist = d;
-        targetPos = e.group.position.clone().add(new THREE7.Vector3(0, 0.9, 0));
+        targetPos = e.group.position.clone().add(new THREE8.Vector3(0, 0.9, 0));
       }
     }
     if (bestDist === Infinity && this.boss && !this.boss.dying) {
       for (const p of this.boss.ports) {
         if (!p.destroyed) {
-          targetPos = p.group.getWorldPosition(new THREE7.Vector3());
+          targetPos = p.group.getWorldPosition(new THREE8.Vector3());
           break;
         }
       }
@@ -10997,7 +11299,7 @@ var TitanDriftGame = class {
     for (const e of this.enemies) {
       if (chained >= 2) break;
       if (e.id === excludeEnemyId || e.kind === "missile" || e.invulnerable) continue;
-      const targetPos = e.group.position.clone().add(new THREE7.Vector3(0, 0.9, 0));
+      const targetPos = e.group.position.clone().add(new THREE8.Vector3(0, 0.9, 0));
       if (targetPos.distanceTo(fromPos) > 22) continue;
       const dir = targetPos.sub(fromPos).normalize();
       const lance = this.levelPools.lanceBoltPool.acquire();
@@ -11019,10 +11321,10 @@ var TitanDriftGame = class {
       this.audio.playArmorDeflect();
       return;
     }
-    const pos = e.group.position.clone().add(new THREE7.Vector3(0, 0.95, 0));
+    const pos = e.group.position.clone().add(new THREE8.Vector3(0, 0.95, 0));
     if (!pierceShield && e.shieldHp > 0) {
       e.shieldHp -= amount;
-      this.spawnBurst(pos.clone().add(new THREE7.Vector3(0, 0, 1)), 16765990, 4, 6);
+      this.spawnBurst(pos.clone().add(new THREE8.Vector3(0, 0, 1)), 16765990, 4, 6);
       this.audio.playEnemyHit(true);
       if (e.shieldHp <= 0) {
         this.spawnBurst(pos, 16765990, 12, 11);
@@ -11046,7 +11348,7 @@ var TitanDriftGame = class {
   destroyEnemy(index, awardScore) {
     const e = this.enemies[index];
     if (!e) return;
-    const pos = e.group.position.clone().add(new THREE7.Vector3(0, 0.95, 0));
+    const pos = e.group.position.clone().add(new THREE8.Vector3(0, 0.95, 0));
     const kind = e.kind;
     const scoreValue = e.scoreValue;
     this.levelPools.releaseEnemy(e);
@@ -11063,15 +11365,15 @@ var TitanDriftGame = class {
   }
   spawnHexDisintegration(pos, color) {
     for (let k = 0; k < 2; k++) {
-      const mat = new THREE7.MeshBasicMaterial({
+      const mat = new THREE8.MeshBasicMaterial({
         color: k === 0 ? color : 61695,
         transparent: true,
         opacity: 0.85,
-        side: THREE7.DoubleSide,
-        blending: THREE7.AdditiveBlending,
+        side: THREE8.DoubleSide,
+        blending: THREE8.AdditiveBlending,
         depthWrite: false
       });
-      const ring = new THREE7.Mesh(this.hexRingGeo, mat);
+      const ring = new THREE8.Mesh(this.hexRingGeo, mat);
       ring.position.copy(pos);
       ring.rotation.set(k * 0.7, k * 1.1, Math.random() * Math.PI);
       this.scene.add(ring);
@@ -11104,8 +11406,8 @@ var TitanDriftGame = class {
         this.shakeIntensity = Math.max(this.shakeIntensity, 0.32);
       }
       this.audio.playShieldHit();
-      const shieldCenter = new THREE7.Vector3(this.playerPos.x, this.playerPos.y + 0.95, this.playerPos.z);
-      const worldDir = new THREE7.Vector3(0, 0.25, -1).normalize();
+      const shieldCenter = new THREE8.Vector3(this.playerPos.x, this.playerPos.y + 0.95, this.playerPos.z);
+      const worldDir = new THREE8.Vector3(0, 0.25, -1).normalize();
       if (impactWorldPos) {
         const delta = impactWorldPos.clone().sub(shieldCenter);
         if (delta.lengthSq() > 1e-3) {
@@ -11132,7 +11434,7 @@ var TitanDriftGame = class {
     this.shakeIntensity = Math.max(this.shakeIntensity, 0.85);
     this.chromaTimer = 0.08;
     this.audio.playHullDamage();
-    this.spawnExplosion(this.playerPos.clone().add(new THREE7.Vector3(0, 1, 0)), 16720486, 3);
+    this.spawnExplosion(this.playerPos.clone().add(new THREE8.Vector3(0, 1, 0)), 16720486, 3);
     if (navigator.vibrate) navigator.vibrate([40, 30, 60]);
     if (this.lives <= 0) {
       this.triggerGameOver("FLIGHT SUIT CRITICAL \u2014 HULL BREACHED");
@@ -11142,7 +11444,7 @@ var TitanDriftGame = class {
   }
   triggerGameOver(reason) {
     this.screen = "gameover";
-    this.sectorHologram.hide();
+    this.hologramPool.releaseActive();
     this.sectorBannerTimer = 0;
     this.audio.stopRailCharge();
     this.audio.stopBgm();
@@ -11168,11 +11470,11 @@ var TitanDriftGame = class {
   }
   spawnSpark(pos, color, life, speed) {
     if (this.particles.length > 140) return;
-    const mat = new THREE7.MeshBasicMaterial({ color, transparent: true, opacity: 0.95 });
-    const mesh = new THREE7.Mesh(this.sparkGeo, mat);
+    const mat = new THREE8.MeshBasicMaterial({ color, transparent: true, opacity: 0.95 });
+    const mesh = new THREE8.Mesh(this.sparkGeo, mat);
     mesh.position.copy(pos);
     this.scene.add(mesh);
-    const vel = new THREE7.Vector3(
+    const vel = new THREE8.Vector3(
       (Math.random() - 0.5) * 2,
       Math.random() * 1.4,
       (Math.random() - 0.5) * 2
@@ -11187,18 +11489,18 @@ var TitanDriftGame = class {
     });
   }
   spawnExplosion(pos, color, radius) {
-    const mat = new THREE7.MeshBasicMaterial({
+    const mat = new THREE8.MeshBasicMaterial({
       color,
       transparent: true,
       opacity: 0.85,
       wireframe: Math.random() < 0.4
     });
-    const mesh = new THREE7.Mesh(this.shockGeo, mat);
+    const mesh = new THREE8.Mesh(this.shockGeo, mat);
     mesh.position.copy(pos);
     this.scene.add(mesh);
     this.particles.push({
       mesh,
-      vel: new THREE7.Vector3(0, 0.6, 0),
+      vel: new THREE8.Vector3(0, 0.6, 0),
       life: 0.36,
       maxLife: 0.36,
       scaleStart: 0.35,
@@ -11207,14 +11509,14 @@ var TitanDriftGame = class {
     this.spawnBurst(pos, color, 10, radius * 4.5);
   }
   spawnDodgeGhost() {
-    const geo = new THREE7.OctahedronGeometry(0.85, 0);
-    const mat = new THREE7.MeshBasicMaterial({
+    const geo = new THREE8.OctahedronGeometry(0.85, 0);
+    const mat = new THREE8.MeshBasicMaterial({
       color: 62975,
       wireframe: true,
       transparent: true,
       opacity: 0.6
     });
-    const mesh = new THREE7.Mesh(geo, mat);
+    const mesh = new THREE8.Mesh(geo, mat);
     mesh.position.set(this.playerPos.x, this.playerPos.y + 1, this.playerPos.z);
     this.scene.add(mesh);
     this.dodgeGhosts.push({ mesh, life: 0.24, maxLife: 0.24 });
@@ -11231,7 +11533,7 @@ var TitanDriftGame = class {
       }
       const t = 1 - p.life / p.maxLife;
       p.mesh.position.addScaledVector(p.vel, dt);
-      p.mesh.scale.setScalar(THREE7.MathUtils.lerp(p.scaleStart, p.scaleEnd, t));
+      p.mesh.scale.setScalar(THREE8.MathUtils.lerp(p.scaleStart, p.scaleEnd, t));
       p.mesh.material.opacity = (1 - t) * 0.9;
     }
   }
@@ -11274,7 +11576,7 @@ var TitanDriftGame = class {
         continue;
       }
       const t = 1 - v.life / v.maxLife;
-      v.mesh.scale.setScalar(THREE7.MathUtils.lerp(v.scaleStart, v.scaleEnd, t));
+      v.mesh.scale.setScalar(THREE8.MathUtils.lerp(v.scaleStart, v.scaleEnd, t));
       if (v.moveZ) v.mesh.position.z += v.moveZ * dt;
       v.mesh.material.opacity = (1 - t) * 0.72;
     }
@@ -11286,9 +11588,9 @@ var TitanDriftGame = class {
     const targetX = this.playerPos.x * 0.72;
     const targetY = baseHeight + this.playerPos.y * 0.4 + (this.boss ? 0.65 : 0);
     const targetZ = this.playerPos.z + behindDist - (this.railCharging ? this.railCharge * 0.65 : 0);
-    this.camera.position.x = THREE7.MathUtils.lerp(this.camera.position.x, targetX, Math.min(1, dt * 10));
-    this.camera.position.y = THREE7.MathUtils.lerp(this.camera.position.y, targetY, Math.min(1, dt * 8));
-    this.camera.position.z = THREE7.MathUtils.lerp(this.camera.position.z, targetZ, Math.min(1, dt * 10));
+    this.camera.position.x = THREE8.MathUtils.lerp(this.camera.position.x, targetX, Math.min(1, dt * 10));
+    this.camera.position.y = THREE8.MathUtils.lerp(this.camera.position.y, targetY, Math.min(1, dt * 8));
+    this.camera.position.z = THREE8.MathUtils.lerp(this.camera.position.z, targetZ, Math.min(1, dt * 10));
     if (this.shakeIntensity > 0.01) {
       const shakeMult = tuning.shakeScale;
       this.camera.position.x += (Math.random() - 0.5) * this.shakeIntensity * 0.85 * shakeMult;
@@ -11296,7 +11598,7 @@ var TitanDriftGame = class {
       this.shakeIntensity = Math.max(0, this.shakeIntensity - dt * 3.4);
     }
     const lookDist = 20;
-    const pitchDrop = Math.tan(THREE7.MathUtils.degToRad(10)) * lookDist;
+    const pitchDrop = Math.tan(THREE8.MathUtils.degToRad(10)) * lookDist;
     const lookY = Math.max(0.8, this.camera.position.y - pitchDrop * 0.42 + (this.boss ? 1.4 : 0.45));
     this.camera.lookAt(this.playerPos.x * 0.58, lookY, this.camera.position.z - lookDist);
   }
@@ -11349,7 +11651,7 @@ var TitanDriftGame = class {
   destroyAegisTank(idx, award) {
     const tk = this.aegisTanks[idx];
     if (!tk) return;
-    const p = tk.group.position.clone().add(new THREE7.Vector3(0, 1.3, 0));
+    const p = tk.group.position.clone().add(new THREE8.Vector3(0, 1.3, 0));
     this.scene.remove(tk.group);
     this.aegisTanks.splice(idx, 1);
     if (award) {
@@ -11363,7 +11665,7 @@ var TitanDriftGame = class {
   destroyHeliosArtillery(idx, award) {
     const ha = this.heliosArtilleries[idx];
     if (!ha) return;
-    const p = ha.group.position.clone().add(new THREE7.Vector3(0, 1.6, 0));
+    const p = ha.group.position.clone().add(new THREE8.Vector3(0, 1.6, 0));
     this.scene.remove(ha.group);
     this.heliosArtilleries.splice(idx, 1);
     if (award) {
@@ -11378,7 +11680,7 @@ var TitanDriftGame = class {
     for (let i = this.railStriders.length - 1; i >= 0; i--) {
       const rs = this.railStriders[i];
       const targetZ = this.playerPos.z - 13.5;
-      rs.z = THREE7.MathUtils.lerp(rs.z, targetZ, Math.min(1, dt * 1.9));
+      rs.z = THREE8.MathUtils.lerp(rs.z, targetZ, Math.min(1, dt * 1.9));
       rs.group.position.set(rs.side * 12.2, 1.65 + Math.sin(this.elapsed * 5 + i) * 0.12, rs.z);
       for (let li = 0; li < rs.legs.length; li++) {
         rs.legs[li].rotation.x = Math.sin(this.elapsed * 18 + li * Math.PI * 0.5) * 0.25;
@@ -11410,14 +11712,14 @@ var TitanDriftGame = class {
       tk.group.position.y = 0;
       const dx = this.playerPos.x - tk.group.position.x;
       const dz = this.playerPos.z - tk.group.position.z;
-      tk.turretPivot.rotation.y = THREE7.MathUtils.clamp(Math.atan2(dx, Math.max(2, dz)), -0.75, 0.75);
+      tk.turretPivot.rotation.y = THREE8.MathUtils.clamp(Math.atan2(dx, Math.max(2, dz)), -0.75, 0.75);
       for (let pi = 0; pi < tk.floatingHexPlates.length; pi++) {
         tk.floatingHexPlates[pi].position.y += Math.sin(this.elapsed * 4.5 + pi) * dt * 0.14;
       }
       tk.fireTimer -= dt;
       if (tk.fireTimer <= 0 && tk.group.position.z >= tk.targetZ - 2) {
         tk.fireTimer = 2.1;
-        this.fireEnemyBolt(tk.group.position.clone().add(new THREE7.Vector3(0, 1.9, 3.2)), 24, 0.7);
+        this.fireEnemyBolt(tk.group.position.clone().add(new THREE8.Vector3(0, 1.9, 3.2)), 24, 0.7);
       }
     }
     const deckScroll = 14 * this.currentSectorCfg.speedMult;
@@ -11430,7 +11732,7 @@ var TitanDriftGame = class {
       ha.group.position.set(ha.x, 0, ha.z);
       const dx = this.playerPos.x - ha.x;
       const dz = this.playerPos.z - ha.z;
-      ha.turretPivot.rotation.y = THREE7.MathUtils.clamp(Math.atan2(dx, Math.max(2, dz)), -0.85, 0.85);
+      ha.turretPivot.rotation.y = THREE8.MathUtils.clamp(Math.atan2(dx, Math.max(2, dz)), -0.85, 0.85);
       if (ha.recoil > 0) {
         ha.recoil = Math.max(0, ha.recoil - dt * 4.5);
         ha.twinBarrels.position.z = 0.75 - ha.recoil * 0.55;
@@ -11442,7 +11744,7 @@ var TitanDriftGame = class {
         ha.chargeTimer = 1.65;
         ha.recoil = 1;
         for (const yOff of [1.95, 2.55]) {
-          this.fireEnemyBolt(new THREE7.Vector3(ha.x, yOff, ha.z + 3.2), 34, 0.45);
+          this.fireEnemyBolt(new THREE8.Vector3(ha.x, yOff, ha.z + 3.2), 34, 0.45);
         }
       }
     }
@@ -11476,6 +11778,9 @@ var TitanDriftGame = class {
   getPoolStats() {
     return this.levelPools.getStats();
   }
+  getHologramPoolStats() {
+    return this.hologramPool.getStats();
+  }
   getDeviceType() {
     return this.deviceLevelPack.deviceType;
   }
@@ -11500,7 +11805,7 @@ var TitanDriftGame = class {
         y: Math.round(e.group.position.y * 100) / 100,
         z: Math.round(e.group.position.z * 100) / 100,
         radius: e.radius,
-        pitchDeg: Math.round(THREE7.MathUtils.radToDeg(e.group.rotation.x) * 10) / 10,
+        pitchDeg: Math.round(THREE8.MathUtils.radToDeg(e.group.rotation.x) * 10) / 10,
         scale: Math.round(e.group.scale.x * 100) / 100,
         firingLevel: Boolean(
           (e.firingLevelTimer ?? 0) > 0 || e.kind === "drone" && e.group.position.z > -44 && e.fireTimer <= 0.34
@@ -11526,13 +11831,14 @@ var TitanDriftGame = class {
     };
   }
   getSnapshot() {
-    const shieldCooldownPct = this.shieldReady ? this.shieldCharges / Math.max(1, this.shieldMaxCharges) : THREE7.MathUtils.clamp(1 - this.shieldRechargeTimer / SHIELD_RECHARGE_TIME, 0, 1);
+    const shieldCooldownPct = this.shieldReady ? this.shieldCharges / Math.max(1, this.shieldMaxCharges) : THREE8.MathUtils.clamp(1 - this.shieldRechargeTimer / SHIELD_RECHARGE_TIME, 0, 1);
     const spreadVentReady = !this.spreadOverheated && this.spreadHeat >= SPREAD_VENT_MIN_HEAT && this.spreadHeat <= SPREAD_VENT_MAX_HEAT;
     return {
       screen: this.screen,
       deviceType: this.deviceLevelPack.deviceType,
       levelName: this.activeLevelDef.levelName,
       poolFile: this.activeLevelDef.poolFile,
+      hologramPoolFile: this.activeLevelDef.hologramPoolFile,
       imagesDir: this.activeLevelDef.imagesDir,
       score: this.score,
       highScore: this.highScore,
@@ -11567,7 +11873,7 @@ var TitanDriftGame = class {
         z: Math.round(this.playerPos.z * 100) / 100,
         dodging: this.dodgeTimer > 0,
         ducking: this.ducking,
-        pitchDeg: Math.round(-THREE7.MathUtils.radToDeg(this.playerPitchRad) * 10) / 10,
+        pitchDeg: Math.round(-THREE8.MathUtils.radToDeg(this.playerPitchRad) * 10) / 10,
         shieldReady: this.shieldReady,
         shieldCharges: this.shieldCharges,
         shieldMaxCharges: this.shieldMaxCharges,
@@ -11598,7 +11904,7 @@ var TitanDriftGame = class {
     cancelAnimationFrame(this.rafId);
     window.removeEventListener("resize", this.resizeHandler);
     this.unsubAutoSave();
-    this.sectorHologram?.dispose();
+    this.hologramPool?.dispose();
     this.audio.stopRailCharge();
     this.audio.stopBgm();
   }
@@ -11711,10 +12017,33 @@ async function boot() {
   let latestState = null;
   let resetJoypadVisuals = () => {
   };
+  let invalidatePadMetrics = () => {
+  };
   let wasTouchShown = false;
   let lastUpgradeKey = "";
   let lastStyledSector = -1;
   let gameRef = null;
+  let prevScreen = "";
+  let prevScore = -1;
+  let prevHighScore = -1;
+  let prevWaveText = "";
+  let prevCombo = -1;
+  let prevLives = -1;
+  let prevMaxLives = -1;
+  let prevMuted = null;
+  let prevAutoFire = null;
+  let prevShieldPct = -1;
+  let prevShieldStateKey = "";
+  let prevSpreadStateKey = "";
+  let prevAimPadKey = "";
+  let prevRailPct = -1;
+  let prevRailFull = null;
+  let prevDodgeKey = "";
+  let prevBossVisible = null;
+  let prevBossName = "";
+  let prevBossTimerText = "";
+  let prevBossPortsText = "";
+  let prevGoKey = "";
   const applyFlightSuitCardStyle = (sectorNumber) => {
     if (sectorNumber === lastStyledSector) return;
     lastStyledSector = sectorNumber;
@@ -11733,11 +12062,14 @@ async function boot() {
   const renderHud = (s) => {
     latestState = s;
     applyFlightSuitCardStyle(s.sector);
-    titleOverlay.classList.toggle("hidden", s.screen !== "title");
-    upgradeOverlay.classList.toggle("hidden", s.screen !== "upgrade");
-    pauseOverlay.classList.toggle("hidden", s.screen !== "paused");
-    gameoverOverlay.classList.toggle("hidden", s.screen !== "gameover");
-    hudRoot.classList.toggle("hidden", s.screen === "title");
+    if (s.screen !== prevScreen) {
+      prevScreen = s.screen;
+      titleOverlay.classList.toggle("hidden", s.screen !== "title");
+      upgradeOverlay.classList.toggle("hidden", s.screen !== "upgrade");
+      pauseOverlay.classList.toggle("hidden", s.screen !== "paused");
+      gameoverOverlay.classList.toggle("hidden", s.screen !== "gameover");
+      hudRoot.classList.toggle("hidden", s.screen === "title");
+    }
     if (s.screen === "upgrade" && s.pendingUpgrades.length > 0) {
       const key = s.pendingUpgrades.map((u) => u.id).join("|");
       if (key !== lastUpgradeKey) {
@@ -11762,126 +12094,197 @@ async function boot() {
       lastUpgradeKey = "";
     }
     const showTouch = s.screen === "playing" && touchDetected;
-    touchControls.classList.toggle("hidden", !showTouch);
-    hudBottomRow.classList.toggle("touch-active", showTouch);
-    if (!showTouch && wasTouchShown) {
-      resetJoypadVisuals();
+    if (showTouch !== wasTouchShown) {
+      touchControls.classList.toggle("hidden", !showTouch);
+      hudBottomRow.classList.toggle("touch-active", showTouch);
+      if (showTouch) {
+        invalidatePadMetrics();
+      } else {
+        resetJoypadVisuals();
+      }
+      wasTouchShown = showTouch;
     }
-    wasTouchShown = showTouch;
     const overheated = s.player.spreadOverheated;
     const heat = s.player.spreadHeat;
     const ventReady = s.player.spreadVentReady;
-    touchAimpad.classList.toggle("overheated", overheated);
-    if (overheated) {
-      const coolRatio = Math.max(0, Math.min(1, s.player.spreadCooldownLeft / Math.max(s.player.spreadCooldownMax, 0.1)));
-      if (aimpadHeatArc) {
-        aimpadHeatArc.style.strokeDashoffset = `${(AIM_RING_CIRCUMFERENCE * (1 - coolRatio)).toFixed(2)}`;
-      }
-      aimpadCooldownText.textContent = `${Math.ceil(s.player.spreadCooldownLeft)}s`;
-      aimpadCooldownText.classList.remove("hidden");
-      aimpadLabel.textContent = "COOLING";
-      touchAimpad.style.removeProperty("--aim-color");
-      touchAimpad.style.removeProperty("--aim-glow");
-      touchAimpad.style.removeProperty("--aim-tint");
-    } else {
-      const palette = computeHeatPalette(heat);
-      touchAimpad.style.setProperty("--aim-color", palette.hex);
-      touchAimpad.style.setProperty("--aim-glow", palette.glow);
-      touchAimpad.style.setProperty("--aim-tint", palette.tint);
-      if (aimpadHeatArc) {
-        aimpadHeatArc.style.strokeDashoffset = `${(AIM_RING_CIRCUMFERENCE * (1 - heat)).toFixed(2)}`;
-      }
-      aimpadCooldownText.classList.add("hidden");
-      aimpadLabel.textContent = ventReady ? "VENT!" : s.player.spreadActive ? "SPREAD" : "AIM";
-    }
-    elTitleBest.textContent = s.highScore > 0 ? `BEST SCORE ${s.highScore.toLocaleString()}` : "DREADNOUGHT ASSAULT";
-    elScore.textContent = s.score.toLocaleString();
-    elBest.textContent = s.highScore.toLocaleString();
-    elWave.textContent = s.endlessOverdrive ? `OD W${String(s.wave).padStart(2, "0")}` : `S${s.sector} W${s.waveInSector}`;
-    if (s.combo > 1) {
-      elCombo.textContent = `x${s.combo}`;
-      elCombo.classList.remove("hidden");
-    } else {
-      elCombo.classList.add("hidden");
-    }
-    let pipsHtml = "";
-    for (let i = 0; i < s.maxLives; i++) {
-      pipsHtml += `<span class="hull-pip ${i < s.lives ? "active" : ""}"></span>`;
-    }
-    elHullPips.innerHTML = pipsHtml;
-    btnMute.textContent = s.muted ? "AUDIO OFF" : "AUDIO ON";
-    btnMute.classList.toggle("dim", s.muted);
-    btnAutoFire.textContent = s.autoFire ? "AUTO ON" : "AUTO OFF";
-    btnAutoFire.classList.toggle("dim", !s.autoFire);
-    const shieldPct = Math.round(s.player.shieldCooldownPct * 100);
-    elShieldFill.style.width = `${shieldPct}%`;
-    const shieldFull = s.player.shieldReady && s.player.shieldCharges >= s.player.shieldMaxCharges;
-    const shieldPartial = s.player.shieldReady && s.player.shieldCharges > 0 && s.player.shieldCharges < s.player.shieldMaxCharges;
-    elShieldFill.classList.toggle("ready", shieldFull);
-    elShieldFill.classList.toggle("partial", shieldPartial);
-    elShieldCard.classList.toggle("shield-pulsing", s.player.shieldPulseActive);
-    elShieldLabel.textContent = s.player.shieldPulseActive ? "DEFLECT PULSE!" : s.player.shieldReady ? `SHIELD ${s.player.shieldCharges}/${s.player.shieldMaxCharges} [C]` : `RECHARGE ${shieldPct}%`;
-    elSpreadCard.classList.toggle("overheated", overheated);
-    elSpreadCard.classList.toggle("vent-ready", ventReady && !overheated);
-    elSpreadFill.classList.toggle("overheated", overheated);
-    if (overheated) {
-      const coolRatio = Math.max(0, Math.min(1, s.player.spreadCooldownLeft / Math.max(s.player.spreadCooldownMax, 0.1)));
-      elSpreadFill.style.width = `${Math.round(coolRatio * 100)}%`;
-      elSpreadFill.style.removeProperty("background");
-      elSpreadFill.style.removeProperty("box-shadow");
-      elSpreadCard.style.removeProperty("border-color");
-      elSpreadCard.style.removeProperty("box-shadow");
-      elSpreadValue.style.removeProperty("color");
-      elSpreadLabel.textContent = "OVERHEAT";
-      elSpreadValue.textContent = `${s.player.spreadCooldownLeft.toFixed(1)}s`;
-    } else {
-      const heatPct = Math.round(heat * 100);
-      const palette = computeHeatPalette(heat);
-      elSpreadFill.style.width = `${heatPct}%`;
-      elSpreadFill.style.background = palette.hex;
-      elSpreadFill.style.boxShadow = heatPct > 2 ? `0 0 12px ${palette.glow}` : "none";
-      if (ventReady) {
-        elSpreadLabel.textContent = "TAP DODGE/V: VENT!";
-        elSpreadValue.textContent = `${heatPct}%`;
-        elSpreadValue.style.color = "#ffd426";
-      } else {
-        if (s.player.spreadActive || heatPct > 2) {
-          elSpreadCard.style.borderColor = palette.hex;
-          elSpreadCard.style.boxShadow = `0 0 14px ${palette.glow}`;
-          elSpreadValue.style.color = palette.hex;
-        } else {
-          elSpreadCard.style.removeProperty("border-color");
-          elSpreadCard.style.removeProperty("box-shadow");
-          elSpreadValue.style.removeProperty("color");
+    const heatStep = Math.round(heat * 100);
+    const coolSec = overheated ? Math.ceil(s.player.spreadCooldownLeft) : 0;
+    const coolPct = overheated ? Math.round(Math.max(0, Math.min(1, s.player.spreadCooldownLeft / Math.max(s.player.spreadCooldownMax, 0.1))) * 100) : 0;
+    const aimPadKey = `${overheated ? 1 : 0}|${heatStep}|${coolSec}|${coolPct}|${ventReady ? 1 : 0}|${s.player.spreadActive ? 1 : 0}`;
+    if (aimPadKey !== prevAimPadKey) {
+      prevAimPadKey = aimPadKey;
+      touchAimpad.classList.toggle("overheated", overheated);
+      if (overheated) {
+        const coolRatio = coolPct / 100;
+        if (aimpadHeatArc) {
+          aimpadHeatArc.style.strokeDashoffset = `${(AIM_RING_CIRCUMFERENCE * (1 - coolRatio)).toFixed(2)}`;
         }
-        elSpreadLabel.textContent = s.player.spreadActive ? "SPREAD ACTIVE" : "SPREAD LMB";
-        elSpreadValue.textContent = heatPct > 0 ? `${heatPct}%` : "READY";
+        aimpadCooldownText.textContent = `${coolSec}s`;
+        aimpadCooldownText.classList.remove("hidden");
+        aimpadLabel.textContent = "COOLING";
+        touchAimpad.style.removeProperty("--aim-color");
+        touchAimpad.style.removeProperty("--aim-glow");
+        touchAimpad.style.removeProperty("--aim-tint");
+      } else {
+        const palette = computeHeatPalette(heat);
+        touchAimpad.style.setProperty("--aim-color", palette.hex);
+        touchAimpad.style.setProperty("--aim-glow", palette.glow);
+        touchAimpad.style.setProperty("--aim-tint", palette.tint);
+        if (aimpadHeatArc) {
+          aimpadHeatArc.style.strokeDashoffset = `${(AIM_RING_CIRCUMFERENCE * (1 - heat)).toFixed(2)}`;
+        }
+        aimpadCooldownText.classList.add("hidden");
+        aimpadLabel.textContent = ventReady ? "VENT!" : s.player.spreadActive ? "SPREAD" : "AIM";
+      }
+    }
+    if (s.highScore !== prevHighScore) {
+      prevHighScore = s.highScore;
+      const bestFmt = s.highScore.toLocaleString();
+      elTitleBest.textContent = s.highScore > 0 ? `BEST SCORE ${bestFmt}` : "DREADNOUGHT ASSAULT";
+      elBest.textContent = bestFmt;
+    }
+    if (s.score !== prevScore) {
+      prevScore = s.score;
+      elScore.textContent = s.score.toLocaleString();
+    }
+    const waveText = s.endlessOverdrive ? `OD W${String(s.wave).padStart(2, "0")}` : `S${s.sector} W${s.waveInSector}`;
+    if (waveText !== prevWaveText) {
+      prevWaveText = waveText;
+      elWave.textContent = waveText;
+    }
+    if (s.combo !== prevCombo) {
+      prevCombo = s.combo;
+      if (s.combo > 1) {
+        elCombo.textContent = `x${s.combo}`;
+        elCombo.classList.remove("hidden");
+      } else {
+        elCombo.classList.add("hidden");
+      }
+    }
+    if (s.lives !== prevLives || s.maxLives !== prevMaxLives) {
+      prevLives = s.lives;
+      prevMaxLives = s.maxLives;
+      let pipsHtml = "";
+      for (let i = 0; i < s.maxLives; i++) {
+        pipsHtml += `<span class="hull-pip ${i < s.lives ? "active" : ""}"></span>`;
+      }
+      elHullPips.innerHTML = pipsHtml;
+    }
+    if (s.muted !== prevMuted) {
+      prevMuted = s.muted;
+      btnMute.textContent = s.muted ? "AUDIO OFF" : "AUDIO ON";
+      btnMute.classList.toggle("dim", s.muted);
+    }
+    if (s.autoFire !== prevAutoFire) {
+      prevAutoFire = s.autoFire;
+      btnAutoFire.textContent = s.autoFire ? "AUTO ON" : "AUTO OFF";
+      btnAutoFire.classList.toggle("dim", !s.autoFire);
+    }
+    const shieldPct = Math.round(s.player.shieldCooldownPct * 100);
+    const shieldStateKey = `${shieldPct}|${s.player.shieldReady ? 1 : 0}|${s.player.shieldCharges}|${s.player.shieldMaxCharges}|${s.player.shieldPulseActive ? 1 : 0}`;
+    if (shieldStateKey !== prevShieldStateKey) {
+      prevShieldStateKey = shieldStateKey;
+      if (shieldPct !== prevShieldPct) {
+        prevShieldPct = shieldPct;
+        elShieldFill.style.width = `${shieldPct}%`;
+      }
+      const shieldFull = s.player.shieldReady && s.player.shieldCharges >= s.player.shieldMaxCharges;
+      const shieldPartial = s.player.shieldReady && s.player.shieldCharges > 0 && s.player.shieldCharges < s.player.shieldMaxCharges;
+      elShieldFill.classList.toggle("ready", shieldFull);
+      elShieldFill.classList.toggle("partial", shieldPartial);
+      elShieldCard.classList.toggle("shield-pulsing", s.player.shieldPulseActive);
+      elShieldLabel.textContent = s.player.shieldPulseActive ? "DEFLECT PULSE!" : s.player.shieldReady ? `SHIELD ${s.player.shieldCharges}/${s.player.shieldMaxCharges} [C]` : `RECHARGE ${shieldPct}%`;
+    }
+    const coolDec = overheated ? s.player.spreadCooldownLeft.toFixed(1) : "";
+    const spreadStateKey = `${overheated ? 1 : 0}|${ventReady ? 1 : 0}|${heatStep}|${coolDec}|${s.player.spreadActive ? 1 : 0}`;
+    if (spreadStateKey !== prevSpreadStateKey) {
+      prevSpreadStateKey = spreadStateKey;
+      elSpreadCard.classList.toggle("overheated", overheated);
+      elSpreadCard.classList.toggle("vent-ready", ventReady && !overheated);
+      elSpreadFill.classList.toggle("overheated", overheated);
+      if (overheated) {
+        const coolRatio = Math.max(0, Math.min(1, s.player.spreadCooldownLeft / Math.max(s.player.spreadCooldownMax, 0.1)));
+        elSpreadFill.style.width = `${Math.round(coolRatio * 100)}%`;
+        elSpreadFill.style.removeProperty("background");
+        elSpreadFill.style.removeProperty("box-shadow");
+        elSpreadCard.style.removeProperty("border-color");
+        elSpreadCard.style.removeProperty("box-shadow");
+        elSpreadValue.style.removeProperty("color");
+        elSpreadLabel.textContent = "OVERHEAT";
+        elSpreadValue.textContent = `${coolDec}s`;
+      } else {
+        const palette = computeHeatPalette(heat);
+        elSpreadFill.style.width = `${heatStep}%`;
+        elSpreadFill.style.background = palette.hex;
+        elSpreadFill.style.boxShadow = heatStep > 2 ? `0 0 12px ${palette.glow}` : "none";
+        if (ventReady) {
+          elSpreadLabel.textContent = "TAP DODGE/V: VENT!";
+          elSpreadValue.textContent = `${heatStep}%`;
+          elSpreadValue.style.color = "#ffd426";
+        } else {
+          if (s.player.spreadActive || heatStep > 2) {
+            elSpreadCard.style.borderColor = palette.hex;
+            elSpreadCard.style.boxShadow = `0 0 14px ${palette.glow}`;
+            elSpreadValue.style.color = palette.hex;
+          } else {
+            elSpreadCard.style.removeProperty("border-color");
+            elSpreadCard.style.removeProperty("box-shadow");
+            elSpreadValue.style.removeProperty("color");
+          }
+          elSpreadLabel.textContent = s.player.spreadActive ? "SPREAD ACTIVE" : "SPREAD LMB";
+          elSpreadValue.textContent = heatStep > 0 ? `${heatStep}%` : "READY";
+        }
       }
     }
     const railPct = Math.round(s.player.railCharge * 100);
-    elRailFill.style.width = `${railPct}%`;
     const railFull = s.player.railCharge >= 0.85;
-    elRailFill.classList.toggle("charged", railFull);
-    elRailLabel.textContent = railFull ? "RAIL ARMED!" : railPct > 0 ? `CHARGING ${railPct}%` : "RAIL GUN";
-    elDodgeBadge.textContent = ventReady ? "VENT READY!" : s.player.dodging ? "THRUSTING" : s.player.dodgeReady ? "DODGE READY" : "COOLING";
-    elDodgeBadge.classList.toggle("ready", s.player.dodgeReady && !s.player.dodging || ventReady);
-    elDodgeBadge.classList.toggle("active", s.player.dodging);
-    if (s.bossActive && !s.bossDying) {
-      elBossPanel.classList.remove("hidden");
-      elBossName.textContent = s.bossName;
-      elBossTimer.textContent = `${s.bossTimeLeft.toFixed(1)}s`;
-      elBossTimer.classList.toggle("urgent", s.bossTimeLeft < 10);
-      const timerPct = Math.max(0, Math.min(100, s.bossTimeLeft / Math.max(s.bossMaxTime, 1) * 100));
-      elBossTimerFill.style.width = `${timerPct}%`;
-      elBossPorts.textContent = `THERMAL PORTS ${s.bossPortsRemaining}/${s.bossPortsTotal}`;
-    } else {
-      elBossPanel.classList.add("hidden");
+    if (railPct !== prevRailPct || railFull !== prevRailFull) {
+      prevRailPct = railPct;
+      prevRailFull = railFull;
+      elRailFill.style.width = `${railPct}%`;
+      elRailFill.classList.toggle("charged", railFull);
+      elRailLabel.textContent = railFull ? "RAIL ARMED!" : railPct > 0 ? `CHARGING ${railPct}%` : "RAIL GUN";
+    }
+    const dodgeKey = `${ventReady ? 1 : 0}|${s.player.dodging ? 1 : 0}|${s.player.dodgeReady ? 1 : 0}`;
+    if (dodgeKey !== prevDodgeKey) {
+      prevDodgeKey = dodgeKey;
+      elDodgeBadge.textContent = ventReady ? "VENT READY!" : s.player.dodging ? "THRUSTING" : s.player.dodgeReady ? "DODGE READY" : "COOLING";
+      elDodgeBadge.classList.toggle("ready", s.player.dodgeReady && !s.player.dodging || ventReady);
+      elDodgeBadge.classList.toggle("active", s.player.dodging);
+    }
+    const bossVisible = s.bossActive && !s.bossDying;
+    if (bossVisible !== prevBossVisible) {
+      prevBossVisible = bossVisible;
+      elBossPanel.classList.toggle("hidden", !bossVisible);
+    }
+    if (bossVisible) {
+      if (s.bossName !== prevBossName) {
+        prevBossName = s.bossName;
+        elBossName.textContent = s.bossName;
+      }
+      const timerText = `${s.bossTimeLeft.toFixed(1)}s`;
+      if (timerText !== prevBossTimerText) {
+        prevBossTimerText = timerText;
+        elBossTimer.textContent = timerText;
+        elBossTimer.classList.toggle("urgent", s.bossTimeLeft < 10);
+        const timerPct = Math.max(0, Math.min(100, s.bossTimeLeft / Math.max(s.bossMaxTime, 1) * 100));
+        elBossTimerFill.style.width = `${timerPct}%`;
+      }
+      const portsText = `THERMAL PORTS ${s.bossPortsRemaining}/${s.bossPortsTotal}`;
+      if (portsText !== prevBossPortsText) {
+        prevBossPortsText = portsText;
+        elBossPorts.textContent = portsText;
+      }
     }
     if (s.screen === "gameover") {
-      elGoScore.textContent = s.score.toLocaleString();
-      elGoBest.textContent = s.highScore.toLocaleString();
-      elGoWave.textContent = `S${s.sector} // WAVE ${String(s.wave).padStart(2, "0")}`;
-      elGoReason.textContent = s.gameOverReason || "FLIGHT SUIT CRITICAL";
+      const goKey = `${s.score}|${s.highScore}|${s.sector}|${s.wave}|${s.gameOverReason}`;
+      if (goKey !== prevGoKey) {
+        prevGoKey = goKey;
+        elGoScore.textContent = s.score.toLocaleString();
+        elGoBest.textContent = s.highScore.toLocaleString();
+        elGoWave.textContent = `S${s.sector} // WAVE ${String(s.wave).padStart(2, "0")}`;
+        elGoReason.textContent = s.gameOverReason || "FLIGHT SUIT CRITICAL";
+      }
     }
   };
   const game = new TitanDriftGame(canvas, assets, audio, renderHud, deviceLevelPack);
@@ -11931,6 +12334,9 @@ async function boot() {
     },
     getPoolStats() {
       return game.getPoolStats();
+    },
+    getHologramPoolStats() {
+      return game.getHologramPoolStats();
     },
     getDeviceType() {
       return game.getDeviceType();
@@ -12016,6 +12422,32 @@ async function boot() {
   let activeJoypadPointerId = null;
   let activeAimPadPointerId = null;
   let activeRailPointerId = null;
+  let joypadMetrics = null;
+  let aimpadMetrics = null;
+  const measureJoypad = () => {
+    const rect = touchJoypad.getBoundingClientRect();
+    joypadMetrics = {
+      centerX: rect.left + rect.width * 0.5,
+      centerY: rect.top + rect.height * 0.5,
+      maxRadius: Math.max(rect.width * 0.34, 30)
+    };
+    return joypadMetrics;
+  };
+  const measureAimpad = () => {
+    const rect = touchAimpad.getBoundingClientRect();
+    aimpadMetrics = {
+      centerX: rect.left + rect.width * 0.5,
+      centerY: rect.top + rect.height * 0.5,
+      maxRadius: Math.max(rect.width * 0.35, 24)
+    };
+    return aimpadMetrics;
+  };
+  invalidatePadMetrics = () => {
+    joypadMetrics = null;
+    aimpadMetrics = null;
+  };
+  window.addEventListener("resize", invalidatePadMetrics, { passive: true });
+  window.addEventListener("orientationchange", invalidatePadMetrics, { passive: true });
   const setJoypadDirectionVisuals = (kx, ky, outX, outY, active) => {
     touchJoypad.classList.toggle("active", active);
     touchJoypadKnob.style.transform = `translate3d(${kx.toFixed(1)}px, ${ky.toFixed(1)}px, 0)`;
@@ -12051,26 +12483,33 @@ async function boot() {
       btnTouchRail.classList.remove("charging");
     }
   };
+  const latestPointerCoords = (e) => {
+    const coalesced = typeof e.getCoalescedEvents === "function" ? e.getCoalescedEvents() : null;
+    if (coalesced && coalesced.length > 0) {
+      const last = coalesced[coalesced.length - 1];
+      return [last.clientX, last.clientY];
+    }
+    return [e.clientX, e.clientY];
+  };
   const updateJoypadFromPoint = (clientX, clientY) => {
-    const rect = touchJoypad.getBoundingClientRect();
-    const centerX = rect.left + rect.width * 0.5;
-    const centerY = rect.top + rect.height * 0.5;
-    const maxRadius = Math.max(rect.width * 0.34, 30);
-    const dx = clientX - centerX;
-    const dy = clientY - centerY;
+    const m = joypadMetrics ?? measureJoypad();
+    const dx = clientX - m.centerX;
+    const dy = clientY - m.centerY;
     const dist = Math.hypot(dx, dy);
-    const clampedDist = Math.min(dist, maxRadius);
-    const angle = Math.atan2(dy, dx);
-    const kx = dist > 1e-3 ? Math.cos(angle) * clampedDist : 0;
-    const ky = dist > 1e-3 ? Math.sin(angle) * clampedDist : 0;
-    const rawMag = clampedDist / maxRadius;
-    const deadzone = 0.12;
+    const clampedDist = Math.min(dist, m.maxRadius);
+    const invDist = dist > 1e-3 ? 1 / dist : 0;
+    const dirX = dx * invDist;
+    const dirY = dy * invDist;
+    const kx = dirX * clampedDist;
+    const ky = dirY * clampedDist;
+    const rawMag = clampedDist / m.maxRadius;
+    const deadzone = 0.06;
     let outX = 0;
     let outY = 0;
     if (rawMag > deadzone) {
       const scaledMag = (rawMag - deadzone) / (1 - deadzone);
-      outX = Math.cos(angle) * scaledMag;
-      outY = -Math.sin(angle) * scaledMag;
+      outX = dirX * scaledMag;
+      outY = -dirY * scaledMag;
     }
     setJoypadDirectionVisuals(kx, ky, outX, outY, true);
     game.setTouchMove(outX, outY);
@@ -12080,6 +12519,7 @@ async function boot() {
     audio.unlock();
     if (activeJoypadPointerId !== null && activeJoypadPointerId !== e.pointerId) return;
     activeJoypadPointerId = e.pointerId;
+    measureJoypad();
     try {
       touchJoypadZone.setPointerCapture(e.pointerId);
     } catch {
@@ -12089,7 +12529,8 @@ async function boot() {
   touchJoypadZone.addEventListener("pointermove", (e) => {
     if (e.pointerId !== activeJoypadPointerId) return;
     e.preventDefault();
-    updateJoypadFromPoint(e.clientX, e.clientY);
+    const [cx, cy] = latestPointerCoords(e);
+    updateJoypadFromPoint(cx, cy);
   });
   const endJoypad = (e) => {
     if (e.pointerId !== activeJoypadPointerId) return;
@@ -12097,26 +12538,26 @@ async function boot() {
   };
   touchJoypadZone.addEventListener("pointerup", endJoypad);
   touchJoypadZone.addEventListener("pointercancel", endJoypad);
+  touchJoypadZone.addEventListener("lostpointercapture", endJoypad);
   const updateAimPadFromPoint = (clientX, clientY) => {
-    const rect = touchAimpad.getBoundingClientRect();
-    const centerX = rect.left + rect.width * 0.5;
-    const centerY = rect.top + rect.height * 0.5;
-    const maxRadius = Math.max(rect.width * 0.35, 24);
-    const dx = clientX - centerX;
-    const dy = clientY - centerY;
+    const m = aimpadMetrics ?? measureAimpad();
+    const dx = clientX - m.centerX;
+    const dy = clientY - m.centerY;
     const dist = Math.hypot(dx, dy);
-    const clampedDist = Math.min(dist, maxRadius);
-    const angle = Math.atan2(dy, dx);
-    const kx = dist > 1e-3 ? Math.cos(angle) * clampedDist : 0;
-    const ky = dist > 1e-3 ? Math.sin(angle) * clampedDist : 0;
-    const rawMag = clampedDist / maxRadius;
-    const deadzone = 0.06;
+    const clampedDist = Math.min(dist, m.maxRadius);
+    const invDist = dist > 1e-3 ? 1 / dist : 0;
+    const dirX = dx * invDist;
+    const dirY = dy * invDist;
+    const kx = dirX * clampedDist;
+    const ky = dirY * clampedDist;
+    const rawMag = clampedDist / m.maxRadius;
+    const deadzone = 0.05;
     let outX = 0;
     let outY = 0;
     if (rawMag > deadzone) {
       const scaledMag = (rawMag - deadzone) / (1 - deadzone);
-      outX = Math.cos(angle) * scaledMag;
-      outY = -Math.sin(angle) * scaledMag;
+      outX = dirX * scaledMag;
+      outY = -dirY * scaledMag;
     }
     setAimPadVisuals(kx, ky, outX, outY, true);
     game.setTouchAimOffset(outX, outY, true);
@@ -12126,6 +12567,7 @@ async function boot() {
     audio.unlock();
     if (activeAimPadPointerId !== null && activeAimPadPointerId !== e.pointerId) return;
     activeAimPadPointerId = e.pointerId;
+    measureAimpad();
     try {
       touchAimpadZone.setPointerCapture(e.pointerId);
     } catch {
@@ -12135,7 +12577,8 @@ async function boot() {
   touchAimpadZone.addEventListener("pointermove", (e) => {
     if (e.pointerId !== activeAimPadPointerId) return;
     e.preventDefault();
-    updateAimPadFromPoint(e.clientX, e.clientY);
+    const [cx, cy] = latestPointerCoords(e);
+    updateAimPadFromPoint(cx, cy);
   });
   const endAimPad = (e) => {
     if (e.pointerId !== activeAimPadPointerId) return;
@@ -12143,6 +12586,18 @@ async function boot() {
   };
   touchAimpadZone.addEventListener("pointerup", endAimPad);
   touchAimpadZone.addEventListener("pointercancel", endAimPad);
+  touchAimpadZone.addEventListener("lostpointercapture", endAimPad);
+  const releaseStuckPointers = (e) => {
+    if (e.pointerId === activeJoypadPointerId) resetMoveJoypad();
+    if (e.pointerId === activeAimPadPointerId) resetAimPad();
+    if (e.pointerId === activeRailPointerId) {
+      activeRailPointerId = null;
+      game.setTouchRail(false);
+      btnTouchRail.classList.remove("charging");
+    }
+  };
+  window.addEventListener("pointerup", releaseStuckPointers);
+  window.addEventListener("pointercancel", releaseStuckPointers);
   btnTouchDodge.addEventListener("pointerdown", (e) => {
     e.preventDefault();
     audio.unlock();
@@ -12168,6 +12623,7 @@ async function boot() {
   };
   btnTouchRail.addEventListener("pointerup", endRail);
   btnTouchRail.addEventListener("pointercancel", endRail);
+  btnTouchRail.addEventListener("lostpointercapture", endRail);
 }
 boot().catch((err) => {
   console.error("Titan Drift boot error:", err);

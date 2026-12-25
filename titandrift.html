@@ -503,15 +503,16 @@
 
     #touch-joypad-zone {
       position: absolute;
-      left: max(10px, env(safe-area-inset-left));
-      bottom: max(10px, env(safe-area-inset-bottom));
-      width: 176px;
-      height: 176px;
+      left: max(6px, env(safe-area-inset-left));
+      bottom: max(6px, env(safe-area-inset-bottom));
+      width: 188px;
+      height: 188px;
       display: flex;
       align-items: center;
       justify-content: center;
       pointer-events: auto;
       touch-action: none;
+      contain: layout style paint;
     }
 
     #touch-joypad {
@@ -525,7 +526,6 @@
       display: flex;
       align-items: center;
       justify-content: center;
-      transition: border-color 0.12s, box-shadow 0.12s;
     }
 
     #touch-joypad.active {
@@ -591,15 +591,16 @@
     /* Upper-Right Wide-Spread Aim Thumb Pad */
     #touch-aimpad-zone {
       position: absolute;
-      right: max(12px, env(safe-area-inset-right));
-      top: max(68px, calc(env(safe-area-inset-top) + 60px));
-      width: 136px;
-      height: 136px;
+      right: max(8px, env(safe-area-inset-right));
+      top: max(64px, calc(env(safe-area-inset-top) + 56px));
+      width: 148px;
+      height: 148px;
       display: flex;
       align-items: center;
       justify-content: center;
       pointer-events: auto;
       touch-action: none;
+      contain: layout style paint;
     }
 
     #touch-aimpad {
@@ -616,7 +617,6 @@
       display: flex;
       align-items: center;
       justify-content: center;
-      transition: border-color 0.12s, box-shadow 0.12s, background 0.12s;
     }
 
     #touch-aimpad.active {
@@ -663,7 +663,6 @@
       stroke-linecap: round;
       stroke-dasharray: 320.44;
       stroke-dashoffset: 320.44;
-      filter: drop-shadow(0 0 5px var(--aim-glow));
     }
 
     .aimpad-ring-inner {
@@ -756,7 +755,6 @@
       display: flex;
       align-items: center;
       justify-content: center;
-      transition: opacity 0.12s, background 0.12s, box-shadow 0.12s;
     }
 
     #touch-aimpad-knob::after {
@@ -840,10 +838,10 @@
         padding: 16px 20px;
       }
       #touch-joypad-zone {
-        width: 146px;
-        height: 146px;
-        left: max(8px, env(safe-area-inset-left));
-        bottom: max(6px, env(safe-area-inset-bottom));
+        width: 156px;
+        height: 156px;
+        left: max(4px, env(safe-area-inset-left));
+        bottom: max(4px, env(safe-area-inset-bottom));
       }
       #touch-joypad {
         width: 116px;
@@ -854,10 +852,10 @@
         height: 44px;
       }
       #touch-aimpad-zone {
-        width: 118px;
-        height: 118px;
-        right: max(10px, env(safe-area-inset-right));
-        top: max(58px, calc(env(safe-area-inset-top) + 52px));
+        width: 128px;
+        height: 128px;
+        right: max(6px, env(safe-area-inset-right));
+        top: max(54px, calc(env(safe-area-inset-top) + 48px));
       }
       #touch-aimpad {
         width: 96px;

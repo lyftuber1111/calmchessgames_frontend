@@ -30,6 +30,10 @@ export const DESKTOP_LEVEL_PACK: DeviceLevelPack = {
         ...overdriveSector,
         fogDensity: Number((overdriveSector.fogDensity * base.tuning.fogDensityScale).toFixed(5)),
       },
+      hologramPool: {
+        ...base.hologramPool,
+        label: overdriveSector.code,
+      },
     };
   },
 };

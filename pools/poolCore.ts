@@ -1131,6 +1131,7 @@ export class LevelPoolBundle {
       levelName: this.levelName,
       deviceType: this.deviceType,
       poolFile: this.poolFile,
+      hologramPoolFile: 'pools/hologramPool.ts',
       parkY: POOL_PARK_Y,
       characters: sumStats([
         this.turretPool.getStats(),

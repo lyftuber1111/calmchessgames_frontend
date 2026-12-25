@@ -7,6 +7,20 @@ export const HOLOGRAM_TOTAL_SECONDS = HOLOGRAM_HOLD_SECONDS + HOLOGRAM_FADE_SECO
 export const HOLOGRAM_SPIN_RATE_SCALE = 0.97; // 3% slower than baseline 1-rev/3s spin rate
 export const HOLOGRAM_CAMERA_Z_DIST = 4.0; // Close to camera FOV on Z; spinning sweep passes cleanly through player
 export const HOLOGRAM_CYAN_HEX = 0x00f0ff;
+export const HOLOGRAM_PARK_Y = -10000;
+
+export interface HologramGeometryOptions {
+  letterHeight?: number;
+  depth?: number;
+  bevelSegments?: number;
+}
+
+export interface HologramSharedMaterials {
+  holoFaceMat: THREE.ShaderMaterial;
+  holoEdgeMat: THREE.LineBasicMaterial;
+  ringPrimaryMat: THREE.MeshBasicMaterial;
+  ringSecondaryMat: THREE.MeshBasicMaterial;
+}
 
 interface GlyphDef {
   width: number;
@@ -318,8 +332,8 @@ function build8(): THREE.Shape[] {
   const topBowl = buildOvalRing(w - 0.04, 0.53, STROKE * 0.9);
   // Shift top bowl cleanly up to y = 0.47 and center X by +0.02
   const shiftShape = (shape: THREE.Shape, dx: number, dy: number): THREE.Shape => {
-    const outer = shape.getPoints(24).map((p) => ({ x: p.x + dx, y: p.y + dy }));
-    const holes = shape.holes.map((h) => h.getPoints(20).map((p) => ({ x: p.x + dx, y: p.y + dy })));
+    const outer = shape.getPoints(1).map((p) => ({ x: p.x + dx, y: p.y + dy }));
+    const holes = shape.holes.map((h) => h.getPoints(1).map((p) => ({ x: p.x + dx, y: p.y + dy })));
     return shapeFromPts(outer, holes);
   };
   const botBowl = buildOvalRing(w, 0.56, STROKE * 0.92);
@@ -330,8 +344,8 @@ function build9(): THREE.Shape[] {
   const w = 0.68;
   const bowlH = 0.58;
   const rawBowl = buildOvalRing(w, bowlH, STROKE * 0.92);
-  const outer = rawBowl.getPoints(24).map((p) => ({ x: p.x, y: p.y + (1.0 - bowlH) }));
-  const holes = rawBowl.holes.map((h) => h.getPoints(20).map((p) => ({ x: p.x, y: p.y + (1.0 - bowlH) })));
+  const outer = rawBowl.getPoints(1).map((p) => ({ x: p.x, y: p.y + (1.0 - bowlH) }));
+  const holes = rawBowl.holes.map((h) => h.getPoints(1).map((p) => ({ x: p.x, y: p.y + (1.0 - bowlH) })));
   const topBowl = shapeFromPts(outer, holes);
   const spine: Pt[] = [
     { x: w - HALF_S, y: 1.0 - bowlH * 0.5 },
@@ -638,8 +652,18 @@ const GLYPHS: Record<string, GlyphDef> = {
 
 /**
  * Builds centered, true 3D extruded sans-serif BufferGeometry for the given label.
+ * Uses getPoints(1) because all glyph contours are pre-sampled LineCurve polygons,
+ * eliminating ~18x redundant collinear vertex subdivision while preserving exact visual fidelity.
  */
-function build3DSansSerifTextGeometry(label: string, letterHeight = 1.65, depth = 0.26): THREE.ExtrudeGeometry {
+export function build3DSansSerifTextGeometry(
+  label: string,
+  letterHeight = 1.65,
+  depth = 0.26,
+  options?: HologramGeometryOptions,
+): THREE.ExtrudeGeometry {
+  const lh = options?.letterHeight ?? letterHeight;
+  const d = options?.depth ?? depth;
+  const bevelSegments = options?.bevelSegments ?? 2;
   const upper = label.toUpperCase();
   const tracking = 0.13;
   const shapes: THREE.Shape[] = [];
@@ -650,14 +674,14 @@ function build3DSansSerifTextGeometry(label: string, letterHeight = 1.65, depth 
     const def = GLYPHS[ch] ?? GLYPHS[' '];
     const glyphShapes = def.build();
     for (const s of glyphShapes) {
-      const outer = s.getPoints(18).map((p) => ({
-        x: (p.x + cursorX) * letterHeight,
-        y: p.y * letterHeight,
+      const outer = s.getPoints(1).map((p) => ({
+        x: (p.x + cursorX) * lh,
+        y: p.y * lh,
       }));
       const holes = s.holes.map((h) =>
-        h.getPoints(14).map((p) => ({
-          x: (p.x + cursorX) * letterHeight,
-          y: p.y * letterHeight,
+        h.getPoints(1).map((p) => ({
+          x: (p.x + cursorX) * lh,
+          y: p.y * lh,
         })),
       );
       shapes.push(shapeFromPts(outer, holes));
@@ -666,12 +690,12 @@ function build3DSansSerifTextGeometry(label: string, letterHeight = 1.65, depth 
   }
 
   const geo = new THREE.ExtrudeGeometry(shapes, {
-    depth,
+    depth: d,
     bevelEnabled: true,
     bevelThickness: 0.028,
     bevelSize: 0.022,
-    bevelSegments: 2,
-    curveSegments: 10,
+    bevelSegments,
+    curveSegments: 1,
   });
   geo.computeBoundingBox();
   if (geo.boundingBox) {
@@ -682,6 +706,75 @@ function build3DSansSerifTextGeometry(label: string, letterHeight = 1.65, depth 
   }
   geo.computeVertexNormals();
   return geo;
+}
+
+export function createHologramMaterials(cyanHex = HOLOGRAM_CYAN_HEX): HologramSharedMaterials {
+  const holoFaceMat = new THREE.ShaderMaterial({
+    uniforms: {
+      uColor: { value: new THREE.Color(cyanHex) },
+      uOpacity: { value: 0.0 },
+      uTime: { value: 0.0 },
+    },
+    vertexShader: /* glsl */ `
+      varying vec3 vNormalView;
+      varying vec3 vViewDir;
+      varying vec3 vLocalPos;
+      void main() {
+        vLocalPos = position;
+        vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+        vNormalView = normalize(normalMatrix * normal);
+        vViewDir = normalize(-mvPos.xyz);
+        gl_Position = projectionMatrix * mvPos;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform vec3 uColor;
+      uniform float uOpacity;
+      uniform float uTime;
+      varying vec3 vNormalView;
+      varying vec3 vViewDir;
+      varying vec3 vLocalPos;
+      void main() {
+        float ndv = abs(dot(normalize(vNormalView), normalize(vViewDir)));
+        float fresnel = pow(1.0 - clamp(ndv, 0.0, 1.0), 1.8);
+        float scan = 0.84 + 0.16 * sin(vLocalPos.y * 26.0 - uTime * 9.0);
+        vec3 col = mix(uColor * 0.92, vec3(0.55, 1.25, 1.38), fresnel * 0.72) * scan;
+        float alpha = uOpacity * (0.72 + fresnel * 0.26) * scan;
+        gl_FragColor = vec4(col, alpha);
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    side: THREE.FrontSide,
+    fog: false,
+  });
+
+  // Crisp HDR-tinted cyan outline for selective bloom clarity without blurring the sans-serif letterforms
+  const holoEdgeMat = new THREE.LineBasicMaterial({
+    color: new THREE.Color(0.0, 1.32, 1.48),
+    transparent: true,
+    depthWrite: false,
+    opacity: 0.0,
+    fog: false,
+  });
+
+  const ringPrimaryMat = new THREE.MeshBasicMaterial({
+    color: cyanHex,
+    transparent: true,
+    depthWrite: false,
+    opacity: 0.0,
+    fog: false,
+  });
+
+  const ringSecondaryMat = new THREE.MeshBasicMaterial({
+    color: 0x62f8ff,
+    transparent: true,
+    depthWrite: false,
+    opacity: 0.0,
+    fog: false,
+  });
+
+  return { holoFaceMat, holoEdgeMat, ringPrimaryMat, ringSecondaryMat };
 }
 
 interface CachedLabelSet {

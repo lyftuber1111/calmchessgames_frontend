@@ -22,6 +22,15 @@ import { createPool_sector4_ar } from './pool_sector4_ar';
 import { createPool_sector5_ar } from './pool_sector5_ar';
 
 export { LevelPoolBundle, ObjectPool, POOL_PARK_Y } from './poolCore';
+export {
+  createHologramPoolConfig,
+  createHologramPoolForDevice,
+  DEFAULT_SECTOR_HOLOGRAM_LABELS,
+  HOLOGRAM_POOL_FILE,
+  HOLOGRAM_POOL_PARK_Y,
+  HologramAnimationPool,
+  type PooledHologramAnimation,
+} from './hologramPool';
 export type {
   PoolBuildContext,
   PooledBossEntity,

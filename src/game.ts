@@ -6,7 +6,9 @@ import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import type { DeviceLevelDefinition, DeviceLevelPack } from '../levels/levelTypes';
 import {
+  createHologramPoolForDevice,
   createLevelPoolForDevice,
+  HologramAnimationPool,
   LevelPoolBundle,
   type PoolBuildContext,
   type PooledBossEntity,
@@ -32,12 +34,13 @@ import {
   type TwinValkyriesBossRig,
 } from './proceduralCharacters';
 import { pickUpgradeChoices, type SectorConfig } from './sectors';
-import { HOLOGRAM_TOTAL_SECONDS, SectorHologram } from './sectorHologram';
+import { HOLOGRAM_TOTAL_SECONDS } from './sectorHologram';
 import type {
   DeviceType,
   GameScreen,
   GameStateSnapshot,
   HazardKind,
+  HologramPoolStats,
   LevelPoolStats,
   OverclockUpgradeDef,
   OverclockUpgradeId,
@@ -204,7 +207,7 @@ export class TitanDriftGame {
   private cargoBarges: PooledEnvironmentProp[] = [];
   private dysonRings: THREE.Mesh[] = [];
   private sectorAccentMats: THREE.MeshBasicMaterial[] = [];
-  private sectorHologram!: SectorHologram;
+  private hologramPool!: HologramAnimationPool;
   private skyDomeMat!: THREE.ShaderMaterial;
   private starfield!: THREE.Points;
   private ionStreaks!: THREE.LineSegments;
@@ -428,6 +431,7 @@ export class TitanDriftGame {
     this.buildLights();
     this.buildEnvironment();
     this.activateLevelPool(1);
+    this.buildHologramPool();
     this.buildPlayer();
 
     this.resizeHandler = () => this.handleResize();
@@ -509,6 +513,19 @@ export class TitanDriftGame {
       barge.group.position.set(side * (23 + i * 3.5), 11 + i * 3.2, -25 - i * 32);
       this.cargoBarges.push(barge);
     }
+  }
+
+  /**
+   * Instantiates the dedicated HologramAnimationPool completely separately from the
+   * gameplay graphics pools (characters, projectiles, environment) and pre-warms its GPU shaders.
+   */
+  private buildHologramPool(): void {
+    this.hologramPool = createHologramPoolForDevice(
+      this.scene,
+      this.deviceLevelPack.deviceType,
+      this.activeLevelDef.hologramPool,
+    );
+    this.hologramPool.prewarmGpu(this.renderer, this.camera);
   }
 
   private async hydrateSave(): Promise<void> {
@@ -738,9 +755,8 @@ export class TitanDriftGame {
     this.scene.add(dyson2);
     this.dysonRings.push(dyson2);
 
-    // 3D Horizontally Spinning Cyan Holographic Sector/Level Title (2.5s solid + 0.5s fade-out, mirrored so it never reads backwards)
-    this.sectorHologram = new SectorHologram();
-    this.scene.add(this.sectorHologram.root);
+    // 3D Horizontally Spinning Cyan Holographic Sector/Level Title is loaded from its own
+    // dedicated HologramAnimationPool (pools/hologramPool.ts), separate from the rest of the graphics.
 
     // Deep multi-depth starfield
     const starCount = 720;
@@ -1092,7 +1108,7 @@ export class TitanDriftGame {
     this.renderer.setSize(w, h, false);
     this.composer.setSize(w, h);
     this.bloomPass.setSize(w, h);
-    this.sectorHologram?.setViewportFit(aspect, this.deviceLevelPack.deviceType);
+    this.hologramPool?.setViewportFit(aspect, this.activeLevelDef.hologramPool);
   }
 
   private applySectorAtmosphere(sectorNum: number): void {
@@ -1115,8 +1131,9 @@ export class TitanDriftGame {
       m.color.setHex(cfg.accentColor);
     }
     (this.deckMesh.material as THREE.MeshStandardMaterial).emissive.setHex(cfg.accentColor);
-    this.sectorBannerTimer = HOLOGRAM_TOTAL_SECONDS;
-    this.sectorHologram.trigger(cfg.code);
+    const holoCfg = levelDef.hologramPool;
+    this.sectorBannerTimer = holoCfg.holdSeconds + holoCfg.fadeSeconds || HOLOGRAM_TOTAL_SECONDS;
+    this.hologramPool.acquire(holoCfg.label || cfg.code, holoCfg);
     this.handleResize();
   }
 
@@ -1619,7 +1636,7 @@ export class TitanDriftGame {
 
     // Hide hologram whenever not in active gameplay; during gameplay it updates right after updateCamera(dt)
     if (this.screen !== 'playing') {
-      this.sectorHologram.root.visible = false;
+      this.hologramPool.suspendVisual();
     }
 
     // Title screen showcase animation
@@ -1652,7 +1669,7 @@ export class TitanDriftGame {
     if (this.hitstopTimer > 0) {
       this.hitstopTimer -= dt;
       this.updateCamera(dt);
-      this.sectorHologram.update(0, this.camera, Boolean(this.boss));
+      this.hologramPool.update(0, this.camera, Boolean(this.boss));
       return;
     }
 
@@ -1677,9 +1694,9 @@ export class TitanDriftGame {
     this.updateDodgeGhosts(dt);
     this.updateExpandingVfx(dt);
     this.updateCamera(dt);
-    // Cyan horizontally spinning 3D Sector/Level hologram anchored close to camera FOV on Z (updates post-camera for zero lag)
-    this.sectorHologram.update(dt, this.camera, Boolean(this.boss));
-    this.sectorBannerTimer = this.sectorHologram.getRemainingSeconds();
+    // Cyan horizontally spinning 3D Sector/Level hologram loaded from separate HologramAnimationPool (post-camera for zero lag)
+    this.hologramPool.update(dt, this.camera, Boolean(this.boss));
+    this.sectorBannerTimer = this.hologramPool.getRemainingSeconds();
 
     // Throttled HUD snapshot push (~30Hz or immediate on discrete events)
     this.hudEmitAccum += dt;
@@ -3373,7 +3390,7 @@ export class TitanDriftGame {
         this.audio.playWaveClear();
 
         // Offer 3 Between-Sector Overclock Upgrades before advancing to the next Sector!
-        this.sectorHologram.hide();
+        this.hologramPool.releaseActive();
         this.sectorBannerTimer = 0;
         this.pendingUpgrades = pickUpgradeChoices(this.activeUpgrades, 3);
         this.screen = 'upgrade';
@@ -4034,7 +4051,7 @@ export class TitanDriftGame {
 
   private triggerGameOver(reason: string): void {
     this.screen = 'gameover';
-    this.sectorHologram.hide();
+    this.hologramPool.releaseActive();
     this.sectorBannerTimer = 0;
     this.audio.stopRailCharge();
     this.audio.stopBgm();
@@ -4408,6 +4425,10 @@ export class TitanDriftGame {
     return this.levelPools.getStats();
   }
 
+  public getHologramPoolStats(): HologramPoolStats {
+    return this.hologramPool.getStats();
+  }
+
   public getDeviceType(): DeviceType {
     return this.deviceLevelPack.deviceType;
   }
@@ -4472,6 +4493,7 @@ export class TitanDriftGame {
       deviceType: this.deviceLevelPack.deviceType,
       levelName: this.activeLevelDef.levelName,
       poolFile: this.activeLevelDef.poolFile,
+      hologramPoolFile: this.activeLevelDef.hologramPoolFile,
       imagesDir: this.activeLevelDef.imagesDir,
       score: this.score,
       highScore: this.highScore,
@@ -4539,7 +4561,7 @@ export class TitanDriftGame {
     cancelAnimationFrame(this.rafId);
     window.removeEventListener('resize', this.resizeHandler);
     this.unsubAutoSave();
-    this.sectorHologram?.dispose();
+    this.hologramPool?.dispose();
     this.audio.stopRailCharge();
     this.audio.stopBgm();
   }

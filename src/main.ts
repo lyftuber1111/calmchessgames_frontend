@@ -126,10 +126,34 @@ async function boot(): Promise<void> {
 
   let latestState: GameStateSnapshot | null = null;
   let resetJoypadVisuals = (): void => {};
+  let invalidatePadMetrics = (): void => {};
   let wasTouchShown = false;
   let lastUpgradeKey = '';
   let lastStyledSector = -1;
   let gameRef: TitanDriftGame | null = null;
+
+  // Dirty-check HUD cache so 30Hz HUD ticks avoid DOM thrashing / forced reflows that degrade thumb pad responsiveness
+  let prevScreen = '';
+  let prevScore = -1;
+  let prevHighScore = -1;
+  let prevWaveText = '';
+  let prevCombo = -1;
+  let prevLives = -1;
+  let prevMaxLives = -1;
+  let prevMuted: boolean | null = null;
+  let prevAutoFire: boolean | null = null;
+  let prevShieldPct = -1;
+  let prevShieldStateKey = '';
+  let prevSpreadStateKey = '';
+  let prevAimPadKey = '';
+  let prevRailPct = -1;
+  let prevRailFull: boolean | null = null;
+  let prevDodgeKey = '';
+  let prevBossVisible: boolean | null = null;
+  let prevBossName = '';
+  let prevBossTimerText = '';
+  let prevBossPortsText = '';
+  let prevGoKey = '';
 
   const applyFlightSuitCardStyle = (sectorNumber: number): void => {
     if (sectorNumber === lastStyledSector) return;
@@ -151,12 +175,15 @@ async function boot(): Promise<void> {
     latestState = s;
     applyFlightSuitCardStyle(s.sector);
 
-    // Screens
-    titleOverlay.classList.toggle('hidden', s.screen !== 'title');
-    upgradeOverlay.classList.toggle('hidden', s.screen !== 'upgrade');
-    pauseOverlay.classList.toggle('hidden', s.screen !== 'paused');
-    gameoverOverlay.classList.toggle('hidden', s.screen !== 'gameover');
-    hudRoot.classList.toggle('hidden', s.screen === 'title');
+    // Screens (only toggle classes when screen transitions)
+    if (s.screen !== prevScreen) {
+      prevScreen = s.screen;
+      titleOverlay.classList.toggle('hidden', s.screen !== 'title');
+      upgradeOverlay.classList.toggle('hidden', s.screen !== 'upgrade');
+      pauseOverlay.classList.toggle('hidden', s.screen !== 'paused');
+      gameoverOverlay.classList.toggle('hidden', s.screen !== 'gameover');
+      hudRoot.classList.toggle('hidden', s.screen === 'title');
+    }
 
     // Render Overclock Upgrade cards only when choices change
     if (s.screen === 'upgrade' && s.pendingUpgrades.length > 0) {
@@ -184,160 +211,233 @@ async function boot(): Promise<void> {
     }
 
     const showTouch = s.screen === 'playing' && touchDetected;
-    touchControls.classList.toggle('hidden', !showTouch);
-    hudBottomRow.classList.toggle('touch-active', showTouch);
-    if (!showTouch && wasTouchShown) {
-      resetJoypadVisuals();
+    if (showTouch !== wasTouchShown) {
+      touchControls.classList.toggle('hidden', !showTouch);
+      hudBottomRow.classList.toggle('touch-active', showTouch);
+      if (showTouch) {
+        invalidatePadMetrics();
+      } else {
+        resetJoypadVisuals();
+      }
+      wasTouchShown = showTouch;
     }
-    wasTouchShown = showTouch;
 
-    // Update upper-right aim pad heat ring & 10s overheat cooldown indicator directly on the pad
+    // Update upper-right aim pad heat ring & 10s overheat cooldown indicator ONLY when visibly changed
     const overheated = s.player.spreadOverheated;
     const heat = s.player.spreadHeat;
     const ventReady = s.player.spreadVentReady;
-    touchAimpad.classList.toggle('overheated', overheated);
-    if (overheated) {
-      const coolRatio = Math.max(0, Math.min(1, s.player.spreadCooldownLeft / Math.max(s.player.spreadCooldownMax, 0.1)));
-      if (aimpadHeatArc) {
-        aimpadHeatArc.style.strokeDashoffset = `${(AIM_RING_CIRCUMFERENCE * (1 - coolRatio)).toFixed(2)}`;
+    const heatStep = Math.round(heat * 100);
+    const coolSec = overheated ? Math.ceil(s.player.spreadCooldownLeft) : 0;
+    const coolPct = overheated
+      ? Math.round(Math.max(0, Math.min(1, s.player.spreadCooldownLeft / Math.max(s.player.spreadCooldownMax, 0.1))) * 100)
+      : 0;
+    const aimPadKey = `${overheated ? 1 : 0}|${heatStep}|${coolSec}|${coolPct}|${ventReady ? 1 : 0}|${s.player.spreadActive ? 1 : 0}`;
+    if (aimPadKey !== prevAimPadKey) {
+      prevAimPadKey = aimPadKey;
+      touchAimpad.classList.toggle('overheated', overheated);
+      if (overheated) {
+        const coolRatio = coolPct / 100;
+        if (aimpadHeatArc) {
+          aimpadHeatArc.style.strokeDashoffset = `${(AIM_RING_CIRCUMFERENCE * (1 - coolRatio)).toFixed(2)}`;
+        }
+        aimpadCooldownText.textContent = `${coolSec}s`;
+        aimpadCooldownText.classList.remove('hidden');
+        aimpadLabel.textContent = 'COOLING';
+        touchAimpad.style.removeProperty('--aim-color');
+        touchAimpad.style.removeProperty('--aim-glow');
+        touchAimpad.style.removeProperty('--aim-tint');
+      } else {
+        const palette = computeHeatPalette(heat);
+        touchAimpad.style.setProperty('--aim-color', palette.hex);
+        touchAimpad.style.setProperty('--aim-glow', palette.glow);
+        touchAimpad.style.setProperty('--aim-tint', palette.tint);
+        if (aimpadHeatArc) {
+          aimpadHeatArc.style.strokeDashoffset = `${(AIM_RING_CIRCUMFERENCE * (1 - heat)).toFixed(2)}`;
+        }
+        aimpadCooldownText.classList.add('hidden');
+        aimpadLabel.textContent = ventReady ? 'VENT!' : s.player.spreadActive ? 'SPREAD' : 'AIM';
       }
-      aimpadCooldownText.textContent = `${Math.ceil(s.player.spreadCooldownLeft)}s`;
-      aimpadCooldownText.classList.remove('hidden');
-      aimpadLabel.textContent = 'COOLING';
-      touchAimpad.style.removeProperty('--aim-color');
-      touchAimpad.style.removeProperty('--aim-glow');
-      touchAimpad.style.removeProperty('--aim-tint');
-    } else {
-      const palette = computeHeatPalette(heat);
-      touchAimpad.style.setProperty('--aim-color', palette.hex);
-      touchAimpad.style.setProperty('--aim-glow', palette.glow);
-      touchAimpad.style.setProperty('--aim-tint', palette.tint);
-      if (aimpadHeatArc) {
-        aimpadHeatArc.style.strokeDashoffset = `${(AIM_RING_CIRCUMFERENCE * (1 - heat)).toFixed(2)}`;
-      }
-      aimpadCooldownText.classList.add('hidden');
-      aimpadLabel.textContent = ventReady ? 'VENT!' : s.player.spreadActive ? 'SPREAD' : 'AIM';
     }
 
-    elTitleBest.textContent = s.highScore > 0 ? `BEST SCORE ${s.highScore.toLocaleString()}` : 'DREADNOUGHT ASSAULT';
+    if (s.highScore !== prevHighScore) {
+      prevHighScore = s.highScore;
+      const bestFmt = s.highScore.toLocaleString();
+      elTitleBest.textContent = s.highScore > 0 ? `BEST SCORE ${bestFmt}` : 'DREADNOUGHT ASSAULT';
+      elBest.textContent = bestFmt;
+    }
 
-    // Top-left stats
-    elScore.textContent = s.score.toLocaleString();
-    elBest.textContent = s.highScore.toLocaleString();
-    elWave.textContent = s.endlessOverdrive
+    // Top-left stats (dirty-checked)
+    if (s.score !== prevScore) {
+      prevScore = s.score;
+      elScore.textContent = s.score.toLocaleString();
+    }
+    const waveText = s.endlessOverdrive
       ? `OD W${String(s.wave).padStart(2, '0')}`
       : `S${s.sector} W${s.waveInSector}`;
-    if (s.combo > 1) {
-      elCombo.textContent = `x${s.combo}`;
-      elCombo.classList.remove('hidden');
-    } else {
-      elCombo.classList.add('hidden');
+    if (waveText !== prevWaveText) {
+      prevWaveText = waveText;
+      elWave.textContent = waveText;
+    }
+    if (s.combo !== prevCombo) {
+      prevCombo = s.combo;
+      if (s.combo > 1) {
+        elCombo.textContent = `x${s.combo}`;
+        elCombo.classList.remove('hidden');
+      } else {
+        elCombo.classList.add('hidden');
+      }
     }
 
-    // Hull integrity pips
-    let pipsHtml = '';
-    for (let i = 0; i < s.maxLives; i++) {
-      pipsHtml += `<span class="hull-pip ${i < s.lives ? 'active' : ''}"></span>`;
+    // Hull integrity pips — ONLY rebuild DOM when lives or maxLives actually changes (prevents 30Hz forced reflow!)
+    if (s.lives !== prevLives || s.maxLives !== prevMaxLives) {
+      prevLives = s.lives;
+      prevMaxLives = s.maxLives;
+      let pipsHtml = '';
+      for (let i = 0; i < s.maxLives; i++) {
+        pipsHtml += `<span class="hull-pip ${i < s.lives ? 'active' : ''}"></span>`;
+      }
+      elHullPips.innerHTML = pipsHtml;
     }
-    elHullPips.innerHTML = pipsHtml;
 
     // Buttons state
-    btnMute.textContent = s.muted ? 'AUDIO OFF' : 'AUDIO ON';
-    btnMute.classList.toggle('dim', s.muted);
-    btnAutoFire.textContent = s.autoFire ? 'AUTO ON' : 'AUTO OFF';
-    btnAutoFire.classList.toggle('dim', !s.autoFire);
+    if (s.muted !== prevMuted) {
+      prevMuted = s.muted;
+      btnMute.textContent = s.muted ? 'AUDIO OFF' : 'AUDIO ON';
+      btnMute.classList.toggle('dim', s.muted);
+    }
+    if (s.autoFire !== prevAutoFire) {
+      prevAutoFire = s.autoFire;
+      btnAutoFire.textContent = s.autoFire ? 'AUTO ON' : 'AUTO OFF';
+      btnAutoFire.classList.toggle('dim', !s.autoFire);
+    }
 
     // Shield meter & active pulse feedback
     const shieldPct = Math.round(s.player.shieldCooldownPct * 100);
-    elShieldFill.style.width = `${shieldPct}%`;
-    const shieldFull = s.player.shieldReady && s.player.shieldCharges >= s.player.shieldMaxCharges;
-    const shieldPartial =
-      s.player.shieldReady && s.player.shieldCharges > 0 && s.player.shieldCharges < s.player.shieldMaxCharges;
-    elShieldFill.classList.toggle('ready', shieldFull);
-    elShieldFill.classList.toggle('partial', shieldPartial);
-    elShieldCard.classList.toggle('shield-pulsing', s.player.shieldPulseActive);
-    elShieldLabel.textContent = s.player.shieldPulseActive
-      ? 'DEFLECT PULSE!'
-      : s.player.shieldReady
-        ? `SHIELD ${s.player.shieldCharges}/${s.player.shieldMaxCharges} [C]`
-        : `RECHARGE ${shieldPct}%`;
+    const shieldStateKey = `${shieldPct}|${s.player.shieldReady ? 1 : 0}|${s.player.shieldCharges}|${s.player.shieldMaxCharges}|${s.player.shieldPulseActive ? 1 : 0}`;
+    if (shieldStateKey !== prevShieldStateKey) {
+      prevShieldStateKey = shieldStateKey;
+      if (shieldPct !== prevShieldPct) {
+        prevShieldPct = shieldPct;
+        elShieldFill.style.width = `${shieldPct}%`;
+      }
+      const shieldFull = s.player.shieldReady && s.player.shieldCharges >= s.player.shieldMaxCharges;
+      const shieldPartial =
+        s.player.shieldReady && s.player.shieldCharges > 0 && s.player.shieldCharges < s.player.shieldMaxCharges;
+      elShieldFill.classList.toggle('ready', shieldFull);
+      elShieldFill.classList.toggle('partial', shieldPartial);
+      elShieldCard.classList.toggle('shield-pulsing', s.player.shieldPulseActive);
+      elShieldLabel.textContent = s.player.shieldPulseActive
+        ? 'DEFLECT PULSE!'
+        : s.player.shieldReady
+          ? `SHIELD ${s.player.shieldCharges}/${s.player.shieldMaxCharges} [C]`
+          : `RECHARGE ${shieldPct}%`;
+    }
 
     // Desktop Wide-Spread Heat, Active Vent-Ready & Overheat Cooldown meter
-    elSpreadCard.classList.toggle('overheated', overheated);
-    elSpreadCard.classList.toggle('vent-ready', ventReady && !overheated);
-    elSpreadFill.classList.toggle('overheated', overheated);
-    if (overheated) {
-      const coolRatio = Math.max(0, Math.min(1, s.player.spreadCooldownLeft / Math.max(s.player.spreadCooldownMax, 0.1)));
-      elSpreadFill.style.width = `${Math.round(coolRatio * 100)}%`;
-      elSpreadFill.style.removeProperty('background');
-      elSpreadFill.style.removeProperty('box-shadow');
-      elSpreadCard.style.removeProperty('border-color');
-      elSpreadCard.style.removeProperty('box-shadow');
-      elSpreadValue.style.removeProperty('color');
-      elSpreadLabel.textContent = 'OVERHEAT';
-      elSpreadValue.textContent = `${s.player.spreadCooldownLeft.toFixed(1)}s`;
-    } else {
-      const heatPct = Math.round(heat * 100);
-      const palette = computeHeatPalette(heat);
-      elSpreadFill.style.width = `${heatPct}%`;
-      elSpreadFill.style.background = palette.hex;
-      elSpreadFill.style.boxShadow = heatPct > 2 ? `0 0 12px ${palette.glow}` : 'none';
-      if (ventReady) {
-        elSpreadLabel.textContent = 'TAP DODGE/V: VENT!';
-        elSpreadValue.textContent = `${heatPct}%`;
-        elSpreadValue.style.color = '#ffd426';
+    const coolDec = overheated ? s.player.spreadCooldownLeft.toFixed(1) : '';
+    const spreadStateKey = `${overheated ? 1 : 0}|${ventReady ? 1 : 0}|${heatStep}|${coolDec}|${s.player.spreadActive ? 1 : 0}`;
+    if (spreadStateKey !== prevSpreadStateKey) {
+      prevSpreadStateKey = spreadStateKey;
+      elSpreadCard.classList.toggle('overheated', overheated);
+      elSpreadCard.classList.toggle('vent-ready', ventReady && !overheated);
+      elSpreadFill.classList.toggle('overheated', overheated);
+      if (overheated) {
+        const coolRatio = Math.max(0, Math.min(1, s.player.spreadCooldownLeft / Math.max(s.player.spreadCooldownMax, 0.1)));
+        elSpreadFill.style.width = `${Math.round(coolRatio * 100)}%`;
+        elSpreadFill.style.removeProperty('background');
+        elSpreadFill.style.removeProperty('box-shadow');
+        elSpreadCard.style.removeProperty('border-color');
+        elSpreadCard.style.removeProperty('box-shadow');
+        elSpreadValue.style.removeProperty('color');
+        elSpreadLabel.textContent = 'OVERHEAT';
+        elSpreadValue.textContent = `${coolDec}s`;
       } else {
-        if (s.player.spreadActive || heatPct > 2) {
-          elSpreadCard.style.borderColor = palette.hex;
-          elSpreadCard.style.boxShadow = `0 0 14px ${palette.glow}`;
-          elSpreadValue.style.color = palette.hex;
+        const palette = computeHeatPalette(heat);
+        elSpreadFill.style.width = `${heatStep}%`;
+        elSpreadFill.style.background = palette.hex;
+        elSpreadFill.style.boxShadow = heatStep > 2 ? `0 0 12px ${palette.glow}` : 'none';
+        if (ventReady) {
+          elSpreadLabel.textContent = 'TAP DODGE/V: VENT!';
+          elSpreadValue.textContent = `${heatStep}%`;
+          elSpreadValue.style.color = '#ffd426';
         } else {
-          elSpreadCard.style.removeProperty('border-color');
-          elSpreadCard.style.removeProperty('box-shadow');
-          elSpreadValue.style.removeProperty('color');
+          if (s.player.spreadActive || heatStep > 2) {
+            elSpreadCard.style.borderColor = palette.hex;
+            elSpreadCard.style.boxShadow = `0 0 14px ${palette.glow}`;
+            elSpreadValue.style.color = palette.hex;
+          } else {
+            elSpreadCard.style.removeProperty('border-color');
+            elSpreadCard.style.removeProperty('box-shadow');
+            elSpreadValue.style.removeProperty('color');
+          }
+          elSpreadLabel.textContent = s.player.spreadActive ? 'SPREAD ACTIVE' : 'SPREAD LMB';
+          elSpreadValue.textContent = heatStep > 0 ? `${heatStep}%` : 'READY';
         }
-        elSpreadLabel.textContent = s.player.spreadActive ? 'SPREAD ACTIVE' : 'SPREAD LMB';
-        elSpreadValue.textContent = heatPct > 0 ? `${heatPct}%` : 'READY';
       }
     }
 
     // Rail gun charge meter
     const railPct = Math.round(s.player.railCharge * 100);
-    elRailFill.style.width = `${railPct}%`;
     const railFull = s.player.railCharge >= 0.85;
-    elRailFill.classList.toggle('charged', railFull);
-    elRailLabel.textContent = railFull ? 'RAIL ARMED!' : railPct > 0 ? `CHARGING ${railPct}%` : 'RAIL GUN';
+    if (railPct !== prevRailPct || railFull !== prevRailFull) {
+      prevRailPct = railPct;
+      prevRailFull = railFull;
+      elRailFill.style.width = `${railPct}%`;
+      elRailFill.classList.toggle('charged', railFull);
+      elRailLabel.textContent = railFull ? 'RAIL ARMED!' : railPct > 0 ? `CHARGING ${railPct}%` : 'RAIL GUN';
+    }
 
     // Dodge ready badge
-    elDodgeBadge.textContent = ventReady
-      ? 'VENT READY!'
-      : s.player.dodging
-        ? 'THRUSTING'
-        : s.player.dodgeReady
-          ? 'DODGE READY'
-          : 'COOLING';
-    elDodgeBadge.classList.toggle('ready', (s.player.dodgeReady && !s.player.dodging) || ventReady);
-    elDodgeBadge.classList.toggle('active', s.player.dodging);
+    const dodgeKey = `${ventReady ? 1 : 0}|${s.player.dodging ? 1 : 0}|${s.player.dodgeReady ? 1 : 0}`;
+    if (dodgeKey !== prevDodgeKey) {
+      prevDodgeKey = dodgeKey;
+      elDodgeBadge.textContent = ventReady
+        ? 'VENT READY!'
+        : s.player.dodging
+          ? 'THRUSTING'
+          : s.player.dodgeReady
+            ? 'DODGE READY'
+            : 'COOLING';
+      elDodgeBadge.classList.toggle('ready', (s.player.dodgeReady && !s.player.dodging) || ventReady);
+      elDodgeBadge.classList.toggle('active', s.player.dodging);
+    }
 
     // Boss panel
-    if (s.bossActive && !s.bossDying) {
-      elBossPanel.classList.remove('hidden');
-      elBossName.textContent = s.bossName;
-      elBossTimer.textContent = `${s.bossTimeLeft.toFixed(1)}s`;
-      elBossTimer.classList.toggle('urgent', s.bossTimeLeft < 10);
-      const timerPct = Math.max(0, Math.min(100, (s.bossTimeLeft / Math.max(s.bossMaxTime, 1)) * 100));
-      elBossTimerFill.style.width = `${timerPct}%`;
-      elBossPorts.textContent = `THERMAL PORTS ${s.bossPortsRemaining}/${s.bossPortsTotal}`;
-    } else {
-      elBossPanel.classList.add('hidden');
+    const bossVisible = s.bossActive && !s.bossDying;
+    if (bossVisible !== prevBossVisible) {
+      prevBossVisible = bossVisible;
+      elBossPanel.classList.toggle('hidden', !bossVisible);
+    }
+    if (bossVisible) {
+      if (s.bossName !== prevBossName) {
+        prevBossName = s.bossName;
+        elBossName.textContent = s.bossName;
+      }
+      const timerText = `${s.bossTimeLeft.toFixed(1)}s`;
+      if (timerText !== prevBossTimerText) {
+        prevBossTimerText = timerText;
+        elBossTimer.textContent = timerText;
+        elBossTimer.classList.toggle('urgent', s.bossTimeLeft < 10);
+        const timerPct = Math.max(0, Math.min(100, (s.bossTimeLeft / Math.max(s.bossMaxTime, 1)) * 100));
+        elBossTimerFill.style.width = `${timerPct}%`;
+      }
+      const portsText = `THERMAL PORTS ${s.bossPortsRemaining}/${s.bossPortsTotal}`;
+      if (portsText !== prevBossPortsText) {
+        prevBossPortsText = portsText;
+        elBossPorts.textContent = portsText;
+      }
     }
 
     // Game Over stats
     if (s.screen === 'gameover') {
-      elGoScore.textContent = s.score.toLocaleString();
-      elGoBest.textContent = s.highScore.toLocaleString();
-      elGoWave.textContent = `S${s.sector} // WAVE ${String(s.wave).padStart(2, '0')}`;
-      elGoReason.textContent = s.gameOverReason || 'FLIGHT SUIT CRITICAL';
+      const goKey = `${s.score}|${s.highScore}|${s.sector}|${s.wave}|${s.gameOverReason}`;
+      if (goKey !== prevGoKey) {
+        prevGoKey = goKey;
+        elGoScore.textContent = s.score.toLocaleString();
+        elGoBest.textContent = s.highScore.toLocaleString();
+        elGoWave.textContent = `S${s.sector} // WAVE ${String(s.wave).padStart(2, '0')}`;
+        elGoReason.textContent = s.gameOverReason || 'FLIGHT SUIT CRITICAL';
+      }
     }
   };
 
@@ -390,6 +490,9 @@ async function boot(): Promise<void> {
     },
     getPoolStats() {
       return game.getPoolStats();
+    },
+    getHologramPoolStats() {
+      return game.getHologramPoolStats();
     },
     getDeviceType() {
       return game.getDeviceType();
@@ -485,9 +588,45 @@ async function boot(): Promise<void> {
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
   // --- Touch-First 4-Way Virtual Joypad (Left / Right / Up / Down) ---
+  // Cached pad geometry avoids synchronous getBoundingClientRect() forced reflows on every pointermove!
   let activeJoypadPointerId: number | null = null;
   let activeAimPadPointerId: number | null = null;
   let activeRailPointerId: number | null = null;
+
+  interface PadMetrics {
+    centerX: number;
+    centerY: number;
+    maxRadius: number;
+  }
+  let joypadMetrics: PadMetrics | null = null;
+  let aimpadMetrics: PadMetrics | null = null;
+
+  const measureJoypad = (): PadMetrics => {
+    const rect = touchJoypad.getBoundingClientRect();
+    joypadMetrics = {
+      centerX: rect.left + rect.width * 0.5,
+      centerY: rect.top + rect.height * 0.5,
+      maxRadius: Math.max(rect.width * 0.34, 30),
+    };
+    return joypadMetrics;
+  };
+
+  const measureAimpad = (): PadMetrics => {
+    const rect = touchAimpad.getBoundingClientRect();
+    aimpadMetrics = {
+      centerX: rect.left + rect.width * 0.5,
+      centerY: rect.top + rect.height * 0.5,
+      maxRadius: Math.max(rect.width * 0.35, 24),
+    };
+    return aimpadMetrics;
+  };
+
+  invalidatePadMetrics = (): void => {
+    joypadMetrics = null;
+    aimpadMetrics = null;
+  };
+  window.addEventListener('resize', invalidatePadMetrics, { passive: true });
+  window.addEventListener('orientationchange', invalidatePadMetrics, { passive: true });
 
   const setJoypadDirectionVisuals = (kx: number, ky: number, outX: number, outY: number, active: boolean): void => {
     touchJoypad.classList.toggle('active', active);
@@ -529,30 +668,38 @@ async function boot(): Promise<void> {
     }
   };
 
+  const latestPointerCoords = (e: PointerEvent): [number, number] => {
+    const coalesced = typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : null;
+    if (coalesced && coalesced.length > 0) {
+      const last = coalesced[coalesced.length - 1];
+      return [last.clientX, last.clientY];
+    }
+    return [e.clientX, e.clientY];
+  };
+
   const updateJoypadFromPoint = (clientX: number, clientY: number): void => {
-    const rect = touchJoypad.getBoundingClientRect();
-    const centerX = rect.left + rect.width * 0.5;
-    const centerY = rect.top + rect.height * 0.5;
-    const maxRadius = Math.max(rect.width * 0.34, 30);
-
-    const dx = clientX - centerX;
-    const dy = clientY - centerY;
+    const m = joypadMetrics ?? measureJoypad();
+    const dx = clientX - m.centerX;
+    const dy = clientY - m.centerY;
     const dist = Math.hypot(dx, dy);
-    const clampedDist = Math.min(dist, maxRadius);
-    const angle = Math.atan2(dy, dx);
+    const clampedDist = Math.min(dist, m.maxRadius);
+    const invDist = dist > 0.001 ? 1 / dist : 0;
+    const dirX = dx * invDist;
+    const dirY = dy * invDist;
 
-    const kx = dist > 0.001 ? Math.cos(angle) * clampedDist : 0;
-    const ky = dist > 0.001 ? Math.sin(angle) * clampedDist : 0;
+    const kx = dirX * clampedDist;
+    const ky = dirY * clampedDist;
 
-    // Screen Y is downward, flight altitude Y is upward -> invert ky
-    const rawMag = clampedDist / maxRadius;
-    const deadzone = 0.12;
+    // Screen Y is downward, flight altitude Y is upward -> invert dirY
+    // Snappy 6% deadzone (matches aimpad) for immediate thumb response
+    const rawMag = clampedDist / m.maxRadius;
+    const deadzone = 0.06;
     let outX = 0;
     let outY = 0;
     if (rawMag > deadzone) {
       const scaledMag = (rawMag - deadzone) / (1 - deadzone);
-      outX = Math.cos(angle) * scaledMag;
-      outY = -Math.sin(angle) * scaledMag;
+      outX = dirX * scaledMag;
+      outY = -dirY * scaledMag;
     }
 
     setJoypadDirectionVisuals(kx, ky, outX, outY, true);
@@ -564,6 +711,7 @@ async function boot(): Promise<void> {
     audio.unlock();
     if (activeJoypadPointerId !== null && activeJoypadPointerId !== e.pointerId) return;
     activeJoypadPointerId = e.pointerId;
+    measureJoypad();
     try {
       touchJoypadZone.setPointerCapture(e.pointerId);
     } catch {
@@ -575,7 +723,8 @@ async function boot(): Promise<void> {
   touchJoypadZone.addEventListener('pointermove', (e) => {
     if (e.pointerId !== activeJoypadPointerId) return;
     e.preventDefault();
-    updateJoypadFromPoint(e.clientX, e.clientY);
+    const [cx, cy] = latestPointerCoords(e);
+    updateJoypadFromPoint(cx, cy);
   });
 
   const endJoypad = (e: PointerEvent): void => {
@@ -584,32 +733,31 @@ async function boot(): Promise<void> {
   };
   touchJoypadZone.addEventListener('pointerup', endJoypad);
   touchJoypadZone.addEventListener('pointercancel', endJoypad);
+  touchJoypadZone.addEventListener('lostpointercapture', endJoypad);
 
   // --- Upper-Right Fine-Tune Aim Thumb Pad (Multi-Touch) ---
   const updateAimPadFromPoint = (clientX: number, clientY: number): void => {
-    const rect = touchAimpad.getBoundingClientRect();
-    const centerX = rect.left + rect.width * 0.5;
-    const centerY = rect.top + rect.height * 0.5;
-    const maxRadius = Math.max(rect.width * 0.35, 24);
-
-    const dx = clientX - centerX;
-    const dy = clientY - centerY;
+    const m = aimpadMetrics ?? measureAimpad();
+    const dx = clientX - m.centerX;
+    const dy = clientY - m.centerY;
     const dist = Math.hypot(dx, dy);
-    const clampedDist = Math.min(dist, maxRadius);
-    const angle = Math.atan2(dy, dx);
+    const clampedDist = Math.min(dist, m.maxRadius);
+    const invDist = dist > 0.001 ? 1 / dist : 0;
+    const dirX = dx * invDist;
+    const dirY = dy * invDist;
 
-    const kx = dist > 0.001 ? Math.cos(angle) * clampedDist : 0;
-    const ky = dist > 0.001 ? Math.sin(angle) * clampedDist : 0;
+    const kx = dirX * clampedDist;
+    const ky = dirY * clampedDist;
 
     // Low deadzone for responsive fine-tuning; invert screen Y -> world Y
-    const rawMag = clampedDist / maxRadius;
-    const deadzone = 0.06;
+    const rawMag = clampedDist / m.maxRadius;
+    const deadzone = 0.05;
     let outX = 0;
     let outY = 0;
     if (rawMag > deadzone) {
       const scaledMag = (rawMag - deadzone) / (1 - deadzone);
-      outX = Math.cos(angle) * scaledMag;
-      outY = -Math.sin(angle) * scaledMag;
+      outX = dirX * scaledMag;
+      outY = -dirY * scaledMag;
     }
 
     setAimPadVisuals(kx, ky, outX, outY, true);
@@ -621,6 +769,7 @@ async function boot(): Promise<void> {
     audio.unlock();
     if (activeAimPadPointerId !== null && activeAimPadPointerId !== e.pointerId) return;
     activeAimPadPointerId = e.pointerId;
+    measureAimpad();
     try {
       touchAimpadZone.setPointerCapture(e.pointerId);
     } catch {
@@ -632,7 +781,8 @@ async function boot(): Promise<void> {
   touchAimpadZone.addEventListener('pointermove', (e) => {
     if (e.pointerId !== activeAimPadPointerId) return;
     e.preventDefault();
-    updateAimPadFromPoint(e.clientX, e.clientY);
+    const [cx, cy] = latestPointerCoords(e);
+    updateAimPadFromPoint(cx, cy);
   });
 
   const endAimPad = (e: PointerEvent): void => {
@@ -641,6 +791,20 @@ async function boot(): Promise<void> {
   };
   touchAimpadZone.addEventListener('pointerup', endAimPad);
   touchAimpadZone.addEventListener('pointercancel', endAimPad);
+  touchAimpadZone.addEventListener('lostpointercapture', endAimPad);
+
+  // Safety fallback so pointer releases outside capture zones never lock out thumb pads
+  const releaseStuckPointers = (e: PointerEvent): void => {
+    if (e.pointerId === activeJoypadPointerId) resetMoveJoypad();
+    if (e.pointerId === activeAimPadPointerId) resetAimPad();
+    if (e.pointerId === activeRailPointerId) {
+      activeRailPointerId = null;
+      game.setTouchRail(false);
+      btnTouchRail.classList.remove('charging');
+    }
+  };
+  window.addEventListener('pointerup', releaseStuckPointers);
+  window.addEventListener('pointercancel', releaseStuckPointers);
 
   btnTouchDodge.addEventListener('pointerdown', (e) => {
     e.preventDefault();
@@ -669,6 +833,7 @@ async function boot(): Promise<void> {
   };
   btnTouchRail.addEventListener('pointerup', endRail);
   btnTouchRail.addEventListener('pointercancel', endRail);
+  btnTouchRail.addEventListener('lostpointercapture', endRail);
 }
 
 boot().catch((err) => {

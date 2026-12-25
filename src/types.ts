@@ -13,10 +13,39 @@ export interface PoolCategoryStats {
   parkedAtYMinus10000: number;
 }
 
+export interface HologramPoolConfig {
+  poolFile: string;
+  label: string;
+  prewarmSectors: readonly string[];
+  overdriveSlotCount: number;
+  bevelSegments: number;
+  ringSegments: number;
+  cameraZDist: number;
+  spinRateScale: number;
+  holdSeconds: number;
+  fadeSeconds: number;
+  cyanHex: number;
+}
+
+export interface HologramPoolStats {
+  poolFile: string;
+  deviceType: DeviceType;
+  parkY: number;
+  separateFromGraphicsPool: boolean;
+  total: number;
+  active: number;
+  parked: number;
+  parkedAtYMinus10000: number;
+  activeLabel: string | null;
+  prewarmedLabels: string[];
+  totalTriangles: number;
+}
+
 export interface LevelPoolStats {
   levelName: string;
   deviceType: DeviceType;
   poolFile: string;
+  hologramPoolFile: string;
   parkY: number;
   characters: PoolCategoryStats;
   projectiles: PoolCategoryStats;
@@ -143,6 +172,7 @@ export interface GameStateSnapshot {
   deviceType: DeviceType;
   levelName: string;
   poolFile: string;
+  hologramPoolFile: string;
   imagesDir: string;
   score: number;
   highScore: number;
@@ -228,6 +258,7 @@ export interface GameHandle {
   setTouchAimOffset(nx: number, ny: number, active: boolean): void;
   getTelemetry(): TelemetrySnapshot;
   getPoolStats(): LevelPoolStats;
+  getHologramPoolStats(): HologramPoolStats;
   getDeviceType(): DeviceType;
 }
 

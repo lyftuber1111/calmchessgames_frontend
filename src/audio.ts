@@ -14,10 +14,10 @@ const midiToHz = (midi: number): number => 440 * Math.pow(2, (midi - 69) / 12);
 
 const MASTER_GAIN = 0.94;
 const SFX_GAIN = 1.05;
-const BGM_GAIN_WAVE = 0.8;
-const BGM_GAIN_BOSS = 0.9;
-const BGM_BPM_WAVE = 152;
-const BGM_BPM_BOSS = 164;
+const BGM_GAIN_WAVE = 0.82;
+const BGM_GAIN_BOSS = 0.92;
+const BGM_BPM_WAVE = 126; // Prompt g: Driving dark cyberpunk/synthwave-orchestral (122-134 BPM, D minor)
+const BGM_BPM_BOSS = 134;
 
 // Heavy, driving E-Minor / E-Phrygian rolling cyberpunk synth bassline (16th-note grid, E2 = MIDI 40)
 const ACID_PATTERNS: AcidStep[][] = [
@@ -223,6 +223,9 @@ export class ArcadeAudio {
   private bgmWanted = false;
   private bgmPaused = false;
   private bgmBossMode = false;
+  private bgmCombatMix = 0; // Layer 2 (Active Combat / x4+ Combo) 0..1
+  private bgmCriticalTension = false; // Layer 4 (1-Hull / Overheat Tension)
+  private bgmBossDropUntil = 0; // 0.5s silence drop-out + Dreadnought Warp Horn BWAAMM
   private bgmTimerId: number | null = null;
   private bgmNextNoteTime = 0;
   private bgmStep = 0; // 0..255 (16 bars x 16 steps)
@@ -398,6 +401,7 @@ export class ArcadeAudio {
   }
 
   public setBossIntensity(active: boolean): void {
+    const justArrived = active && !this.bgmBossMode;
     this.bgmBossMode = active;
     if (this.ctx) {
       const now = this.ctx.currentTime;
@@ -406,10 +410,148 @@ export class ArcadeAudio {
         const dottedEighth = (60 / bpm / 4) * 3;
         this.bgmDelayNode.delayTime.setTargetAtTime(dottedEighth, now, 0.12);
       }
-      if (this.bgmGain && this.bgmWanted && !this.bgmPaused) {
+      if (justArrived && this.bgmGain && !this.muted) {
+        // Prompt g Layer 3: Instant 0.5s silence drop-out followed by massive low-brass Dreadnought Warp Horn (BWAAMM)!
+        this.bgmBossDropUntil = now + 0.52;
+        this.bgmGain.gain.cancelScheduledValues(now);
+        this.bgmGain.gain.setValueAtTime(0.001, now);
+        this.bgmGain.gain.setValueAtTime(0.001, now + 0.48);
+        this.bgmGain.gain.linearRampToValueAtTime(BGM_GAIN_BOSS, now + 0.62);
+        this.playDreadnoughtWarpHorn(now + 0.5);
+      } else if (this.bgmGain && this.bgmWanted && !this.bgmPaused) {
         const targetGain = active ? BGM_GAIN_BOSS : BGM_GAIN_WAVE;
         this.bgmGain.gain.setTargetAtTime(targetGain, now, 0.14);
       }
+    }
+  }
+
+  /**
+   * Prompt g: Real-time 4-layer adaptive dark sci-fi soundtrack controller.
+   */
+  public updateMusicState(combo: number, bossActive: boolean, criticalTension: boolean): void {
+    const targetCombat = combo >= 4 || bossActive ? 1.0 : combo >= 2 ? 0.55 : 0.2;
+    this.bgmCombatMix += (targetCombat - this.bgmCombatMix) * 0.08;
+    this.bgmCriticalTension = criticalTension;
+    if (this.ctx && this.bgmFilter && this.bgmWanted && !this.bgmPaused) {
+      const now = this.ctx.currentTime;
+      if (criticalTension) {
+        // Layer 4: Subtle low-pass tension frequency sweep when at 1-Hull or Overheated
+        const sweep = 1400 + 900 * Math.sin(now * 3.8);
+        this.bgmFilter.frequency.setTargetAtTime(sweep, now, 0.08);
+      } else {
+        this.bgmFilter.frequency.setTargetAtTime(19500, now, 0.15);
+      }
+    }
+  }
+
+  private playDreadnoughtWarpHorn(startTime: number): void {
+    if (!this.ctx || !this.sfxGain || this.muted) return;
+    // Massive low-brass D1 (36.7Hz) + D2 (73.4Hz) + A2 (110Hz) Dreadnought Warp Horn ("BWAAMM")
+    const freqs = [36.71, 73.42, 74.1, 110.0, 146.83];
+    const dur = 1.65;
+    for (let i = 0; i < freqs.length; i++) {
+      const osc = this.ctx.createOscillator();
+      const lp = this.ctx.createBiquadFilter();
+      const g = this.ctx.createGain();
+      osc.type = i < 3 ? 'sawtooth' : 'triangle';
+      osc.frequency.setValueAtTime(freqs[i] * 1.04, startTime);
+      osc.frequency.exponentialRampToValueAtTime(freqs[i] * 0.96, startTime + dur);
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(980, startTime);
+      lp.frequency.exponentialRampToValueAtTime(220, startTime + dur);
+      g.gain.setValueAtTime(0.001, startTime);
+      g.gain.linearRampToValueAtTime(i < 2 ? 0.24 : 0.11, startTime + 0.12);
+      g.gain.exponentialRampToValueAtTime(0.001, startTime + dur);
+      osc.connect(lp).connect(g).connect(this.sfxGain);
+      osc.start(startTime);
+      osc.stop(startTime + dur + 0.05);
+    }
+  }
+
+  private scheduleDarkSciFiLayers(globalStep: number, time: number, stepDur: number): void {
+    if (!this.ctx || !this.bgmBus || time < this.bgmBossDropUntil) return;
+    const stepInBar = globalStep % 16;
+    const bar = Math.floor(globalStep / 16) % 4;
+    // D minor dark sci-fi progression: Dm -> Bb -> C -> A7 (MIDI: 38, 34, 36, 33)
+    const rootMidi = [38, 34, 36, 33][bar];
+
+    // Layer 1 (Cruising / Base): Deep pulsing analog Reese sub-bass + moody dark synth pad on bar downbeat
+    if (stepInBar === 0) {
+      const baseHz = midiToHz(rootMidi);
+      for (const detune of [-7, 7]) {
+        const osc = this.ctx.createOscillator();
+        const lp = this.ctx.createBiquadFilter();
+        const g = this.ctx.createGain();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(baseHz, time);
+        osc.detune.setValueAtTime(detune, time);
+        lp.type = 'lowpass';
+        lp.frequency.setValueAtTime(260, time);
+        lp.frequency.linearRampToValueAtTime(420, time + stepDur * 8);
+        lp.frequency.linearRampToValueAtTime(210, time + stepDur * 15.5);
+        g.gain.setValueAtTime(0.14, time);
+        g.gain.exponentialRampToValueAtTime(0.001, time + stepDur * 15.8);
+        osc.connect(lp).connect(g).connect(this.bgmBus);
+        osc.start(time);
+        osc.stop(time + stepDur * 16);
+      }
+      // Shimmering dark D-minor pad chord (root + minor3 + fifth)
+      for (const semi of [12, 15, 19]) {
+        const pad = this.ctx.createOscillator();
+        const pg = this.ctx.createGain();
+        pad.type = 'triangle';
+        pad.frequency.setValueAtTime(midiToHz(rootMidi + semi), time);
+        pg.gain.setValueAtTime(0.001, time);
+        pg.gain.linearRampToValueAtTime(0.042, time + stepDur * 4);
+        pg.gain.exponentialRampToValueAtTime(0.001, time + stepDur * 15.8);
+        pad.connect(pg).connect(this.bgmBus);
+        pad.start(time);
+        pad.stop(time + stepDur * 16);
+      }
+    }
+
+    // Layer 2 (Active Combat / x4+ Combo): Gated dark synth arpeggios + industrial punch
+    if (this.bgmCombatMix > 0.35 && stepInBar % 2 === 0) {
+      const arpOffsets = [24, 27, 31, 36, 31, 27, 29, 24];
+      const note = rootMidi + arpOffsets[(stepInBar / 2) % arpOffsets.length];
+      const arp = this.ctx.createOscillator();
+      const ag = this.ctx.createGain();
+      arp.type = 'sawtooth';
+      arp.frequency.setValueAtTime(midiToHz(note), time);
+      ag.gain.setValueAtTime(0.055 * this.bgmCombatMix, time);
+      ag.gain.exponentialRampToValueAtTime(0.001, time + stepDur * 1.4);
+      arp.connect(ag).connect(this.bgmBus);
+      arp.start(time);
+      arp.stop(time + stepDur * 1.5);
+    }
+
+    // Layer 3 (Boss Arrival): Soaring dark synth-brass chords & double-time ostinato grit
+    if (this.bgmBossMode && (stepInBar === 0 || stepInBar === 6 || stepInBar === 12)) {
+      for (const semi of [12, 19, 24]) {
+        const br = this.ctx.createOscillator();
+        const bg = this.ctx.createGain();
+        br.type = 'sawtooth';
+        br.frequency.setValueAtTime(midiToHz(rootMidi + semi), time);
+        bg.gain.setValueAtTime(0.07, time);
+        bg.gain.exponentialRampToValueAtTime(0.001, time + stepDur * 4.5);
+        br.connect(bg).connect(this.bgmBus);
+        br.start(time);
+        br.stop(time + stepDur * 4.7);
+      }
+    }
+
+    // Layer 4 (Critical 1-Hull / Overheat Tension): Rhythmic sonar heartbeat cue
+    if (this.bgmCriticalTension && (stepInBar === 0 || stepInBar === 3 || stepInBar === 8 || stepInBar === 11)) {
+      const hb = this.ctx.createOscillator();
+      const hg = this.ctx.createGain();
+      hb.type = 'sine';
+      hb.frequency.setValueAtTime(stepInBar % 8 === 0 ? 78 : 62, time);
+      hb.frequency.exponentialRampToValueAtTime(34, time + 0.16);
+      hg.gain.setValueAtTime(0.22, time);
+      hg.gain.exponentialRampToValueAtTime(0.001, time + 0.18);
+      hb.connect(hg).connect(this.bgmBus);
+      hb.start(time);
+      hb.stop(time + 0.2);
     }
   }
 
@@ -466,7 +608,10 @@ export class ArcadeAudio {
     const lookahead = 0.12;
 
     while (this.bgmNextNoteTime < now + lookahead) {
-      this.scheduleStep(this.bgmStep, this.bgmNextNoteTime, stepDur);
+      this.scheduleDarkSciFiLayers(this.bgmStep, this.bgmNextNoteTime, stepDur);
+      if (this.bgmNextNoteTime >= this.bgmBossDropUntil && (this.bgmCombatMix > 0.35 || this.bgmBossMode)) {
+        this.scheduleStep(this.bgmStep, this.bgmNextNoteTime, stepDur);
+      }
       this.bgmNextNoteTime += stepDur;
       this.bgmStep = (this.bgmStep + 1) % 256; // 16 bars x 16 steps
     }

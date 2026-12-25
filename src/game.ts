@@ -1919,6 +1919,8 @@ export class TitanDriftGame {
     // Prompt b: Continuous harmonic hover-turbine hum scaling smoothly with movement speed & Kinetic Drift
     const speedNorm = Math.hypot(this.playerVel.x, this.playerVel.y, this.playerVel.z) / PLAYER_MOVE_SPEED;
     this.audio.updateHoverTurbine(speedNorm, this.dodgeTimer > 0);
+    // Prompt g: Real-time 4-layer adaptive dark sci-fi soundtrack (Reese base -> x4+ combat -> Boss drop-out/horn -> 1-hull/overheat tension)
+    this.audio.updateMusicState(this.combo, Boolean(this.boss && !this.boss.dying), this.lives <= 1 || this.spreadOverheated);
 
     // Thruster flame animation (boosts when dodging or climbing)
     const climbBoost = this.playerVel.y > 1.5 ? 0.55 : this.playerPos.y > 0.6 ? 0.25 : 0;

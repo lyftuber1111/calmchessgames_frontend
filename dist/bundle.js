@@ -4604,10 +4604,10 @@ async function loadDeviceLevelPack(deviceType) {
 var midiToHz = (midi) => 440 * Math.pow(2, (midi - 69) / 12);
 var MASTER_GAIN = 0.94;
 var SFX_GAIN = 1.05;
-var BGM_GAIN_WAVE = 0.8;
-var BGM_GAIN_BOSS = 0.9;
-var BGM_BPM_WAVE = 152;
-var BGM_BPM_BOSS = 164;
+var BGM_GAIN_WAVE = 0.82;
+var BGM_GAIN_BOSS = 0.92;
+var BGM_BPM_WAVE = 126;
+var BGM_BPM_BOSS = 134;
 var ACID_PATTERNS = [
   // Pattern 0: Relentless rolling octave pump (Section A)
   [
@@ -4804,6 +4804,12 @@ var ArcadeAudio = class {
   bgmWanted = false;
   bgmPaused = false;
   bgmBossMode = false;
+  bgmCombatMix = 0;
+  // Layer 2 (Active Combat / x4+ Combo) 0..1
+  bgmCriticalTension = false;
+  // Layer 4 (1-Hull / Overheat Tension)
+  bgmBossDropUntil = 0;
+  // 0.5s silence drop-out + Dreadnought Warp Horn BWAAMM
   bgmTimerId = null;
   bgmNextNoteTime = 0;
   bgmStep = 0;
@@ -4948,6 +4954,7 @@ var ArcadeAudio = class {
     }
   }
   setBossIntensity(active) {
+    const justArrived = active && !this.bgmBossMode;
     this.bgmBossMode = active;
     if (this.ctx) {
       const now = this.ctx.currentTime;
@@ -4956,10 +4963,132 @@ var ArcadeAudio = class {
         const dottedEighth = 60 / bpm / 4 * 3;
         this.bgmDelayNode.delayTime.setTargetAtTime(dottedEighth, now, 0.12);
       }
-      if (this.bgmGain && this.bgmWanted && !this.bgmPaused) {
+      if (justArrived && this.bgmGain && !this.muted) {
+        this.bgmBossDropUntil = now + 0.52;
+        this.bgmGain.gain.cancelScheduledValues(now);
+        this.bgmGain.gain.setValueAtTime(1e-3, now);
+        this.bgmGain.gain.setValueAtTime(1e-3, now + 0.48);
+        this.bgmGain.gain.linearRampToValueAtTime(BGM_GAIN_BOSS, now + 0.62);
+        this.playDreadnoughtWarpHorn(now + 0.5);
+      } else if (this.bgmGain && this.bgmWanted && !this.bgmPaused) {
         const targetGain = active ? BGM_GAIN_BOSS : BGM_GAIN_WAVE;
         this.bgmGain.gain.setTargetAtTime(targetGain, now, 0.14);
       }
+    }
+  }
+  /**
+   * Prompt g: Real-time 4-layer adaptive dark sci-fi soundtrack controller.
+   */
+  updateMusicState(combo, bossActive, criticalTension) {
+    const targetCombat = combo >= 4 || bossActive ? 1 : combo >= 2 ? 0.55 : 0.2;
+    this.bgmCombatMix += (targetCombat - this.bgmCombatMix) * 0.08;
+    this.bgmCriticalTension = criticalTension;
+    if (this.ctx && this.bgmFilter && this.bgmWanted && !this.bgmPaused) {
+      const now = this.ctx.currentTime;
+      if (criticalTension) {
+        const sweep = 1400 + 900 * Math.sin(now * 3.8);
+        this.bgmFilter.frequency.setTargetAtTime(sweep, now, 0.08);
+      } else {
+        this.bgmFilter.frequency.setTargetAtTime(19500, now, 0.15);
+      }
+    }
+  }
+  playDreadnoughtWarpHorn(startTime) {
+    if (!this.ctx || !this.sfxGain || this.muted) return;
+    const freqs = [36.71, 73.42, 74.1, 110, 146.83];
+    const dur = 1.65;
+    for (let i = 0; i < freqs.length; i++) {
+      const osc = this.ctx.createOscillator();
+      const lp = this.ctx.createBiquadFilter();
+      const g = this.ctx.createGain();
+      osc.type = i < 3 ? "sawtooth" : "triangle";
+      osc.frequency.setValueAtTime(freqs[i] * 1.04, startTime);
+      osc.frequency.exponentialRampToValueAtTime(freqs[i] * 0.96, startTime + dur);
+      lp.type = "lowpass";
+      lp.frequency.setValueAtTime(980, startTime);
+      lp.frequency.exponentialRampToValueAtTime(220, startTime + dur);
+      g.gain.setValueAtTime(1e-3, startTime);
+      g.gain.linearRampToValueAtTime(i < 2 ? 0.24 : 0.11, startTime + 0.12);
+      g.gain.exponentialRampToValueAtTime(1e-3, startTime + dur);
+      osc.connect(lp).connect(g).connect(this.sfxGain);
+      osc.start(startTime);
+      osc.stop(startTime + dur + 0.05);
+    }
+  }
+  scheduleDarkSciFiLayers(globalStep, time, stepDur) {
+    if (!this.ctx || !this.bgmBus || time < this.bgmBossDropUntil) return;
+    const stepInBar = globalStep % 16;
+    const bar = Math.floor(globalStep / 16) % 4;
+    const rootMidi = [38, 34, 36, 33][bar];
+    if (stepInBar === 0) {
+      const baseHz = midiToHz(rootMidi);
+      for (const detune of [-7, 7]) {
+        const osc = this.ctx.createOscillator();
+        const lp = this.ctx.createBiquadFilter();
+        const g = this.ctx.createGain();
+        osc.type = "sawtooth";
+        osc.frequency.setValueAtTime(baseHz, time);
+        osc.detune.setValueAtTime(detune, time);
+        lp.type = "lowpass";
+        lp.frequency.setValueAtTime(260, time);
+        lp.frequency.linearRampToValueAtTime(420, time + stepDur * 8);
+        lp.frequency.linearRampToValueAtTime(210, time + stepDur * 15.5);
+        g.gain.setValueAtTime(0.14, time);
+        g.gain.exponentialRampToValueAtTime(1e-3, time + stepDur * 15.8);
+        osc.connect(lp).connect(g).connect(this.bgmBus);
+        osc.start(time);
+        osc.stop(time + stepDur * 16);
+      }
+      for (const semi of [12, 15, 19]) {
+        const pad = this.ctx.createOscillator();
+        const pg = this.ctx.createGain();
+        pad.type = "triangle";
+        pad.frequency.setValueAtTime(midiToHz(rootMidi + semi), time);
+        pg.gain.setValueAtTime(1e-3, time);
+        pg.gain.linearRampToValueAtTime(0.042, time + stepDur * 4);
+        pg.gain.exponentialRampToValueAtTime(1e-3, time + stepDur * 15.8);
+        pad.connect(pg).connect(this.bgmBus);
+        pad.start(time);
+        pad.stop(time + stepDur * 16);
+      }
+    }
+    if (this.bgmCombatMix > 0.35 && stepInBar % 2 === 0) {
+      const arpOffsets = [24, 27, 31, 36, 31, 27, 29, 24];
+      const note = rootMidi + arpOffsets[stepInBar / 2 % arpOffsets.length];
+      const arp = this.ctx.createOscillator();
+      const ag = this.ctx.createGain();
+      arp.type = "sawtooth";
+      arp.frequency.setValueAtTime(midiToHz(note), time);
+      ag.gain.setValueAtTime(0.055 * this.bgmCombatMix, time);
+      ag.gain.exponentialRampToValueAtTime(1e-3, time + stepDur * 1.4);
+      arp.connect(ag).connect(this.bgmBus);
+      arp.start(time);
+      arp.stop(time + stepDur * 1.5);
+    }
+    if (this.bgmBossMode && (stepInBar === 0 || stepInBar === 6 || stepInBar === 12)) {
+      for (const semi of [12, 19, 24]) {
+        const br = this.ctx.createOscillator();
+        const bg = this.ctx.createGain();
+        br.type = "sawtooth";
+        br.frequency.setValueAtTime(midiToHz(rootMidi + semi), time);
+        bg.gain.setValueAtTime(0.07, time);
+        bg.gain.exponentialRampToValueAtTime(1e-3, time + stepDur * 4.5);
+        br.connect(bg).connect(this.bgmBus);
+        br.start(time);
+        br.stop(time + stepDur * 4.7);
+      }
+    }
+    if (this.bgmCriticalTension && (stepInBar === 0 || stepInBar === 3 || stepInBar === 8 || stepInBar === 11)) {
+      const hb = this.ctx.createOscillator();
+      const hg = this.ctx.createGain();
+      hb.type = "sine";
+      hb.frequency.setValueAtTime(stepInBar % 8 === 0 ? 78 : 62, time);
+      hb.frequency.exponentialRampToValueAtTime(34, time + 0.16);
+      hg.gain.setValueAtTime(0.22, time);
+      hg.gain.exponentialRampToValueAtTime(1e-3, time + 0.18);
+      hb.connect(hg).connect(this.bgmBus);
+      hb.start(time);
+      hb.stop(time + 0.2);
     }
   }
   setMuted(muted) {
@@ -5005,7 +5134,10 @@ var ArcadeAudio = class {
     const stepDur = 60 / bpm / 4;
     const lookahead = 0.12;
     while (this.bgmNextNoteTime < now + lookahead) {
-      this.scheduleStep(this.bgmStep, this.bgmNextNoteTime, stepDur);
+      this.scheduleDarkSciFiLayers(this.bgmStep, this.bgmNextNoteTime, stepDur);
+      if (this.bgmNextNoteTime >= this.bgmBossDropUntil && (this.bgmCombatMix > 0.35 || this.bgmBossMode)) {
+        this.scheduleStep(this.bgmStep, this.bgmNextNoteTime, stepDur);
+      }
       this.bgmNextNoteTime += stepDur;
       this.bgmStep = (this.bgmStep + 1) % 256;
     }
@@ -8037,6 +8169,7 @@ var TitanDriftGame = class {
     }
     const speedNorm = Math.hypot(this.playerVel.x, this.playerVel.y, this.playerVel.z) / PLAYER_MOVE_SPEED;
     this.audio.updateHoverTurbine(speedNorm, this.dodgeTimer > 0);
+    this.audio.updateMusicState(this.combo, Boolean(this.boss && !this.boss.dying), this.lives <= 1 || this.spreadOverheated);
     const climbBoost = this.playerVel.y > 1.5 ? 0.55 : this.playerPos.y > 0.6 ? 0.25 : 0;
     const flameScale = (this.dodgeTimer > 0 ? 2.2 : 1 + climbBoost) + Math.sin(this.elapsed * 32) * 0.18;
     for (const f of this.thrusterFlames) {

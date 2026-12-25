@@ -33,10 +33,10 @@ import type {
   TelemetrySnapshot,
 } from './types';
 
-// --- Tunable Arcade Constants (Calibrated in Meters) ---
-const DECK_HALF_WIDTH = 12.2;
-const PLAYER_Y_MIN = 0.0;
-const PLAYER_Y_MAX = 5.4;
+// --- Tunable Arcade Constants (Calibrated in Meters — Zero-Clipping 1920x1080 Safe Bounds) ---
+const DECK_HALF_WIDTH = 10.6;
+const PLAYER_Y_MIN = 0.22;
+const PLAYER_Y_MAX = 4.4;
 const PLAYER_DEFAULT_Z = 8.4;
 const PLAYER_Z_MIN = 1.8;
 const PLAYER_Z_MAX = 12.2;
@@ -184,6 +184,8 @@ export class TitanDriftGame {
   private dirLight!: THREE.DirectionalLight;
   private playerSpotLight!: THREE.SpotLight;
   private playerSpotTarget!: THREE.Object3D;
+  private hoverBounceLight!: THREE.PointLight;
+  private closeRangeRimLight!: THREE.PointLight;
 
   // Player rig & visual FX
   private playerGroup!: THREE.Group;
@@ -557,15 +559,25 @@ export class TitanDriftGame {
     rimLight.position.set(-14, 22, 16);
     this.scene.add(rimLight);
 
-    // Subtle Follow-Spotlight Rig aimed at the player flight suit so brushed gunmetal & cyan edges pop
+    // Prompt a: Subtle Character Follow-Spotlight Rig (28° narrow cone, penumbra 0.75, #D8F3FF, intensity 1.5)
     this.playerSpotTarget = new THREE.Object3D();
-    this.playerSpotTarget.position.set(0, 0.9, PLAYER_DEFAULT_Z);
+    this.playerSpotTarget.position.set(0, 1.05, PLAYER_DEFAULT_Z);
     this.scene.add(this.playerSpotTarget);
 
-    this.playerSpotLight = new THREE.SpotLight(0xaef2ff, 22, 26, Math.PI / 5.5, 0.65, 1.4);
-    this.playerSpotLight.position.set(0, 5.2, PLAYER_DEFAULT_Z + 4.2);
+    this.playerSpotLight = new THREE.SpotLight(0xd8f3ff, 1.5, 22, THREE.MathUtils.degToRad(28), 0.75, 0.35);
+    this.playerSpotLight.position.set(1.5, 2.2, PLAYER_DEFAULT_Z + 1.8);
     this.playerSpotLight.target = this.playerSpotTarget;
     this.scene.add(this.playerSpotLight);
+
+    // 2. Hover-Pad Underside Bounce Light (#00D8FF, intensity 0.45, distance 4.0m)
+    this.hoverBounceLight = new THREE.PointLight(0x00d8ff, 0.45, 4.0, 1.2);
+    this.hoverBounceLight.position.set(0, 0.14, PLAYER_DEFAULT_Z);
+    this.scene.add(this.hoverBounceLight);
+
+    // 4. Enemy & Boss Close-Range Rim Light (#EEF6FF, intensity 0.8 fading in within 30m)
+    this.closeRangeRimLight = new THREE.PointLight(0xeef6ff, 0.0, 34, 0.6);
+    this.closeRangeRimLight.position.set(0, 6.5, PLAYER_DEFAULT_Z - 12);
+    this.scene.add(this.closeRangeRimLight);
   }
 
   private buildEnvironment(): void {
@@ -783,13 +795,24 @@ export class TitanDriftGame {
       this.dorsalHeatVents.push(vent);
     }
 
-    // Twin neon thruster flames behind the jetpack
-    const flameGeo = new THREE.ConeGeometry(0.13, 0.95, 6);
+    // 3. Controlled Rear Thruster Glow: 60% bloom spillover reduction so Flight Suit PBR plates stay crisp!
+    this.playerModel.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      if (!mesh.isMesh || !mesh.material) return;
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      for (const m of mats) {
+        const std = m as THREE.MeshStandardMaterial;
+        if (std.emissiveIntensity !== undefined && std.emissiveIntensity > 0.4) {
+          std.emissiveIntensity *= 0.4; // 60% glow spillover reduction
+        }
+      }
+    });
+    const flameGeo = new THREE.ConeGeometry(0.11, 0.78, 6);
     flameGeo.rotateX(Math.PI / 2);
-    const flameMat = new THREE.MeshBasicMaterial({ color: 0x00f5ff, transparent: true, opacity: 0.85 });
+    const flameMat = new THREE.MeshBasicMaterial({ color: 0x00b4d8, transparent: true, opacity: 0.34 });
     for (const side of [-1, 1]) {
       const f = new THREE.Mesh(flameGeo, flameMat);
-      f.position.set(side * 0.18, 1.06, 0.92);
+      f.position.set(side * 0.18, 1.06, 0.88);
       this.playerGroup.add(f);
       this.thrusterFlames.push(f);
     }
@@ -1834,9 +1857,35 @@ export class TitanDriftGame {
       f.scale.set(1, 1, flameScale);
     }
 
-    // Subtle Follow-Spotlight Rig tracks the player flight suit
-    this.playerSpotTarget.position.set(this.playerPos.x, this.playerPos.y + 0.9, this.playerPos.z);
-    this.playerSpotLight.position.set(this.playerPos.x, this.playerPos.y + 5.2, this.playerPos.z + 4.0);
+    // Prompt a: Main Player Follow-Spotlight (+2.2m above, +1.5m right, -1.8m behind -> +1.8m Z) + Hover-Pad Bounce Light
+    this.playerSpotTarget.position.set(this.playerPos.x, this.playerPos.y + 1.05, this.playerPos.z);
+    this.playerSpotLight.position.set(this.playerPos.x + 1.5, this.playerPos.y + 2.2, this.playerPos.z + 1.8);
+    this.hoverBounceLight.position.set(this.playerPos.x, Math.max(0.12, this.playerPos.y + 0.08), this.playerPos.z);
+
+    // Enemy & Boss Close-Range Rim Light (#EEF6FF, intensity 0.8 fading in within 30m of player)
+    let closestTargetPos: THREE.Vector3 | null = null;
+    let closestDist = 30.0;
+    if (this.boss && !this.boss.dying) {
+      const bd = Math.abs(this.playerPos.z - this.boss.group.position.z);
+      if (bd < closestDist) {
+        closestDist = bd;
+        closestTargetPos = this.boss.group.position.clone().add(new THREE.Vector3(0, 5.2, 4.5));
+      }
+    }
+    for (const e of this.enemies) {
+      const ed = this.playerPos.distanceTo(e.group.position);
+      if (ed < closestDist) {
+        closestDist = ed;
+        closestTargetPos = e.group.position.clone().add(new THREE.Vector3(0, 2.4, 2.8));
+      }
+    }
+    if (closestTargetPos) {
+      const fade = THREE.MathUtils.clamp((30.0 - closestDist) / 14.0, 0, 1);
+      this.closeRangeRimLight.intensity = 0.8 * fade;
+      this.closeRangeRimLight.position.lerp(closestTargetPos, Math.min(1, dt * 8));
+    } else {
+      this.closeRangeRimLight.intensity = THREE.MathUtils.lerp(this.closeRangeRimLight.intensity, 0, Math.min(1, dt * 6));
+    }
   }
 
   private getSpreadHeatColorHex(heat: number): number {

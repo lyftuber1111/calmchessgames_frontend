@@ -32,10 +32,6 @@ async function boot(): Promise<void> {
   const elCombo = $('hud-combo');
   const elHullPips = $('hud-hull-pips');
 
-  const elSectorBanner = $('sector-banner');
-  const elSectorBannerCode = $('sector-banner-code');
-  const elSectorBannerName = $('sector-banner-name');
-
   const elShieldCard = $('meter-shield-card');
   const elShieldFill = $('meter-shield-fill');
   const elShieldLabel = $('meter-shield-label');
@@ -176,14 +172,6 @@ async function boot(): Promise<void> {
       resetJoypadVisuals();
     }
     wasTouchShown = showTouch;
-
-    // Sector Sky-Banner (5-second intro per sector, hidden during boss)
-    const showBanner = s.screen === 'playing' && s.sectorBannerTimer > 0 && !s.bossActive;
-    elSectorBanner.classList.toggle('hidden', !showBanner);
-    if (showBanner) {
-      elSectorBannerCode.textContent = s.sectorCode;
-      elSectorBannerName.textContent = s.sectorName;
-    }
 
     // Update upper-right aim pad heat ring & 10s overheat cooldown indicator directly on the pad
     const overheated = s.player.spreadOverheated;

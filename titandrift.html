@@ -889,44 +889,6 @@
       }
     }
 
-    /* --- Holographic Sector Sky-Banner (5s non-blocking intro) --- */
-    #sector-banner {
-      position: absolute;
-      top: max(76px, calc(env(safe-area-inset-top) + 64px));
-      left: 50%;
-      transform: translateX(-50%);
-      pointer-events: none;
-      text-align: center;
-      padding: 8px 26px;
-      background: linear-gradient(90deg, rgba(0, 240, 255, 0) 0%, rgba(4, 14, 34, 0.84) 18%, rgba(4, 14, 34, 0.84) 82%, rgba(0, 240, 255, 0) 100%);
-      border-top: 1.5px solid rgba(0, 240, 255, 0.75);
-      border-bottom: 1.5px solid rgba(0, 240, 255, 0.45);
-      z-index: 8;
-      white-space: nowrap;
-      animation: bannerFadePulse 0.4s ease-out;
-    }
-
-    @keyframes bannerFadePulse {
-      from { opacity: 0; transform: translateX(-50%) scale(0.92); }
-      to { opacity: 1; transform: translateX(-50%) scale(1); }
-    }
-
-    #sector-banner-code {
-      font-family: 'Audiowide', sans-serif;
-      font-size: 11px;
-      letter-spacing: 0.28em;
-      color: var(--cyan);
-      text-shadow: 0 0 10px rgba(0, 240, 255, 0.75);
-    }
-
-    #sector-banner-name {
-      font-family: 'Audiowide', sans-serif;
-      font-size: clamp(16px, 2.8vw, 24px);
-      letter-spacing: 0.14em;
-      color: #ffffff;
-      text-shadow: 0 0 16px rgba(0, 240, 255, 0.7);
-    }
-
     /* --- Vent-Ready & Shield Pulse HUD highlights --- */
     .meter-card.spread-card.vent-ready {
       border-color: #ff9e00;
@@ -951,23 +913,39 @@
       box-shadow: 0 0 14px rgba(124, 255, 59, 0.35);
     }
 
-    /* --- Between-Sector Overclock Upgrade Overlay --- */
+    /* --- Between-Sector Overclock Upgrade Overlay (Flight Suit Cards: 63px sans-serif across all devices & levels) --- */
+    #upgrade-overlay {
+      overflow-y: auto;
+      -webkit-overflow-scrolling: touch;
+      justify-content: safe center;
+      align-items: center;
+      padding: max(20px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(20px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+    }
+
     .upgrade-frame {
-      max-width: 780px;
+      max-width: min(1480px, 96vw);
       width: 100%;
-      padding: 22px 24px;
-      background: rgba(6, 12, 26, 0.9);
+      margin: auto;
+      padding: 24px 28px;
+      background: rgba(6, 12, 26, 0.92);
       border: 2px solid var(--cyan);
       clip-path: polygon(0 0, calc(100% - 20px) 0, 100% 20px, 100% 100%, 20px 100%, 0 calc(100% - 20px));
       box-shadow: 0 0 42px rgba(0, 240, 255, 0.25);
       text-align: center;
+      font-family: sans-serif;
+    }
+
+    .upgrade-frame .eyebrow,
+    .upgrade-frame .game-title {
+      font-family: sans-serif;
+      overflow-wrap: break-word;
     }
 
     .upgrade-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-      gap: 14px;
-      margin-top: 16px;
+      grid-template-columns: 1fr;
+      gap: 20px;
+      margin-top: 20px;
     }
 
     .upgrade-card {
@@ -976,13 +954,18 @@
       flex-direction: column;
       align-items: flex-start;
       text-align: left;
-      gap: 8px;
-      padding: 14px 16px;
-      background: rgba(12, 22, 46, 0.86);
-      border: 1.5px solid rgba(0, 240, 255, 0.55);
+      gap: 14px;
+      padding: 24px 28px;
+      background: rgba(12, 22, 46, 0.88);
+      border: 2px solid rgba(0, 240, 255, 0.6);
       color: var(--text-main);
+      font-family: sans-serif;
+      font-size: 63px;
+      line-height: 1.15;
+      overflow-wrap: break-word;
+      word-break: break-word;
       cursor: pointer;
-      clip-path: polygon(0 0, calc(100% - 12px) 0, 100% 12px, 100% 100%, 12px 100%, 0 calc(100% - 12px));
+      clip-path: polygon(0 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 14px 100%, 0 calc(100% - 14px));
       transition: transform 0.12s, border-color 0.12s, box-shadow 0.12s, background 0.12s;
     }
 
@@ -995,25 +978,37 @@
     }
 
     .upgrade-tag {
-      font-family: 'Audiowide', sans-serif;
-      font-size: 10px;
-      letter-spacing: 0.16em;
+      font-family: sans-serif;
+      font-size: 63px;
+      font-weight: 700;
+      line-height: 1.1;
+      letter-spacing: 0.04em;
       color: #070c1a;
       background: var(--cyan);
-      padding: 2px 8px;
+      padding: 4px 16px;
+      max-width: 100%;
+      overflow-wrap: break-word;
     }
 
     .upgrade-name {
-      font-family: 'Audiowide', sans-serif;
-      font-size: 15px;
-      letter-spacing: 0.06em;
+      font-family: sans-serif;
+      font-size: 63px;
+      font-weight: 700;
+      line-height: 1.12;
+      letter-spacing: 0.02em;
       color: #ffffff;
+      max-width: 100%;
+      overflow-wrap: break-word;
     }
 
     .upgrade-desc {
-      font-size: 13px;
-      line-height: 1.35;
-      color: rgba(210, 234, 255, 0.88);
+      font-family: sans-serif;
+      font-size: 63px;
+      font-weight: 400;
+      line-height: 1.18;
+      color: rgba(210, 234, 255, 0.92);
+      max-width: 100%;
+      overflow-wrap: break-word;
     }
   </style>
 </head>
@@ -1046,11 +1041,6 @@
           <button id="btn-mute" class="hud-btn" type="button">AUDIO ON</button>
           <button id="btn-pause" class="hud-btn" type="button">PAUSE</button>
         </div>
-      </div>
-
-      <div id="sector-banner" class="hidden">
-        <div id="sector-banner-code">SECTOR 01</div>
-        <div id="sector-banner-name">OUTER CAUSEWAY</div>
       </div>
 
       <div id="boss-panel" class="hidden">

@@ -32,6 +32,7 @@ import {
   type TwinValkyriesBossRig,
 } from './proceduralCharacters';
 import { pickUpgradeChoices, type SectorConfig } from './sectors';
+import { HOLOGRAM_TOTAL_SECONDS, SectorHologram } from './sectorHologram';
 import type {
   DeviceType,
   GameScreen,
@@ -203,7 +204,7 @@ export class TitanDriftGame {
   private cargoBarges: PooledEnvironmentProp[] = [];
   private dysonRings: THREE.Mesh[] = [];
   private sectorAccentMats: THREE.MeshBasicMaterial[] = [];
-  private holoSectorRing!: THREE.Mesh;
+  private sectorHologram!: SectorHologram;
   private skyDomeMat!: THREE.ShaderMaterial;
   private starfield!: THREE.Points;
   private ionStreaks!: THREE.LineSegments;
@@ -737,15 +738,9 @@ export class TitanDriftGame {
     this.scene.add(dyson2);
     this.dysonRings.push(dyson2);
 
-    // 3D Slowly Rotating Cyan Holographic Sky-Ring (shown during 5-second Sector intro)
-    this.holoSectorRing = new THREE.Mesh(
-      new THREE.TorusGeometry(9.5, 0.12, 6, 36),
-      new THREE.MeshBasicMaterial({ color: 0x00f0ff, transparent: true, opacity: 0.55 }),
-    );
-    this.holoSectorRing.position.set(0, 12.5, -34);
-    this.holoSectorRing.rotation.x = Math.PI * 0.42;
-    this.holoSectorRing.visible = false;
-    this.scene.add(this.holoSectorRing);
+    // 3D Horizontally Spinning Cyan Holographic Sector/Level Title (2.5s solid + 0.5s fade-out, mirrored so it never reads backwards)
+    this.sectorHologram = new SectorHologram();
+    this.scene.add(this.sectorHologram.root);
 
     // Deep multi-depth starfield
     const starCount = 720;
@@ -1097,6 +1092,7 @@ export class TitanDriftGame {
     this.renderer.setSize(w, h, false);
     this.composer.setSize(w, h);
     this.bloomPass.setSize(w, h);
+    this.sectorHologram?.setViewportFit(aspect, this.deviceLevelPack.deviceType);
   }
 
   private applySectorAtmosphere(sectorNum: number): void {
@@ -1119,9 +1115,8 @@ export class TitanDriftGame {
       m.color.setHex(cfg.accentColor);
     }
     (this.deckMesh.material as THREE.MeshStandardMaterial).emissive.setHex(cfg.accentColor);
-    this.sectorBannerTimer = 5.0;
-    this.holoSectorRing.visible = true;
-    (this.holoSectorRing.material as THREE.MeshBasicMaterial).color.setHex(cfg.accentColor);
+    this.sectorBannerTimer = HOLOGRAM_TOTAL_SECONDS;
+    this.sectorHologram.trigger(cfg.code);
     this.handleResize();
   }
 
@@ -1622,15 +1617,12 @@ export class TitanDriftGame {
       streakAttr.needsUpdate = true;
     }
 
-    // 5-second rotating 3D cyan holographic sector sky-ring
-    if (this.sectorBannerTimer > 0 && this.screen === 'playing') {
-      this.sectorBannerTimer = Math.max(0, this.sectorBannerTimer - dt);
-      this.holoSectorRing.visible = !this.boss && this.sectorBannerTimer > 0;
-      this.holoSectorRing.rotation.z += dt * 0.7;
-      const fade = Math.min(1, this.sectorBannerTimer * 1.5);
-      (this.holoSectorRing.material as THREE.MeshBasicMaterial).opacity = 0.55 * fade;
+    // Cyan horizontally spinning 3D Sector/Level hologram (2.5s solid + 0.5s fade out, mirrored so it never reads backwards)
+    if (this.screen === 'playing') {
+      this.sectorHologram.update(dt, this.camera, Boolean(this.boss));
+      this.sectorBannerTimer = this.sectorHologram.getRemainingSeconds();
     } else {
-      this.holoSectorRing.visible = false;
+      this.sectorHologram.root.visible = false;
     }
 
     // Title screen showcase animation
@@ -3380,6 +3372,8 @@ export class TitanDriftGame {
         this.audio.playWaveClear();
 
         // Offer 3 Between-Sector Overclock Upgrades before advancing to the next Sector!
+        this.sectorHologram.hide();
+        this.sectorBannerTimer = 0;
         this.pendingUpgrades = pickUpgradeChoices(this.activeUpgrades, 3);
         this.screen = 'upgrade';
         this.emitState();
@@ -4039,6 +4033,8 @@ export class TitanDriftGame {
 
   private triggerGameOver(reason: string): void {
     this.screen = 'gameover';
+    this.sectorHologram.hide();
+    this.sectorBannerTimer = 0;
     this.audio.stopRailCharge();
     this.audio.stopBgm();
     this.gameOverReason = reason;
@@ -4542,6 +4538,7 @@ export class TitanDriftGame {
     cancelAnimationFrame(this.rafId);
     window.removeEventListener('resize', this.resizeHandler);
     this.unsubAutoSave();
+    this.sectorHologram?.dispose();
     this.audio.stopRailCharge();
     this.audio.stopBgm();
   }

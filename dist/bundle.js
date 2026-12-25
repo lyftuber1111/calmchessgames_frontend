@@ -5978,7 +5978,7 @@ function registerAutoSave(getSnapshot) {
 
 // src/game.ts
 init_sectors();
-var DECK_HALF_WIDTH = 10.6;
+var DECK_HALF_WIDTH = 9.2;
 var PLAYER_Y_MIN = 0.22;
 var PLAYER_Y_MAX = 4.4;
 var PLAYER_DEFAULT_Z = 8.4;
@@ -6022,6 +6022,20 @@ var ENEMY_MISSILE_BREAK_DIST = 7.5;
 var ENEMY_MISSILE_CUTOFF_Z = 5.2;
 var MAX_ENEMY_BOLTS = 24;
 var WAVES_PER_SECTOR = 3;
+var PITCH_TILT_TABLE = {
+  neutral: 8,
+  duck: 24,
+  jumpLaunch: -14,
+  apex: 0,
+  diveTouchdown: 10,
+  railRecoilKick: -12
+  // Sharp -12° pitch kickback on Rail Gun fire
+};
+var BANK_TILT_TABLE = {
+  strafeMaxDeg: 22,
+  driftDeg: 26
+};
+var RAIL_RECOIL_DURATION = 0.25;
 var ChromaticAberrationShader = {
   uniforms: {
     tDiffuse: { value: null },
@@ -6157,6 +6171,9 @@ var TitanDriftGame = class {
   playerPos = new THREE5.Vector3(0, 0, PLAYER_DEFAULT_Z);
   playerVel = new THREE5.Vector3();
   playerPitchRad = -THREE5.MathUtils.degToRad(8);
+  railRecoilTimer = 0;
+  playerTargetQuat = new THREE5.Quaternion();
+  playerTargetEuler = new THREE5.Euler(0, 0, 0, "YXZ");
   ducking = false;
   dodgeTimer = 0;
   dodgeCooldown = 0;
@@ -7451,28 +7468,36 @@ var TitanDriftGame = class {
     this.playerPos.y = THREE5.MathUtils.clamp(this.playerPos.y, PLAYER_Y_MIN, PLAYER_Y_MAX);
     this.playerPos.z = THREE5.MathUtils.clamp(this.playerPos.z, PLAYER_Z_MIN, PLAYER_Z_MAX);
     this.ducking = this.playerPos.y <= 0.35 && (iy < -0.35 || this.keys.has("ControlLeft") || this.keys.has("ControlRight"));
-    let desiredForwardTiltDeg = 8;
-    if (this.ducking) {
-      desiredForwardTiltDeg = 24;
-    } else if (this.playerVel.y > 1.2) {
-      desiredForwardTiltDeg = -14;
-    } else if (this.playerPos.y > 0.6 && Math.abs(this.playerVel.y) <= 1.2) {
-      desiredForwardTiltDeg = 0;
-    } else if (this.playerVel.y < -1.2) {
-      desiredForwardTiltDeg = 10;
+    if (this.railRecoilTimer > 0) {
+      this.railRecoilTimer = Math.max(0, this.railRecoilTimer - dt);
     }
-    const targetPitchRad = -THREE5.MathUtils.degToRad(desiredForwardTiltDeg);
-    this.playerPitchRad = THREE5.MathUtils.lerp(this.playerPitchRad, targetPitchRad, Math.min(1, dt * 14));
-    const duckSink = this.ducking ? -0.26 : 0;
-    const hoverBob = Math.sin(this.elapsed * 9) * 0.05;
+    const recoilT = this.railRecoilTimer / RAIL_RECOIL_DURATION;
+    const recoilKickDeg = recoilT > 0 ? PITCH_TILT_TABLE.railRecoilKick * (recoilT * recoilT) : 0;
+    let desiredForwardTiltDeg = PITCH_TILT_TABLE.neutral;
+    if (this.ducking) {
+      desiredForwardTiltDeg = PITCH_TILT_TABLE.duck;
+    } else if (this.playerVel.y > 1.2) {
+      desiredForwardTiltDeg = PITCH_TILT_TABLE.jumpLaunch;
+    } else if (this.playerPos.y > 0.6 && Math.abs(this.playerVel.y) <= 1.2) {
+      desiredForwardTiltDeg = PITCH_TILT_TABLE.apex;
+    } else if (this.playerVel.y < -1.2) {
+      desiredForwardTiltDeg = PITCH_TILT_TABLE.diveTouchdown;
+    }
+    const totalPitchRad = -THREE5.MathUtils.degToRad(desiredForwardTiltDeg + recoilKickDeg);
+    this.playerPitchRad = totalPitchRad;
+    const duckSink = this.ducking ? -0.18 : 0;
+    const hoverBob = Math.sin(this.elapsed * 9) * 0.04;
     this.playerGroup.position.set(
       this.playerPos.x,
-      Math.max(0, this.playerPos.y + hoverBob + duckSink),
+      Math.max(PLAYER_Y_MIN, this.playerPos.y + hoverBob + duckSink),
       this.playerPos.z
     );
-    const targetRoll = THREE5.MathUtils.clamp(-this.playerVel.x * 0.028, -0.58, 0.58);
-    this.playerGroup.rotation.z = THREE5.MathUtils.lerp(this.playerGroup.rotation.z, targetRoll, Math.min(1, dt * 15));
-    this.playerGroup.rotation.x = this.playerPitchRad;
+    const bankDeg = this.dodgeTimer > 0 ? -Math.sign(this.dodgeVec.x || this.playerVel.x || 1) * BANK_TILT_TABLE.driftDeg : THREE5.MathUtils.clamp(-this.playerVel.x / PLAYER_MOVE_SPEED * BANK_TILT_TABLE.strafeMaxDeg, -BANK_TILT_TABLE.strafeMaxDeg, BANK_TILT_TABLE.strafeMaxDeg);
+    const targetRollRad = THREE5.MathUtils.degToRad(bankDeg);
+    this.playerTargetEuler.set(totalPitchRad, 0, targetRollRad, "YXZ");
+    this.playerTargetQuat.setFromEuler(this.playerTargetEuler);
+    const slerpAlpha = 1 - Math.exp(-(recoilT > 0.72 ? 28 : 14) * dt);
+    this.playerGroup.quaternion.slerp(this.playerTargetQuat, slerpAlpha);
     const latSpeed = this.playerVel.x;
     if (this.lateralThrusterFlares.length === 2) {
       const leftMat = this.lateralThrusterFlares[0].material;
@@ -7901,6 +7926,7 @@ var TitanDriftGame = class {
       }
     }
     this.audio.playRailFire();
+    this.railRecoilTimer = RAIL_RECOIL_DURATION;
     this.chromaTimer = 0.08;
     this.shakeIntensity = Math.max(this.shakeIntensity, hitCount > 0 ? 0.85 : 0.45);
     if (hitCount > 0) {

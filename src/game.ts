@@ -34,7 +34,7 @@ import type {
 } from './types';
 
 // --- Tunable Arcade Constants (Calibrated in Meters — Zero-Clipping 1920x1080 Safe Bounds) ---
-const DECK_HALF_WIDTH = 10.6;
+const DECK_HALF_WIDTH = 9.2;
 const PLAYER_Y_MIN = 0.22;
 const PLAYER_Y_MAX = 4.4;
 const PLAYER_DEFAULT_Z = 8.4;
@@ -78,6 +78,23 @@ const ENEMY_MISSILE_BREAK_DIST = 7.5;
 const ENEMY_MISSILE_CUTOFF_Z = 5.2;
 const MAX_ENEMY_BOLTS = 24;
 const WAVES_PER_SECTOR = 3;
+
+// Prompt c: Exact Forward/Backward Pitch & Left/Right Banking Lookup Tables (degrees)
+const PITCH_TILT_TABLE = {
+  neutral: 8,
+  duck: 24,
+  jumpLaunch: -14,
+  apex: 0,
+  diveTouchdown: 10,
+  railRecoilKick: -12, // Sharp -12° pitch kickback on Rail Gun fire
+} as const;
+
+const BANK_TILT_TABLE = {
+  strafeMaxDeg: 22,
+  driftDeg: 26,
+} as const;
+
+const RAIL_RECOIL_DURATION = 0.25; // Smooth 0.25s spring return after -12° kickback
 
 const ChromaticAberrationShader = {
   uniforms: {
@@ -251,6 +268,9 @@ export class TitanDriftGame {
   private playerPos = new THREE.Vector3(0, 0, PLAYER_DEFAULT_Z);
   private playerVel = new THREE.Vector3();
   private playerPitchRad = -THREE.MathUtils.degToRad(8);
+  private railRecoilTimer = 0;
+  private playerTargetQuat = new THREE.Quaternion();
+  private playerTargetEuler = new THREE.Euler(0, 0, 0, 'YXZ');
   private ducking = false;
   private dodgeTimer = 0;
   private dodgeCooldown = 0;
@@ -1739,30 +1759,45 @@ export class TitanDriftGame {
       this.playerPos.y <= 0.35 &&
       (iy < -0.35 || this.keys.has('ControlLeft') || this.keys.has('ControlRight'));
 
-    // Exact Calibrated Directional Tilting (in Three.js, facing -Z: negative X rotation = forward nose-down lean)
-    let desiredForwardTiltDeg = 8; // +8° subtle forward aerodynamic lean (neutral cruising)
-    if (this.ducking) {
-      desiredForwardTiltDeg = 24; // +24° forward crouch-tuck
-    } else if (this.playerVel.y > 1.2) {
-      desiredForwardTiltDeg = -14; // -14° nose-up jump launch
-    } else if (this.playerPos.y > 0.6 && Math.abs(this.playerVel.y) <= 1.2) {
-      desiredForwardTiltDeg = 0; // 0° level apex
-    } else if (this.playerVel.y < -1.2) {
-      desiredForwardTiltDeg = 10; // +10° forward dive touchdown
+    // Prompt c: Frame-rate-independent damped Slerp using Pitch & Banking Tilt Lookup Tables + -12° Rail Gun Recoil
+    if (this.railRecoilTimer > 0) {
+      this.railRecoilTimer = Math.max(0, this.railRecoilTimer - dt);
     }
-    const targetPitchRad = -THREE.MathUtils.degToRad(desiredForwardTiltDeg);
-    this.playerPitchRad = THREE.MathUtils.lerp(this.playerPitchRad, targetPitchRad, Math.min(1, dt * 14));
+    const recoilT = this.railRecoilTimer / RAIL_RECOIL_DURATION;
+    // Crisp snap to -12° on fire, smoothly springing back over 0.25s
+    const recoilKickDeg = recoilT > 0 ? PITCH_TILT_TABLE.railRecoilKick * (recoilT * recoilT) : 0;
 
-    const duckSink = this.ducking ? -0.26 : 0;
-    const hoverBob = Math.sin(this.elapsed * 9) * 0.05;
+    let desiredForwardTiltDeg: number = PITCH_TILT_TABLE.neutral;
+    if (this.ducking) {
+      desiredForwardTiltDeg = PITCH_TILT_TABLE.duck;
+    } else if (this.playerVel.y > 1.2) {
+      desiredForwardTiltDeg = PITCH_TILT_TABLE.jumpLaunch;
+    } else if (this.playerPos.y > 0.6 && Math.abs(this.playerVel.y) <= 1.2) {
+      desiredForwardTiltDeg = PITCH_TILT_TABLE.apex;
+    } else if (this.playerVel.y < -1.2) {
+      desiredForwardTiltDeg = PITCH_TILT_TABLE.diveTouchdown;
+    }
+    const totalPitchRad = -THREE.MathUtils.degToRad(desiredForwardTiltDeg + recoilKickDeg);
+    this.playerPitchRad = totalPitchRad;
+
+    const duckSink = this.ducking ? -0.18 : 0;
+    const hoverBob = Math.sin(this.elapsed * 9) * 0.04;
     this.playerGroup.position.set(
       this.playerPos.x,
-      Math.max(0, this.playerPos.y + hoverBob + duckSink),
+      Math.max(PLAYER_Y_MIN, this.playerPos.y + hoverBob + duckSink),
       this.playerPos.z,
     );
-    const targetRoll = THREE.MathUtils.clamp(-this.playerVel.x * 0.028, -0.58, 0.58);
-    this.playerGroup.rotation.z = THREE.MathUtils.lerp(this.playerGroup.rotation.z, targetRoll, Math.min(1, dt * 15));
-    this.playerGroup.rotation.x = this.playerPitchRad;
+
+    const bankDeg =
+      this.dodgeTimer > 0
+        ? -Math.sign(this.dodgeVec.x || this.playerVel.x || 1) * BANK_TILT_TABLE.driftDeg
+        : THREE.MathUtils.clamp((-this.playerVel.x / PLAYER_MOVE_SPEED) * BANK_TILT_TABLE.strafeMaxDeg, -BANK_TILT_TABLE.strafeMaxDeg, BANK_TILT_TABLE.strafeMaxDeg);
+    const targetRollRad = THREE.MathUtils.degToRad(bankDeg);
+    this.playerTargetEuler.set(totalPitchRad, 0, targetRollRad, 'YXZ');
+    this.playerTargetQuat.setFromEuler(this.playerTargetEuler);
+    // Frame-rate-independent damped spherical interpolation (Slerp): identical feel at 30 / 60 / 144 FPS
+    const slerpAlpha = 1 - Math.exp(-(recoilT > 0.72 ? 28 : 14) * dt);
+    this.playerGroup.quaternion.slerp(this.playerTargetQuat, slerpAlpha);
 
     // Outer-turn lateral thruster flares ignite hot white-cyan during lateral drift/strafe
     const latSpeed = this.playerVel.x;
@@ -2301,6 +2336,8 @@ export class TitanDriftGame {
     }
 
     this.audio.playRailFire();
+    // Prompt c: Snap Flight Suit backward with -12° pitch kick, springing back smoothly over 0.25s
+    this.railRecoilTimer = RAIL_RECOIL_DURATION;
     this.chromaTimer = 0.08;
     this.shakeIntensity = Math.max(this.shakeIntensity, hitCount > 0 ? 0.85 : 0.45);
     if (hitCount > 0) {

@@ -5739,16 +5739,54 @@ var ArcadeAudio = class {
   playArmorDeflect() {
     if (!this.ctx || !this.sfxGain || this.muted) return;
     const now = this.ctx.currentTime;
-    const osc = this.ctx.createOscillator();
-    const g = this.ctx.createGain();
-    osc.type = "triangle";
-    osc.frequency.setValueAtTime(1680, now);
-    osc.frequency.exponentialRampToValueAtTime(640, now + 0.09);
-    g.gain.setValueAtTime(0.16, now);
-    g.gain.exponentialRampToValueAtTime(1e-3, now + 0.1);
-    osc.connect(g).connect(this.sfxGain);
-    osc.start(now);
-    osc.stop(now + 0.11);
+    const partials = [
+      { f0: 1420, f1: 1180, type: "triangle", gain: 0.22, dur: 0.17 },
+      { f0: 2340, f1: 1960, type: "square", gain: 0.11, dur: 0.13 },
+      { f0: 3680, f1: 2920, type: "sine", gain: 0.09, dur: 0.19 }
+    ];
+    for (const p of partials) {
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = p.type;
+      osc.frequency.setValueAtTime(p.f0, now);
+      osc.frequency.exponentialRampToValueAtTime(p.f1, now + p.dur);
+      g.gain.setValueAtTime(p.gain, now);
+      g.gain.exponentialRampToValueAtTime(1e-3, now + p.dur);
+      osc.connect(g).connect(this.sfxGain);
+      osc.start(now);
+      osc.stop(now + p.dur + 0.02);
+    }
+  }
+  /**
+   * Prompt e: Rich, punchy crystalline shatter-boom whenever a shot strikes a backward-tilted glowing amber weak point!
+   */
+  playWeakPointCritical() {
+    if (!this.ctx || !this.sfxGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const sub = this.ctx.createOscillator();
+    const sg = this.ctx.createGain();
+    sub.type = "sine";
+    sub.frequency.setValueAtTime(148, now);
+    sub.frequency.exponentialRampToValueAtTime(36, now + 0.34);
+    sg.gain.setValueAtTime(0.36, now);
+    sg.gain.exponentialRampToValueAtTime(1e-3, now + 0.36);
+    sub.connect(sg).connect(this.sfxGain);
+    sub.start(now);
+    sub.stop(now + 0.38);
+    [2240, 2980, 3860, 4920].forEach((freq, idx) => {
+      if (!this.ctx || !this.sfxGain) return;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = idx % 2 === 0 ? "sine" : "triangle";
+      const t0 = now + idx * 0.015;
+      osc.frequency.setValueAtTime(freq, t0);
+      osc.frequency.exponentialRampToValueAtTime(freq * 1.18, t0 + 0.24);
+      g.gain.setValueAtTime(0.14 - idx * 0.02, t0);
+      g.gain.exponentialRampToValueAtTime(1e-3, t0 + 0.28);
+      osc.connect(g).connect(this.sfxGain);
+      osc.start(t0);
+      osc.stop(t0 + 0.3);
+    });
   }
   playUpgradeSelect() {
     if (!this.ctx || !this.sfxGain || this.muted) return;
@@ -9233,8 +9271,8 @@ var TitanDriftGame = class {
     port.hp -= amount;
     port.hitFlash = 0.08;
     const wp = port.group.getWorldPosition(this.tmpVec);
-    this.spawnBurst(wp, 16765990, 6, 8);
-    this.audio.playEnemyHit(false);
+    this.spawnBurst(wp, 16765990, 8, 10);
+    this.audio.playWeakPointCritical();
     if (port.hp <= 0) {
       port.destroyed = true;
       port.group.visible = false;
@@ -9606,7 +9644,10 @@ var TitanDriftGame = class {
     e.hitFlash = 0.08;
     this.spawnBurst(pos, isCritical ? 8191803 : 16722570, isCritical ? 8 : 4, isCritical ? 10 : 7);
     if (e.hp <= 0) {
+      if (isCritical) this.audio.playWeakPointCritical();
       this.destroyEnemy(index, true);
+    } else if (isCritical) {
+      this.audio.playWeakPointCritical();
     } else {
       this.audio.playEnemyHit(false);
     }

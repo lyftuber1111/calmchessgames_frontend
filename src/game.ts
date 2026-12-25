@@ -3469,8 +3469,8 @@ export class TitanDriftGame {
     port.hp -= amount;
     port.hitFlash = 0.08;
     const wp = port.group.getWorldPosition(this.tmpVec);
-    this.spawnBurst(wp, 0xffd426, 6, 8);
-    this.audio.playEnemyHit(false);
+    this.spawnBurst(wp, 0xffd426, 8, 10);
+    this.audio.playWeakPointCritical();
 
     if (port.hp <= 0) {
       port.destroyed = true;
@@ -3893,7 +3893,10 @@ export class TitanDriftGame {
     this.spawnBurst(pos, isCritical ? 0x7cff3b : 0xff2a8a, isCritical ? 8 : 4, isCritical ? 10 : 7);
 
     if (e.hp <= 0) {
+      if (isCritical) this.audio.playWeakPointCritical();
       this.destroyEnemy(index, true);
+    } else if (isCritical) {
+      this.audio.playWeakPointCritical();
     } else {
       this.audio.playEnemyHit(false);
     }

@@ -1456,17 +1456,59 @@ export class ArcadeAudio {
   public playArmorDeflect(): void {
     if (!this.ctx || !this.sfxGain || this.muted) return;
     const now = this.ctx.currentTime;
-    // Metallic ricochet ping for invulnerable forward-tilted Rusher armor
-    const osc = this.ctx.createOscillator();
-    const g = this.ctx.createGain();
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(1680, now);
-    osc.frequency.exponentialRampToValueAtTime(640, now + 0.09);
-    g.gain.setValueAtTime(0.16, now);
-    g.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
-    osc.connect(g).connect(this.sfxGain);
-    osc.start(now);
-    osc.stop(now + 0.11);
+    // Prompt e: Sharp, distinct metallic clang when hitting forward-tilted invulnerable armor!
+    const partials = [
+      { f0: 1420, f1: 1180, type: 'triangle' as OscillatorType, gain: 0.22, dur: 0.17 },
+      { f0: 2340, f1: 1960, type: 'square' as OscillatorType, gain: 0.11, dur: 0.13 },
+      { f0: 3680, f1: 2920, type: 'sine' as OscillatorType, gain: 0.09, dur: 0.19 },
+    ];
+    for (const p of partials) {
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = p.type;
+      osc.frequency.setValueAtTime(p.f0, now);
+      osc.frequency.exponentialRampToValueAtTime(p.f1, now + p.dur);
+      g.gain.setValueAtTime(p.gain, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + p.dur);
+      osc.connect(g).connect(this.sfxGain);
+      osc.start(now);
+      osc.stop(now + p.dur + 0.02);
+    }
+  }
+
+  /**
+   * Prompt e: Rich, punchy crystalline shatter-boom whenever a shot strikes a backward-tilted glowing amber weak point!
+   */
+  public playWeakPointCritical(): void {
+    if (!this.ctx || !this.sfxGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    // Deep punchy sub-bass boom
+    const sub = this.ctx.createOscillator();
+    const sg = this.ctx.createGain();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(148, now);
+    sub.frequency.exponentialRampToValueAtTime(36, now + 0.34);
+    sg.gain.setValueAtTime(0.36, now);
+    sg.gain.exponentialRampToValueAtTime(0.001, now + 0.36);
+    sub.connect(sg).connect(this.sfxGain);
+    sub.start(now);
+    sub.stop(now + 0.38);
+
+    // Shimmering crystalline shatter chime harmonics
+    [2240, 2980, 3860, 4920].forEach((freq, idx) => {
+      if (!this.ctx || !this.sfxGain) return;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = idx % 2 === 0 ? 'sine' : 'triangle';
+      const t0 = now + idx * 0.015;
+      osc.frequency.setValueAtTime(freq, t0);
+      osc.frequency.exponentialRampToValueAtTime(freq * 1.18, t0 + 0.24);
+      g.gain.setValueAtTime(0.14 - idx * 0.02, t0);
+      g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.28);
+      osc.connect(g).connect(this.sfxGain);
+      osc.start(t0);
+      osc.stop(t0 + 0.3);
+    });
   }
 
   public playUpgradeSelect(): void {

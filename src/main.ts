@@ -128,10 +128,28 @@ async function boot(): Promise<void> {
   let resetJoypadVisuals = (): void => {};
   let wasTouchShown = false;
   let lastUpgradeKey = '';
+  let lastStyledSector = -1;
   let gameRef: TitanDriftGame | null = null;
+
+  const applyFlightSuitCardStyle = (sectorNumber: number): void => {
+    if (sectorNumber === lastStyledSector) return;
+    lastStyledSector = sectorNumber;
+    const levelDef = deviceLevelPack.getLevel(Math.max(1, sectorNumber));
+    const cards = levelDef.tuning.flightSuitCards;
+    upgradeOverlay.dataset.deviceType = levelDef.deviceType;
+    upgradeOverlay.dataset.sector = String(sectorNumber);
+    upgradeOverlay.style.setProperty('--suit-card-font', cards.fontFamily);
+    upgradeOverlay.style.setProperty('--suit-card-eyebrow-size', cards.eyebrowSize);
+    upgradeOverlay.style.setProperty('--suit-card-title-size', cards.titleSize);
+    upgradeOverlay.style.setProperty('--suit-card-tag-size', cards.tagSize);
+    upgradeOverlay.style.setProperty('--suit-card-name-size', cards.nameSize);
+    upgradeOverlay.style.setProperty('--suit-card-desc-size', cards.descSize);
+  };
+  applyFlightSuitCardStyle(1);
 
   const renderHud = (s: GameStateSnapshot): void => {
     latestState = s;
+    applyFlightSuitCardStyle(s.sector);
 
     // Screens
     titleOverlay.classList.toggle('hidden', s.screen !== 'title');

@@ -53,6 +53,15 @@ export interface LevelImagesManifest {
   };
 }
 
+export interface FlightSuitCardTypography {
+  fontFamily: string;
+  eyebrowSize: string;
+  titleSize: string;
+  tagSize: string;
+  nameSize: string;
+  descSize: string;
+}
+
 export interface DeviceLevelTuning {
   cameraFovLandscape: number;
   cameraFovPortrait: number;
@@ -67,6 +76,7 @@ export interface DeviceLevelTuning {
   aimAssistScale: number;
   rusherMinDist: number;
   rusherRetreatDist: number;
+  flightSuitCards: FlightSuitCardTypography;
 }
 
 export interface LevelPoolCapacities {

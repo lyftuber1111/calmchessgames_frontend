@@ -913,39 +913,66 @@
       box-shadow: 0 0 14px rgba(124, 255, 59, 0.35);
     }
 
-    /* --- Between-Sector Overclock Upgrade Overlay (Flight Suit Cards: 63px sans-serif across all devices & levels) --- */
+    /* --- Between-Sector Overclock Upgrade Overlay (Sans-Serif Flight Suit Cards: all 3 fit on screen simultaneously across mobile, desktop, VR & AR) --- */
     #upgrade-overlay {
+      --suit-card-font: sans-serif;
+      --suit-card-eyebrow-size: clamp(0.6875rem, 0.58rem + 0.5vw, 0.875rem);
+      --suit-card-title-size: clamp(1.125rem, 0.85rem + 1.4vw, 1.625rem);
+      --suit-card-tag-size: clamp(0.6875rem, 0.6rem + 0.4vw, 0.8125rem);
+      --suit-card-name-size: clamp(0.95rem, 0.82rem + 0.65vw, 1.1875rem);
+      --suit-card-desc-size: clamp(0.8125rem, 0.72rem + 0.45vw, 0.95rem);
       overflow-y: auto;
       -webkit-overflow-scrolling: touch;
       justify-content: safe center;
       align-items: center;
-      padding: max(20px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(20px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+      padding: max(10px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
     }
 
     .upgrade-frame {
-      max-width: min(1480px, 96vw);
+      container: upgrade-frame / inline-size;
+      max-width: min(1080px, 95vw);
       width: 100%;
       margin: auto;
-      padding: 24px 28px;
+      padding: 14px 16px;
       background: rgba(6, 12, 26, 0.92);
       border: 2px solid var(--cyan);
-      clip-path: polygon(0 0, calc(100% - 20px) 0, 100% 20px, 100% 100%, 20px 100%, 0 calc(100% - 20px));
+      clip-path: polygon(0 0, calc(100% - 16px) 0, 100% 16px, 100% 100%, 16px 100%, 0 calc(100% - 16px));
       box-shadow: 0 0 42px rgba(0, 240, 255, 0.25);
       text-align: center;
-      font-family: sans-serif;
+      font-family: var(--suit-card-font, sans-serif);
     }
 
-    .upgrade-frame .eyebrow,
+    .upgrade-frame .eyebrow {
+      font-family: var(--suit-card-font, sans-serif);
+      font-size: var(--suit-card-eyebrow-size);
+      line-height: 1.2;
+      letter-spacing: 0.14em;
+      margin-bottom: 4px;
+      overflow-wrap: break-word;
+    }
+
     .upgrade-frame .game-title {
-      font-family: sans-serif;
+      font-family: var(--suit-card-font, sans-serif);
+      font-size: var(--suit-card-title-size);
+      line-height: 1.1;
+      letter-spacing: 0.05em;
+      margin-bottom: 10px;
+      text-wrap: balance;
       overflow-wrap: break-word;
     }
 
     .upgrade-grid {
       display: grid;
       grid-template-columns: 1fr;
-      gap: 20px;
-      margin-top: 20px;
+      gap: 10px;
+      margin-top: 8px;
+    }
+
+    @container upgrade-frame (inline-size >= 34rem) {
+      .upgrade-grid {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 12px;
+      }
     }
 
     .upgrade-card {
@@ -953,19 +980,20 @@
       display: flex;
       flex-direction: column;
       align-items: flex-start;
+      justify-content: flex-start;
       text-align: left;
-      gap: 14px;
-      padding: 24px 28px;
+      gap: 6px;
+      min-block-size: 44px;
+      padding: 10px 14px;
       background: rgba(12, 22, 46, 0.88);
       border: 2px solid rgba(0, 240, 255, 0.6);
       color: var(--text-main);
-      font-family: sans-serif;
-      font-size: 63px;
-      line-height: 1.15;
+      font-family: var(--suit-card-font, sans-serif);
+      font-size: var(--suit-card-desc-size);
+      line-height: 1.25;
       overflow-wrap: break-word;
-      word-break: break-word;
       cursor: pointer;
-      clip-path: polygon(0 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 14px 100%, 0 calc(100% - 14px));
+      clip-path: polygon(0 0, calc(100% - 12px) 0, 100% 12px, 100% 100%, 12px 100%, 0 calc(100% - 12px));
       transition: transform 0.12s, border-color 0.12s, box-shadow 0.12s, background 0.12s;
     }
 
@@ -978,37 +1006,63 @@
     }
 
     .upgrade-tag {
-      font-family: sans-serif;
-      font-size: 63px;
+      font-family: var(--suit-card-font, sans-serif);
+      font-size: var(--suit-card-tag-size);
       font-weight: 700;
-      line-height: 1.1;
-      letter-spacing: 0.04em;
+      line-height: 1.15;
+      letter-spacing: 0.05em;
       color: #070c1a;
       background: var(--cyan);
-      padding: 4px 16px;
+      padding: 2px 8px;
       max-width: 100%;
       overflow-wrap: break-word;
     }
 
     .upgrade-name {
-      font-family: sans-serif;
-      font-size: 63px;
+      font-family: var(--suit-card-font, sans-serif);
+      font-size: var(--suit-card-name-size);
       font-weight: 700;
-      line-height: 1.12;
+      line-height: 1.15;
       letter-spacing: 0.02em;
       color: #ffffff;
       max-width: 100%;
+      text-wrap: balance;
       overflow-wrap: break-word;
     }
 
     .upgrade-desc {
-      font-family: sans-serif;
-      font-size: 63px;
+      font-family: var(--suit-card-font, sans-serif);
+      font-size: var(--suit-card-desc-size);
       font-weight: 400;
-      line-height: 1.18;
-      color: rgba(210, 234, 255, 0.92);
+      line-height: 1.3;
+      color: rgba(210, 234, 255, 0.94);
       max-width: 100%;
+      text-wrap: pretty;
       overflow-wrap: break-word;
+    }
+
+    /* Compact Phone Landscape & Short-Height Viewport Fit for Flight Suit Cards */
+    @media (max-height: 460px) {
+      #upgrade-overlay {
+        padding: max(6px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) max(6px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
+      }
+      .upgrade-frame {
+        padding: 10px 14px;
+      }
+      .upgrade-frame .eyebrow {
+        margin-bottom: 2px;
+      }
+      .upgrade-frame .game-title {
+        margin-bottom: 6px;
+      }
+      .upgrade-grid {
+        gap: 8px;
+        margin-top: 4px;
+      }
+      .upgrade-card {
+        gap: 4px;
+        padding: 8px 10px;
+      }
     }
   </style>
 </head>
@@ -1133,7 +1187,7 @@
     <div id="upgrade-overlay" class="screen-overlay hidden">
       <div class="upgrade-frame">
         <div class="eyebrow">SECTOR CLEARED // SELECT OVERCLOCK</div>
-        <h2 class="game-title" style="font-size: clamp(24px, 4.5vw, 36px); margin-bottom: 6px;">FLIGHT SUIT OVERCLOCK</h2>
+        <h2 class="game-title">FLIGHT SUIT OVERCLOCK</h2>
         <div id="upgrade-grid" class="upgrade-grid"></div>
       </div>
     </div>

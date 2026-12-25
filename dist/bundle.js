@@ -1242,6 +1242,80 @@ var init_models = __esm({
 
 // pools/poolCore.ts
 import * as THREE4 from "three";
+function createHexLatticeGateMaterial() {
+  return new THREE4.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: THREE4.DoubleSide,
+    blending: THREE4.AdditiveBlending,
+    uniforms: {
+      uColor: { value: new THREE4.Color(16719502) },
+      uBaseOpacity: { value: 0.42 }
+    },
+    vertexShader: (
+      /* glsl */
+      `
+      varying vec2 vUv;
+      varying vec3 vWorldPos;
+      void main() {
+        vUv = uv;
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorldPos = wp.xyz;
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `
+    ),
+    fragmentShader: (
+      /* glsl */
+      `
+      uniform vec3 uColor;
+      uniform float uBaseOpacity;
+      varying vec2 vUv;
+      varying vec3 vWorldPos;
+
+      float hexDist(vec2 p) {
+        p = abs(p);
+        return max(dot(p, normalize(vec2(1.0, 1.73205))), p.x);
+      }
+
+      void main() {
+        // Hexagonal energy lattice tiling
+        vec2 uv = vec2(vUv.x * 26.0, vUv.y * 4.5);
+        vec2 r = vec2(1.0, 1.73205);
+        vec2 h = r * 0.5;
+        vec2 a = mod(uv, r) - h;
+        vec2 b = mod(uv - h, r) - h;
+        vec2 gv = dot(a, a) < dot(b, b) ? a : b;
+        float d = hexDist(gv);
+        float hexEdge = smoothstep(0.41, 0.48, d);
+
+        // Close-range camera-fade shader: smoothly fades completely transparent within 2.5 meters of camera!
+        float camDist = length(cameraPosition - vWorldPos);
+        float camFade = smoothstep(0.55, 2.5, camDist);
+
+        float alpha = (0.14 + hexEdge * 0.86) * uBaseOpacity * camFade;
+        vec3 col = uColor * (1.0 + hexEdge * 0.85);
+        gl_FragColor = vec4(col, alpha);
+      }
+    `
+    )
+  });
+}
+function createCyanChevronBracket(dir) {
+  const g = new THREE4.Group();
+  const mat = new THREE4.MeshBasicMaterial({
+    color: new THREE4.Color(61695).multiplyScalar(1.6),
+    toneMapped: false
+  });
+  const topArm = new THREE4.Mesh(new THREE4.BoxGeometry(0.65, 0.11, 0.14), mat);
+  topArm.position.set(0, 0.24, 0);
+  topArm.rotation.z = dir * -0.58;
+  const botArm = new THREE4.Mesh(new THREE4.BoxGeometry(0.65, 0.11, 0.14), mat);
+  botArm.position.set(0, -0.24, 0);
+  botArm.rotation.z = dir * 0.58;
+  g.add(topArm, botArm);
+  return g;
+}
 function sumStats(list) {
   return list.reduce(
     (acc, s) => ({
@@ -1953,6 +2027,11 @@ var init_poolCore = __esm({
           },
           parkHazard
         );
+        const hexLatticeMat = createHexLatticeGateMaterial();
+        const magentaEdgeBeamMat = new THREE4.MeshBasicMaterial({
+          color: new THREE4.Color(16719502).multiplyScalar(1.65),
+          toneMapped: false
+        });
         this.hazardVerticalPool = new ObjectPool(
           capacities.hazardVertical,
           () => {
@@ -1969,29 +2048,36 @@ var init_poolCore = __esm({
               warnLines.push(warn);
               const laneGroup = new THREE4.Mesh(
                 new THREE4.BoxGeometry(0.14, 0.16, 72),
-                new THREE4.MeshBasicMaterial({ color: 16719482, transparent: true, opacity: 0.92 })
+                magentaEdgeBeamMat
               );
-              laneGroup.position.set(0, 1.35, -24);
+              laneGroup.position.set(0, 0.16, -24);
               laneGroup.visible = false;
               const topBeam = new THREE4.Mesh(
-                new THREE4.BoxGeometry(0.12, 0.12, 72),
-                new THREE4.MeshBasicMaterial({ color: 16752128, transparent: true, opacity: 0.85 })
+                new THREE4.BoxGeometry(0.14, 0.16, 72),
+                magentaEdgeBeamMat
               );
-              topBeam.position.set(0, 1.45, 0);
+              topBeam.position.set(0, 2.75, 0);
               laneGroup.add(topBeam);
-              const veil = new THREE4.Mesh(
-                new THREE4.PlaneGeometry(72, 2.75),
-                new THREE4.MeshBasicMaterial({
-                  color: 16719482,
-                  transparent: true,
-                  opacity: 0.14,
-                  side: THREE4.DoubleSide,
-                  depthWrite: false
-                })
+              for (const pz of [-24, 0, 24]) {
+                const pylon = new THREE4.Mesh(new THREE4.BoxGeometry(0.55, 2.95, 0.72), frameMat);
+                pylon.position.set(0, 1.38, pz);
+                const emitRing = new THREE4.Mesh(new THREE4.BoxGeometry(0.62, 0.14, 0.76), magentaEdgeBeamMat);
+                emitRing.position.set(0, 1.25, 0);
+                pylon.add(emitRing);
+                laneGroup.add(pylon);
+              }
+              const hexGrid = new THREE4.Mesh(
+                new THREE4.PlaneGeometry(72, 2.7),
+                hexLatticeMat
               );
-              veil.rotation.y = Math.PI / 2;
-              veil.position.set(0, 0.1, 0);
-              laneGroup.add(veil);
+              hexGrid.rotation.y = Math.PI / 2;
+              hexGrid.position.set(0, 1.38, 0);
+              laneGroup.add(hexGrid);
+              for (const side of [-1, 1]) {
+                const chev = createCyanChevronBracket(side);
+                chev.position.set(side * 1.45, 1.45, 14);
+                laneGroup.add(chev);
+              }
               group.add(laneGroup);
               beams.push(laneGroup);
             }

@@ -227,6 +227,76 @@ export interface PoolBuildContext {
   sectorAccentMats: THREE.MeshBasicMaterial[];
 }
 
+function createHexLatticeGateMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    uniforms: {
+      uColor: { value: new THREE.Color(0xff1e8e) },
+      uBaseOpacity: { value: 0.42 },
+    },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      varying vec3 vWorldPos;
+      void main() {
+        vUv = uv;
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorldPos = wp.xyz;
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform vec3 uColor;
+      uniform float uBaseOpacity;
+      varying vec2 vUv;
+      varying vec3 vWorldPos;
+
+      float hexDist(vec2 p) {
+        p = abs(p);
+        return max(dot(p, normalize(vec2(1.0, 1.73205))), p.x);
+      }
+
+      void main() {
+        // Hexagonal energy lattice tiling
+        vec2 uv = vec2(vUv.x * 26.0, vUv.y * 4.5);
+        vec2 r = vec2(1.0, 1.73205);
+        vec2 h = r * 0.5;
+        vec2 a = mod(uv, r) - h;
+        vec2 b = mod(uv - h, r) - h;
+        vec2 gv = dot(a, a) < dot(b, b) ? a : b;
+        float d = hexDist(gv);
+        float hexEdge = smoothstep(0.41, 0.48, d);
+
+        // Close-range camera-fade shader: smoothly fades completely transparent within 2.5 meters of camera!
+        float camDist = length(cameraPosition - vWorldPos);
+        float camFade = smoothstep(0.55, 2.5, camDist);
+
+        float alpha = (0.14 + hexEdge * 0.86) * uBaseOpacity * camFade;
+        vec3 col = uColor * (1.0 + hexEdge * 0.85);
+        gl_FragColor = vec4(col, alpha);
+      }
+    `,
+  });
+}
+
+function createCyanChevronBracket(dir: -1 | 1): THREE.Group {
+  const g = new THREE.Group();
+  const mat = new THREE.MeshBasicMaterial({
+    color: new THREE.Color(0x00f0ff).multiplyScalar(1.6),
+    toneMapped: false,
+  });
+  const topArm = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.11, 0.14), mat);
+  topArm.position.set(0, 0.24, 0);
+  topArm.rotation.z = dir * -0.58;
+  const botArm = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.11, 0.14), mat);
+  botArm.position.set(0, -0.24, 0);
+  botArm.rotation.z = dir * 0.58;
+  g.add(topArm, botArm);
+  return g;
+}
+
 function sumStats(list: PoolCategoryStats[]): PoolCategoryStats {
   return list.reduce(
     (acc, s) => ({
@@ -927,6 +997,12 @@ export class LevelPoolBundle {
       parkHazard,
     );
 
+    const hexLatticeMat = createHexLatticeGateMaterial();
+    const magentaEdgeBeamMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(0xff1e8e).multiplyScalar(1.65),
+      toneMapped: false,
+    });
+
     this.hazardVerticalPool = new ObjectPool<PooledLaserHazard>(
       capacities.hazardVertical,
       () => {
@@ -942,33 +1018,47 @@ export class LevelPoolBundle {
           group.add(warn);
           warnLines.push(warn);
 
+          // Prompt f: Sleek mechanical emitter pylons + translucent hex-lattice energy grid (opacity 0.42)
+          // framed by hot-magenta (#FF1E8E) edge beams & glowing cyan safe-lane chevron brackets (< >)
           const laneGroup = new THREE.Mesh(
             new THREE.BoxGeometry(0.14, 0.16, 72),
-            new THREE.MeshBasicMaterial({ color: 0xff1e7a, transparent: true, opacity: 0.92 }),
+            magentaEdgeBeamMat,
           );
-          laneGroup.position.set(0, 1.35, -24);
+          laneGroup.position.set(0, 0.16, -24);
           laneGroup.visible = false;
 
           const topBeam = new THREE.Mesh(
-            new THREE.BoxGeometry(0.12, 0.12, 72),
-            new THREE.MeshBasicMaterial({ color: 0xff9e00, transparent: true, opacity: 0.85 }),
+            new THREE.BoxGeometry(0.14, 0.16, 72),
+            magentaEdgeBeamMat,
           );
-          topBeam.position.set(0, 1.45, 0);
+          topBeam.position.set(0, 2.75, 0);
           laneGroup.add(topBeam);
 
-          const veil = new THREE.Mesh(
-            new THREE.PlaneGeometry(72, 2.75),
-            new THREE.MeshBasicMaterial({
-              color: 0xff1e7a,
-              transparent: true,
-              opacity: 0.14,
-              side: THREE.DoubleSide,
-              depthWrite: false,
-            }),
+          // Mechanical emitter pylons anchoring front & rear of each pinch gate barrier
+          for (const pz of [-24, 0, 24]) {
+            const pylon = new THREE.Mesh(new THREE.BoxGeometry(0.55, 2.95, 0.72), frameMat);
+            pylon.position.set(0, 1.38, pz);
+            const emitRing = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.14, 0.76), magentaEdgeBeamMat);
+            emitRing.position.set(0, 1.25, 0);
+            pylon.add(emitRing);
+            laneGroup.add(pylon);
+          }
+
+          // Semi-transparent hexagonal energy lattice with < 2.5m close-range camera-fade shader
+          const hexGrid = new THREE.Mesh(
+            new THREE.PlaneGeometry(72, 2.7),
+            hexLatticeMat,
           );
-          veil.rotation.y = Math.PI / 2;
-          veil.position.set(0, 0.1, 0);
-          laneGroup.add(veil);
+          hexGrid.rotation.y = Math.PI / 2;
+          hexGrid.position.set(0, 1.38, 0);
+          laneGroup.add(hexGrid);
+
+          // Glowing cyan chevron brackets (< >) pointing into the adjacent open safe lanes!
+          for (const side of [-1, 1] as const) {
+            const chev = createCyanChevronBracket(side);
+            chev.position.set(side * 1.45, 1.45, 14);
+            laneGroup.add(chev);
+          }
 
           group.add(laneGroup);
           beams.push(laneGroup);

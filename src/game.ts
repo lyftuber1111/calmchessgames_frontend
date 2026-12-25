@@ -368,14 +368,14 @@ export class TitanDriftGame {
     );
     this.camera.lookAt(0, 0.2, -14);
 
-    // Post-processing composer (single pipeline on all renderers)
+    // Prompt b: Selective Bloom (luminance threshold > 1.15) — only HDR neon trims, laser cores, weak points & Rail beams glow!
     this.composer = new EffectComposer(this.renderer);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
     this.bloomPass = new UnrealBloomPass(
-      new THREE.Vector2(1280, 720),
-      this.activeLevelDef.tuning.bloomStrength,
-      0.32,
-      0.84,
+      new THREE.Vector2(1920, 1080),
+      Math.min(0.68, this.activeLevelDef.tuning.bloomStrength),
+      0.28,
+      1.18, // Strict luminance threshold > 1.15 keeps PBR surfaces, HUD, and starfield razor-sharp!
     );
     this.composer.addPass(this.bloomPass);
     this.chromaPass = new ShaderPass(ChromaticAberrationShader);
@@ -752,8 +752,11 @@ export class TitanDriftGame {
     this.playerModel = cloneAssetModel(this.assets, 'mech');
     this.playerGroup.add(this.playerModel);
 
-    // Side-specific crisp electric cyan (#00F0FF) outer wing leading edges & shoulder blades
-    const cyanTrimMat = new THREE.MeshBasicMaterial({ color: 0x00f0ff });
+    // Intentional HDR-boosted neon wing trims (> 1.15 luminance threshold) for crisp selective bloom
+    const cyanTrimMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(0x00f0ff).multiplyScalar(1.65),
+      toneMapped: false,
+    });
     for (const side of [-1, 1]) {
       // Outer wing leading-edge neon trim (~2.1m wingspan framing)
       const wingEdge = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.045, 0.1), cyanTrimMat);
@@ -1440,6 +1443,7 @@ export class TitanDriftGame {
     }
 
     this.audio.playDodge();
+    this.audio.playKineticDriftWhoosh();
     this.spawnBurst(this.playerPos.clone().add(new THREE.Vector3(0, 1.0, 0)), 0x00f5ff, 8, 9);
     if (navigator.vibrate) navigator.vibrate(15);
   }
@@ -1604,6 +1608,7 @@ export class TitanDriftGame {
     }
 
     if (this.screen === 'paused' || this.screen === 'upgrade' || this.screen === 'gameover') {
+      this.audio.stopHoverTurbine();
       this.updateParticles(dt * 0.4);
       return;
     }
@@ -1849,6 +1854,10 @@ export class TitanDriftGame {
     } else {
       this.shieldBubble.visible = false;
     }
+
+    // Prompt b: Continuous harmonic hover-turbine hum scaling smoothly with movement speed & Kinetic Drift
+    const speedNorm = Math.hypot(this.playerVel.x, this.playerVel.y, this.playerVel.z) / PLAYER_MOVE_SPEED;
+    this.audio.updateHoverTurbine(speedNorm, this.dodgeTimer > 0);
 
     // Thruster flame animation (boosts when dodging or climbing)
     const climbBoost = this.playerVel.y > 1.5 ? 0.55 : this.playerPos.y > 0.6 ? 0.25 : 0;
@@ -2229,10 +2238,20 @@ export class TitanDriftGame {
     const end = origin.clone().addScaledVector(dir, beamLen);
     const hasTriBeam = this.activeUpgrades.has('tri_beam');
 
-    // Visual massive piercing beam (or Tri-Beam Rail triple parallel cores)
+    // HDR-boosted Rail Gun tungsten core (> 1.15 selective bloom threshold!)
     const beamGroup = new THREE.Group();
-    const coreMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.98 });
-    const haloMat = new THREE.MeshBasicMaterial({ color: 0x00f5ff, transparent: true, opacity: 0.55 });
+    const coreMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(0xffffff).multiplyScalar(2.1),
+      toneMapped: false,
+      transparent: true,
+      opacity: 0.98,
+    });
+    const haloMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(0x00f5ff).multiplyScalar(1.6),
+      toneMapped: false,
+      transparent: true,
+      opacity: 0.55,
+    });
     const offsets = hasTriBeam ? [-1.15, 0, 1.15] : [0];
     for (const ox of offsets) {
       const core = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, beamLen, 10), coreMat);

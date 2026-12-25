@@ -233,6 +233,12 @@ export class ArcadeAudio {
   private chargeSub: OscillatorNode | null = null;
   private chargeGain: GainNode | null = null;
 
+  // Prompt b: Continuous Flight Suit harmonic hover-turbine hum nodes
+  private hoverOsc1: OscillatorNode | null = null;
+  private hoverOsc2: OscillatorNode | null = null;
+  private hoverFilter: BiquadFilterNode | null = null;
+  private hoverGain: GainNode | null = null;
+
   constructor(initialMuted = false) {
     this.muted = initialMuted;
   }
@@ -1478,5 +1484,79 @@ export class ArcadeAudio {
       osc.start(now + idx * 0.055);
       osc.stop(now + idx * 0.055 + 0.24);
     });
+  }
+
+  /**
+   * Prompt b: Continuous harmonic Flight Suit hover-turbine hum that smoothly shifts pitch with speed
+   * and swells into an aerodynamic plasma-whoosh during Kinetic Drift.
+   */
+  public updateHoverTurbine(speedNorm: number, drifting: boolean): void {
+    if (!this.ctx || !this.sfxGain || this.muted) {
+      this.stopHoverTurbine();
+      return;
+    }
+    const now = this.ctx.currentTime;
+    if (!this.hoverOsc1) {
+      const o1 = this.ctx.createOscillator();
+      const o2 = this.ctx.createOscillator();
+      const flt = this.ctx.createBiquadFilter();
+      const g = this.ctx.createGain();
+      o1.type = 'triangle';
+      o2.type = 'sine';
+      flt.type = 'bandpass';
+      flt.Q.setValueAtTime(2.4, now);
+      flt.frequency.setValueAtTime(220, now);
+      g.gain.setValueAtTime(0.001, now);
+      o1.connect(flt);
+      o2.connect(flt);
+      flt.connect(g).connect(this.sfxGain);
+      o1.start(now);
+      o2.start(now);
+      this.hoverOsc1 = o1;
+      this.hoverOsc2 = o2;
+      this.hoverFilter = flt;
+      this.hoverGain = g;
+    }
+    const s = Math.max(0, Math.min(1.5, speedNorm));
+    const baseHz = 92 + s * 68 + (drifting ? 65 : 0);
+    this.hoverOsc1.frequency.setTargetAtTime(baseHz, now, 0.06);
+    this.hoverOsc2?.frequency.setTargetAtTime(baseHz * 2.01, now, 0.06);
+    this.hoverFilter?.frequency.setTargetAtTime(drifting ? 920 : 240 + s * 320, now, 0.06);
+    this.hoverGain?.gain.setTargetAtTime(drifting ? 0.14 : 0.045 + s * 0.035, now, 0.06);
+  }
+
+  public stopHoverTurbine(): void {
+    if (this.hoverGain && this.ctx) {
+      try {
+        this.hoverGain.gain.setTargetAtTime(0.0001, this.ctx.currentTime, 0.05);
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  public playKineticDriftWhoosh(): void {
+    if (!this.ctx || !this.sfxGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const dur = 0.42;
+    const bufLen = Math.floor(this.ctx.sampleRate * dur);
+    const buf = this.ctx.createBuffer(1, bufLen, this.ctx.sampleRate);
+    const d = buf.getChannelData(0);
+    for (let i = 0; i < bufLen; i++) d[i] = Math.random() * 2 - 1;
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.Q.setValueAtTime(2.6, now);
+    bp.frequency.setValueAtTime(420, now);
+    bp.frequency.exponentialRampToValueAtTime(1650, now + 0.16);
+    bp.frequency.exponentialRampToValueAtTime(340, now + dur);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.01, now);
+    g.gain.linearRampToValueAtTime(0.24, now + 0.12);
+    g.gain.exponentialRampToValueAtTime(0.001, now + dur);
+    src.connect(bp).connect(g).connect(this.sfxGain);
+    src.start(now);
+    src.stop(now + dur + 0.02);
   }
 }

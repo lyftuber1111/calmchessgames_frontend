@@ -4727,6 +4727,11 @@ var ArcadeAudio = class {
   chargeOsc = null;
   chargeSub = null;
   chargeGain = null;
+  // Prompt b: Continuous Flight Suit harmonic hover-turbine hum nodes
+  hoverOsc1 = null;
+  hoverOsc2 = null;
+  hoverFilter = null;
+  hoverGain = null;
   constructor(initialMuted = false) {
     this.muted = initialMuted;
   }
@@ -5761,6 +5766,76 @@ var ArcadeAudio = class {
       osc.stop(now + idx * 0.055 + 0.24);
     });
   }
+  /**
+   * Prompt b: Continuous harmonic Flight Suit hover-turbine hum that smoothly shifts pitch with speed
+   * and swells into an aerodynamic plasma-whoosh during Kinetic Drift.
+   */
+  updateHoverTurbine(speedNorm, drifting) {
+    if (!this.ctx || !this.sfxGain || this.muted) {
+      this.stopHoverTurbine();
+      return;
+    }
+    const now = this.ctx.currentTime;
+    if (!this.hoverOsc1) {
+      const o1 = this.ctx.createOscillator();
+      const o2 = this.ctx.createOscillator();
+      const flt = this.ctx.createBiquadFilter();
+      const g = this.ctx.createGain();
+      o1.type = "triangle";
+      o2.type = "sine";
+      flt.type = "bandpass";
+      flt.Q.setValueAtTime(2.4, now);
+      flt.frequency.setValueAtTime(220, now);
+      g.gain.setValueAtTime(1e-3, now);
+      o1.connect(flt);
+      o2.connect(flt);
+      flt.connect(g).connect(this.sfxGain);
+      o1.start(now);
+      o2.start(now);
+      this.hoverOsc1 = o1;
+      this.hoverOsc2 = o2;
+      this.hoverFilter = flt;
+      this.hoverGain = g;
+    }
+    const s = Math.max(0, Math.min(1.5, speedNorm));
+    const baseHz = 92 + s * 68 + (drifting ? 65 : 0);
+    this.hoverOsc1.frequency.setTargetAtTime(baseHz, now, 0.06);
+    this.hoverOsc2?.frequency.setTargetAtTime(baseHz * 2.01, now, 0.06);
+    this.hoverFilter?.frequency.setTargetAtTime(drifting ? 920 : 240 + s * 320, now, 0.06);
+    this.hoverGain?.gain.setTargetAtTime(drifting ? 0.14 : 0.045 + s * 0.035, now, 0.06);
+  }
+  stopHoverTurbine() {
+    if (this.hoverGain && this.ctx) {
+      try {
+        this.hoverGain.gain.setTargetAtTime(1e-4, this.ctx.currentTime, 0.05);
+      } catch {
+      }
+    }
+  }
+  playKineticDriftWhoosh() {
+    if (!this.ctx || !this.sfxGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const dur = 0.42;
+    const bufLen = Math.floor(this.ctx.sampleRate * dur);
+    const buf = this.ctx.createBuffer(1, bufLen, this.ctx.sampleRate);
+    const d = buf.getChannelData(0);
+    for (let i = 0; i < bufLen; i++) d[i] = Math.random() * 2 - 1;
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = "bandpass";
+    bp.Q.setValueAtTime(2.6, now);
+    bp.frequency.setValueAtTime(420, now);
+    bp.frequency.exponentialRampToValueAtTime(1650, now + 0.16);
+    bp.frequency.exponentialRampToValueAtTime(340, now + dur);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.01, now);
+    g.gain.linearRampToValueAtTime(0.24, now + 0.12);
+    g.gain.exponentialRampToValueAtTime(1e-3, now + dur);
+    src.connect(bp).connect(g).connect(this.sfxGain);
+    src.start(now);
+    src.stop(now + dur + 0.02);
+  }
 };
 
 // src/game.ts
@@ -6184,10 +6259,11 @@ var TitanDriftGame = class {
     this.composer = new EffectComposer(this.renderer);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
     this.bloomPass = new UnrealBloomPass(
-      new THREE5.Vector2(1280, 720),
-      this.activeLevelDef.tuning.bloomStrength,
-      0.32,
-      0.84
+      new THREE5.Vector2(1920, 1080),
+      Math.min(0.68, this.activeLevelDef.tuning.bloomStrength),
+      0.28,
+      1.18
+      // Strict luminance threshold > 1.15 keeps PBR surfaces, HUD, and starfield razor-sharp!
     );
     this.composer.addPass(this.bloomPass);
     this.chromaPass = new ShaderPass(ChromaticAberrationShader);
@@ -6506,7 +6582,10 @@ var TitanDriftGame = class {
     this.playerGroup.position.copy(this.playerPos);
     this.playerModel = cloneAssetModel(this.assets, "mech");
     this.playerGroup.add(this.playerModel);
-    const cyanTrimMat = new THREE5.MeshBasicMaterial({ color: 61695 });
+    const cyanTrimMat = new THREE5.MeshBasicMaterial({
+      color: new THREE5.Color(61695).multiplyScalar(1.65),
+      toneMapped: false
+    });
     for (const side of [-1, 1]) {
       const wingEdge = new THREE5.Mesh(new THREE5.BoxGeometry(0.62, 0.045, 0.1), cyanTrimMat);
       wingEdge.position.set(side * 0.78, 1.18, 0.08);
@@ -7126,6 +7205,7 @@ var TitanDriftGame = class {
       this.spreadHeat = Math.max(0, this.spreadHeat * 0.25);
     }
     this.audio.playDodge();
+    this.audio.playKineticDriftWhoosh();
     this.spawnBurst(this.playerPos.clone().add(new THREE5.Vector3(0, 1, 0)), 62975, 8, 9);
     if (navigator.vibrate) navigator.vibrate(15);
   }
@@ -7266,6 +7346,7 @@ var TitanDriftGame = class {
       return;
     }
     if (this.screen === "paused" || this.screen === "upgrade" || this.screen === "gameover") {
+      this.audio.stopHoverTurbine();
       this.updateParticles(dt * 0.4);
       return;
     }
@@ -7466,6 +7547,8 @@ var TitanDriftGame = class {
     } else {
       this.shieldBubble.visible = false;
     }
+    const speedNorm = Math.hypot(this.playerVel.x, this.playerVel.y, this.playerVel.z) / PLAYER_MOVE_SPEED;
+    this.audio.updateHoverTurbine(speedNorm, this.dodgeTimer > 0);
     const climbBoost = this.playerVel.y > 1.5 ? 0.55 : this.playerPos.y > 0.6 ? 0.25 : 0;
     const flameScale = (this.dodgeTimer > 0 ? 2.2 : 1 + climbBoost) + Math.sin(this.elapsed * 32) * 0.18;
     for (const f of this.thrusterFlames) {
@@ -7762,8 +7845,18 @@ var TitanDriftGame = class {
     const end = origin.clone().addScaledVector(dir, beamLen);
     const hasTriBeam = this.activeUpgrades.has("tri_beam");
     const beamGroup = new THREE5.Group();
-    const coreMat = new THREE5.MeshBasicMaterial({ color: 16777215, transparent: true, opacity: 0.98 });
-    const haloMat = new THREE5.MeshBasicMaterial({ color: 62975, transparent: true, opacity: 0.55 });
+    const coreMat = new THREE5.MeshBasicMaterial({
+      color: new THREE5.Color(16777215).multiplyScalar(2.1),
+      toneMapped: false,
+      transparent: true,
+      opacity: 0.98
+    });
+    const haloMat = new THREE5.MeshBasicMaterial({
+      color: new THREE5.Color(62975).multiplyScalar(1.6),
+      toneMapped: false,
+      transparent: true,
+      opacity: 0.55
+    });
     const offsets = hasTriBeam ? [-1.15, 0, 1.15] : [0];
     for (const ox of offsets) {
       const core = new THREE5.Mesh(new THREE5.CylinderGeometry(0.28, 0.28, beamLen, 10), coreMat);

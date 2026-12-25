@@ -7867,11 +7867,11 @@ var TitanDriftGame = class {
       if (this.wingmanFireTimer <= 0 && (this.enemies.length > 0 || this.boss && !this.boss.dying)) {
         this.wingmanFireTimer = 0.44;
         for (const wg of this.wingmanGroups) {
-          const origin2 = wg.getWorldPosition(new THREE6.Vector3());
-          const dir = this.aimWorld.clone().sub(origin2).normalize();
+          const origin = wg.getWorldPosition(new THREE6.Vector3());
+          const dir = this.aimWorld.clone().sub(origin).normalize();
           const bolt = this.levelPools.blasterBoltPool.acquire();
-          bolt.mesh.position.copy(origin2);
-          bolt.mesh.lookAt(origin2.clone().add(dir));
+          bolt.mesh.position.copy(origin);
+          bolt.mesh.lookAt(origin.clone().add(dir));
           bolt.vel.copy(dir).multiplyScalar(88);
           bolt.life = 1.35;
           bolt.damage = 1;
@@ -7923,31 +7923,6 @@ var TitanDriftGame = class {
     this.hoverBounceLight.position.set(this.playerPos.x, Math.max(0.12, this.playerPos.y + 0.08), this.playerPos.z);
     let closestTargetPos = null;
     let closestDist = 30;
-    for (let i = this.railStriders.length - 1; i >= 0; i--) {
-      const rs = this.railStriders[i];
-      if (this.pointToSegmentDist(rs.group.position, origin, end) <= 2.2 + beamRadius) {
-        hitCount++;
-        rs.hp -= railDmg;
-        if (rs.hp <= 0) this.destroyRailStrider(i, true);
-      }
-    }
-    for (let i = this.aegisTanks.length - 1; i >= 0; i--) {
-      const tk = this.aegisTanks[i];
-      if (this.pointToSegmentDist(tk.group.position.clone().add(new THREE6.Vector3(0, 1.3, 0)), origin, end) <= 2.8 + beamRadius) {
-        hitCount++;
-        tk.shieldCharges = 0;
-        tk.hp -= railDmg;
-        if (tk.hp <= 0) this.destroyAegisTank(i, true);
-      }
-    }
-    for (let i = this.heliosArtilleries.length - 1; i >= 0; i--) {
-      const ha = this.heliosArtilleries[i];
-      if (this.pointToSegmentDist(ha.group.position.clone().add(new THREE6.Vector3(0, 1.5, 0)), origin, end) <= 2.4 + beamRadius) {
-        hitCount++;
-        ha.hp = 0;
-        this.destroyHeliosArtillery(i, true);
-      }
-    }
     if (this.boss && !this.boss.dying) {
       const bd = Math.abs(this.playerPos.z - this.boss.group.position.z);
       if (bd < closestDist) {
@@ -8019,31 +7994,6 @@ var TitanDriftGame = class {
       const searchX = this.playerPos.x + this.aimFineOffset.x * 1.65;
       const searchY = this.playerPos.y + 1.4 + this.aimFineOffset.y * 0.9;
       const maxSearchDx = aimPadActive || mouseSpreadActive ? 16.5 : 8.5;
-      for (let i = this.railStriders.length - 1; i >= 0; i--) {
-        const rs = this.railStriders[i];
-        if (this.pointToSegmentDist(rs.group.position, origin, end) <= 2.2 + beamRadius) {
-          hitCount++;
-          rs.hp -= railDmg;
-          if (rs.hp <= 0) this.destroyRailStrider(i, true);
-        }
-      }
-      for (let i = this.aegisTanks.length - 1; i >= 0; i--) {
-        const tk = this.aegisTanks[i];
-        if (this.pointToSegmentDist(tk.group.position.clone().add(new THREE6.Vector3(0, 1.3, 0)), origin, end) <= 2.8 + beamRadius) {
-          hitCount++;
-          tk.shieldCharges = 0;
-          tk.hp -= railDmg;
-          if (tk.hp <= 0) this.destroyAegisTank(i, true);
-        }
-      }
-      for (let i = this.heliosArtilleries.length - 1; i >= 0; i--) {
-        const ha = this.heliosArtilleries[i];
-        if (this.pointToSegmentDist(ha.group.position.clone().add(new THREE6.Vector3(0, 1.5, 0)), origin, end) <= 2.4 + beamRadius) {
-          hitCount++;
-          ha.hp = 0;
-          this.destroyHeliosArtillery(i, true);
-        }
-      }
       if (this.boss && !this.boss.dying) {
         for (const p of this.boss.ports) {
           if (p.destroyed) continue;
@@ -8162,11 +8112,11 @@ var TitanDriftGame = class {
     }
   }
   fireBlaster() {
-    const origin2 = new THREE6.Vector3(this.playerPos.x, this.playerPos.y + 1.1, this.playerPos.z - 0.95);
-    const dir = this.aimWorld.clone().sub(origin2).normalize();
+    const origin = new THREE6.Vector3(this.playerPos.x, this.playerPos.y + 1.1, this.playerPos.z - 0.95);
+    const dir = this.aimWorld.clone().sub(origin).normalize();
     for (const side of [-1, 1]) {
       const bolt = this.levelPools.blasterBoltPool.acquire();
-      bolt.mesh.position.copy(origin2).add(new THREE6.Vector3(side * 0.54, 0, 0));
+      bolt.mesh.position.copy(origin).add(new THREE6.Vector3(side * 0.54, 0, 0));
       bolt.mesh.lookAt(bolt.mesh.position.clone().add(dir));
       bolt.vel.copy(dir).multiplyScalar(86);
       bolt.life = 1.4;
@@ -8178,8 +8128,8 @@ var TitanDriftGame = class {
     this.audio.playBlaster();
   }
   fireWideSpread() {
-    const origin2 = new THREE6.Vector3(this.playerPos.x, this.playerPos.y + 1.1, this.playerPos.z - 0.95);
-    const dir = this.aimWorld.clone().sub(origin2).normalize();
+    const origin = new THREE6.Vector3(this.playerPos.x, this.playerPos.y + 1.1, this.playerPos.z - 0.95);
+    const dir = this.aimWorld.clone().sub(origin).normalize();
     const worldUp = new THREE6.Vector3(0, 1, 0);
     const right = new THREE6.Vector3().crossVectors(dir, worldUp);
     if (right.lengthSq() < 1e-5) {
@@ -8189,37 +8139,12 @@ var TitanDriftGame = class {
     }
     const up = new THREE6.Vector3().crossVectors(right, dir).normalize();
     const coneTargets = [];
-    for (let i = this.railStriders.length - 1; i >= 0; i--) {
-      const rs = this.railStriders[i];
-      if (this.pointToSegmentDist(rs.group.position, origin2, end) <= 2.2 + beamRadius) {
-        hitCount++;
-        rs.hp -= railDmg;
-        if (rs.hp <= 0) this.destroyRailStrider(i, true);
-      }
-    }
-    for (let i = this.aegisTanks.length - 1; i >= 0; i--) {
-      const tk = this.aegisTanks[i];
-      if (this.pointToSegmentDist(tk.group.position.clone().add(new THREE6.Vector3(0, 1.3, 0)), origin2, end) <= 2.8 + beamRadius) {
-        hitCount++;
-        tk.shieldCharges = 0;
-        tk.hp -= railDmg;
-        if (tk.hp <= 0) this.destroyAegisTank(i, true);
-      }
-    }
-    for (let i = this.heliosArtilleries.length - 1; i >= 0; i--) {
-      const ha = this.heliosArtilleries[i];
-      if (this.pointToSegmentDist(ha.group.position.clone().add(new THREE6.Vector3(0, 1.5, 0)), origin2, end) <= 2.4 + beamRadius) {
-        hitCount++;
-        ha.hp = 0;
-        this.destroyHeliosArtillery(i, true);
-      }
-    }
     if (this.boss && !this.boss.dying) {
       for (const port of this.boss.ports) {
         if (port.destroyed) continue;
         const wp = port.group.getWorldPosition(new THREE6.Vector3());
         if (wp.z >= this.playerPos.z - 1.5) continue;
-        const toTarget = wp.clone().sub(origin2);
+        const toTarget = wp.clone().sub(origin);
         const dist = toTarget.length();
         if (dist < 0.5) continue;
         const dot = toTarget.dot(dir) / dist;
@@ -8232,7 +8157,7 @@ var TitanDriftGame = class {
       if (e.kind === "missile") continue;
       if (e.group.position.z >= this.playerPos.z - 0.5) continue;
       const pos = e.group.position.clone().add(new THREE6.Vector3(0, 0.95, 0));
-      const toTarget = pos.clone().sub(origin2);
+      const toTarget = pos.clone().sub(origin);
       const dist = toTarget.length();
       if (dist < 0.5) continue;
       const dot = toTarget.dot(dir) / dist;
@@ -8259,11 +8184,11 @@ var TitanDriftGame = class {
       const assigned = coneTargets.length > 0 ? coneTargets[k % coneTargets.length] : null;
       const boltDir = fanDir;
       if (assigned) {
-        const toAssigned = assigned.pos.clone().sub(origin2).normalize();
+        const toAssigned = assigned.pos.clone().sub(origin).normalize();
         boltDir.lerp(toAssigned, k === 0 ? 0.65 : 0.32).normalize();
       }
       const bolt = this.levelPools.spreadBoltPool.acquire();
-      bolt.mesh.position.copy(origin2).addScaledVector(right, yawOff * 2).addScaledVector(up, pitchOff * 1.4);
+      bolt.mesh.position.copy(origin).addScaledVector(right, yawOff * 2).addScaledVector(up, pitchOff * 1.4);
       bolt.mesh.lookAt(bolt.mesh.position.clone().add(boltDir));
       bolt.vel.copy(boltDir).multiplyScalar(SPREAD_BOLT_SPEED);
       bolt.life = 1.4;
@@ -8278,10 +8203,10 @@ var TitanDriftGame = class {
     this.audio.playSpreadBlaster(this.spreadHeat);
   }
   fireRailGun() {
-    const origin2 = new THREE6.Vector3(this.playerPos.x, this.playerPos.y + 1.1, this.playerPos.z - 1);
-    const dir = this.aimWorld.clone().sub(origin2).normalize();
+    const origin = new THREE6.Vector3(this.playerPos.x, this.playerPos.y + 1.1, this.playerPos.z - 1);
+    const dir = this.aimWorld.clone().sub(origin).normalize();
     const beamLen = 95;
-    const end2 = origin2.clone().addScaledVector(dir, beamLen);
+    const end = origin.clone().addScaledVector(dir, beamLen);
     const hasTriBeam = this.activeUpgrades.has("tri_beam");
     const beamGroup = new THREE6.Group();
     const coreMat = new THREE6.MeshBasicMaterial({
@@ -8304,51 +8229,51 @@ var TitanDriftGame = class {
       halo.position.x = ox;
       beamGroup.add(core, halo);
     }
-    const mid = origin2.clone().add(end2).multiplyScalar(0.5);
+    const mid = origin.clone().add(end).multiplyScalar(0.5);
     beamGroup.position.copy(mid);
     beamGroup.quaternion.setFromUnitVectors(new THREE6.Vector3(0, 1, 0), dir);
     this.scene.add(beamGroup);
     this.railBeams.push({ group: beamGroup, life: 0.34, maxLife: 0.34 });
-    let hitCount2 = 0;
-    const beamRadius2 = hasTriBeam ? 4 : 2.35;
-    const railDmg2 = hasTriBeam ? 15.6 : 12;
+    let hitCount = 0;
+    const beamRadius = hasTriBeam ? 4 : 2.35;
+    const railDmg = hasTriBeam ? 15.6 : 12;
     for (let i = this.enemies.length - 1; i >= 0; i--) {
       const e = this.enemies[i];
       if (e.kind === "missile") continue;
       const pos = e.group.position.clone().add(new THREE6.Vector3(0, 0.95, 0));
-      const dist = this.pointToSegmentDist(pos, origin2, end2);
-      if (dist <= e.radius + beamRadius2) {
+      const dist = this.pointToSegmentDist(pos, origin, end);
+      if (dist <= e.radius + beamRadius) {
         if (e.invulnerable) {
           this.spawnBurst(pos.clone().add(new THREE6.Vector3(0, 0, 0.9)), 9103615, 8, 10);
           this.audio.playArmorDeflect();
           continue;
         }
-        hitCount2++;
+        hitCount++;
         e.shieldHp = 0;
-        this.damageEnemy(i, railDmg2, true);
+        this.damageEnemy(i, railDmg, true);
       }
     }
     for (let i = this.railStriders.length - 1; i >= 0; i--) {
       const rs = this.railStriders[i];
-      if (this.pointToSegmentDist(rs.group.position, origin2, end2) <= 2.2 + beamRadius2) {
-        hitCount2++;
-        rs.hp -= railDmg2;
+      if (this.pointToSegmentDist(rs.group.position, origin, end) <= 2.2 + beamRadius) {
+        hitCount++;
+        rs.hp -= railDmg;
         if (rs.hp <= 0) this.destroyRailStrider(i, true);
       }
     }
     for (let i = this.aegisTanks.length - 1; i >= 0; i--) {
       const tk = this.aegisTanks[i];
-      if (this.pointToSegmentDist(tk.group.position.clone().add(new THREE6.Vector3(0, 1.3, 0)), origin2, end2) <= 2.8 + beamRadius2) {
-        hitCount2++;
+      if (this.pointToSegmentDist(tk.group.position.clone().add(new THREE6.Vector3(0, 1.3, 0)), origin, end) <= 2.8 + beamRadius) {
+        hitCount++;
         tk.shieldCharges = 0;
-        tk.hp -= railDmg2;
+        tk.hp -= railDmg;
         if (tk.hp <= 0) this.destroyAegisTank(i, true);
       }
     }
     for (let i = this.heliosArtilleries.length - 1; i >= 0; i--) {
       const ha = this.heliosArtilleries[i];
-      if (this.pointToSegmentDist(ha.group.position.clone().add(new THREE6.Vector3(0, 1.5, 0)), origin2, end2) <= 2.4 + beamRadius2) {
-        hitCount2++;
+      if (this.pointToSegmentDist(ha.group.position.clone().add(new THREE6.Vector3(0, 1.5, 0)), origin, end) <= 2.4 + beamRadius) {
+        hitCount++;
         ha.hp = 0;
         this.destroyHeliosArtillery(i, true);
       }
@@ -8357,9 +8282,9 @@ var TitanDriftGame = class {
       for (const port of this.boss.ports) {
         if (port.destroyed) continue;
         const wp = port.group.getWorldPosition(this.tmpVec);
-        const dist = this.pointToSegmentDist(wp, origin2, end2);
+        const dist = this.pointToSegmentDist(wp, origin, end);
         if (dist <= (hasTriBeam ? 3.8 : 2.9)) {
-          hitCount2++;
+          hitCount++;
           this.damageBossPort(port, hasTriBeam ? 13 : 10);
         }
       }
@@ -8367,11 +8292,11 @@ var TitanDriftGame = class {
     this.audio.playRailFire();
     this.railRecoilTimer = RAIL_RECOIL_DURATION;
     this.chromaTimer = 0.08;
-    this.shakeIntensity = Math.max(this.shakeIntensity, hitCount2 > 0 ? 0.85 : 0.45);
-    if (hitCount2 > 0) {
+    this.shakeIntensity = Math.max(this.shakeIntensity, hitCount > 0 ? 0.85 : 0.45);
+    if (hitCount > 0) {
       this.hitstopTimer = 0.085;
-      if (hitCount2 >= 2) {
-        this.addScore(hitCount2 * 350);
+      if (hitCount >= 2) {
+        this.addScore(hitCount * 350);
       }
     }
     if (navigator.vibrate) navigator.vibrate([25, 20, 35]);
@@ -9108,13 +9033,13 @@ var TitanDriftGame = class {
       }
     }
   }
-  fireEnemyBolt(origin2, speed, turnRate = ENEMY_BOLT_TURN_RATE) {
+  fireEnemyBolt(origin, speed, turnRate = ENEMY_BOLT_TURN_RATE) {
     if (this.enemyBolts.length >= MAX_ENEMY_BOLTS) return;
     const target = this.playerPos.clone().add(new THREE6.Vector3(0, 1.05, 0));
-    const dir = target.sub(origin2).normalize();
+    const dir = target.sub(origin).normalize();
     const b = this.levelPools.enemyBoltPool.acquire();
-    b.group.position.copy(origin2);
-    b.group.lookAt(origin2.clone().add(dir));
+    b.group.position.copy(origin);
+    b.group.lookAt(origin.clone().add(dir));
     b.vel.copy(dir).multiplyScalar(speed);
     b.speed = speed;
     b.turnRate = Math.min(turnRate, ENEMY_BOLT_MAX_TURN_RATE);
@@ -9281,9 +9206,9 @@ var TitanDriftGame = class {
       b.attackTimer -= dt;
       if (b.attackTimer <= 0) {
         for (const side of [-1, 1]) {
-          const origin2 = b.group.position.clone().add(new THREE6.Vector3(side * 6.2, 4.2, 5.2));
+          const origin = b.group.position.clone().add(new THREE6.Vector3(side * 6.2, 4.2, 5.2));
           this.fireEnemyBolt(
-            origin2,
+            origin,
             19.5 + Math.min(b.tier, 3) * 1,
             Math.min(ENEMY_BOLT_TURN_RATE + 0.14, ENEMY_BOLT_MAX_TURN_RATE)
           );
@@ -9603,17 +9528,17 @@ var TitanDriftGame = class {
       }
     }
   }
-  reflectBoltAsCyanLance(origin2) {
+  reflectBoltAsCyanLance(origin) {
     this.deflectedBoltsCount++;
     this.projectilesDestroyed++;
     this.audio.playShieldDeflect();
     this.addScore(250);
-    this.spawnBurst(origin2, 62975, 10, 12);
+    this.spawnBurst(origin, 62975, 10, 12);
     let targetPos = this.aimWorld.clone();
     let bestDist = Infinity;
     for (const e of this.enemies) {
       if (e.kind === "missile") continue;
-      const d = e.group.position.distanceTo(origin2);
+      const d = e.group.position.distanceTo(origin);
       if (d < bestDist) {
         bestDist = d;
         targetPos = e.group.position.clone().add(new THREE6.Vector3(0, 0.9, 0));
@@ -9627,10 +9552,10 @@ var TitanDriftGame = class {
         }
       }
     }
-    const dir = targetPos.sub(origin2).normalize();
+    const dir = targetPos.sub(origin).normalize();
     const lance = this.levelPools.lanceBoltPool.acquire();
-    lance.mesh.position.copy(origin2);
-    lance.mesh.lookAt(origin2.clone().add(dir));
+    lance.mesh.position.copy(origin);
+    lance.mesh.lookAt(origin.clone().add(dir));
     lance.vel.copy(dir).multiplyScalar(96);
     lance.life = 1.5;
     lance.damage = 5.5;

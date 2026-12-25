@@ -1935,33 +1935,6 @@ export class TitanDriftGame {
     // Enemy & Boss Close-Range Rim Light (#EEF6FF, intensity 0.8 fading in within 30m of player)
     let closestTargetPos: THREE.Vector3 | null = null;
     let closestDist = 30.0;
-    // Rail Gun pierces Prompt d procedural units (Rail-Strider-Skimmers, AEGIS-04 Ground Tanks, HELIOS-09 Artillery)
-    for (let i = this.railStriders.length - 1; i >= 0; i--) {
-      const rs = this.railStriders[i];
-      if (this.pointToSegmentDist(rs.group.position, origin, end) <= 2.2 + beamRadius) {
-        hitCount++;
-        rs.hp -= railDmg;
-        if (rs.hp <= 0) this.destroyRailStrider(i, true);
-      }
-    }
-    for (let i = this.aegisTanks.length - 1; i >= 0; i--) {
-      const tk = this.aegisTanks[i];
-      if (this.pointToSegmentDist(tk.group.position.clone().add(new THREE.Vector3(0, 1.3, 0)), origin, end) <= 2.8 + beamRadius) {
-        hitCount++;
-        tk.shieldCharges = 0;
-        tk.hp -= railDmg;
-        if (tk.hp <= 0) this.destroyAegisTank(i, true);
-      }
-    }
-    for (let i = this.heliosArtilleries.length - 1; i >= 0; i--) {
-      const ha = this.heliosArtilleries[i];
-      if (this.pointToSegmentDist(ha.group.position.clone().add(new THREE.Vector3(0, 1.5, 0)), origin, end) <= 2.4 + beamRadius) {
-        hitCount++;
-        ha.hp = 0;
-        this.destroyHeliosArtillery(i, true);
-      }
-    }
-
     if (this.boss && !this.boss.dying) {
       const bd = Math.abs(this.playerPos.z - this.boss.group.position.z);
       if (bd < closestDist) {
@@ -2042,34 +2015,7 @@ export class TitanDriftGame {
       const searchY = this.playerPos.y + 1.4 + this.aimFineOffset.y * 0.9;
       const maxSearchDx = aimPadActive || mouseSpreadActive ? 16.5 : 8.5;
 
-      // Rail Gun pierces Prompt d procedural units (Rail-Strider-Skimmers, AEGIS-04 Ground Tanks, HELIOS-09 Artillery)
-    for (let i = this.railStriders.length - 1; i >= 0; i--) {
-      const rs = this.railStriders[i];
-      if (this.pointToSegmentDist(rs.group.position, origin, end) <= 2.2 + beamRadius) {
-        hitCount++;
-        rs.hp -= railDmg;
-        if (rs.hp <= 0) this.destroyRailStrider(i, true);
-      }
-    }
-    for (let i = this.aegisTanks.length - 1; i >= 0; i--) {
-      const tk = this.aegisTanks[i];
-      if (this.pointToSegmentDist(tk.group.position.clone().add(new THREE.Vector3(0, 1.3, 0)), origin, end) <= 2.8 + beamRadius) {
-        hitCount++;
-        tk.shieldCharges = 0;
-        tk.hp -= railDmg;
-        if (tk.hp <= 0) this.destroyAegisTank(i, true);
-      }
-    }
-    for (let i = this.heliosArtilleries.length - 1; i >= 0; i--) {
-      const ha = this.heliosArtilleries[i];
-      if (this.pointToSegmentDist(ha.group.position.clone().add(new THREE.Vector3(0, 1.5, 0)), origin, end) <= 2.4 + beamRadius) {
-        hitCount++;
-        ha.hp = 0;
-        this.destroyHeliosArtillery(i, true);
-      }
-    }
-
-    if (this.boss && !this.boss.dying) {
+      if (this.boss && !this.boss.dying) {
         for (const p of this.boss.ports) {
           if (p.destroyed) continue;
           const wp = p.group.getWorldPosition(this.tmpVec);
@@ -2267,33 +2213,6 @@ export class TitanDriftGame {
       score: number;
     }
     const coneTargets: SpreadTarget[] = [];
-
-    // Rail Gun pierces Prompt d procedural units (Rail-Strider-Skimmers, AEGIS-04 Ground Tanks, HELIOS-09 Artillery)
-    for (let i = this.railStriders.length - 1; i >= 0; i--) {
-      const rs = this.railStriders[i];
-      if (this.pointToSegmentDist(rs.group.position, origin, end) <= 2.2 + beamRadius) {
-        hitCount++;
-        rs.hp -= railDmg;
-        if (rs.hp <= 0) this.destroyRailStrider(i, true);
-      }
-    }
-    for (let i = this.aegisTanks.length - 1; i >= 0; i--) {
-      const tk = this.aegisTanks[i];
-      if (this.pointToSegmentDist(tk.group.position.clone().add(new THREE.Vector3(0, 1.3, 0)), origin, end) <= 2.8 + beamRadius) {
-        hitCount++;
-        tk.shieldCharges = 0;
-        tk.hp -= railDmg;
-        if (tk.hp <= 0) this.destroyAegisTank(i, true);
-      }
-    }
-    for (let i = this.heliosArtilleries.length - 1; i >= 0; i--) {
-      const ha = this.heliosArtilleries[i];
-      if (this.pointToSegmentDist(ha.group.position.clone().add(new THREE.Vector3(0, 1.5, 0)), origin, end) <= 2.4 + beamRadius) {
-        hitCount++;
-        ha.hp = 0;
-        this.destroyHeliosArtillery(i, true);
-      }
-    }
 
     if (this.boss && !this.boss.dying) {
       for (const port of this.boss.ports) {

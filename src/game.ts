@@ -1617,11 +1617,8 @@ export class TitanDriftGame {
       streakAttr.needsUpdate = true;
     }
 
-    // Cyan horizontally spinning 3D Sector/Level hologram (2.5s solid + 0.5s fade out, mirrored so it never reads backwards)
-    if (this.screen === 'playing') {
-      this.sectorHologram.update(dt, this.camera, Boolean(this.boss));
-      this.sectorBannerTimer = this.sectorHologram.getRemainingSeconds();
-    } else {
+    // Hide hologram whenever not in active gameplay; during gameplay it updates right after updateCamera(dt)
+    if (this.screen !== 'playing') {
       this.sectorHologram.root.visible = false;
     }
 
@@ -1655,6 +1652,7 @@ export class TitanDriftGame {
     if (this.hitstopTimer > 0) {
       this.hitstopTimer -= dt;
       this.updateCamera(dt);
+      this.sectorHologram.update(0, this.camera, Boolean(this.boss));
       return;
     }
 
@@ -1679,6 +1677,9 @@ export class TitanDriftGame {
     this.updateDodgeGhosts(dt);
     this.updateExpandingVfx(dt);
     this.updateCamera(dt);
+    // Cyan horizontally spinning 3D Sector/Level hologram anchored close to camera FOV on Z (updates post-camera for zero lag)
+    this.sectorHologram.update(dt, this.camera, Boolean(this.boss));
+    this.sectorBannerTimer = this.sectorHologram.getRemainingSeconds();
 
     // Throttled HUD snapshot push (~30Hz or immediate on discrete events)
     this.hudEmitAccum += dt;

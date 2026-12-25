@@ -1,5 +1,6 @@
 var __defProp = Object.defineProperty;
 var __getOwnPropNames = Object.getOwnPropertyNames;
+var __defNormalProp = (obj, key, value) => key in obj ? __defProp(obj, key, { enumerable: true, configurable: true, writable: true, value }) : obj[key] = value;
 var __esm = (fn, res, err) => function __init() {
   if (err) throw err[0];
   try {
@@ -12,6 +13,7 @@ var __export = (target, all) => {
   for (var name in all)
     __defProp(target, name, { get: all[name], enumerable: true });
 };
+var __publicField = (obj, key, value) => __defNormalProp(obj, typeof key !== "symbol" ? key + "" : key, value);
 
 // src/sectors.ts
 function getSectorConfig(sectorNumber) {
@@ -1334,12 +1336,12 @@ var init_poolCore = __esm({
     init_models();
     POOL_PARK_Y = -1e4;
     ObjectPool = class {
-      all = [];
-      free = [];
-      factory;
-      onPark;
-      onAcquire;
       constructor(initialSize, factory, onPark, onAcquire) {
+        __publicField(this, "all", []);
+        __publicField(this, "free", []);
+        __publicField(this, "factory");
+        __publicField(this, "onPark");
+        __publicField(this, "onAcquire");
         this.factory = factory;
         this.onPark = onPark;
         this.onAcquire = onAcquire;
@@ -1401,28 +1403,28 @@ var init_poolCore = __esm({
       }
     };
     LevelPoolBundle = class {
-      levelName;
-      deviceType;
-      poolFile;
-      // 1. Separate Character Pools (Turrets, Drones, Rushers, Missiles, Boss)
-      turretPool;
-      dronePool;
-      rusherPool;
-      missilePool;
-      bossPool;
-      // 2. Separate Projectile Pools (Player Blaster, Spread, Deflected Lance, Enemy Bolts)
-      blasterBoltPool;
-      spreadBoltPool;
-      lanceBoltPool;
-      enemyBoltPool;
-      // 3. Separate Environment Pools (Trackside Flanks, Midground Towers, Cargo Barges, Laser Hazards)
-      flankPropPool;
-      towerPropPool;
-      bargePropPool;
-      hazardHorizontalPool;
-      hazardOverheadPool;
-      hazardVerticalPool;
       constructor(levelName, deviceType, poolFile, capacities, ctx) {
+        __publicField(this, "levelName");
+        __publicField(this, "deviceType");
+        __publicField(this, "poolFile");
+        // 1. Separate Character Pools (Turrets, Drones, Rushers, Missiles, Boss)
+        __publicField(this, "turretPool");
+        __publicField(this, "dronePool");
+        __publicField(this, "rusherPool");
+        __publicField(this, "missilePool");
+        __publicField(this, "bossPool");
+        // 2. Separate Projectile Pools (Player Blaster, Spread, Deflected Lance, Enemy Bolts)
+        __publicField(this, "blasterBoltPool");
+        __publicField(this, "spreadBoltPool");
+        __publicField(this, "lanceBoltPool");
+        __publicField(this, "enemyBoltPool");
+        // 3. Separate Environment Pools (Trackside Flanks, Midground Towers, Cargo Barges, Laser Hazards)
+        __publicField(this, "flankPropPool");
+        __publicField(this, "towerPropPool");
+        __publicField(this, "bargePropPool");
+        __publicField(this, "hazardHorizontalPool");
+        __publicField(this, "hazardOverheadPool");
+        __publicField(this, "hazardVerticalPool");
         this.levelName = levelName;
         this.deviceType = deviceType;
         this.poolFile = poolFile;
@@ -4787,44 +4789,47 @@ var STAB_CHORDS = [
 var STAB_STEPS_GROOVE = [0, 6, 10, 14];
 var STAB_STEPS_PEAK = [0, 3, 6, 10, 14];
 var ArcadeAudio = class {
-  ctx = null;
-  masterGain = null;
-  sfxGain = null;
-  bgmBus = null;
-  bgmGain = null;
-  bgmFilter = null;
-  bgmDelayIn = null;
-  bgmDelayNode = null;
-  acidDriveCurve = null;
-  kickDriveCurve = null;
-  sharedNoiseBuffer = null;
-  unlocked = false;
-  muted = false;
-  // Procedural fast-paced cyberpunk techno BGM sequencer state
-  bgmWanted = false;
-  bgmPaused = false;
-  bgmBossMode = false;
-  bgmCombatMix = 0;
-  // Layer 2 (Active Combat / x4+ Combo) 0..1
-  bgmCriticalTension = false;
-  // Layer 4 (1-Hull / Overheat Tension)
-  bgmBossDropUntil = 0;
-  // 0.5s silence drop-out + Dreadnought Warp Horn BWAAMM
-  bgmTimerId = null;
-  bgmNextNoteTime = 0;
-  bgmStep = 0;
-  // 0..255 (16 bars x 16 steps)
-  lastAcidFreq = midiToHz(40);
-  // Rail charge continuous oscillator nodes
-  chargeOsc = null;
-  chargeSub = null;
-  chargeGain = null;
-  // Prompt b: Continuous Flight Suit harmonic hover-turbine hum nodes
-  hoverOsc1 = null;
-  hoverOsc2 = null;
-  hoverFilter = null;
-  hoverGain = null;
-  blasterSideSign = 1;
+  constructor(initialMuted = false) {
+    __publicField(this, "ctx", null);
+    __publicField(this, "masterGain", null);
+    __publicField(this, "sfxGain", null);
+    __publicField(this, "bgmBus", null);
+    __publicField(this, "bgmGain", null);
+    __publicField(this, "bgmFilter", null);
+    __publicField(this, "bgmDelayIn", null);
+    __publicField(this, "bgmDelayNode", null);
+    __publicField(this, "acidDriveCurve", null);
+    __publicField(this, "kickDriveCurve", null);
+    __publicField(this, "sharedNoiseBuffer", null);
+    __publicField(this, "unlocked", false);
+    __publicField(this, "muted", false);
+    // Procedural fast-paced cyberpunk techno BGM sequencer state
+    __publicField(this, "bgmWanted", false);
+    __publicField(this, "bgmPaused", false);
+    __publicField(this, "bgmBossMode", false);
+    __publicField(this, "bgmCombatMix", 0);
+    // Layer 2 (Active Combat / x4+ Combo) 0..1
+    __publicField(this, "bgmCriticalTension", false);
+    // Layer 4 (1-Hull / Overheat Tension)
+    __publicField(this, "bgmBossDropUntil", 0);
+    // 0.5s silence drop-out + Dreadnought Warp Horn BWAAMM
+    __publicField(this, "bgmTimerId", null);
+    __publicField(this, "bgmNextNoteTime", 0);
+    __publicField(this, "bgmStep", 0);
+    // 0..255 (16 bars x 16 steps)
+    __publicField(this, "lastAcidFreq", midiToHz(40));
+    // Rail charge continuous oscillator nodes
+    __publicField(this, "chargeOsc", null);
+    __publicField(this, "chargeSub", null);
+    __publicField(this, "chargeGain", null);
+    // Prompt b: Continuous Flight Suit harmonic hover-turbine hum nodes
+    __publicField(this, "hoverOsc1", null);
+    __publicField(this, "hoverOsc2", null);
+    __publicField(this, "hoverFilter", null);
+    __publicField(this, "hoverGain", null);
+    __publicField(this, "blasterSideSign", 1);
+    this.muted = initialMuted;
+  }
   createHrtfPanner(x, y, z) {
     if (!this.ctx || !this.sfxGain) return null;
     const p = this.ctx.createPanner();
@@ -4838,9 +4843,6 @@ var ArcadeAudio = class {
     p.positionZ.setValueAtTime(z, this.ctx.currentTime);
     p.connect(this.sfxGain);
     return p;
-  }
-  constructor(initialMuted = false) {
-    this.muted = initialMuted;
   }
   isMuted() {
     return this.muted;
@@ -6684,6 +6686,8 @@ import * as THREE6 from "three";
 var HOLOGRAM_HOLD_SECONDS = 2.5;
 var HOLOGRAM_FADE_SECONDS = 0.5;
 var HOLOGRAM_TOTAL_SECONDS = HOLOGRAM_HOLD_SECONDS + HOLOGRAM_FADE_SECONDS;
+var HOLOGRAM_SPIN_RATE_SCALE = 0.97;
+var HOLOGRAM_CAMERA_Z_DIST = 4;
 var HOLOGRAM_CYAN_HEX = 61695;
 var STROKE = 0.175;
 var HALF_S = STROKE * 0.5;
@@ -7301,35 +7305,41 @@ function build3DSansSerifTextGeometry(label, letterHeight = 1.65, depth = 0.26) 
   return geo;
 }
 var SectorHologram = class {
-  root = new THREE6.Group();
-  spinGroup = new THREE6.Group();
-  frontGroup = new THREE6.Group();
-  backGroup = new THREE6.Group();
-  ringGroup = new THREE6.Group();
-  holoFaceMat;
-  holoEdgeMat;
-  ringPrimaryMat;
-  ringSecondaryMat;
-  topRing;
-  bottomRing;
-  outerHalo;
-  frontMesh = null;
-  frontEdges = null;
-  backMesh = null;
-  backEdges = null;
-  cache = /* @__PURE__ */ new Map();
-  currentLabel = "";
-  elapsed = 0;
-  active = false;
-  baseScale = 1;
-  // Complete 1 full 360° horizontal spin over the 3.0s lifecycle so both front & mirrored back passes show clearly
-  spinSpeed = Math.PI * 2 / HOLOGRAM_TOTAL_SECONDS;
-  // Scratch vectors (zero GC allocations inside render loop)
-  scratchForward = new THREE6.Vector3();
-  scratchWorldPos = new THREE6.Vector3();
-  scratchToCam = new THREE6.Vector3();
-  scratchWorldQuat = new THREE6.Quaternion();
   constructor() {
+    __publicField(this, "root", new THREE6.Group());
+    __publicField(this, "spinGroup", new THREE6.Group());
+    __publicField(this, "frontGroup", new THREE6.Group());
+    __publicField(this, "backGroup", new THREE6.Group());
+    __publicField(this, "ringGroup", new THREE6.Group());
+    __publicField(this, "holoFaceMat");
+    __publicField(this, "holoEdgeMat");
+    __publicField(this, "ringPrimaryMat");
+    __publicField(this, "ringSecondaryMat");
+    __publicField(this, "topRing");
+    __publicField(this, "bottomRing");
+    __publicField(this, "outerHalo");
+    __publicField(this, "frontMesh", null);
+    __publicField(this, "frontEdges", null);
+    __publicField(this, "backMesh", null);
+    __publicField(this, "backEdges", null);
+    __publicField(this, "cache", /* @__PURE__ */ new Map());
+    __publicField(this, "currentLabel", "");
+    __publicField(this, "currentWidth", 11);
+    __publicField(this, "currentOuterRingRadius", 6.83);
+    __publicField(this, "viewportAspect", 16 / 9);
+    __publicField(this, "targetCamDist", HOLOGRAM_CAMERA_Z_DIST);
+    __publicField(this, "elapsed", 0);
+    __publicField(this, "active", false);
+    __publicField(this, "baseScale", 1);
+    // Horizontal spin rate slowed by 3% from the previous 1-rev / 3.0s rate
+    __publicField(this, "spinSpeed", Math.PI * 2 / HOLOGRAM_TOTAL_SECONDS * HOLOGRAM_SPIN_RATE_SCALE);
+    // Scratch vectors (zero GC allocations inside render loop)
+    __publicField(this, "scratchForward", new THREE6.Vector3());
+    __publicField(this, "scratchWorldPos", new THREE6.Vector3());
+    __publicField(this, "scratchToCam", new THREE6.Vector3());
+    __publicField(this, "scratchCamForward", new THREE6.Vector3());
+    __publicField(this, "scratchCamUp", new THREE6.Vector3());
+    __publicField(this, "scratchWorldQuat", new THREE6.Quaternion());
     this.holoFaceMat = new THREE6.ShaderMaterial({
       uniforms: {
         uColor: { value: new THREE6.Color(HOLOGRAM_CYAN_HEX) },
@@ -7378,18 +7388,21 @@ var SectorHologram = class {
     this.holoEdgeMat = new THREE6.LineBasicMaterial({
       color: new THREE6.Color(0, 1.32, 1.48),
       transparent: true,
+      depthWrite: false,
       opacity: 0,
       fog: false
     });
     this.ringPrimaryMat = new THREE6.MeshBasicMaterial({
       color: HOLOGRAM_CYAN_HEX,
       transparent: true,
+      depthWrite: false,
       opacity: 0,
       fog: false
     });
     this.ringSecondaryMat = new THREE6.MeshBasicMaterial({
       color: 6486271,
       transparent: true,
+      depthWrite: false,
       opacity: 0,
       fog: false
     });
@@ -7410,37 +7423,20 @@ var SectorHologram = class {
     this.backGroup.visible = false;
     this.spinGroup.add(this.frontGroup, this.backGroup, this.ringGroup);
     this.root.add(this.spinGroup);
-    this.root.position.set(0, 5.5, -16.5);
+    this.root.position.set(0, 2.3, 10.2);
     this.root.visible = false;
   }
   setViewportFit(aspect, deviceType) {
-    let scale = 1;
-    let y = 5.5;
-    let z = -16.5;
+    this.viewportAspect = aspect > 0 ? aspect : 16 / 9;
     if (deviceType === "vr") {
-      scale = 0.96;
-      y = 5.4;
-      z = -17;
+      this.targetCamDist = 4.2;
     } else if (deviceType === "ar") {
-      scale = 0.92;
-      y = 5.2;
-      z = -16;
-    } else if (aspect < 0.72) {
-      scale = 0.66;
-      y = 6.2;
-      z = -17.5;
-    } else if (aspect < 1) {
-      scale = 0.78;
-      y = 5.9;
-      z = -17;
+      this.targetCamDist = 4;
     } else if (deviceType === "mobile") {
-      scale = 0.88;
-      y = 5.5;
-      z = -16.5;
+      this.targetCamDist = 4;
+    } else {
+      this.targetCamDist = HOLOGRAM_CAMERA_Z_DIST;
     }
-    this.baseScale = scale;
-    this.root.position.set(0, y, z);
-    this.root.scale.setScalar(scale);
   }
   getOrCreateLabelSet(label) {
     const key = label.trim().toUpperCase();
@@ -7471,6 +7467,8 @@ var SectorHologram = class {
     this.backGroup.add(this.backMesh, this.backEdges);
     const targetRadius = Math.max(4.8, entry.width * 0.56);
     const ringScale = targetRadius / 6.4;
+    this.currentWidth = entry.width;
+    this.currentOuterRingRadius = 7.1 * ringScale;
     this.topRing.scale.setScalar(ringScale);
     this.bottomRing.scale.setScalar(ringScale);
     this.outerHalo.scale.setScalar(ringScale);
@@ -7518,9 +7516,32 @@ var SectorHologram = class {
     }
     this.root.visible = true;
     this.spinGroup.rotation.y += this.spinSpeed * dt;
-    this.outerHalo.rotation.z -= dt * 0.9;
+    this.outerHalo.rotation.z -= dt * 0.9 * HOLOGRAM_SPIN_RATE_SCALE;
     this.holoFaceMat.uniforms.uTime.value = this.elapsed;
     this.spinGroup.position.y = Math.sin(this.elapsed * 2.8) * 0.14;
+    const perspCam = camera;
+    const fovDeg = typeof perspCam.fov === "number" ? perspCam.fov : 54;
+    const aspect = typeof perspCam.aspect === "number" && perspCam.aspect > 0 ? perspCam.aspect : this.viewportAspect;
+    const near = typeof perspCam.near === "number" ? perspCam.near : 0.4;
+    const dist = this.targetCamDist;
+    const tanHalfV = Math.tan(THREE6.MathUtils.degToRad(fovDeg * 0.5));
+    const tanHalfH = tanHalfV * aspect;
+    const kHoriz = 0.9 * tanHalfH;
+    const rMaxHoriz = dist * (kHoriz / Math.sqrt(1 + kHoriz * kHoriz));
+    const halfTextW = Math.max(0.5, this.currentWidth * 0.5);
+    const ringRatio = Math.max(1, this.currentOuterRingRadius / halfTextW);
+    const rMaxNear = Math.max(0.4, (dist - (near + 0.45)) / ringRatio);
+    const halfTextH = 0.825;
+    const rMaxVert = halfTextW * (0.36 * dist * tanHalfV / halfTextH);
+    const fittedHalfW = Math.min(rMaxHoriz, rMaxNear, rMaxVert);
+    this.baseScale = fittedHalfW / halfTextW;
+    camera.getWorldDirection(this.scratchCamForward);
+    this.scratchCamUp.set(0, 1, 0).applyQuaternion(camera.quaternion);
+    const verticalOffset = dist * tanHalfV * 0.12;
+    this.root.position.copy(camera.position).addScaledVector(this.scratchCamForward, dist).addScaledVector(this.scratchCamUp, verticalOffset);
+    this.root.rotation.set(0, 0, 0);
+    this.root.scale.setScalar(this.baseScale);
+    this.root.updateMatrixWorld(true);
     this.spinGroup.getWorldQuaternion(this.scratchWorldQuat);
     this.scratchForward.set(0, 0, 1).applyQuaternion(this.scratchWorldQuat);
     this.spinGroup.getWorldPosition(this.scratchWorldPos);
@@ -7530,7 +7551,6 @@ var SectorHologram = class {
     this.backGroup.visible = !facingFront;
     const alpha = this.elapsed <= HOLOGRAM_HOLD_SECONDS ? 1 : Math.max(0, 1 - (this.elapsed - HOLOGRAM_HOLD_SECONDS) / HOLOGRAM_FADE_SECONDS);
     this.applyOpacity(alpha);
-    this.root.scale.setScalar(this.baseScale);
   }
   dispose() {
     for (const entry of this.cache.values()) {
@@ -7643,185 +7663,185 @@ var ChromaticAberrationShader = {
   )
 };
 var TitanDriftGame = class {
-  canvas;
-  renderer;
-  scene;
-  camera;
-  composer;
-  bloomPass;
-  chromaPass;
-  chromaTimer = 0;
-  timer = new THREE7.Timer();
-  assets;
-  audio;
-  onStateChange;
-  deviceLevelPack;
-  activeLevelDef;
-  poolCache = /* @__PURE__ */ new Map();
-  levelPools;
-  // World environment
-  deckMesh;
-  deckColorTex;
-  deckNormalTex;
-  deckRoughTex;
-  hexCircuitTex;
-  flankProps = [];
-  midgroundTowers = [];
-  cargoBarges = [];
-  dysonRings = [];
-  sectorAccentMats = [];
-  sectorHologram;
-  skyDomeMat;
-  starfield;
-  ionStreaks;
-  ionStreakData = new Float32Array(0);
-  dirLight;
-  playerSpotLight;
-  playerSpotTarget;
-  hoverBounceLight;
-  closeRangeRimLight;
-  // Player rig & visual FX
-  playerGroup;
-  playerModel;
-  shieldBubble;
-  shieldMaterial;
-  shieldRippleTimer = 0;
-  shieldRippleDuration = 0.85;
-  railChargeRing;
-  altitudeRing;
-  altitudeTether;
-  aimReticleGroup;
-  aimReticleOuter;
-  aimLine;
-  thrusterFlames = [];
-  lateralThrusterFlares = [];
-  dorsalHeatVents = [];
-  wingmanGroups = [];
-  wingmanFireTimer = 0;
-  // Shared geometries & materials for projectiles/VFX
-  boltGeo = new THREE7.BoxGeometry(0.18, 0.18, 1.55);
-  boltMat = new THREE7.MeshBasicMaterial({ color: 62975 });
-  lanceGeo = new THREE7.BoxGeometry(0.28, 0.28, 2.8);
-  lanceMat = new THREE7.MeshBasicMaterial({ color: 10288383 });
-  spreadBoltGeo = new THREE7.BoxGeometry(0.22, 0.18, 1.85);
-  spreadBoltMat = new THREE7.MeshBasicMaterial({ color: 62975 });
-  enemyBoltCoreGeo = new THREE7.ConeGeometry(0.28, 1.18, 4).rotateX(Math.PI / 2);
-  enemyBoltCoreMat = new THREE7.MeshBasicMaterial({ color: 16719482 });
-  enemyBoltInnerGeo = new THREE7.OctahedronGeometry(0.2, 0);
-  enemyBoltInnerMat = new THREE7.MeshBasicMaterial({ color: 16773370 });
-  enemyBoltRingGeo = new THREE7.RingGeometry(0.42, 0.54, 4);
-  enemyBoltRingMat = new THREE7.MeshBasicMaterial({ color: 16762916, side: THREE7.DoubleSide });
-  sparkGeo = new THREE7.OctahedronGeometry(0.26, 0);
-  shockGeo = new THREE7.SphereGeometry(1, 14, 10);
-  hexRingGeo = new THREE7.RingGeometry(0.65, 1, 6);
-  // Simulation & 5-Sector progression state
-  screen = "title";
-  score = 0;
-  highScore = 0;
-  bestWave = 1;
-  lives = MAX_LIVES;
-  wave = 1;
-  sector = 1;
-  waveInSector = 1;
-  sectorBannerTimer = 0;
-  currentSectorCfg;
-  rusherSpawnedThisWave = false;
-  waveElapsed = 0;
-  activeUpgrades = /* @__PURE__ */ new Set();
-  pendingUpgrades = [];
-  combo = 1;
-  comboTimer = 0;
-  waveKillsRequired = 10;
-  waveKills = 0;
-  spawnTimer = 0.25;
-  laserHazardTimer = 4.2;
-  lastHazardKind = null;
-  nextEntityId = 1;
-  // Player state
-  playerPos = new THREE7.Vector3(0, 0, PLAYER_DEFAULT_Z);
-  playerVel = new THREE7.Vector3();
-  playerPitchRad = -THREE7.MathUtils.degToRad(8);
-  railRecoilTimer = 0;
-  playerTargetQuat = new THREE7.Quaternion();
-  playerTargetEuler = new THREE7.Euler(0, 0, 0, "YXZ");
-  ducking = false;
-  dodgeTimer = 0;
-  dodgeCooldown = 0;
-  dodgeVec = new THREE7.Vector3(1, 0, 0);
-  invulnTimer = 0;
-  shieldReady = true;
-  shieldMaxCharges = SHIELD_BASE_MAX_CHARGES;
-  shieldCharges = SHIELD_BASE_MAX_CHARGES;
-  shieldRechargeTimer = 0;
-  shieldPulseTimer = 0;
-  shieldPulseCooldown = 0;
-  blasterTimer = 0;
-  spreadHeat = 0;
-  spreadOverheated = false;
-  spreadCooldownTimer = 0;
-  railCharging = false;
-  railCharge = 0;
-  autoFire = true;
-  aimWorld = new THREE7.Vector3(0, 1.5, -24);
-  aimNdc = new THREE7.Vector2(0, 0.08);
-  pointerActive = false;
-  projectilesDestroyed = 0;
-  deflectedBoltsCount = 0;
-  thermalVentsTriggered = 0;
-  isMobileViewport = false;
-  // Juice: hitstop, shake
-  hitstopTimer = 0;
-  shakeIntensity = 0;
-  gameOverReason = "";
-  elapsed = 0;
-  // Active entities (all backed by LevelPoolBundle and parked at y = -10000 when inactive)
-  playerBolts = [];
-  enemyBolts = [];
-  enemies = [];
-  laserHazards = [];
-  boss = null;
-  particles = [];
-  railBeams = [];
-  dodgeGhosts = [];
-  expandingVfx = [];
-  // Prompt d: Procedural units modeled directly from Nano Banana 3 concept PNGs (zero clipping!)
-  railStriders = [];
-  aegisTanks = [];
-  heliosArtilleries = [];
-  twinValkyriesRig = null;
-  bossHiddenChildren = [];
-  unitShowcaseTimer = 1.2;
-  unitCycleIdx = 0;
-  valkyrieSweepZ = -14;
-  valkyrieSweepY = 1.3;
-  dopplerPlayedHazards = /* @__PURE__ */ new WeakSet();
-  // Input state
-  keys = /* @__PURE__ */ new Set();
-  mouseLeftDown = false;
-  mouseRightDown = false;
-  touchMoveVec = new THREE7.Vector2(0, 0);
-  touchAimInput = new THREE7.Vector2(0, 0);
-  touchAimActive = false;
-  aimFineOffset = new THREE7.Vector2(0, 0);
-  gamepadMoveVec = new THREE7.Vector2(0, 0);
-  gamepadMoveZ = 0;
-  touchRailHeld = false;
-  touchFireHeld = false;
-  gamepadPrevDodge = false;
-  gamepadPrevPulse = false;
-  // Lifecycle
-  rafId = 0;
-  disposed = false;
-  unsubAutoSave = () => {
-  };
-  hudEmitAccum = 0;
-  resizeHandler;
-  // Reusable math objects
-  raycaster = new THREE7.Raycaster();
-  aimPlane = new THREE7.Plane(new THREE7.Vector3(0, 0, 1), 24);
-  tmpVec = new THREE7.Vector3();
-  tmpVec2 = new THREE7.Vector3();
   constructor(canvas, assets, audio, onStateChange, deviceLevelPack) {
+    __publicField(this, "canvas");
+    __publicField(this, "renderer");
+    __publicField(this, "scene");
+    __publicField(this, "camera");
+    __publicField(this, "composer");
+    __publicField(this, "bloomPass");
+    __publicField(this, "chromaPass");
+    __publicField(this, "chromaTimer", 0);
+    __publicField(this, "timer", new THREE7.Timer());
+    __publicField(this, "assets");
+    __publicField(this, "audio");
+    __publicField(this, "onStateChange");
+    __publicField(this, "deviceLevelPack");
+    __publicField(this, "activeLevelDef");
+    __publicField(this, "poolCache", /* @__PURE__ */ new Map());
+    __publicField(this, "levelPools");
+    // World environment
+    __publicField(this, "deckMesh");
+    __publicField(this, "deckColorTex");
+    __publicField(this, "deckNormalTex");
+    __publicField(this, "deckRoughTex");
+    __publicField(this, "hexCircuitTex");
+    __publicField(this, "flankProps", []);
+    __publicField(this, "midgroundTowers", []);
+    __publicField(this, "cargoBarges", []);
+    __publicField(this, "dysonRings", []);
+    __publicField(this, "sectorAccentMats", []);
+    __publicField(this, "sectorHologram");
+    __publicField(this, "skyDomeMat");
+    __publicField(this, "starfield");
+    __publicField(this, "ionStreaks");
+    __publicField(this, "ionStreakData", new Float32Array(0));
+    __publicField(this, "dirLight");
+    __publicField(this, "playerSpotLight");
+    __publicField(this, "playerSpotTarget");
+    __publicField(this, "hoverBounceLight");
+    __publicField(this, "closeRangeRimLight");
+    // Player rig & visual FX
+    __publicField(this, "playerGroup");
+    __publicField(this, "playerModel");
+    __publicField(this, "shieldBubble");
+    __publicField(this, "shieldMaterial");
+    __publicField(this, "shieldRippleTimer", 0);
+    __publicField(this, "shieldRippleDuration", 0.85);
+    __publicField(this, "railChargeRing");
+    __publicField(this, "altitudeRing");
+    __publicField(this, "altitudeTether");
+    __publicField(this, "aimReticleGroup");
+    __publicField(this, "aimReticleOuter");
+    __publicField(this, "aimLine");
+    __publicField(this, "thrusterFlames", []);
+    __publicField(this, "lateralThrusterFlares", []);
+    __publicField(this, "dorsalHeatVents", []);
+    __publicField(this, "wingmanGroups", []);
+    __publicField(this, "wingmanFireTimer", 0);
+    // Shared geometries & materials for projectiles/VFX
+    __publicField(this, "boltGeo", new THREE7.BoxGeometry(0.18, 0.18, 1.55));
+    __publicField(this, "boltMat", new THREE7.MeshBasicMaterial({ color: 62975 }));
+    __publicField(this, "lanceGeo", new THREE7.BoxGeometry(0.28, 0.28, 2.8));
+    __publicField(this, "lanceMat", new THREE7.MeshBasicMaterial({ color: 10288383 }));
+    __publicField(this, "spreadBoltGeo", new THREE7.BoxGeometry(0.22, 0.18, 1.85));
+    __publicField(this, "spreadBoltMat", new THREE7.MeshBasicMaterial({ color: 62975 }));
+    __publicField(this, "enemyBoltCoreGeo", new THREE7.ConeGeometry(0.28, 1.18, 4).rotateX(Math.PI / 2));
+    __publicField(this, "enemyBoltCoreMat", new THREE7.MeshBasicMaterial({ color: 16719482 }));
+    __publicField(this, "enemyBoltInnerGeo", new THREE7.OctahedronGeometry(0.2, 0));
+    __publicField(this, "enemyBoltInnerMat", new THREE7.MeshBasicMaterial({ color: 16773370 }));
+    __publicField(this, "enemyBoltRingGeo", new THREE7.RingGeometry(0.42, 0.54, 4));
+    __publicField(this, "enemyBoltRingMat", new THREE7.MeshBasicMaterial({ color: 16762916, side: THREE7.DoubleSide }));
+    __publicField(this, "sparkGeo", new THREE7.OctahedronGeometry(0.26, 0));
+    __publicField(this, "shockGeo", new THREE7.SphereGeometry(1, 14, 10));
+    __publicField(this, "hexRingGeo", new THREE7.RingGeometry(0.65, 1, 6));
+    // Simulation & 5-Sector progression state
+    __publicField(this, "screen", "title");
+    __publicField(this, "score", 0);
+    __publicField(this, "highScore", 0);
+    __publicField(this, "bestWave", 1);
+    __publicField(this, "lives", MAX_LIVES);
+    __publicField(this, "wave", 1);
+    __publicField(this, "sector", 1);
+    __publicField(this, "waveInSector", 1);
+    __publicField(this, "sectorBannerTimer", 0);
+    __publicField(this, "currentSectorCfg");
+    __publicField(this, "rusherSpawnedThisWave", false);
+    __publicField(this, "waveElapsed", 0);
+    __publicField(this, "activeUpgrades", /* @__PURE__ */ new Set());
+    __publicField(this, "pendingUpgrades", []);
+    __publicField(this, "combo", 1);
+    __publicField(this, "comboTimer", 0);
+    __publicField(this, "waveKillsRequired", 10);
+    __publicField(this, "waveKills", 0);
+    __publicField(this, "spawnTimer", 0.25);
+    __publicField(this, "laserHazardTimer", 4.2);
+    __publicField(this, "lastHazardKind", null);
+    __publicField(this, "nextEntityId", 1);
+    // Player state
+    __publicField(this, "playerPos", new THREE7.Vector3(0, 0, PLAYER_DEFAULT_Z));
+    __publicField(this, "playerVel", new THREE7.Vector3());
+    __publicField(this, "playerPitchRad", -THREE7.MathUtils.degToRad(8));
+    __publicField(this, "railRecoilTimer", 0);
+    __publicField(this, "playerTargetQuat", new THREE7.Quaternion());
+    __publicField(this, "playerTargetEuler", new THREE7.Euler(0, 0, 0, "YXZ"));
+    __publicField(this, "ducking", false);
+    __publicField(this, "dodgeTimer", 0);
+    __publicField(this, "dodgeCooldown", 0);
+    __publicField(this, "dodgeVec", new THREE7.Vector3(1, 0, 0));
+    __publicField(this, "invulnTimer", 0);
+    __publicField(this, "shieldReady", true);
+    __publicField(this, "shieldMaxCharges", SHIELD_BASE_MAX_CHARGES);
+    __publicField(this, "shieldCharges", SHIELD_BASE_MAX_CHARGES);
+    __publicField(this, "shieldRechargeTimer", 0);
+    __publicField(this, "shieldPulseTimer", 0);
+    __publicField(this, "shieldPulseCooldown", 0);
+    __publicField(this, "blasterTimer", 0);
+    __publicField(this, "spreadHeat", 0);
+    __publicField(this, "spreadOverheated", false);
+    __publicField(this, "spreadCooldownTimer", 0);
+    __publicField(this, "railCharging", false);
+    __publicField(this, "railCharge", 0);
+    __publicField(this, "autoFire", true);
+    __publicField(this, "aimWorld", new THREE7.Vector3(0, 1.5, -24));
+    __publicField(this, "aimNdc", new THREE7.Vector2(0, 0.08));
+    __publicField(this, "pointerActive", false);
+    __publicField(this, "projectilesDestroyed", 0);
+    __publicField(this, "deflectedBoltsCount", 0);
+    __publicField(this, "thermalVentsTriggered", 0);
+    __publicField(this, "isMobileViewport", false);
+    // Juice: hitstop, shake
+    __publicField(this, "hitstopTimer", 0);
+    __publicField(this, "shakeIntensity", 0);
+    __publicField(this, "gameOverReason", "");
+    __publicField(this, "elapsed", 0);
+    // Active entities (all backed by LevelPoolBundle and parked at y = -10000 when inactive)
+    __publicField(this, "playerBolts", []);
+    __publicField(this, "enemyBolts", []);
+    __publicField(this, "enemies", []);
+    __publicField(this, "laserHazards", []);
+    __publicField(this, "boss", null);
+    __publicField(this, "particles", []);
+    __publicField(this, "railBeams", []);
+    __publicField(this, "dodgeGhosts", []);
+    __publicField(this, "expandingVfx", []);
+    // Prompt d: Procedural units modeled directly from Nano Banana 3 concept PNGs (zero clipping!)
+    __publicField(this, "railStriders", []);
+    __publicField(this, "aegisTanks", []);
+    __publicField(this, "heliosArtilleries", []);
+    __publicField(this, "twinValkyriesRig", null);
+    __publicField(this, "bossHiddenChildren", []);
+    __publicField(this, "unitShowcaseTimer", 1.2);
+    __publicField(this, "unitCycleIdx", 0);
+    __publicField(this, "valkyrieSweepZ", -14);
+    __publicField(this, "valkyrieSweepY", 1.3);
+    __publicField(this, "dopplerPlayedHazards", /* @__PURE__ */ new WeakSet());
+    // Input state
+    __publicField(this, "keys", /* @__PURE__ */ new Set());
+    __publicField(this, "mouseLeftDown", false);
+    __publicField(this, "mouseRightDown", false);
+    __publicField(this, "touchMoveVec", new THREE7.Vector2(0, 0));
+    __publicField(this, "touchAimInput", new THREE7.Vector2(0, 0));
+    __publicField(this, "touchAimActive", false);
+    __publicField(this, "aimFineOffset", new THREE7.Vector2(0, 0));
+    __publicField(this, "gamepadMoveVec", new THREE7.Vector2(0, 0));
+    __publicField(this, "gamepadMoveZ", 0);
+    __publicField(this, "touchRailHeld", false);
+    __publicField(this, "touchFireHeld", false);
+    __publicField(this, "gamepadPrevDodge", false);
+    __publicField(this, "gamepadPrevPulse", false);
+    // Lifecycle
+    __publicField(this, "rafId", 0);
+    __publicField(this, "disposed", false);
+    __publicField(this, "unsubAutoSave", () => {
+    });
+    __publicField(this, "hudEmitAccum", 0);
+    __publicField(this, "resizeHandler");
+    // Reusable math objects
+    __publicField(this, "raycaster", new THREE7.Raycaster());
+    __publicField(this, "aimPlane", new THREE7.Plane(new THREE7.Vector3(0, 0, 1), 24));
+    __publicField(this, "tmpVec", new THREE7.Vector3());
+    __publicField(this, "tmpVec2", new THREE7.Vector3());
     this.canvas = canvas;
     this.assets = assets;
     this.audio = audio;
@@ -8914,10 +8934,7 @@ var TitanDriftGame = class {
       }
       streakAttr.needsUpdate = true;
     }
-    if (this.screen === "playing") {
-      this.sectorHologram.update(dt, this.camera, Boolean(this.boss));
-      this.sectorBannerTimer = this.sectorHologram.getRemainingSeconds();
-    } else {
+    if (this.screen !== "playing") {
       this.sectorHologram.root.visible = false;
     }
     if (this.screen === "title") {
@@ -8946,6 +8963,7 @@ var TitanDriftGame = class {
     if (this.hitstopTimer > 0) {
       this.hitstopTimer -= dt;
       this.updateCamera(dt);
+      this.sectorHologram.update(0, this.camera, Boolean(this.boss));
       return;
     }
     if (this.comboTimer > 0) {
@@ -8967,6 +8985,8 @@ var TitanDriftGame = class {
     this.updateDodgeGhosts(dt);
     this.updateExpandingVfx(dt);
     this.updateCamera(dt);
+    this.sectorHologram.update(dt, this.camera, Boolean(this.boss));
+    this.sectorBannerTimer = this.sectorHologram.getRemainingSeconds();
     this.hudEmitAccum += dt;
     if (this.hudEmitAccum >= 0.033) {
       this.hudEmitAccum = 0;

@@ -4,6 +4,8 @@ import type { DeviceType } from './types';
 export const HOLOGRAM_HOLD_SECONDS = 2.5;
 export const HOLOGRAM_FADE_SECONDS = 0.5;
 export const HOLOGRAM_TOTAL_SECONDS = HOLOGRAM_HOLD_SECONDS + HOLOGRAM_FADE_SECONDS;
+export const HOLOGRAM_SPIN_RATE_SCALE = 0.97; // 3% slower than baseline 1-rev/3s spin rate
+export const HOLOGRAM_CAMERA_Z_DIST = 4.0; // Close to camera FOV on Z; spinning sweep passes cleanly through player
 export const HOLOGRAM_CYAN_HEX = 0x00f0ff;
 
 interface GlyphDef {
@@ -716,17 +718,23 @@ export class SectorHologram {
 
   private readonly cache = new Map<string, CachedLabelSet>();
   private currentLabel = '';
+  private currentWidth = 11.0;
+  private currentOuterRingRadius = 6.83;
+  private viewportAspect = 16 / 9;
+  private targetCamDist = HOLOGRAM_CAMERA_Z_DIST;
   private elapsed = 0;
   private active = false;
   private baseScale = 1.0;
 
-  // Complete 1 full 360° horizontal spin over the 3.0s lifecycle so both front & mirrored back passes show clearly
-  private readonly spinSpeed = (Math.PI * 2) / HOLOGRAM_TOTAL_SECONDS;
+  // Horizontal spin rate slowed by 3% from the previous 1-rev / 3.0s rate
+  private readonly spinSpeed = ((Math.PI * 2) / HOLOGRAM_TOTAL_SECONDS) * HOLOGRAM_SPIN_RATE_SCALE;
 
   // Scratch vectors (zero GC allocations inside render loop)
   private readonly scratchForward = new THREE.Vector3();
   private readonly scratchWorldPos = new THREE.Vector3();
   private readonly scratchToCam = new THREE.Vector3();
+  private readonly scratchCamForward = new THREE.Vector3();
+  private readonly scratchCamUp = new THREE.Vector3();
   private readonly scratchWorldQuat = new THREE.Quaternion();
 
   constructor() {
@@ -774,6 +782,7 @@ export class SectorHologram {
     this.holoEdgeMat = new THREE.LineBasicMaterial({
       color: new THREE.Color(0.0, 1.32, 1.48),
       transparent: true,
+      depthWrite: false,
       opacity: 0.0,
       fog: false,
     });
@@ -781,6 +790,7 @@ export class SectorHologram {
     this.ringPrimaryMat = new THREE.MeshBasicMaterial({
       color: HOLOGRAM_CYAN_HEX,
       transparent: true,
+      depthWrite: false,
       opacity: 0.0,
       fog: false,
     });
@@ -788,6 +798,7 @@ export class SectorHologram {
     this.ringSecondaryMat = new THREE.MeshBasicMaterial({
       color: 0x62f8ff,
       transparent: true,
+      depthWrite: false,
       opacity: 0.0,
       fog: false,
     });
@@ -818,42 +829,24 @@ export class SectorHologram {
     this.spinGroup.add(this.frontGroup, this.backGroup, this.ringGroup);
     this.root.add(this.spinGroup);
 
-    // Positioned cleanly in upper-center forward sky above flight suit & enemy lanes
-    this.root.position.set(0, 5.5, -16.5);
+    // Positioned dynamically right in front of the camera FOV on Z in update(); initial fallback near camera
+    this.root.position.set(0, 2.3, 10.2);
     this.root.visible = false;
   }
 
   public setViewportFit(aspect: number, deviceType: DeviceType): void {
-    let scale = 1.0;
-    let y = 5.5;
-    let z = -16.5;
-
+    this.viewportAspect = aspect > 0 ? aspect : 16 / 9;
+    // Keep the hologram close to the camera FOV on Z across all devices;
+    // spinning edges sweep cleanly through the player (~5.8-6.6m ahead of camera) without clipping near plane
     if (deviceType === 'vr') {
-      scale = 0.96;
-      y = 5.4;
-      z = -17.0;
+      this.targetCamDist = 4.2;
     } else if (deviceType === 'ar') {
-      scale = 0.92;
-      y = 5.2;
-      z = -16.0;
-    } else if (aspect < 0.72) {
-      // Narrow portrait mobile: fit cleanly with generous side margins
-      scale = 0.66;
-      y = 6.2;
-      z = -17.5;
-    } else if (aspect < 1.0) {
-      scale = 0.78;
-      y = 5.9;
-      z = -17.0;
+      this.targetCamDist = 4.0;
     } else if (deviceType === 'mobile') {
-      scale = 0.88;
-      y = 5.5;
-      z = -16.5;
+      this.targetCamDist = 4.0;
+    } else {
+      this.targetCamDist = HOLOGRAM_CAMERA_Z_DIST;
     }
-
-    this.baseScale = scale;
-    this.root.position.set(0, y, z);
-    this.root.scale.setScalar(scale);
   }
 
   private getOrCreateLabelSet(label: string): CachedLabelSet {
@@ -896,6 +889,8 @@ export class SectorHologram {
     // Resize rings proportionally to label width so any sector/overdrive text frames cleanly
     const targetRadius = Math.max(4.8, entry.width * 0.56);
     const ringScale = targetRadius / 6.4;
+    this.currentWidth = entry.width;
+    this.currentOuterRingRadius = 7.1 * ringScale;
     this.topRing.scale.setScalar(ringScale);
     this.bottomRing.scale.setScalar(ringScale);
     this.outerHalo.scale.setScalar(ringScale);
@@ -951,13 +946,55 @@ export class SectorHologram {
 
     this.root.visible = true;
 
-    // Continuous horizontal spin around Y axis
+    // Continuous horizontal spin around Y axis (3% slower than baseline)
     this.spinGroup.rotation.y += this.spinSpeed * dt;
-    this.outerHalo.rotation.z -= dt * 0.9;
+    this.outerHalo.rotation.z -= dt * 0.9 * HOLOGRAM_SPIN_RATE_SCALE;
     this.holoFaceMat.uniforms.uTime.value = this.elapsed;
 
     // Subtle vertical hover drift
     this.spinGroup.position.y = Math.sin(this.elapsed * 2.8) * 0.14;
+
+    // Place hologram right up close to the camera FOV on Z as large as readable without clipping
+    // viewport edges or the near plane; the spinning geometry passes cleanly through the player
+    const perspCam = camera as THREE.PerspectiveCamera;
+    const fovDeg = typeof perspCam.fov === 'number' ? perspCam.fov : 54;
+    const aspect =
+      typeof perspCam.aspect === 'number' && perspCam.aspect > 0
+        ? perspCam.aspect
+        : this.viewportAspect;
+    const near = typeof perspCam.near === 'number' ? perspCam.near : 0.4;
+
+    const dist = this.targetCamDist;
+    const tanHalfV = Math.tan(THREE.MathUtils.degToRad(fovDeg * 0.5));
+    const tanHalfH = tanHalfV * aspect;
+
+    // Exact peak horizontal perspective projection for a spinning half-width r at distance dist
+    // is r / sqrt(dist^2 - r^2); target 90% of viewport width so every letter stays 100% readable
+    const kHoriz = 0.9 * tanHalfH;
+    const rMaxHoriz = dist * (kHoriz / Math.sqrt(1 + kHoriz * kHoriz));
+
+    // Keep outermost halo ring strictly in front of camera.near + 0.45m clearance during 360° spin
+    const halfTextW = Math.max(0.5, this.currentWidth * 0.5);
+    const ringRatio = Math.max(1.0, this.currentOuterRingRadius / halfTextW);
+    const rMaxNear = Math.max(0.4, (dist - (near + 0.45)) / ringRatio);
+
+    // Prevent short labels from overflowing vertically on wide screens
+    const halfTextH = 0.825;
+    const rMaxVert = halfTextW * ((0.36 * dist * tanHalfV) / halfTextH);
+
+    const fittedHalfW = Math.min(rMaxHoriz, rMaxNear, rMaxVert);
+    this.baseScale = fittedHalfW / halfTextW;
+
+    camera.getWorldDirection(this.scratchCamForward);
+    this.scratchCamUp.set(0, 1, 0).applyQuaternion(camera.quaternion);
+    const verticalOffset = dist * tanHalfV * 0.12;
+    this.root.position
+      .copy(camera.position)
+      .addScaledVector(this.scratchCamForward, dist)
+      .addScaledVector(this.scratchCamUp, verticalOffset);
+    this.root.rotation.set(0, 0, 0);
+    this.root.scale.setScalar(this.baseScale);
+    this.root.updateMatrixWorld(true);
 
     // Mirror-safe hemisphere swap: choose front (0°) vs back (180°) based on camera direction
     // so the 3D sans-serif text NEVER reads backwards at any point during its horizontal spin
@@ -977,7 +1014,6 @@ export class SectorHologram {
         : Math.max(0, 1.0 - (this.elapsed - HOLOGRAM_HOLD_SECONDS) / HOLOGRAM_FADE_SECONDS);
 
     this.applyOpacity(alpha);
-    this.root.scale.setScalar(this.baseScale);
   }
 
   public dispose(): void {

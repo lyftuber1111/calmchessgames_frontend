@@ -208,7 +208,7 @@ export interface GameHandle {
   startGame(): void;
   pause(): void;
   resume(): void;
-  skipToBoss(): void;
+  skipToBoss(sector?: number): void;
   triggerShieldHit(source?: 'projectile' | 'obstacle'): void;
   triggerShieldPulse(): void;
   triggerThermalVent(): boolean;

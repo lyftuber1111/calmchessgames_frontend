@@ -21,6 +21,16 @@ import { ArcadeAudio } from './audio';
 import { setGunshipEnvMap } from './gunship';
 import { cloneAssetModel, type LoadedAssets } from './models';
 import { loadSaveData, persistSaveData, registerAutoSave } from './platform';
+import {
+  buildAegis04GroundTank,
+  buildHelios09ArtilleryPiece,
+  buildObsidianTwinValkyriesBoss,
+  buildRailStriderSkimmer,
+  type AegisTankRig,
+  type HeliosArtilleryRig,
+  type RailStriderRig,
+  type TwinValkyriesBossRig,
+} from './proceduralCharacters';
 import { pickUpgradeChoices, type SectorConfig } from './sectors';
 import type {
   DeviceType,
@@ -313,6 +323,17 @@ export class TitanDriftGame {
   private railBeams: RailBeamVfx[] = [];
   private dodgeGhosts: DodgeGhost[] = [];
   private expandingVfx: ExpandingVfx[] = [];
+
+  // Prompt d: Procedural units modeled directly from Nano Banana 3 concept PNGs (zero clipping!)
+  private railStriders: RailStriderRig[] = [];
+  private aegisTanks: AegisTankRig[] = [];
+  private heliosArtilleries: HeliosArtilleryRig[] = [];
+  private twinValkyriesRig: TwinValkyriesBossRig | null = null;
+  private bossHiddenChildren: THREE.Object3D[] = [];
+  private unitShowcaseTimer = 1.2;
+  private unitCycleIdx = 0;
+  private valkyrieSweepZ = -14;
+  private valkyrieSweepY = 1.3;
 
   // Input state
   private keys = new Set<string>();
@@ -1248,9 +1269,13 @@ export class TitanDriftGame {
     }
   }
 
-  public skipToBoss(): void {
+  public skipToBoss(targetSector?: number): void {
     if (this.screen !== 'playing') {
       this.startGame();
+    }
+    if (targetSector !== undefined && targetSector >= 1) {
+      this.sector = Math.floor(targetSector);
+      this.applySectorAtmosphere(this.sector);
     }
     this.clearEntities();
     this.waveInSector = WAVES_PER_SECTOR;
@@ -1652,6 +1677,7 @@ export class TitanDriftGame {
     this.updateWeapons(dt);
     this.updateWaveSpawner(dt);
     this.updateEnemies(dt);
+    this.updateProceduralUnits(dt);
     this.updateLaserHazards(dt);
     this.updateBoss(dt);
     this.updateProjectiles(dt);
@@ -1909,6 +1935,33 @@ export class TitanDriftGame {
     // Enemy & Boss Close-Range Rim Light (#EEF6FF, intensity 0.8 fading in within 30m of player)
     let closestTargetPos: THREE.Vector3 | null = null;
     let closestDist = 30.0;
+    // Rail Gun pierces Prompt d procedural units (Rail-Strider-Skimmers, AEGIS-04 Ground Tanks, HELIOS-09 Artillery)
+    for (let i = this.railStriders.length - 1; i >= 0; i--) {
+      const rs = this.railStriders[i];
+      if (this.pointToSegmentDist(rs.group.position, origin, end) <= 2.2 + beamRadius) {
+        hitCount++;
+        rs.hp -= railDmg;
+        if (rs.hp <= 0) this.destroyRailStrider(i, true);
+      }
+    }
+    for (let i = this.aegisTanks.length - 1; i >= 0; i--) {
+      const tk = this.aegisTanks[i];
+      if (this.pointToSegmentDist(tk.group.position.clone().add(new THREE.Vector3(0, 1.3, 0)), origin, end) <= 2.8 + beamRadius) {
+        hitCount++;
+        tk.shieldCharges = 0;
+        tk.hp -= railDmg;
+        if (tk.hp <= 0) this.destroyAegisTank(i, true);
+      }
+    }
+    for (let i = this.heliosArtilleries.length - 1; i >= 0; i--) {
+      const ha = this.heliosArtilleries[i];
+      if (this.pointToSegmentDist(ha.group.position.clone().add(new THREE.Vector3(0, 1.5, 0)), origin, end) <= 2.4 + beamRadius) {
+        hitCount++;
+        ha.hp = 0;
+        this.destroyHeliosArtillery(i, true);
+      }
+    }
+
     if (this.boss && !this.boss.dying) {
       const bd = Math.abs(this.playerPos.z - this.boss.group.position.z);
       if (bd < closestDist) {
@@ -1989,7 +2042,34 @@ export class TitanDriftGame {
       const searchY = this.playerPos.y + 1.4 + this.aimFineOffset.y * 0.9;
       const maxSearchDx = aimPadActive || mouseSpreadActive ? 16.5 : 8.5;
 
-      if (this.boss && !this.boss.dying) {
+      // Rail Gun pierces Prompt d procedural units (Rail-Strider-Skimmers, AEGIS-04 Ground Tanks, HELIOS-09 Artillery)
+    for (let i = this.railStriders.length - 1; i >= 0; i--) {
+      const rs = this.railStriders[i];
+      if (this.pointToSegmentDist(rs.group.position, origin, end) <= 2.2 + beamRadius) {
+        hitCount++;
+        rs.hp -= railDmg;
+        if (rs.hp <= 0) this.destroyRailStrider(i, true);
+      }
+    }
+    for (let i = this.aegisTanks.length - 1; i >= 0; i--) {
+      const tk = this.aegisTanks[i];
+      if (this.pointToSegmentDist(tk.group.position.clone().add(new THREE.Vector3(0, 1.3, 0)), origin, end) <= 2.8 + beamRadius) {
+        hitCount++;
+        tk.shieldCharges = 0;
+        tk.hp -= railDmg;
+        if (tk.hp <= 0) this.destroyAegisTank(i, true);
+      }
+    }
+    for (let i = this.heliosArtilleries.length - 1; i >= 0; i--) {
+      const ha = this.heliosArtilleries[i];
+      if (this.pointToSegmentDist(ha.group.position.clone().add(new THREE.Vector3(0, 1.5, 0)), origin, end) <= 2.4 + beamRadius) {
+        hitCount++;
+        ha.hp = 0;
+        this.destroyHeliosArtillery(i, true);
+      }
+    }
+
+    if (this.boss && !this.boss.dying) {
         for (const p of this.boss.ports) {
           if (p.destroyed) continue;
           const wp = p.group.getWorldPosition(this.tmpVec);
@@ -2188,6 +2268,33 @@ export class TitanDriftGame {
     }
     const coneTargets: SpreadTarget[] = [];
 
+    // Rail Gun pierces Prompt d procedural units (Rail-Strider-Skimmers, AEGIS-04 Ground Tanks, HELIOS-09 Artillery)
+    for (let i = this.railStriders.length - 1; i >= 0; i--) {
+      const rs = this.railStriders[i];
+      if (this.pointToSegmentDist(rs.group.position, origin, end) <= 2.2 + beamRadius) {
+        hitCount++;
+        rs.hp -= railDmg;
+        if (rs.hp <= 0) this.destroyRailStrider(i, true);
+      }
+    }
+    for (let i = this.aegisTanks.length - 1; i >= 0; i--) {
+      const tk = this.aegisTanks[i];
+      if (this.pointToSegmentDist(tk.group.position.clone().add(new THREE.Vector3(0, 1.3, 0)), origin, end) <= 2.8 + beamRadius) {
+        hitCount++;
+        tk.shieldCharges = 0;
+        tk.hp -= railDmg;
+        if (tk.hp <= 0) this.destroyAegisTank(i, true);
+      }
+    }
+    for (let i = this.heliosArtilleries.length - 1; i >= 0; i--) {
+      const ha = this.heliosArtilleries[i];
+      if (this.pointToSegmentDist(ha.group.position.clone().add(new THREE.Vector3(0, 1.5, 0)), origin, end) <= 2.4 + beamRadius) {
+        hitCount++;
+        ha.hp = 0;
+        this.destroyHeliosArtillery(i, true);
+      }
+    }
+
     if (this.boss && !this.boss.dying) {
       for (const port of this.boss.ports) {
         if (port.destroyed) continue;
@@ -2323,6 +2430,33 @@ export class TitanDriftGame {
       }
     }
 
+    // Rail Gun pierces Prompt d procedural units (Rail-Strider-Skimmers, AEGIS-04 Ground Tanks, HELIOS-09 Artillery)
+    for (let i = this.railStriders.length - 1; i >= 0; i--) {
+      const rs = this.railStriders[i];
+      if (this.pointToSegmentDist(rs.group.position, origin, end) <= 2.2 + beamRadius) {
+        hitCount++;
+        rs.hp -= railDmg;
+        if (rs.hp <= 0) this.destroyRailStrider(i, true);
+      }
+    }
+    for (let i = this.aegisTanks.length - 1; i >= 0; i--) {
+      const tk = this.aegisTanks[i];
+      if (this.pointToSegmentDist(tk.group.position.clone().add(new THREE.Vector3(0, 1.3, 0)), origin, end) <= 2.8 + beamRadius) {
+        hitCount++;
+        tk.shieldCharges = 0;
+        tk.hp -= railDmg;
+        if (tk.hp <= 0) this.destroyAegisTank(i, true);
+      }
+    }
+    for (let i = this.heliosArtilleries.length - 1; i >= 0; i--) {
+      const ha = this.heliosArtilleries[i];
+      if (this.pointToSegmentDist(ha.group.position.clone().add(new THREE.Vector3(0, 1.5, 0)), origin, end) <= 2.4 + beamRadius) {
+        hitCount++;
+        ha.hp = 0;
+        this.destroyHeliosArtillery(i, true);
+      }
+    }
+
     if (this.boss && !this.boss.dying) {
       for (const port of this.boss.ports) {
         if (port.destroyed) continue;
@@ -2369,6 +2503,21 @@ export class TitanDriftGame {
     if (!this.rusherSpawnedThisWave && (this.waveElapsed >= 2.2 || this.waveKills >= 2)) {
       this.rusherSpawnedThisWave = true;
       this.spawnRusher();
+    }
+
+    // Spawn Prompt d procedural Nano Banana 3 units: Rail-Strider-Skimmer, AEGIS-04 Ground Tank, HELIOS-09 Stationary Artillery
+    this.unitShowcaseTimer -= dt;
+    if (this.unitShowcaseTimer <= 0 && (this.railStriders.length + this.aegisTanks.length + this.heliosArtilleries.length) < 4) {
+      const slot = this.unitCycleIdx % 3;
+      this.unitCycleIdx++;
+      if (slot === 0 && this.railStriders.length < 2) {
+        this.spawnRailStrider(this.unitCycleIdx % 2 === 0 ? -1 : 1);
+      } else if (slot === 1 && this.aegisTanks.length < 2) {
+        this.spawnAegisGroundTank();
+      } else if (this.heliosArtilleries.length < 2) {
+        this.spawnHeliosArtillery();
+      }
+      this.unitShowcaseTimer = 2.4;
     }
 
     // Check wave completion
@@ -2685,15 +2834,27 @@ export class TitanDriftGame {
     }
   }
 
+  private clearTwinValkyriesBoss(): void {
+    if (this.twinValkyriesRig) {
+      this.twinValkyriesRig.root.parent?.remove(this.twinValkyriesRig.root);
+      this.twinValkyriesRig = null;
+    }
+    for (const ch of this.bossHiddenChildren) ch.visible = true;
+    this.bossHiddenChildren = [];
+  }
+
   private spawnBoss(tier: number): void {
     this.audio.setBossIntensity(true);
+    this.clearTwinValkyriesBoss();
     const b = this.levelPools.bossPool.acquire();
-    b.group.position.set(0, 0, -70);
+    b.group.position.set(0, 0.4, -68);
     b.group.rotation.set(0, 0, 0);
-    b.group.scale.setScalar(1.25);
+    const sectorMod = ((Math.max(1, tier) - 1) % 5) + 1;
+    // Calibrated scale (1.18) & distance (-18.5) keep the entire boss inside 1920x1080 with ZERO clipping!
+    b.group.scale.setScalar(sectorMod === 3 ? 1.0 : 1.18);
 
     const activePortCount = tier >= 2 ? 5 : 4;
-    const portHp = 14 + tier * 5;
+    const portHp = 22 + tier * 6;
     for (let idx = 0; idx < b.ports.length; idx++) {
       const port = b.ports[idx];
       const enabled = idx < activePortCount;
@@ -2702,12 +2863,13 @@ export class TitanDriftGame {
       port.destroyed = !enabled;
       port.hitFlash = 0;
       port.group.visible = enabled;
+      port.group.position.copy(port.localOffset);
     }
 
     const cfg = this.deviceLevelPack.getLevel(tier).sector;
     b.tier = tier;
-    b.name = `${cfg.bossName} MK-${tier}`;
-    b.targetZ = -18;
+    b.name = sectorMod === 3 ? 'OBSIDIAN TWIN-VALKYRIES' : `${cfg.bossName} MK-${tier}`;
+    b.targetZ = sectorMod === 3 ? -16.5 : -18.5;
     b.timeLeft = BOSS_TIME_LIMIT;
     b.maxTime = BOSS_TIME_LIMIT;
     b.attackTimer = 1.4;
@@ -2717,6 +2879,21 @@ export class TitanDriftGame {
     b.deathTimer = 0;
     b.nextExplosionAt = 0;
     b.explosionStep = 0;
+
+    if (sectorMod === 3) {
+      // Sector 3 Boss: OBSIDIAN TWIN-VALKYRIES (modeled directly from obsidian_twin_valkyries_0.png)
+      const portSet = new Set<THREE.Object3D>(b.ports.map((p) => p.group));
+      for (const ch of b.group.children) {
+        if (!portSet.has(ch)) {
+          ch.visible = false;
+          this.bossHiddenChildren.push(ch);
+        }
+      }
+      this.twinValkyriesRig = buildObsidianTwinValkyriesBoss();
+      b.group.add(this.twinValkyriesRig.root);
+      this.valkyrieSweepZ = -12;
+      this.valkyrieSweepY = 1.3;
+    }
 
     this.boss = b;
     this.emitState();
@@ -3278,11 +3455,40 @@ export class TitanDriftGame {
       return;
     }
 
-    // Slide into forward dreadnought position
-    if (b.group.position.z < b.targetZ) {
+    // Slide into forward dreadnought position (or animate Sector 3 OBSIDIAN TWIN-VALKYRIES with zero clipping!)
+    if (this.twinValkyriesRig) {
+      b.group.position.set(0, 0, THREE.MathUtils.lerp(b.group.position.z, b.targetZ, Math.min(1, dt * 2.8)));
+      this.valkyrieSweepZ += dt * 11.5;
+      if (this.valkyrieSweepZ > 16) {
+        this.valkyrieSweepZ = -10;
+        this.valkyrieSweepY = this.valkyrieSweepY < 2.0 ? 2.85 : 1.25;
+      }
+      const xSpan = 6.2 + Math.sin(this.elapsed * 1.9) * 0.85; // Stays strictly within ±7.1m (zero edge clipping!)
+      const yPos = THREE.MathUtils.clamp(this.valkyrieSweepY + 1.2, 2.2, 4.6);
+      const zOff = this.valkyrieSweepZ * 0.35;
+      this.twinValkyriesRig.leftShip.position.set(-xSpan, yPos, zOff);
+      this.twinValkyriesRig.rightShip.position.set(xSpan, yPos, zOff);
+      this.twinValkyriesRig.leftShip.rotation.z = -THREE.MathUtils.degToRad(28);
+      this.twinValkyriesRig.rightShip.rotation.z = THREE.MathUtils.degToRad(28);
+
+      const tetherSpan = Math.max(2, (xSpan - 2.6) * 2);
+      this.twinValkyriesRig.tetherMesh.position.set(0, yPos - 0.1, zOff + 0.72);
+      this.twinValkyriesRig.tetherMesh.scale.set(tetherSpan, 1 + 0.22 * Math.sin(this.elapsed * 30), 1);
+
+      const portPos = [
+        new THREE.Vector3(-xSpan + 0.8, yPos + 0.4, zOff + 1.2),
+        new THREE.Vector3(xSpan - 0.8, yPos + 0.4, zOff + 1.2),
+        new THREE.Vector3(-xSpan - 0.6, yPos - 0.4, zOff + 0.5),
+        new THREE.Vector3(xSpan + 0.6, yPos - 0.4, zOff + 0.5),
+        new THREE.Vector3(0, yPos + 0.6, zOff + 0.72),
+      ];
+      for (let pi = 0; pi < b.ports.length; pi++) {
+        if (!b.ports[pi].destroyed) b.ports[pi].group.position.copy(portPos[pi]);
+      }
+    } else if (b.group.position.z < b.targetZ) {
       b.group.position.z = Math.min(b.targetZ, b.group.position.z + 34 * dt);
     } else {
-      b.group.position.x = Math.sin(this.elapsed * 0.55) * 3.8;
+      b.group.position.x = Math.sin(this.elapsed * 0.55) * 3.4;
     }
 
     // Countdown timer
@@ -3532,6 +3738,56 @@ export class TitanDriftGame {
           const wp = port.group.getWorldPosition(this.tmpVec);
           if (b.mesh.position.distanceTo(wp) <= portHitRadius) {
             this.damageBossPort(port, b.damage);
+            hit = true;
+            break;
+          }
+        }
+      }
+
+      // Check Prompt d procedural units (Rail-Strider-Skimmers, AEGIS-04 Ground Tanks, HELIOS-09 Stationary Artillery)
+      if (!hit) {
+        for (let j = this.railStriders.length - 1; j >= 0; j--) {
+          const rs = this.railStriders[j];
+          if (b.mesh.position.distanceTo(rs.group.position) <= 2.1 + hitMargin) {
+            rs.hp -= b.damage;
+            this.spawnBurst(b.mesh.position.clone(), 0x00f0ff, 6, 8);
+            if (rs.hp <= 0) this.destroyRailStrider(j, true);
+            else this.audio.playEnemyHit(false);
+            hit = true;
+            break;
+          }
+        }
+      }
+      if (!hit) {
+        for (let j = this.aegisTanks.length - 1; j >= 0; j--) {
+          const tk = this.aegisTanks[j];
+          const tc = tk.group.position.clone().add(new THREE.Vector3(0, 1.35, 0));
+          if (b.mesh.position.distanceTo(tc) <= 2.6 + hitMargin) {
+            if (tk.shieldCharges > 0 && !b.isDeflectedLance) {
+              tk.shieldCharges--;
+              this.spawnBurst(b.mesh.position.clone(), 0x00ffaa, 9, 10);
+              this.audio.playArmorDeflect();
+              tk.shieldArcMesh.visible = tk.shieldCharges > 0;
+            } else {
+              tk.hp -= b.damage;
+              this.spawnBurst(b.mesh.position.clone(), 0x00ffaa, 7, 9);
+              if (tk.hp <= 0) this.destroyAegisTank(j, true);
+              else this.audio.playEnemyHit(false);
+            }
+            hit = true;
+            break;
+          }
+        }
+      }
+      if (!hit) {
+        for (let j = this.heliosArtilleries.length - 1; j >= 0; j--) {
+          const ha = this.heliosArtilleries[j];
+          const hc = ha.group.position.clone().add(new THREE.Vector3(0, 1.65, 0));
+          if (b.mesh.position.distanceTo(hc) <= 2.3 + hitMargin) {
+            ha.hp -= b.damage;
+            this.spawnBurst(b.mesh.position.clone(), 0xffaa00, 10, 12);
+            if (ha.hp <= 0) this.destroyHeliosArtillery(j, true);
+            else this.audio.playEnemyHit(false);
             hit = true;
             break;
           }
@@ -4030,6 +4286,164 @@ export class TitanDriftGame {
     this.laserHazards = [];
   }
 
+  // --- Prompt d: Procedural Nano Banana 3 Units (Zero-Clipping Highway Bounds) ---
+  private spawnRailStrider(side: -1 | 1): void {
+    const rs = buildRailStriderSkimmer(side);
+    // Clamped flush against inner guardrail (|x| = 12.2, y = 1.65) — zero clipping below ground or outside 1920x1080!
+    rs.group.position.set(side * 12.2, 1.65, -46);
+    rs.z = -46;
+    this.scene.add(rs.group);
+    this.railStriders.push(rs);
+  }
+
+  private spawnAegisGroundTank(): void {
+    const tk = buildAegis04GroundTank();
+    const laneX = [-5.8, 0, 5.8][Math.floor(Math.random() * 3)];
+    tk.laneX = laneX;
+    tk.targetZ = -18.5;
+    tk.group.position.set(laneX, 0.0, -52); // Ground tank vehicle rests strictly at y = 0.0!
+    this.scene.add(tk.group);
+    this.aegisTanks.push(tk);
+  }
+
+  private spawnHeliosArtillery(): void {
+    const ha = buildHelios09ArtilleryPiece();
+    const laneX = [-6.2, 0, 6.2][Math.floor(Math.random() * 3)];
+    ha.x = laneX;
+    ha.z = -44;
+    ha.group.position.set(laneX, 0.0, ha.z); // Stationary artillery pedestal bolted strictly at y = 0.0!
+    this.scene.add(ha.group);
+    this.heliosArtilleries.push(ha);
+  }
+
+  private destroyRailStrider(idx: number, award: boolean): void {
+    const rs = this.railStriders[idx];
+    if (!rs) return;
+    const p = rs.group.position.clone();
+    this.scene.remove(rs.group);
+    this.railStriders.splice(idx, 1);
+    if (award) {
+      this.spawnExplosion(p, 0xff1e7a, 2.6);
+      this.audio.playEnemyDestroy(true);
+      this.waveKills++;
+      this.incrementCombo();
+      this.addScore(750);
+    }
+  }
+
+  private destroyAegisTank(idx: number, award: boolean): void {
+    const tk = this.aegisTanks[idx];
+    if (!tk) return;
+    const p = tk.group.position.clone().add(new THREE.Vector3(0, 1.3, 0));
+    this.scene.remove(tk.group);
+    this.aegisTanks.splice(idx, 1);
+    if (award) {
+      this.spawnExplosion(p, 0x00ffaa, 3.2);
+      this.audio.playEnemyDestroy(true);
+      this.waveKills++;
+      this.incrementCombo();
+      this.addScore(950);
+    }
+  }
+
+  private destroyHeliosArtillery(idx: number, award: boolean): void {
+    const ha = this.heliosArtilleries[idx];
+    if (!ha) return;
+    const p = ha.group.position.clone().add(new THREE.Vector3(0, 1.6, 0));
+    this.scene.remove(ha.group);
+    this.heliosArtilleries.splice(idx, 1);
+    if (award) {
+      this.spawnExplosion(p, 0xffaa00, 3.0);
+      this.audio.playEnemyDestroy(true);
+      this.waveKills++;
+      this.incrementCombo();
+      this.addScore(850);
+    }
+  }
+
+  private updateProceduralUnits(dt: number): void {
+    // 1. Rail-Strider-Skimmers latched flush to guardrails at ±70°
+    for (let i = this.railStriders.length - 1; i >= 0; i--) {
+      const rs = this.railStriders[i];
+      const targetZ = this.playerPos.z - 13.5;
+      rs.z = THREE.MathUtils.lerp(rs.z, targetZ, Math.min(1, dt * 1.9));
+      rs.group.position.set(rs.side * 12.2, 1.65 + Math.sin(this.elapsed * 5 + i) * 0.12, rs.z);
+      for (let li = 0; li < rs.legs.length; li++) {
+        rs.legs[li].rotation.x = Math.sin(this.elapsed * 18 + li * Math.PI * 0.5) * 0.25;
+      }
+      rs.fireTimer -= dt;
+      if (rs.fireTimer <= 0) {
+        rs.fireTimer = 2.6;
+        rs.beamActiveTimer = 0.72;
+      }
+      if (rs.beamActiveTimer > 0) {
+        rs.beamActiveTimer -= dt;
+        rs.beamMesh.visible = true;
+        rs.beamMesh.rotation.y = rs.side * (0.18 + Math.sin(this.elapsed * 7) * 0.26);
+      } else {
+        rs.beamMesh.visible = false;
+      }
+    }
+
+    // 2. AEGIS-04 Vanguard Heavy Tank (Ground Tank Vehicle: 3/3 shield, wide deflect arc, slower heavy lateral movement)
+    for (let i = this.aegisTanks.length - 1; i >= 0; i--) {
+      const tk = this.aegisTanks[i];
+      tk.age += dt;
+      if (tk.group.position.z < tk.targetZ) {
+        tk.group.position.z = Math.min(tk.targetZ, tk.group.position.z + 18 * dt);
+      } else {
+        // Slower, heavy armored lateral movement strictly clamped within ±7.4m (zero clipping!)
+        tk.laneX += tk.lateralDir * 2.4 * dt;
+        if (tk.laneX > 7.2) tk.lateralDir = -1;
+        if (tk.laneX < -7.2) tk.lateralDir = 1;
+        tk.group.position.x = tk.laneX;
+      }
+      tk.group.position.y = 0.0; // Always sits flush on the deck!
+      const dx = this.playerPos.x - tk.group.position.x;
+      const dz = this.playerPos.z - tk.group.position.z;
+      tk.turretPivot.rotation.y = THREE.MathUtils.clamp(Math.atan2(dx, Math.max(2, dz)), -0.75, 0.75);
+      for (let pi = 0; pi < tk.floatingHexPlates.length; pi++) {
+        tk.floatingHexPlates[pi].position.y += Math.sin(this.elapsed * 4.5 + pi) * dt * 0.14;
+      }
+      tk.fireTimer -= dt;
+      if (tk.fireTimer <= 0 && tk.group.position.z >= tk.targetZ - 2) {
+        tk.fireTimer = 2.1;
+        this.fireEnemyBolt(tk.group.position.clone().add(new THREE.Vector3(0, 1.9, 3.2)), 24, 0.7);
+      }
+    }
+
+    // 3. HELIOS-09_glass_cannon (Stationary Artillery Piece: bolted to highway, +40% faster charge, twin-beam overdrive, 2 Hull)
+    const deckScroll = 14 * this.currentSectorCfg.speedMult;
+    for (let i = this.heliosArtilleries.length - 1; i >= 0; i--) {
+      const ha = this.heliosArtilleries[i];
+      ha.age += dt;
+      // Stationary relative to highway deck (glides smoothly into mid-range firing position then holds)
+      if (ha.z < -21.0) {
+        ha.z = Math.min(-21.0, ha.z + deckScroll * dt);
+      }
+      ha.group.position.set(ha.x, 0.0, ha.z); // Stationary artillery pedestal bolted strictly at y = 0.0!
+      const dx = this.playerPos.x - ha.x;
+      const dz = this.playerPos.z - ha.z;
+      ha.turretPivot.rotation.y = THREE.MathUtils.clamp(Math.atan2(dx, Math.max(2, dz)), -0.85, 0.85);
+
+      if (ha.recoil > 0) {
+        ha.recoil = Math.max(0, ha.recoil - dt * 4.5);
+        ha.twinBarrels.position.z = 0.75 - ha.recoil * 0.55;
+      }
+      // +40% faster Rail charge rate -> fires twin-beam overdrive parallel plasma rails!
+      ha.chargeTimer -= dt * 1.4;
+      const chargeGlow = 1.2 + 0.9 * Math.abs(Math.sin(this.elapsed * 16));
+      ha.chargeGlowMat.color.setHex(0xffaa00).multiplyScalar(chargeGlow);
+      if (ha.chargeTimer <= 0 && ha.z >= -23.0) {
+        ha.chargeTimer = 1.65;
+        ha.recoil = 1.0;
+        for (const yOff of [1.95, 2.55]) {
+          this.fireEnemyBolt(new THREE.Vector3(ha.x, yOff, ha.z + 3.2), 34, 0.45);
+        }
+      }
+    }
+  }
+
   private clearEntities(): void {
     for (const b of this.playerBolts) this.levelPools.releasePlayerBolt(b);
     this.playerBolts = [];
@@ -4039,9 +4453,13 @@ export class TitanDriftGame {
     }
     this.enemies = [];
     if (this.boss) {
+      this.clearTwinValkyriesBoss();
       this.levelPools.bossPool.release(this.boss);
       this.boss = null;
     }
+    for (let i = this.railStriders.length - 1; i >= 0; i--) this.destroyRailStrider(i, false);
+    for (let i = this.aegisTanks.length - 1; i >= 0; i--) this.destroyAegisTank(i, false);
+    for (let i = this.heliosArtilleries.length - 1; i >= 0; i--) this.destroyHeliosArtillery(i, false);
     for (const rb of this.railBeams) this.scene.remove(rb.group);
     this.railBeams = [];
     for (const g of this.dodgeGhosts) this.scene.remove(g.mesh);

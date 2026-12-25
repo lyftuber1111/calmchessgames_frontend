@@ -51,7 +51,7 @@ export const SECTORS: readonly SectorConfig[] = [
     bgColor: 0x0b061d,
     accentColor: 0x9e5cff,
     secondaryColor: 0x00f0ff,
-    bossName: 'VALKYRIE BASTION',
+    bossName: 'OBSIDIAN TWIN-VALKYRIES',
     curveAmp: 1.8,
   },
   {

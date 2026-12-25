@@ -355,8 +355,8 @@ async function boot(): Promise<void> {
     resume() {
       game.resume();
     },
-    skipToBoss() {
-      game.skipToBoss();
+    skipToBoss(sector?: number) {
+      game.skipToBoss(sector);
     },
     triggerShieldHit(source?: 'projectile' | 'obstacle') {
       game.triggerShieldHit(source);

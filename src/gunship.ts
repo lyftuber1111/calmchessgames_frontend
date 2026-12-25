@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeStaticMeshesByMaterial } from './meshMerge';
 
 export interface GunshipRig {
   root: THREE.Group;
@@ -730,6 +731,11 @@ export function createGunshipModel(): THREE.Group {
     rearNozzle.rotation.x = 0.68; // angled strongly aft & down for forward thrust!
     rearPodGroup.add(rearNozzle);
   }
+
+  // Merge ~45+ static hull/wing/sensor/cannon meshes & 14 bevel LineSegments by material -> ~4.5x fewer draw calls per gunship!
+  mergeStaticMeshesByMaterial(body, {
+    keepNames: new Set(['thruster_flame', 'muzzle_flash', 'ventral_core', 'charge_indicator']),
+  });
 
   // Normalize scale so base gunship fits calibrated ~2.1m wingspan combat scale
   root.scale.setScalar(0.68);

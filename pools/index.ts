@@ -31,6 +31,13 @@ export {
   HologramAnimationPool,
   type PooledHologramAnimation,
 } from './hologramPool';
+export {
+  ProceduralUnitPool,
+  VfxPool,
+  type PooledAegisTank,
+  type PooledHeliosArtillery,
+  type PooledRailStrider,
+} from './vfxAndUnitsPool';
 export type {
   PoolBuildContext,
   PooledBossEntity,

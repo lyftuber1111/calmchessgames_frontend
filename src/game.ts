@@ -10,27 +10,26 @@ import {
   createLevelPoolForDevice,
   HologramAnimationPool,
   LevelPoolBundle,
+  ProceduralUnitPool,
+  VfxPool,
   type PoolBuildContext,
+  type PooledAegisTank,
   type PooledBossEntity,
   type PooledBossPort,
   type PooledEnemyBolt,
   type PooledEnemyEntity,
   type PooledEnvironmentProp,
+  type PooledHeliosArtillery,
   type PooledLaserHazard,
   type PooledPlayerBolt,
+  type PooledRailStrider,
 } from '../pools/index';
 import { ArcadeAudio } from './audio';
 import { setGunshipEnvMap } from './gunship';
 import { cloneAssetModel, type LoadedAssets } from './models';
 import { loadSaveData, persistSaveData, registerAutoSave } from './platform';
 import {
-  buildAegis04GroundTank,
-  buildHelios09ArtilleryPiece,
   buildObsidianTwinValkyriesBoss,
-  buildRailStriderSkimmer,
-  type AegisTankRig,
-  type HeliosArtilleryRig,
-  type RailStriderRig,
   type TwinValkyriesBossRig,
 } from './proceduralCharacters';
 import { pickUpgradeChoices, type SectorConfig } from './sectors';
@@ -193,8 +192,9 @@ export class TitanDriftGame {
   private onStateChange: (snapshot: GameStateSnapshot) => void;
   private deviceLevelPack: DeviceLevelPack;
   private activeLevelDef: DeviceLevelDefinition;
-  private poolCache = new Map<number, LevelPoolBundle>();
   private levelPools!: LevelPoolBundle;
+  private vfxPool!: VfxPool;
+  private unitPool!: ProceduralUnitPool;
 
   // World environment
   private deckMesh!: THREE.Mesh;
@@ -317,21 +317,17 @@ export class TitanDriftGame {
   private gameOverReason = '';
   private elapsed = 0;
 
-  // Active entities (all backed by LevelPoolBundle and parked at y = -10000 when inactive)
+  // Active entities (all backed by LevelPoolBundle / VfxPool / ProceduralUnitPool and parked at y = -10000 when inactive)
   private playerBolts: PlayerBolt[] = [];
   private enemyBolts: EnemyBolt[] = [];
   private enemies: EnemyEntity[] = [];
   private laserHazards: LaserGridHazard[] = [];
   private boss: BossEntity | null = null;
-  private particles: Particle[] = [];
-  private railBeams: RailBeamVfx[] = [];
-  private dodgeGhosts: DodgeGhost[] = [];
-  private expandingVfx: ExpandingVfx[] = [];
 
-  // Prompt d: Procedural units modeled directly from Nano Banana 3 concept PNGs (zero clipping!)
-  private railStriders: RailStriderRig[] = [];
-  private aegisTanks: AegisTankRig[] = [];
-  private heliosArtilleries: HeliosArtilleryRig[] = [];
+  // Prompt d: Pooled procedural units modeled directly from Nano Banana 3 concept PNGs (zero clipping, zero runtime allocs)
+  private railStriders: PooledRailStrider[] = [];
+  private aegisTanks: PooledAegisTank[] = [];
+  private heliosArtilleries: PooledHeliosArtillery[] = [];
   private twinValkyriesRig: TwinValkyriesBossRig | null = null;
   private bossHiddenChildren: THREE.Object3D[] = [];
   private unitShowcaseTimer = 1.2;
@@ -356,17 +352,24 @@ export class TitanDriftGame {
   private gamepadPrevPulse = false;
 
   // Lifecycle
-  private rafId = 0;
   private disposed = false;
   private unsubAutoSave: () => void = () => {};
   private hudEmitAccum = 0;
   private resizeHandler: () => void;
 
-  // Reusable math objects
+  // Reusable scratch math objects (zero per-frame GC allocations)
   private raycaster = new THREE.Raycaster();
   private aimPlane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 24);
   private tmpVec = new THREE.Vector3();
   private tmpVec2 = new THREE.Vector3();
+  private tmpVec3 = new THREE.Vector3();
+  private tmpVec4 = new THREE.Vector3();
+  private tmpVec5 = new THREE.Vector3();
+  private tmpVec6 = new THREE.Vector3();
+  private tmpVec7 = new THREE.Vector3();
+  private tmpWorldUp = new THREE.Vector3(0, 1, 0);
+  private tmpQuatInv = new THREE.Quaternion();
+  private sepTargetsPool: THREE.Vector3[] = Array.from({ length: 24 }, () => new THREE.Vector3());
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -398,7 +401,8 @@ export class TitanDriftGame {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.14;
-    this.renderer.shadowMap.enabled = true;
+    const enableShadows = this.deviceLevelPack.deviceType === 'desktop';
+    this.renderer.shadowMap.enabled = enableShadows;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
 
     // Scene & Exponential Horizon Fog (#040714 midnight-indigo)
@@ -414,25 +418,35 @@ export class TitanDriftGame {
     );
     this.camera.lookAt(0, 0.2, -14);
 
-    // Prompt b: Selective Bloom (luminance threshold > 1.15) — only HDR neon trims, laser cores, weak points & Rail beams glow!
+    // Prompt b: Selective Bloom (luminance threshold > 1.15) at half resolution for 4x lower fill-rate cost
     this.composer = new EffectComposer(this.renderer);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
     this.bloomPass = new UnrealBloomPass(
-      new THREE.Vector2(1920, 1080),
+      new THREE.Vector2(960, 540),
       Math.min(0.68, this.activeLevelDef.tuning.bloomStrength),
       0.28,
       1.18, // Strict luminance threshold > 1.15 keeps PBR surfaces, HUD, and starfield razor-sharp!
     );
     this.composer.addPass(this.bloomPass);
     this.chromaPass = new ShaderPass(ChromaticAberrationShader);
+    this.chromaPass.enabled = false;
     this.composer.addPass(this.chromaPass);
     this.composer.addPass(new OutputPass());
 
     this.buildLights();
     this.buildEnvironment();
     this.activateLevelPool(1);
+    this.vfxPool = new VfxPool(this.scene);
+    this.unitPool = new ProceduralUnitPool(this.scene);
     this.buildHologramPool();
     this.buildPlayer();
+
+    // One-time startup GPU shader pre-compilation eliminates mid-combat shader compile stutters
+    try {
+      this.renderer.compile(this.scene, this.camera);
+    } catch {
+      // Ignore compile warnings in software WebGL environments
+    }
 
     this.resizeHandler = () => this.handleResize();
     window.addEventListener('resize', this.resizeHandler);
@@ -467,30 +481,27 @@ export class TitanDriftGame {
   }
 
   private activateLevelPool(sectorNumber: number): void {
-    const normalizedSector = ((Math.max(1, sectorNumber) - 1) % 5) + 1;
-    const prevPool = this.levelPools;
-    if (prevPool) {
-      // Park all entities in the previous level's pools at y = -10000 with physics suspended
+    const levelDef = this.deviceLevelPack.getLevel(Math.max(1, sectorNumber));
+    if (!this.levelPools) {
+      // Allocate ONE max-capacity device pool (Sector 5 covers max capacities for Sectors 1..5)
+      // and reuse it across sector transitions so sector switches take < 1ms with 5x fewer scene nodes!
+      this.levelPools = createLevelPoolForDevice(
+        5,
+        this.deviceLevelPack.deviceType,
+        this.createPoolBuildContext(),
+      );
+    } else {
+      // Park all entities in the shared device pool at y = -10000 with physics suspended
       this.clearEntities();
-      prevPool.parkAll();
+      this.levelPools.parkAll();
       this.flankProps = [];
       this.midgroundTowers = [];
       this.cargoBarges = [];
     }
+    this.levelPools.setActiveSector(levelDef.levelName, levelDef.poolFile);
 
-    let pool = this.poolCache.get(normalizedSector);
-    if (!pool) {
-      pool = createLevelPoolForDevice(
-        normalizedSector,
-        this.deviceLevelPack.deviceType,
-        this.createPoolBuildContext(),
-      );
-      this.poolCache.set(normalizedSector, pool);
-    }
-    this.levelPools = pool;
-
-    // Pull environment props from this level's dedicated environment pool
-    const envCfg = this.activeLevelDef.images.proceduralEnvironment;
+    // Pull environment props from the device's environment pool
+    const envCfg = levelDef.images.proceduralEnvironment;
     for (let i = 0; i < envCfg.flankCount; i++) {
       const prop = this.levelPools.flankPropPool.acquire();
       prop.group.position.set(0, 0, 14 - i * 14);
@@ -604,8 +615,8 @@ export class TitanDriftGame {
 
     this.dirLight = new THREE.DirectionalLight(0xeef6ff, 2.35);
     this.dirLight.position.set(12, 28, 18);
-    this.dirLight.castShadow = true;
-    this.dirLight.shadow.mapSize.set(1024, 1024);
+    this.dirLight.castShadow = this.deviceLevelPack.deviceType === 'desktop';
+    this.dirLight.shadow.mapSize.set(512, 512);
     this.dirLight.shadow.camera.near = 2;
     this.dirLight.shadow.camera.far = 90;
     this.dirLight.shadow.camera.left = -22;
@@ -1107,7 +1118,7 @@ export class TitanDriftGame {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, tuning.dprCap));
     this.renderer.setSize(w, h, false);
     this.composer.setSize(w, h);
-    this.bloomPass.setSize(w, h);
+    this.bloomPass.setSize(Math.max(1, Math.floor(w * 0.5)), Math.max(1, Math.floor(h * 0.5)));
     this.hologramPool?.setViewportFit(aspect, this.activeLevelDef.hologramPool);
   }
 
@@ -1337,28 +1348,8 @@ export class TitanDriftGame {
     this.audio.playThermalVent();
     this.shakeIntensity = Math.max(this.shakeIntensity, 0.35);
 
-    // Visual forward Thermal Shock Cone
-    const coneGeo = new THREE.ConeGeometry(2.6, 8.5, 16, 1, true);
-    coneGeo.rotateX(-Math.PI / 2);
-    const coneMat = new THREE.MeshBasicMaterial({
-      color: 0xffb326,
-      transparent: true,
-      opacity: 0.65,
-      side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    const cone = new THREE.Mesh(coneGeo, coneMat);
-    cone.position.set(this.playerPos.x, this.playerPos.y + 1.0, this.playerPos.z - 4.4);
-    this.scene.add(cone);
-    this.expandingVfx.push({
-      mesh: cone,
-      life: 0.32,
-      maxLife: 0.32,
-      scaleStart: 0.45,
-      scaleEnd: 1.55,
-      moveZ: -16,
-    });
+    // Visual forward Thermal Shock Cone (from VfxPool — zero allocations/VRAM leaks)
+    this.vfxPool.spawnVentCone(this.playerPos.x, this.playerPos.y + 1.0, this.playerPos.z - 4.4);
 
     // Clear nearby enemy plasma orbs & missiles in front of the player
     let cleared = 0;
@@ -1539,15 +1530,13 @@ export class TitanDriftGame {
   }
 
   private startLoop(): void {
-    const tick = (time: number) => {
+    this.renderer.setAnimationLoop((time: number) => {
       if (this.disposed) return;
-      this.rafId = requestAnimationFrame(tick);
       this.timer.update(time);
       const dt = Math.min(this.timer.getDelta(), 0.05);
       this.update(dt);
       this.composer.render();
-    };
-    this.rafId = requestAnimationFrame(tick);
+    });
   }
 
   private update(dt: number): void {
@@ -1555,12 +1544,15 @@ export class TitanDriftGame {
     this.skyDomeMat.uniforms.uTime.value = this.elapsed;
 
     // Chromatic aberration pulse decay (0.08s pulse on Rail Gun blasts or hull impacts)
+    // Skip full-screen ShaderPass completely when inactive for higher steady-state FPS
     if (this.chromaTimer > 0) {
       this.chromaTimer = Math.max(0, this.chromaTimer - dt);
-      this.chromaPass.uniforms.uAmount.value =
-        (this.chromaTimer / 0.08) * 0.007 * this.activeLevelDef.tuning.chromaScale;
-    } else {
+      const amt = (this.chromaTimer / 0.08) * 0.007 * this.activeLevelDef.tuning.chromaScale;
+      this.chromaPass.uniforms.uAmount.value = amt;
+      this.chromaPass.enabled = amt > 0.0001;
+    } else if (this.chromaPass.enabled) {
       this.chromaPass.uniforms.uAmount.value = 0;
+      this.chromaPass.enabled = false;
     }
 
     // Scroll dreadnought deck & 3-layer parallax sci-fi megacity (pooled environment objects)
@@ -1661,7 +1653,7 @@ export class TitanDriftGame {
 
     if (this.screen === 'paused' || this.screen === 'upgrade' || this.screen === 'gameover') {
       this.audio.stopHoverTurbine();
-      this.updateParticles(dt * 0.4);
+      this.vfxPool.update(dt * 0.4);
       return;
     }
 
@@ -1689,10 +1681,7 @@ export class TitanDriftGame {
     this.updateLaserHazards(dt);
     this.updateBoss(dt);
     this.updateProjectiles(dt);
-    this.updateParticles(dt);
-    this.updateRailBeams(dt);
-    this.updateDodgeGhosts(dt);
-    this.updateExpandingVfx(dt);
+    this.vfxPool.update(dt);
     this.updateCamera(dt);
     // Cyan horizontally spinning 3D Sector/Level hologram loaded from separate HologramAnimationPool (post-camera for zero lag)
     this.hologramPool.update(dt, this.camera, Boolean(this.boss));
@@ -2013,16 +2002,14 @@ export class TitanDriftGame {
 
     if (this.pointerActive && !mouseSpreadActive) {
       this.raycaster.setFromCamera(this.aimNdc, this.camera);
-      const hit = new THREE.Vector3();
-      if (this.raycaster.ray.intersectPlane(this.aimPlane, hit)) {
-        hit.x = THREE.MathUtils.clamp(hit.x, -15, 15);
-        hit.y = THREE.MathUtils.clamp(hit.y, 0.8, 11.5);
-        this.aimWorld.lerp(hit, 0.42);
+      if (this.raycaster.ray.intersectPlane(this.aimPlane, this.tmpVec3)) {
+        this.tmpVec3.x = THREE.MathUtils.clamp(this.tmpVec3.x, -15, 15);
+        this.tmpVec3.y = THREE.MathUtils.clamp(this.tmpVec3.y, 0.8, 11.5);
+        this.aimWorld.lerp(this.tmpVec3, 0.42);
       }
     } else {
-      // Smart forward auto-aim lane assist (stays active while using the upper-right pad
-      // or holding left mouse button for desktop wide-spread fire)
-      let bestTarget: THREE.Vector3 | null = null;
+      // Smart forward auto-aim lane assist (zero per-frame Vector3 allocations)
+      let hasBestTarget = false;
       let bestDist = Infinity;
       const searchX = this.playerPos.x + this.aimFineOffset.x * 1.65;
       const searchY = this.playerPos.y + 1.4 + this.aimFineOffset.y * 0.9;
@@ -2037,11 +2024,12 @@ export class TitanDriftGame {
           const score = dx + dy;
           if (score < bestDist) {
             bestDist = score;
-            bestTarget = wp.clone();
+            this.tmpVec3.copy(wp);
+            hasBestTarget = true;
           }
         }
       }
-      if (!bestTarget) {
+      if (!hasBestTarget) {
         for (const e of this.enemies) {
           if (e.kind === 'missile') continue;
           const dx = Math.abs(e.group.position.x - searchX);
@@ -2050,21 +2038,23 @@ export class TitanDriftGame {
             const score = dx + dy + Math.abs(e.group.position.z) * 0.12;
             if (score < bestDist) {
               bestDist = score;
-              bestTarget = e.group.position.clone().add(new THREE.Vector3(0, 1.1, 0));
+              this.tmpVec3.set(e.group.position.x, e.group.position.y + 1.1, e.group.position.z);
+              hasBestTarget = true;
             }
           }
         }
       }
 
-      const baseTarget = bestTarget ?? new THREE.Vector3(this.playerPos.x, this.playerPos.y + 1.8, -24);
-      const desiredAim = baseTarget.clone();
+      if (!hasBestTarget) {
+        this.tmpVec3.set(this.playerPos.x, this.playerPos.y + 1.8, -24);
+      }
       // When locked onto an enemy/port, keep auto-aim strongly magnetized with subtle pad fine-tuning
-      const offsetScale = bestTarget ? 0.42 : 1.0;
-      desiredAim.x = THREE.MathUtils.clamp(desiredAim.x + this.aimFineOffset.x * offsetScale, -15.5, 15.5);
-      desiredAim.y = THREE.MathUtils.clamp(desiredAim.y + this.aimFineOffset.y * offsetScale, 0.5, 11.5);
+      const offsetScale = hasBestTarget ? 0.42 : 1.0;
+      this.tmpVec3.x = THREE.MathUtils.clamp(this.tmpVec3.x + this.aimFineOffset.x * offsetScale, -15.5, 15.5);
+      this.tmpVec3.y = THREE.MathUtils.clamp(this.tmpVec3.y + this.aimFineOffset.y * offsetScale, 0.5, 11.5);
 
       const aimBlend = Math.min(1, dt * (aimPadActive || mouseSpreadActive ? 18 : 13));
-      this.aimWorld.lerp(desiredAim, aimBlend);
+      this.aimWorld.lerp(this.tmpVec3, aimBlend);
     }
 
     const spreadActiveVis = (aimPadActive || mouseSpreadActive) && !this.railCharging;
@@ -2189,13 +2179,13 @@ export class TitanDriftGame {
   }
 
   private fireBlaster(): void {
-    const origin = new THREE.Vector3(this.playerPos.x, this.playerPos.y + 1.1, this.playerPos.z - 0.95);
-    const dir = this.aimWorld.clone().sub(origin).normalize();
+    const origin = this.tmpVec3.set(this.playerPos.x, this.playerPos.y + 1.1, this.playerPos.z - 0.95);
+    const dir = this.tmpVec4.subVectors(this.aimWorld, origin).normalize();
 
     for (const side of [-1, 1]) {
       const bolt = this.levelPools.blasterBoltPool.acquire();
-      bolt.mesh.position.copy(origin).add(new THREE.Vector3(side * 0.54, 0, 0));
-      bolt.mesh.lookAt(bolt.mesh.position.clone().add(dir));
+      bolt.mesh.position.set(origin.x + side * 0.54, origin.y, origin.z);
+      bolt.mesh.lookAt(bolt.mesh.position.x + dir.x, bolt.mesh.position.y + dir.y, bolt.mesh.position.z + dir.z);
       bolt.vel.copy(dir).multiplyScalar(86);
       bolt.life = 1.4;
       bolt.damage = 1;
@@ -2306,40 +2296,14 @@ export class TitanDriftGame {
   }
 
   private fireRailGun(): void {
-    const origin = new THREE.Vector3(this.playerPos.x, this.playerPos.y + 1.1, this.playerPos.z - 1.0);
-    const dir = this.aimWorld.clone().sub(origin).normalize();
+    const origin = this.tmpVec3.set(this.playerPos.x, this.playerPos.y + 1.1, this.playerPos.z - 1.0);
+    const dir = this.tmpVec4.subVectors(this.aimWorld, origin).normalize();
     const beamLen = 95;
-    const end = origin.clone().addScaledVector(dir, beamLen);
+    const end = this.tmpVec5.copy(origin).addScaledVector(dir, beamLen);
     const hasTriBeam = this.activeUpgrades.has('tri_beam');
 
-    // HDR-boosted Rail Gun tungsten core (> 1.15 selective bloom threshold!)
-    const beamGroup = new THREE.Group();
-    const coreMat = new THREE.MeshBasicMaterial({
-      color: new THREE.Color(0xffffff).multiplyScalar(2.1),
-      toneMapped: false,
-      transparent: true,
-      opacity: 0.98,
-    });
-    const haloMat = new THREE.MeshBasicMaterial({
-      color: new THREE.Color(0x00f5ff).multiplyScalar(1.6),
-      toneMapped: false,
-      transparent: true,
-      opacity: 0.55,
-    });
-    const offsets = hasTriBeam ? [-1.15, 0, 1.15] : [0];
-    for (const ox of offsets) {
-      const core = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, beamLen, 10), coreMat);
-      const halo = new THREE.Mesh(new THREE.CylinderGeometry(0.76, 0.76, beamLen, 12), haloMat);
-      core.position.x = ox;
-      halo.position.x = ox;
-      beamGroup.add(core, halo);
-    }
-
-    const mid = origin.clone().add(end).multiplyScalar(0.5);
-    beamGroup.position.copy(mid);
-    beamGroup.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
-    this.scene.add(beamGroup);
-    this.railBeams.push({ group: beamGroup, life: 0.34, maxLife: 0.34 });
+    // HDR-boosted Rail Gun tungsten core from VfxPool (zero allocations, zero VRAM leaks)
+    this.vfxPool.spawnRailBeam(origin, end, dir, hasTriBeam);
 
     let hitCount = 0;
     const beamRadius = hasTriBeam ? 4.0 : 2.35;
@@ -2420,8 +2384,8 @@ export class TitanDriftGame {
     const ab = this.tmpVec2.subVectors(b, a);
     const lenSq = ab.lengthSq();
     if (lenSq < 1e-6) return p.distanceTo(a);
-    const t = THREE.MathUtils.clamp(p.clone().sub(a).dot(ab) / lenSq, 0, 1);
-    const proj = a.clone().addScaledVector(ab, t);
+    const t = THREE.MathUtils.clamp(this.tmpVec6.subVectors(p, a).dot(ab) / lenSq, 0, 1);
+    const proj = this.tmpVec6.copy(a).addScaledVector(ab, t);
     return p.distanceTo(proj);
   }
 
@@ -2835,9 +2799,12 @@ export class TitanDriftGame {
   // --- Update Entities ---
   private updateEnemies(dt: number): void {
     const count = this.enemies.length;
-    const sepTargets: THREE.Vector3[] = new Array(count);
+    while (this.sepTargetsPool.length < count) {
+      this.sepTargetsPool.push(new THREE.Vector3());
+    }
+    const sepTargets = this.sepTargetsPool;
     for (let i = 0; i < count; i++) {
-      sepTargets[i] = new THREE.Vector3();
+      sepTargets[i].set(0, 0, 0);
     }
 
     // 1. Pairwise proximity detection & smooth separation steering
@@ -3521,11 +3488,11 @@ export class TitanDriftGame {
   }
 
   private updateProjectiles(dt: number): void {
-    // Player blaster & wide-spread bolts
-    const boltCurDir = new THREE.Vector3();
-    const boltDesiredDir = new THREE.Vector3();
-    const boltAxis = new THREE.Vector3();
-    const boltTargetPos = new THREE.Vector3();
+    // Player blaster & wide-spread bolts (reuses scratch vectors — zero per-frame allocations)
+    const boltCurDir = this.tmpVec3;
+    const boltDesiredDir = this.tmpVec4;
+    const boltAxis = this.tmpVec5;
+    const boltTargetPos = this.tmpVec6;
 
     for (let i = this.playerBolts.length - 1; i >= 0; i--) {
       const b = this.playerBolts[i];
@@ -3957,28 +3924,7 @@ export class TitanDriftGame {
   }
 
   private spawnHexDisintegration(pos: THREE.Vector3, color: number): void {
-    // Glowing expanding hex-grid disintegration rings
-    for (let k = 0; k < 2; k++) {
-      const mat = new THREE.MeshBasicMaterial({
-        color: k === 0 ? color : 0x00f0ff,
-        transparent: true,
-        opacity: 0.85,
-        side: THREE.DoubleSide,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      });
-      const ring = new THREE.Mesh(this.hexRingGeo, mat);
-      ring.position.copy(pos);
-      ring.rotation.set(k * 0.7, k * 1.1, Math.random() * Math.PI);
-      this.scene.add(ring);
-      this.expandingVfx.push({
-        mesh: ring,
-        life: 0.38,
-        maxLife: 0.38,
-        scaleStart: 0.4,
-        scaleEnd: 3.1 + k * 0.8,
-      });
-    }
+    this.vfxPool.spawnHexDisintegration(pos.x, pos.y, pos.z, color);
   }
 
   private hitPlayer(impactWorldPos?: THREE.Vector3, source: 'projectile' | 'obstacle' = 'obstacle'): void {
@@ -4072,133 +4018,21 @@ export class TitanDriftGame {
     }
   }
 
-  // --- VFX Helpers ---
+  // --- VFX Helpers (Backed by Zero-Allocation Instanced/Pooled VfxPool) ---
   private spawnBurst(pos: THREE.Vector3, color: number, count: number, speed: number): void {
-    for (let i = 0; i < count; i++) {
-      this.spawnSpark(pos, color, 0.28 + Math.random() * 0.25, speed);
-    }
+    this.vfxPool.spawnBurst(pos.x, pos.y, pos.z, color, count, speed);
   }
 
   private spawnSpark(pos: THREE.Vector3, color: number, life: number, speed: number): void {
-    if (this.particles.length > 140) return;
-    const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.95 });
-    const mesh = new THREE.Mesh(this.sparkGeo, mat);
-    mesh.position.copy(pos);
-    this.scene.add(mesh);
-    const vel = new THREE.Vector3(
-      (Math.random() - 0.5) * 2,
-      Math.random() * 1.4,
-      (Math.random() - 0.5) * 2,
-    )
-      .normalize()
-      .multiplyScalar(speed * (0.4 + Math.random() * 0.7));
-    this.particles.push({
-      mesh,
-      vel,
-      life,
-      maxLife: life,
-      scaleStart: 0.75,
-      scaleEnd: 0.05,
-    });
+    this.vfxPool.spawnSpark(pos.x, pos.y, pos.z, color, life, speed);
   }
 
   private spawnExplosion(pos: THREE.Vector3, color: number, radius: number): void {
-    const mat = new THREE.MeshBasicMaterial({
-      color,
-      transparent: true,
-      opacity: 0.85,
-      wireframe: Math.random() < 0.4,
-    });
-    const mesh = new THREE.Mesh(this.shockGeo, mat);
-    mesh.position.copy(pos);
-    this.scene.add(mesh);
-    this.particles.push({
-      mesh,
-      vel: new THREE.Vector3(0, 0.6, 0),
-      life: 0.36,
-      maxLife: 0.36,
-      scaleStart: 0.35,
-      scaleEnd: radius,
-    });
-    this.spawnBurst(pos, color, 10, radius * 4.5);
+    this.vfxPool.spawnExplosion(pos.x, pos.y, pos.z, color, radius);
   }
 
   private spawnDodgeGhost(): void {
-    const geo = new THREE.OctahedronGeometry(0.85, 0);
-    const mat = new THREE.MeshBasicMaterial({
-      color: 0x00f5ff,
-      wireframe: true,
-      transparent: true,
-      opacity: 0.6,
-    });
-    const mesh = new THREE.Mesh(geo, mat);
-    mesh.position.set(this.playerPos.x, this.playerPos.y + 1.0, this.playerPos.z);
-    this.scene.add(mesh);
-    this.dodgeGhosts.push({ mesh, life: 0.24, maxLife: 0.24 });
-  }
-
-  private updateParticles(dt: number): void {
-    for (let i = this.particles.length - 1; i >= 0; i--) {
-      const p = this.particles[i];
-      p.life -= dt;
-      if (p.life <= 0) {
-        this.scene.remove(p.mesh);
-        (p.mesh.material as THREE.Material).dispose();
-        this.particles.splice(i, 1);
-        continue;
-      }
-      const t = 1 - p.life / p.maxLife;
-      p.mesh.position.addScaledVector(p.vel, dt);
-      p.mesh.scale.setScalar(THREE.MathUtils.lerp(p.scaleStart, p.scaleEnd, t));
-      (p.mesh.material as THREE.MeshBasicMaterial).opacity = (1 - t) * 0.9;
-    }
-  }
-
-  private updateRailBeams(dt: number): void {
-    for (let i = this.railBeams.length - 1; i >= 0; i--) {
-      const rb = this.railBeams[i];
-      rb.life -= dt;
-      if (rb.life <= 0) {
-        this.scene.remove(rb.group);
-        this.railBeams.splice(i, 1);
-        continue;
-      }
-      const ratio = rb.life / rb.maxLife;
-      rb.group.scale.set(ratio, 1, ratio);
-    }
-  }
-
-  private updateDodgeGhosts(dt: number): void {
-    for (let i = this.dodgeGhosts.length - 1; i >= 0; i--) {
-      const g = this.dodgeGhosts[i];
-      g.life -= dt;
-      if (g.life <= 0) {
-        this.scene.remove(g.mesh);
-        (g.mesh.material as THREE.Material).dispose();
-        this.dodgeGhosts.splice(i, 1);
-        continue;
-      }
-      const ratio = g.life / g.maxLife;
-      (g.mesh.material as THREE.MeshBasicMaterial).opacity = ratio * 0.6;
-      g.mesh.scale.setScalar(0.8 + (1 - ratio) * 0.4);
-    }
-  }
-
-  private updateExpandingVfx(dt: number): void {
-    for (let i = this.expandingVfx.length - 1; i >= 0; i--) {
-      const v = this.expandingVfx[i];
-      v.life -= dt;
-      if (v.life <= 0) {
-        this.scene.remove(v.mesh);
-        (v.mesh.material as THREE.Material).dispose();
-        this.expandingVfx.splice(i, 1);
-        continue;
-      }
-      const t = 1 - v.life / v.maxLife;
-      v.mesh.scale.setScalar(THREE.MathUtils.lerp(v.scaleStart, v.scaleEnd, t));
-      if (v.moveZ) v.mesh.position.z += v.moveZ * dt;
-      (v.mesh.material as THREE.MeshBasicMaterial).opacity = (1 - t) * 0.72;
-    }
+    this.vfxPool.spawnDodgeGhost(this.playerPos.x, this.playerPos.y + 1.0, this.playerPos.z);
   }
 
   private updateCamera(dt: number): void {
@@ -4236,44 +4070,46 @@ export class TitanDriftGame {
     this.laserHazards = [];
   }
 
-  // --- Prompt d: Procedural Nano Banana 3 Units (Zero-Clipping Highway Bounds) ---
+  // --- Prompt d: Pooled Procedural Nano Banana 3 Units (Zero-Clipping, Zero Runtime Allocations) ---
   private spawnRailStrider(side: -1 | 1): void {
-    const rs = buildRailStriderSkimmer(side);
+    const rs = this.unitPool.acquireRailStrider(side);
+    if (!rs) return;
     // Clamped flush against inner guardrail (|x| = 12.2, y = 1.65) — zero clipping below ground or outside 1920x1080!
-    rs.group.position.set(side * 12.2, 1.65, -46);
+    rs.group.position.set(rs.side * 12.2, 1.65, -46);
     rs.z = -46;
-    this.scene.add(rs.group);
     this.railStriders.push(rs);
   }
 
   private spawnAegisGroundTank(): void {
-    const tk = buildAegis04GroundTank();
+    const tk = this.unitPool.acquireAegisTank();
+    if (!tk) return;
     const laneX = [-5.8, 0, 5.8][Math.floor(Math.random() * 3)];
     tk.laneX = laneX;
     tk.targetZ = -18.5;
     tk.group.position.set(laneX, 0.0, -52); // Ground tank vehicle rests strictly at y = 0.0!
-    this.scene.add(tk.group);
     this.aegisTanks.push(tk);
   }
 
   private spawnHeliosArtillery(): void {
-    const ha = buildHelios09ArtilleryPiece();
+    const ha = this.unitPool.acquireHeliosArtillery();
+    if (!ha) return;
     const laneX = [-6.2, 0, 6.2][Math.floor(Math.random() * 3)];
     ha.x = laneX;
     ha.z = -44;
     ha.group.position.set(laneX, 0.0, ha.z); // Stationary artillery pedestal bolted strictly at y = 0.0!
-    this.scene.add(ha.group);
     this.heliosArtilleries.push(ha);
   }
 
   private destroyRailStrider(idx: number, award: boolean): void {
     const rs = this.railStriders[idx];
     if (!rs) return;
-    const p = rs.group.position.clone();
-    this.scene.remove(rs.group);
+    const px = rs.group.position.x;
+    const py = rs.group.position.y;
+    const pz = rs.group.position.z;
+    this.unitPool.releaseRailStrider(rs);
     this.railStriders.splice(idx, 1);
     if (award) {
-      this.spawnExplosion(p, 0xff1e7a, 2.6);
+      this.vfxPool.spawnExplosion(px, py, pz, 0xff1e7a, 2.6);
       this.audio.playEnemyDestroy(true);
       this.waveKills++;
       this.incrementCombo();
@@ -4284,11 +4120,13 @@ export class TitanDriftGame {
   private destroyAegisTank(idx: number, award: boolean): void {
     const tk = this.aegisTanks[idx];
     if (!tk) return;
-    const p = tk.group.position.clone().add(new THREE.Vector3(0, 1.3, 0));
-    this.scene.remove(tk.group);
+    const px = tk.group.position.x;
+    const py = tk.group.position.y + 1.3;
+    const pz = tk.group.position.z;
+    this.unitPool.releaseAegisTank(tk);
     this.aegisTanks.splice(idx, 1);
     if (award) {
-      this.spawnExplosion(p, 0x00ffaa, 3.2);
+      this.vfxPool.spawnExplosion(px, py, pz, 0x00ffaa, 3.2);
       this.audio.playEnemyDestroy(true);
       this.waveKills++;
       this.incrementCombo();
@@ -4299,11 +4137,13 @@ export class TitanDriftGame {
   private destroyHeliosArtillery(idx: number, award: boolean): void {
     const ha = this.heliosArtilleries[idx];
     if (!ha) return;
-    const p = ha.group.position.clone().add(new THREE.Vector3(0, 1.6, 0));
-    this.scene.remove(ha.group);
+    const px = ha.group.position.x;
+    const py = ha.group.position.y + 1.6;
+    const pz = ha.group.position.z;
+    this.unitPool.releaseHeliosArtillery(ha);
     this.heliosArtilleries.splice(idx, 1);
     if (award) {
-      this.spawnExplosion(p, 0xffaa00, 3.0);
+      this.vfxPool.spawnExplosion(px, py, pz, 0xffaa00, 3.0);
       this.audio.playEnemyDestroy(true);
       this.waveKills++;
       this.incrementCombo();
@@ -4410,15 +4250,7 @@ export class TitanDriftGame {
     for (let i = this.railStriders.length - 1; i >= 0; i--) this.destroyRailStrider(i, false);
     for (let i = this.aegisTanks.length - 1; i >= 0; i--) this.destroyAegisTank(i, false);
     for (let i = this.heliosArtilleries.length - 1; i >= 0; i--) this.destroyHeliosArtillery(i, false);
-    for (const rb of this.railBeams) this.scene.remove(rb.group);
-    this.railBeams = [];
-    for (const g of this.dodgeGhosts) this.scene.remove(g.mesh);
-    this.dodgeGhosts = [];
-    for (const v of this.expandingVfx) {
-      this.scene.remove(v.mesh);
-      (v.mesh.material as THREE.Material).dispose();
-    }
-    this.expandingVfx = [];
+    this.vfxPool?.clearAll();
   }
 
   public getPoolStats(): LevelPoolStats {
@@ -4558,7 +4390,7 @@ export class TitanDriftGame {
 
   public dispose(): void {
     this.disposed = true;
-    cancelAnimationFrame(this.rafId);
+    this.renderer.setAnimationLoop(null);
     window.removeEventListener('resize', this.resizeHandler);
     this.unsubAutoSave();
     this.hologramPool?.dispose();

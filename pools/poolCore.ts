@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { extractGunshipParts, type GunshipRippleController } from '../src/gunship';
+import { mergeStaticMeshesByMaterial } from '../src/meshMerge';
 import { cloneAssetModel, type LoadedAssets } from '../src/models';
 import type {
   DeviceType,
@@ -310,9 +311,9 @@ function sumStats(list: PoolCategoryStats[]): PoolCategoryStats {
 }
 
 export class LevelPoolBundle {
-  public readonly levelName: string;
+  public levelName: string;
   public readonly deviceType: DeviceType;
-  public readonly poolFile: string;
+  public poolFile: string;
 
   // 1. Separate Character Pools (Turrets, Drones, Rushers, Missiles, Boss)
   public readonly turretPool: ObjectPool<PooledEnemyEntity>;
@@ -706,6 +707,9 @@ export class LevelPoolBundle {
           chunk.add(archNeon);
         }
 
+        // Merge 10-12 static flank sub-meshes + edge LineSegments by material -> 3-4 draw calls per flank chunk!
+        mergeStaticMeshesByMaterial(chunk);
+
         scene.add(chunk);
         return {
           active: false,
@@ -760,6 +764,8 @@ export class LevelPoolBundle {
           towerGroup.add(bridge);
         }
 
+        mergeStaticMeshesByMaterial(towerGroup);
+
         scene.add(towerGroup);
         return {
           active: false,
@@ -787,6 +793,7 @@ export class LevelPoolBundle {
         );
         navLight.position.set(0, 0.95, 4.8);
         barge.add(navLight);
+        mergeStaticMeshesByMaterial(barge);
         scene.add(barge);
         return {
           active: false,
@@ -1083,6 +1090,11 @@ export class LevelPoolBundle {
       },
       parkHazard,
     );
+  }
+
+  public setActiveSector(levelName: string, poolFile: string): void {
+    this.levelName = levelName;
+    this.poolFile = poolFile;
   }
 
   public releaseEnemy(e: PooledEnemyEntity): void {

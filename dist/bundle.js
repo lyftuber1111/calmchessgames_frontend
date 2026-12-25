@@ -4824,6 +4824,21 @@ var ArcadeAudio = class {
   hoverOsc2 = null;
   hoverFilter = null;
   hoverGain = null;
+  blasterSideSign = 1;
+  createHrtfPanner(x, y, z) {
+    if (!this.ctx || !this.sfxGain) return null;
+    const p = this.ctx.createPanner();
+    p.panningModel = "HRTF";
+    p.distanceModel = "inverse";
+    p.refDistance = 3;
+    p.maxDistance = 60;
+    p.rolloffFactor = 0.75;
+    p.positionX.setValueAtTime(x, this.ctx.currentTime);
+    p.positionY.setValueAtTime(y, this.ctx.currentTime);
+    p.positionZ.setValueAtTime(z, this.ctx.currentTime);
+    p.connect(this.sfxGain);
+    return p;
+  }
   constructor(initialMuted = false) {
     this.muted = initialMuted;
   }
@@ -5513,19 +5528,21 @@ var ArcadeAudio = class {
   playBlaster() {
     if (!this.ctx || !this.sfxGain || this.muted) return;
     const now = this.ctx.currentTime;
+    this.blasterSideSign = -this.blasterSideSign;
+    const panner = this.createHrtfPanner(this.blasterSideSign * 1.4, 0, -1.8) ?? this.sfxGain;
+    const pitchJitter = 0.94 + Math.random() * 0.14;
     const osc = this.ctx.createOscillator();
     const g = this.ctx.createGain();
     osc.type = "sawtooth";
-    const base = 680 + (Math.random() - 0.5) * 90;
-    osc.frequency.setValueAtTime(base, now);
-    osc.frequency.exponentialRampToValueAtTime(190, now + 0.085);
+    osc.frequency.setValueAtTime(700 * pitchJitter, now);
+    osc.frequency.exponentialRampToValueAtTime(185 * pitchJitter, now + 0.085);
     const filter = this.ctx.createBiquadFilter();
     filter.type = "bandpass";
-    filter.frequency.setValueAtTime(1400, now);
+    filter.frequency.setValueAtTime(1450 * pitchJitter, now);
     filter.Q.value = 1.6;
-    g.gain.setValueAtTime(0.16, now);
+    g.gain.setValueAtTime(0.17, now);
     g.gain.exponentialRampToValueAtTime(1e-3, now + 0.09);
-    osc.connect(filter).connect(g).connect(this.sfxGain);
+    osc.connect(filter).connect(g).connect(panner);
     osc.start(now);
     osc.stop(now + 0.095);
   }
@@ -5726,6 +5743,20 @@ var ArcadeAudio = class {
       src.connect(filter).connect(ng).connect(this.sfxGain);
       src.start(now, 0, 0.38);
     }
+    [0.14, 0.28, 0.42].forEach((delaySec, idx) => {
+      if (!this.ctx || !this.sfxGain) return;
+      const tail = this.ctx.createOscillator();
+      const tg = this.ctx.createGain();
+      const panner = this.createHrtfPanner((idx % 2 === 0 ? -1 : 1) * 2.2, 0.3, -4) ?? this.sfxGain;
+      tail.type = "triangle";
+      tail.frequency.setValueAtTime(980 - idx * 180, now + delaySec);
+      tail.frequency.exponentialRampToValueAtTime(340, now + delaySec + 0.24);
+      tg.gain.setValueAtTime(0.11 / (idx + 1), now + delaySec);
+      tg.gain.exponentialRampToValueAtTime(1e-3, now + delaySec + 0.26);
+      tail.connect(tg).connect(panner);
+      tail.start(now + delaySec);
+      tail.stop(now + delaySec + 0.28);
+    });
   }
   playShieldHit() {
     if (!this.ctx || !this.sfxGain || this.muted) return;
@@ -6091,6 +6122,95 @@ var ArcadeAudio = class {
     src.connect(bp).connect(g).connect(this.sfxGain);
     src.start(now);
     src.stop(now + dur + 0.02);
+  }
+  /**
+   * Prompt h: 3D HRTF positional Doppler "zzzhwoom" whoosh as laser hurdles & pinch gates whip past each ear.
+   */
+  playDopplerFlyBy(xRel = 0) {
+    if (!this.ctx || !this.sfxGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const dur = 0.45;
+    const panner = this.createHrtfPanner(xRel, 0.2, -9) ?? this.sfxGain;
+    if (panner instanceof PannerNode) {
+      panner.positionZ.linearRampToValueAtTime(6, now + dur);
+    }
+    const buf = this.getNoiseBuffer(dur);
+    if (buf) {
+      const src = this.ctx.createBufferSource();
+      src.buffer = buf;
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = "bandpass";
+      bp.Q.setValueAtTime(3, now);
+      bp.frequency.setValueAtTime(1600, now);
+      bp.frequency.exponentialRampToValueAtTime(220, now + dur);
+      const ng = this.ctx.createGain();
+      ng.gain.setValueAtTime(0.01, now);
+      ng.gain.linearRampToValueAtTime(0.32, now + 0.14);
+      ng.gain.exponentialRampToValueAtTime(1e-3, now + dur);
+      src.connect(bp).connect(ng).connect(panner);
+      src.start(now, 0, dur);
+    }
+    const osc = this.ctx.createOscillator();
+    const og = this.ctx.createGain();
+    osc.type = "sawtooth";
+    osc.frequency.setValueAtTime(660, now);
+    osc.frequency.exponentialRampToValueAtTime(110, now + dur);
+    og.gain.setValueAtTime(0.01, now);
+    og.gain.linearRampToValueAtTime(0.14, now + 0.12);
+    og.gain.exponentialRampToValueAtTime(1e-3, now + dur);
+    osc.connect(og).connect(panner);
+    osc.start(now);
+    osc.stop(now + dur + 0.02);
+  }
+  /**
+   * Prompt h: Escalating HRTF-spatialized electric hum for incoming yellow Artillery / lane-strikes.
+   */
+  playArtilleryHum(xRel = 0) {
+    if (!this.ctx || !this.sfxGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const dur = 1.05;
+    const panner = this.createHrtfPanner(xRel, 0.5, -5) ?? this.sfxGain;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = "sawtooth";
+    osc.frequency.setValueAtTime(125, now);
+    osc.frequency.exponentialRampToValueAtTime(540, now + dur);
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = "lowpass";
+    lp.frequency.setValueAtTime(480, now);
+    lp.frequency.exponentialRampToValueAtTime(2400, now + dur);
+    g.gain.setValueAtTime(0.02, now);
+    g.gain.linearRampToValueAtTime(0.22, now + dur * 0.85);
+    g.gain.exponentialRampToValueAtTime(1e-3, now + dur);
+    osc.connect(lp).connect(g).connect(panner);
+    osc.start(now);
+    osc.stop(now + dur + 0.02);
+  }
+  /**
+   * Prompt h: Deep, heavy metallic structural groans whenever Dreadnought armor plates buckle and shear off.
+   */
+  playBossHullGroan(xRel = 0) {
+    if (!this.ctx || !this.sfxGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const dur = 0.85;
+    const panner = this.createHrtfPanner(xRel, 1.2, -10) ?? this.sfxGain;
+    [58, 88, 176].forEach((f, idx) => {
+      if (!this.ctx) return;
+      const osc = this.ctx.createOscillator();
+      const bp = this.ctx.createBiquadFilter();
+      const g = this.ctx.createGain();
+      osc.type = idx === 0 ? "sawtooth" : "triangle";
+      osc.frequency.setValueAtTime(f * 1.15, now);
+      osc.frequency.exponentialRampToValueAtTime(f * 0.56, now + dur);
+      bp.type = "bandpass";
+      bp.frequency.setValueAtTime(f * 2.3, now);
+      bp.Q.setValueAtTime(4.2, now);
+      g.gain.setValueAtTime(idx === 0 ? 0.28 : 0.14, now);
+      g.gain.exponentialRampToValueAtTime(1e-3, now + dur);
+      osc.connect(bp).connect(g).connect(panner);
+      osc.start(now);
+      osc.stop(now + dur + 0.03);
+    });
   }
 };
 
@@ -6804,6 +6924,7 @@ var TitanDriftGame = class {
   unitCycleIdx = 0;
   valkyrieSweepZ = -14;
   valkyrieSweepY = 1.3;
+  dopplerPlayedHazards = /* @__PURE__ */ new WeakSet();
   // Input state
   keys = /* @__PURE__ */ new Set();
   mouseLeftDown = false;
@@ -8868,6 +8989,7 @@ var TitanDriftGame = class {
         h.beams[i].position.set(lx, 1.35, -24);
         h.beams[i].visible = false;
       }
+      this.audio.playArtilleryHum(THREE6.MathUtils.clamp((h.laneXs[1] ?? 0) - this.playerPos.x, -8, 8));
       this.laserHazards.push(h);
     }
   }
@@ -9336,6 +9458,10 @@ var TitanDriftGame = class {
           for (const b of h.beams) {
             b.scale.set(crackle, 1, crackle);
           }
+          if (Math.abs(h.zPos - this.playerPos.z) < 4.5 && !this.dopplerPlayedHazards.has(h)) {
+            this.dopplerPlayedHazards.add(h);
+            this.audio.playDopplerFlyBy(-this.playerPos.x * 0.45);
+          }
           if (Math.abs(h.zPos - this.playerPos.z) < 0.76 && this.playerPos.y < 2) {
             this.hitPlayer(new THREE6.Vector3(this.playerPos.x, 1.25, h.zPos - 0.8), "obstacle");
           }
@@ -9347,6 +9473,10 @@ var TitanDriftGame = class {
           h.zPos += h.zSpeed * dt;
           if (h.movingRoot) {
             h.movingRoot.position.z = h.zPos;
+          }
+          if (Math.abs(h.zPos - this.playerPos.z) < 4.8 && !this.dopplerPlayedHazards.has(h)) {
+            this.dopplerPlayedHazards.add(h);
+            this.audio.playDopplerFlyBy(-this.playerPos.x * 0.45);
           }
           const playerTop = this.playerPos.y + (this.ducking ? PLAYER_HEIGHT_DUCKING : PLAYER_HEIGHT_STANDING);
           if (Math.abs(h.zPos - this.playerPos.z) < 0.9 && playerTop > 2.15) {
@@ -9496,6 +9626,7 @@ var TitanDriftGame = class {
       port.destroyed = true;
       port.group.visible = false;
       this.spawnExplosion(wp, 16755224, 3.6);
+      this.audio.playBossHullGroan(wp.x - this.playerPos.x);
       this.audio.playEnemyDestroy(true);
       this.shakeIntensity = Math.max(this.shakeIntensity, 0.55);
       this.incrementCombo();

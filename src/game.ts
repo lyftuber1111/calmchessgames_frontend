@@ -334,6 +334,7 @@ export class TitanDriftGame {
   private unitCycleIdx = 0;
   private valkyrieSweepZ = -14;
   private valkyrieSweepY = 1.3;
+  private dopplerPlayedHazards = new WeakSet<object>();
 
   // Input state
   private keys = new Set<string>();
@@ -2751,6 +2752,7 @@ export class TitanDriftGame {
         h.beams[i].position.set(lx, 1.35, -24);
         h.beams[i].visible = false;
       }
+      this.audio.playArtilleryHum(THREE.MathUtils.clamp((h.laneXs[1] ?? 0) - this.playerPos.x, -8, 8));
       this.laserHazards.push(h);
     }
   }
@@ -3293,6 +3295,11 @@ export class TitanDriftGame {
           for (const b of h.beams) {
             b.scale.set(crackle, 1, crackle);
           }
+          // Prompt h: 3D HRTF Doppler "zzzhwoom" fly-by as laser hurdle whips past player
+          if (Math.abs(h.zPos - this.playerPos.z) < 4.5 && !this.dopplerPlayedHazards.has(h)) {
+            this.dopplerPlayedHazards.add(h);
+            this.audio.playDopplerFlyBy(-this.playerPos.x * 0.45);
+          }
           // Low laser hurdle blocks y = 0..2.0; fly UP over it (playerPos.y >= 2.0) or Thruster Dodge!
           if (Math.abs(h.zPos - this.playerPos.z) < 0.76 && this.playerPos.y < 2.0) {
             this.hitPlayer(new THREE.Vector3(this.playerPos.x, 1.25, h.zPos - 0.8), 'obstacle');
@@ -3305,6 +3312,10 @@ export class TitanDriftGame {
           h.zPos += h.zSpeed * dt;
           if (h.movingRoot) {
             h.movingRoot.position.z = h.zPos;
+          }
+          if (Math.abs(h.zPos - this.playerPos.z) < 4.8 && !this.dopplerPlayedHazards.has(h)) {
+            this.dopplerPlayedHazards.add(h);
+            this.audio.playDopplerFlyBy(-this.playerPos.x * 0.45);
           }
           // Overhead amber beam blocks y >= 2.15; player standing = 1.8m, ducking (+24° crouch-tuck) flattens vertical hitbox by 45% to 0.99m!
           const playerTop = this.playerPos.y + (this.ducking ? PLAYER_HEIGHT_DUCKING : PLAYER_HEIGHT_STANDING);
@@ -3478,6 +3489,7 @@ export class TitanDriftGame {
       port.destroyed = true;
       port.group.visible = false;
       this.spawnExplosion(wp, 0xffaa18, 3.6);
+      this.audio.playBossHullGroan(wp.x - this.playerPos.x);
       this.audio.playEnemyDestroy(true);
       this.shakeIntensity = Math.max(this.shakeIntensity, 0.55);
       this.incrementCombo();

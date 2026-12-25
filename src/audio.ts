@@ -241,6 +241,22 @@ export class ArcadeAudio {
   private hoverOsc2: OscillatorNode | null = null;
   private hoverFilter: BiquadFilterNode | null = null;
   private hoverGain: GainNode | null = null;
+  private blasterSideSign = 1;
+
+  private createHrtfPanner(x: number, y: number, z: number): PannerNode | null {
+    if (!this.ctx || !this.sfxGain) return null;
+    const p = this.ctx.createPanner();
+    p.panningModel = 'HRTF';
+    p.distanceModel = 'inverse';
+    p.refDistance = 3.0;
+    p.maxDistance = 60.0;
+    p.rolloffFactor = 0.75;
+    p.positionX.setValueAtTime(x, this.ctx.currentTime);
+    p.positionY.setValueAtTime(y, this.ctx.currentTime);
+    p.positionZ.setValueAtTime(z, this.ctx.currentTime);
+    p.connect(this.sfxGain);
+    return p;
+  }
 
   constructor(initialMuted = false) {
     this.muted = initialMuted;
@@ -1100,22 +1116,25 @@ export class ArcadeAudio {
   public playBlaster(): void {
     if (!this.ctx || !this.sfxGain || this.muted) return;
     const now = this.ctx.currentTime;
+    // Prompt h: Twin Plasma Guns — HRTF stereo-panned alternating left/right shots with subtle random pitch variation
+    this.blasterSideSign = -this.blasterSideSign;
+    const panner = this.createHrtfPanner(this.blasterSideSign * 1.4, 0, -1.8) ?? this.sfxGain;
+    const pitchJitter = 0.94 + Math.random() * 0.14;
     const osc = this.ctx.createOscillator();
     const g = this.ctx.createGain();
     osc.type = 'sawtooth';
-    const base = 680 + (Math.random() - 0.5) * 90;
-    osc.frequency.setValueAtTime(base, now);
-    osc.frequency.exponentialRampToValueAtTime(190, now + 0.085);
+    osc.frequency.setValueAtTime(700 * pitchJitter, now);
+    osc.frequency.exponentialRampToValueAtTime(185 * pitchJitter, now + 0.085);
 
     const filter = this.ctx.createBiquadFilter();
     filter.type = 'bandpass';
-    filter.frequency.setValueAtTime(1400, now);
+    filter.frequency.setValueAtTime(1450 * pitchJitter, now);
     filter.Q.value = 1.6;
 
-    g.gain.setValueAtTime(0.16, now);
+    g.gain.setValueAtTime(0.17, now);
     g.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
 
-    osc.connect(filter).connect(g).connect(this.sfxGain);
+    osc.connect(filter).connect(g).connect(panner);
     osc.start(now);
     osc.stop(now + 0.095);
   }
@@ -1349,6 +1368,22 @@ export class ArcadeAudio {
       src.connect(filter).connect(ng).connect(this.sfxGain);
       src.start(now, 0, 0.38);
     }
+
+    // Prompt h: Resonant metallic tail echo following the heavy sub-bass Rail Gun crack
+    [0.14, 0.28, 0.42].forEach((delaySec, idx) => {
+      if (!this.ctx || !this.sfxGain) return;
+      const tail = this.ctx.createOscillator();
+      const tg = this.ctx.createGain();
+      const panner = this.createHrtfPanner((idx % 2 === 0 ? -1 : 1) * 2.2, 0.3, -4) ?? this.sfxGain;
+      tail.type = 'triangle';
+      tail.frequency.setValueAtTime(980 - idx * 180, now + delaySec);
+      tail.frequency.exponentialRampToValueAtTime(340, now + delaySec + 0.24);
+      tg.gain.setValueAtTime(0.11 / (idx + 1), now + delaySec);
+      tg.gain.exponentialRampToValueAtTime(0.001, now + delaySec + 0.26);
+      tail.connect(tg).connect(panner);
+      tail.start(now + delaySec);
+      tail.stop(now + delaySec + 0.28);
+    });
   }
 
   public playShieldHit(): void {
@@ -1745,5 +1780,98 @@ export class ArcadeAudio {
     src.connect(bp).connect(g).connect(this.sfxGain);
     src.start(now);
     src.stop(now + dur + 0.02);
+  }
+
+  /**
+   * Prompt h: 3D HRTF positional Doppler "zzzhwoom" whoosh as laser hurdles & pinch gates whip past each ear.
+   */
+  public playDopplerFlyBy(xRel = 0): void {
+    if (!this.ctx || !this.sfxGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const dur = 0.45;
+    const panner = this.createHrtfPanner(xRel, 0.2, -9.0) ?? this.sfxGain;
+    if (panner instanceof PannerNode) {
+      panner.positionZ.linearRampToValueAtTime(6.0, now + dur);
+    }
+
+    const buf = this.getNoiseBuffer(dur);
+    if (buf) {
+      const src = this.ctx.createBufferSource();
+      src.buffer = buf;
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.Q.setValueAtTime(3.0, now);
+      bp.frequency.setValueAtTime(1600, now);
+      bp.frequency.exponentialRampToValueAtTime(220, now + dur);
+      const ng = this.ctx.createGain();
+      ng.gain.setValueAtTime(0.01, now);
+      ng.gain.linearRampToValueAtTime(0.32, now + 0.14);
+      ng.gain.exponentialRampToValueAtTime(0.001, now + dur);
+      src.connect(bp).connect(ng).connect(panner);
+      src.start(now, 0, dur);
+    }
+    const osc = this.ctx.createOscillator();
+    const og = this.ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(660, now);
+    osc.frequency.exponentialRampToValueAtTime(110, now + dur);
+    og.gain.setValueAtTime(0.01, now);
+    og.gain.linearRampToValueAtTime(0.14, now + 0.12);
+    og.gain.exponentialRampToValueAtTime(0.001, now + dur);
+    osc.connect(og).connect(panner);
+    osc.start(now);
+    osc.stop(now + dur + 0.02);
+  }
+
+  /**
+   * Prompt h: Escalating HRTF-spatialized electric hum for incoming yellow Artillery / lane-strikes.
+   */
+  public playArtilleryHum(xRel = 0): void {
+    if (!this.ctx || !this.sfxGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const dur = 1.05;
+    const panner = this.createHrtfPanner(xRel, 0.5, -5.0) ?? this.sfxGain;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(125, now);
+    osc.frequency.exponentialRampToValueAtTime(540, now + dur);
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(480, now);
+    lp.frequency.exponentialRampToValueAtTime(2400, now + dur);
+    g.gain.setValueAtTime(0.02, now);
+    g.gain.linearRampToValueAtTime(0.22, now + dur * 0.85);
+    g.gain.exponentialRampToValueAtTime(0.001, now + dur);
+    osc.connect(lp).connect(g).connect(panner);
+    osc.start(now);
+    osc.stop(now + dur + 0.02);
+  }
+
+  /**
+   * Prompt h: Deep, heavy metallic structural groans whenever Dreadnought armor plates buckle and shear off.
+   */
+  public playBossHullGroan(xRel = 0): void {
+    if (!this.ctx || !this.sfxGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const dur = 0.85;
+    const panner = this.createHrtfPanner(xRel, 1.2, -10.0) ?? this.sfxGain;
+    [58, 88, 176].forEach((f, idx) => {
+      if (!this.ctx) return;
+      const osc = this.ctx.createOscillator();
+      const bp = this.ctx.createBiquadFilter();
+      const g = this.ctx.createGain();
+      osc.type = idx === 0 ? 'sawtooth' : 'triangle';
+      osc.frequency.setValueAtTime(f * 1.15, now);
+      osc.frequency.exponentialRampToValueAtTime(f * 0.56, now + dur);
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(f * 2.3, now);
+      bp.Q.setValueAtTime(4.2, now);
+      g.gain.setValueAtTime(idx === 0 ? 0.28 : 0.14, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + dur);
+      osc.connect(bp).connect(g).connect(panner);
+      osc.start(now);
+      osc.stop(now + dur + 0.03);
+    });
   }
 }

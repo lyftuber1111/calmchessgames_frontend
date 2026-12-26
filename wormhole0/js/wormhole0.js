@@ -1926,6 +1926,11 @@ try {
 }
 
 let deepSpaceScenery = null;
+let wormholeControls = null;
+let vrCockpitSuite = null;
+let arcoreSpatialSuite = null;
+let dualPoolSystem = null;
+let overclockEndgame = null;
 try {
   deepSpaceScenery = createDeepSpaceScenery({
     scene,
@@ -17638,7 +17643,6 @@ if (typeof window !== 'undefined') {
 }
 
 // Smooth Desktop Controls, Mobile Touch Ergonomics, Continuous-Fire Decals & Haptics (Prompt c)
-let wormholeControls = null;
 try {
   // Programmatic weapon & visor decal controller (matches Decal Skill & Prompt c/h API)
   const weaponDecalController = {
@@ -17743,7 +17747,6 @@ try {
 }
 
 // Native VR (WebXR / Meta Quest) 6DoF Cockpit & Motion-Comfort Suite (Prompt d)
-let vrCockpitSuite = null;
 try {
   vrCockpitSuite = createVRCockpitSuite({
     scene,

@@ -32,6 +32,12 @@ import {
   createDeepSpaceScenery
 } from './deep_space_scenery_0.js';
 import {
+  getSharedProceduralPBRTextures
+} from './procedural_pbr_textures_0.js';
+import {
+  createRelativisticWormholeTunnel
+} from './warp_tunnel_0.js';
+import {
   ensureEnemyShieldDecals,
   syncEnemyShieldDecals,
   triggerEnemyShieldDecalHit,
@@ -1905,6 +1911,14 @@ const floatingDust = createFloatingDust();
 scene.add(floatingDust);
 
 // 3-Layer Procedural Deep-Space Background & Orbital Megastructures (Prompt a)
+// + Startup 512x512 Canvas PBR Textures & 3D Relativistic Wormhole Ring / Curving Warp Tunnel (Prompt b)
+let sharedProceduralPBR = null;
+try {
+  sharedProceduralPBR = getSharedProceduralPBRTextures();
+} catch (pbrErr) {
+  console.warn('[Wormhole XR] Shared PBR texture init warning:', pbrErr);
+}
+
 let deepSpaceScenery = null;
 try {
   deepSpaceScenery = createDeepSpaceScenery({
@@ -1912,11 +1926,65 @@ try {
     camera,
     device: currentActiveDeviceType
   });
+  if (sharedProceduralPBR && typeof deepSpaceScenery.applySharedPBRTextures === 'function') {
+    deepSpaceScenery.applySharedPBRTextures(sharedProceduralPBR);
+  }
   if (typeof window !== 'undefined') {
     window.deepSpaceScenery = deepSpaceScenery;
   }
 } catch (sceneryErr) {
   console.warn('[Wormhole XR] Deep-space scenery init warning:', sceneryErr);
+}
+
+let relativisticWormholeTunnel = null;
+try {
+  relativisticWormholeTunnel = createRelativisticWormholeTunnel({
+    scene,
+    pbrSuite: sharedProceduralPBR,
+    torusRadius: 16.5,
+    torusTube: 4.1
+  });
+  if (typeof window !== 'undefined') {
+    window.relativisticWormholeTunnel = relativisticWormholeTunnel;
+    window.enterCurvingWarpTunnel = (opts = {}) => {
+      if (!relativisticWormholeTunnel) return false;
+      const availableLevels = Object.keys(STAGE_REGISTRY)
+        .map(k => parseInt(k, 10))
+        .filter(n => !isNaN(n) && n > 0)
+        .sort((a, b) => a - b);
+      const curIdx = availableLevels.indexOf(currentActiveStage);
+      const computedNext = (opts && opts.targetStage)
+        ? parseInt(opts.targetStage, 10)
+        : (curIdx !== -1 && curIdx < availableLevels.length - 1 ? availableLevels[curIdx + 1] : availableLevels[0] || 1);
+      if (audioMgr && typeof audioMgr.playWarp === 'function') {
+        try { audioMgr.playWarp(); } catch (_) {}
+      }
+      return relativisticWormholeTunnel.startTunnelTransit({
+        durationSec: (opts && opts.durationSec) || 6.2,
+        targetStage: computedNext,
+        vrComfortMode: true,
+        onComplete: (nextStg) => {
+          state.position.set(0, 0, CONFIG.wormholeDistance);
+          state.velocity.set(0, 0, 0);
+          state.yaw = 0;
+          state.pitch = 0;
+          if (!state.isXR && camera) {
+            camera.fov = 65;
+            camera.updateProjectionMatrix();
+          }
+          if (typeof abortCurrentStageAndStartFresh === 'function') {
+            abortCurrentStageAndStartFresh(nextStg || computedNext, {
+              launchImmediately: true,
+              preserveCampaignScore: true,
+              carryOverSessionState: false
+            });
+          }
+        }
+      });
+    };
+  }
+} catch (tunnelErr) {
+  console.warn('[Wormhole XR] Relativistic 3D wormhole tunnel init warning:', tunnelErr);
 }
 
 // =============================================================================
@@ -6602,6 +6670,9 @@ async function loadStageDeviceModule(stageLevel = 1, deviceType = 'desktop', tra
     }));
     if (deepSpaceScenery && typeof deepSpaceScenery.setStagePalette === 'function') {
       deepSpaceScenery.setStagePalette(currentActiveStage);
+    }
+    if (relativisticWormholeTunnel && typeof relativisticWormholeTunnel.setStagePalette === 'function') {
+      relativisticWormholeTunnel.setStagePalette(currentActiveStage);
     }
 
     if (deviceType === 'desktop' && !isMobileInUse() && typeof armDesktopPointerCaptureForStage === 'function') {
@@ -11733,6 +11804,9 @@ function create3DEnemyMesh(config = {}) {
     attachQuickEffectsToMesh(group, config);
   }
 
+  if (sharedProceduralPBR && typeof sharedProceduralPBR.applyToObject3D === 'function') {
+    sharedProceduralPBR.applyToObject3D(group, { normalScale: 0.75, emissiveIntensity: 0.32 });
+  }
   if (Number(currentActiveStage) !== 1 && Number(currentActiveStage) !== 2) {
     ensureEnemyShieldDecals(group);
   }
@@ -16260,7 +16334,12 @@ function triggerWarpJump() {
     return;
   }
 
-  // Objectives satisfied: Authorize and launch hyper-warp jump sequence!
+  // Objectives satisfied: Authorize and launch seamless 3D curving CatmullRomCurve3 warp tunnel transit!
+  if (typeof window !== 'undefined' && typeof window.enterCurvingWarpTunnel === 'function') {
+    window.enterCurvingWarpTunnel({ durationSec: 6.2 });
+    renderStageObjectivesUI();
+    return;
+  }
   state.isHyperWarping = true;
   if (audioMgr && typeof audioMgr.playWarp === 'function') {
     audioMgr.playWarp();
@@ -16592,7 +16671,7 @@ function renderPostProcessing() {
 }
 
 function updateFlight(delta) {
-  if (state.isPaused || state.isGameOver || !state.hasStarted) return;
+  if (state.isPaused || state.isGameOver || !state.hasStarted || state.isInWarpTunnel) return;
   if (state.isAligningToWormhole) {
     const yawStep = state.targetYaw - state.yaw;
     const pitchStep = state.targetPitch - state.pitch;
@@ -17124,6 +17203,9 @@ if (renderer) {
   if (deepSpaceScenery && typeof deepSpaceScenery.update === 'function') {
     const liveDistKm = (typeof getWormholeDistanceKm === 'function') ? getWormholeDistanceKm() : 92400;
     deepSpaceScenery.update(delta, state.time, state, camera, liveDistKm);
+    if (relativisticWormholeTunnel && typeof relativisticWormholeTunnel.update === 'function') {
+      relativisticWormholeTunnel.update(delta, state.time, state, camera, cameraRig, liveDistKm);
+    }
   }
 
   // Dynamic Celestial Starfield: Keep stars tiny and push them more distant as ship approaches the wormhole

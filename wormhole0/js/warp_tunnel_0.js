@@ -1,10 +1,10 @@
 /**
- * Wormhole XR - True 3D Relativistic Accretion Torus Ring & Curving Fly-Through Warp Tunnel
- * Modeled from approved Nano Banana 3 concept renders:
- *  - relativistic_wormhole_ring_0.png (thick glowing 3D accretion torus + 4 brushed titanium containment clamps)
+ * Wormhole XR - Curving Fly-Through 3D Warp Tunnel (Integrated with Original wormhole_graphic_0.js)
+ * Modeled from approved Nano Banana 3 concept render:
  *  - curving_warp_tunnel_0.png (sweeping CatmullRomCurve3 3D energy corridor with hex-grid facets & glowing containment rings)
  *
- * Strict Tunnel Path Following & VR/AR Controls Guard:
+ * Preserves the original wormhole_graphic_0.js relativistic singularity graphic completely unobstructed
+ * (no segmented entrance gate overlay), while seamlessly integrating the curving 3D interior warp tunnel:
  *  - The interior curving tunnel stays hidden in open space so it never clips across combat.
  *  - Anytime the wormhole tunnel is entered (< 5,000 KM or Warp Jump), the tunnel reveals and the
  *    player strictly follows the exact CatmullRomCurve3 centerline path smoothly around every bend
@@ -18,63 +18,9 @@
  */
 
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { STAGE_PALETTES } from './deep_space_scenery_0.js';
 
 const MAX_VR_ROLL_RAD = THREE.MathUtils.degToRad(4.0); // Strict ±4° VR comfort roll clamp
-
-const accretionTorusVertexShader = `
-  varying vec2 vUv;
-  varying vec3 vNormal;
-  varying vec3 vViewPos;
-  void main() {
-    vUv = uv;
-    vNormal = normalize(normalMatrix * normal);
-    vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-    vViewPos = -mvPos.xyz;
-    gl_Position = projectionMatrix * mvPos;
-  }
-`;
-
-const accretionTorusFragmentShader = `
-  uniform float uTime;
-  uniform vec3 uPrimary;
-  uniform vec3 uSecondary;
-  uniform vec3 uHot;
-  varying vec2 vUv;
-  varying vec3 vNormal;
-  varying vec3 vViewPos;
-
-  float hash(vec2 p) {
-    return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
-  }
-  float noise(vec2 p) {
-    vec2 i = floor(p);
-    vec2 f = fract(p);
-    f = f * f * (3.0 - 2.0 * f);
-    return mix(
-      mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x),
-      mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x),
-      f.y
-    );
-  }
-
-  void main() {
-    float helical = vUv.x * 12.0 + vUv.y * 4.0 - uTime * 2.1;
-    float streak1 = pow(0.5 + 0.5 * sin(helical * 3.14159 + noise(vUv * 10.0 + uTime * 0.4) * 2.2), 2.4);
-    float streak2 = pow(0.5 + 0.5 * sin((vUv.x * 18.0 - vUv.y * 6.0 + uTime * 2.8) * 3.14159), 3.6);
-    float fresnel = pow(1.0 - abs(dot(normalize(vNormal), normalize(vViewPos))), 1.7);
-
-    vec3 col = mix(uSecondary, uPrimary, clamp(streak1 * 0.85 + 0.25, 0.0, 1.0));
-    col = mix(col, uHot, clamp(streak2 * 0.65 + fresnel * 0.5, 0.0, 0.88));
-
-    float peak = max(max(col.r, col.g), max(col.b, 0.001));
-    col *= (peak / (1.0 + peak / 1.45)) / peak;
-
-    float alpha = clamp(0.68 + streak1 * 0.22 + fresnel * 0.18, 0.0, 0.96);
-    gl_FragColor = vec4(col * 1.25, alpha);
-  }
-`;
 
 const tunnelTubeVertexShader = `
   varying vec2 vUv;
@@ -119,70 +65,12 @@ const tunnelTubeFragmentShader = `
   }
 `;
 
-function buildContainmentClamps(radius, tubeRadius, clampMat, ventMat) {
-  const hullGeos = [];
-  const ventGeos = [];
-
-  for (let i = 0; i < 4; i++) {
-    const ang = (i * Math.PI) * 0.5 + Math.PI * 0.25;
-    const cx = Math.cos(ang) * radius;
-    const cy = Math.sin(ang) * radius;
-
-    const m = new THREE.Matrix4();
-    const rotZ = new THREE.Matrix4().makeRotationZ(ang);
-    const trans = new THREE.Matrix4().makeTranslation(cx, cy, 0);
-    m.multiplyMatrices(trans, rotZ);
-
-    const body = new THREE.BoxGeometry(tubeRadius * 2.55, tubeRadius * 1.55, tubeRadius * 2.65);
-    body.applyMatrix4(m);
-    hullGeos.push(body);
-
-    const flange = new THREE.BoxGeometry(tubeRadius * 2.85, tubeRadius * 0.45, tubeRadius * 2.95);
-    const fTop = flange.clone().translate(0, tubeRadius * 0.68, 0).applyMatrix4(m);
-    const fBot = flange.clone().translate(0, -tubeRadius * 0.68, 0).applyMatrix4(m);
-    hullGeos.push(fTop, fBot);
-    flange.dispose();
-
-    const vent = new THREE.BoxGeometry(tubeRadius * 0.35, tubeRadius * 0.92, tubeRadius * 0.55);
-    const vOut = vent.clone().translate(tubeRadius * 1.25, 0, 0).applyMatrix4(m);
-    const vFront = vent.clone().translate(0, 0, tubeRadius * 1.32).applyMatrix4(m);
-    ventGeos.push(vOut, vFront);
-    vent.dispose();
-  }
-
-  const group = new THREE.Group();
-  group.name = 'Wormhole_ContainmentClamps';
-  group.userData.isPermanentEnvironment = true;
-
-  const mergedHull = mergeGeometries(hullGeos, false);
-  hullGeos.forEach((g) => g.dispose());
-  if (mergedHull) {
-    const hullMesh = new THREE.Mesh(mergedHull, clampMat);
-    hullMesh.name = 'Wormhole_ContainmentClamps_Hull';
-    hullMesh.userData.isPermanentEnvironment = true;
-    group.add(hullMesh);
-  }
-
-  const mergedVents = mergeGeometries(ventGeos, false);
-  ventGeos.forEach((g) => g.dispose());
-  if (mergedVents) {
-    const ventMesh = new THREE.Mesh(mergedVents, ventMat);
-    ventMesh.name = 'Wormhole_ContainmentClamps_Vents';
-    ventMesh.userData.isPermanentEnvironment = true;
-    group.add(ventMesh);
-  }
-
-  return group;
-}
-
 export function createRelativisticWormholeTunnel(options = {}) {
   const scene = options.scene;
   const pbrSuite = options.pbrSuite || null;
-  const torusRadius = options.torusRadius || 16.5;
-  const torusTube = options.torusTube || 4.1;
 
   const rootGroup = new THREE.Group();
-  rootGroup.name = 'Relativistic_3D_Wormhole_And_Tunnel';
+  rootGroup.name = 'Curving_Warp_Tunnel_Root';
   rootGroup.userData.isPermanentEnvironment = true;
   rootGroup.userData.isWormholeGraphic = true;
   rootGroup.userData.ignoreSunLight = true;
@@ -190,65 +78,15 @@ export function createRelativisticWormholeTunnel(options = {}) {
   const pal = STAGE_PALETTES[1];
 
   // ---------------------------------------------------------------------------
-  // 1. TRUE 3D RELATIVISTIC ACCRETION TORUS + 4 TITANIUM CONTAINMENT CLAMPS
-  // ---------------------------------------------------------------------------
-  const portalGroup = new THREE.Group();
-  portalGroup.name = 'Relativistic_Accretion_Torus_Portal';
-  portalGroup.userData.isPermanentEnvironment = true;
-
-  const torusGeo = new THREE.TorusGeometry(torusRadius, torusTube, 28, 72);
-  const torusUniforms = {
-    uTime: { value: 0 },
-    uPrimary: { value: new THREE.Color(pal.primary) },
-    uSecondary: { value: new THREE.Color(pal.secondary) },
-    uHot: { value: new THREE.Color(0xe6fbff) }
-  };
-  const torusMat = new THREE.ShaderMaterial({
-    uniforms: torusUniforms,
-    vertexShader: accretionTorusVertexShader,
-    fragmentShader: accretionTorusFragmentShader,
-    transparent: true,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-    side: THREE.DoubleSide,
-    fog: false
-  });
-  const torusMesh = new THREE.Mesh(torusGeo, torusMat);
-  torusMesh.name = 'Relativistic_Accretion_Torus';
-  torusMesh.userData.isPermanentEnvironment = true;
-  torusMesh.userData.ignoreSunLight = true;
-  portalGroup.add(torusMesh);
-
-  const clampMat = new THREE.MeshStandardMaterial({
-    color: 0x3b4858,
-    metalness: 0.85,
-    roughness: 0.34,
-    emissive: new THREE.Color(pal.secondary),
-    emissiveIntensity: 0.16
-  });
-  if (pbrSuite) {
-    pbrSuite.applyToMaterial(clampMat, { normalScale: 1.1, emissiveHex: pal.primary, emissiveIntensity: 0.3 });
-  }
-  const ventMat = new THREE.MeshBasicMaterial({
-    color: pal.primary,
-    transparent: true,
-    opacity: 0.95
-  });
-  const clampsGroup = buildContainmentClamps(torusRadius, torusTube, clampMat, ventMat);
-  portalGroup.add(clampsGroup);
-  rootGroup.add(portalGroup);
-
-  // ---------------------------------------------------------------------------
-  // 2. CURVING 3D FLY-THROUGH WARP TUNNEL ALONG CatmullRomCurve3
+  // CURVING 3D FLY-THROUGH WARP TUNNEL ALONG CatmullRomCurve3
+  // (Original wormhole_graphic_0.js portal remains untouched & unobstructed!)
   // ---------------------------------------------------------------------------
   const tunnelGroup = new THREE.Group();
   tunnelGroup.name = 'Curving_CatmullRom_Warp_Tunnel';
   tunnelGroup.userData.isPermanentEnvironment = true;
 
-  // Sweeping S-curve CatmullRomCurve3 starting smoothly at the portal mouth (z = +18 -> -640)
-  // Wide, graceful curves ensure the ship stays dead-center inside the luminous corridor at all times
   const curvePoints = [
-    new THREE.Vector3(0,    0,    18),
+    new THREE.Vector3(0,    0,    12),
     new THREE.Vector3(0,    0,   -55),
     new THREE.Vector3(38,   16,  -165),
     new THREE.Vector3(12,   24,  -275),
@@ -272,7 +110,7 @@ export function createRelativisticWormholeTunnel(options = {}) {
     fragmentShader: tunnelTubeFragmentShader,
     transparent: true,
     depthWrite: false,
-    side: THREE.BackSide, // Crisp interior walls seen cleanly while flying down the centerline!
+    side: THREE.BackSide,
     blending: THREE.AdditiveBlending,
     fog: false
   });
@@ -336,7 +174,7 @@ export function createRelativisticWormholeTunnel(options = {}) {
   exitBeacon.lookAt(exitPt.clone().sub(exitTan));
   tunnelGroup.add(exitBeacon);
 
-  // Hidden in open space so it NEVER protrudes awkwardly across open combat;
+  // Hidden in open space so the original wormhole_graphic_0.js shines unobstructed;
   // becomes visible the instant the player enters the wormhole tunnel!
   tunnelGroup.visible = false;
   rootGroup.add(tunnelGroup);
@@ -346,7 +184,7 @@ export function createRelativisticWormholeTunnel(options = {}) {
   }
 
   // ---------------------------------------------------------------------------
-  // 3. SEAMLESS < 5,000 KM CENTERLINE PATH TRANSIT CONTROLLER + VR/AR GUARD
+  // SEAMLESS < 5,000 KM CENTERLINE PATH TRANSIT CONTROLLER + VR/AR GUARD
   // ---------------------------------------------------------------------------
   const transitState = {
     active: false,
@@ -383,7 +221,6 @@ export function createRelativisticWormholeTunnel(options = {}) {
 
   function startTunnelTransit(opts = {}) {
     if (transitState.active) return false;
-    // Never enter tunnel while VR or AR controls overlay is displayed (unless explicitly forced)
     if (!opts.force && isVrOrArControlsOverlayActive(typeof window !== 'undefined' ? window.state : null)) {
       return false;
     }
@@ -411,20 +248,11 @@ export function createRelativisticWormholeTunnel(options = {}) {
     const dt = Math.min(0.05, Math.max(0.0, delta || 0.016));
     const lerpRate = Math.min(1, dt * 2.5);
 
-    torusUniforms.uTime.value = time;
-    torusUniforms.uPrimary.value.lerp(targetPrimary, lerpRate);
-    torusUniforms.uSecondary.value.lerp(targetSecondary, lerpRate);
-    ventMat.color.lerp(targetPrimary, lerpRate);
-    clampMat.emissive.lerp(targetSecondary, lerpRate);
-
     tunnelUniforms.uTime.value = time;
     tunnelUniforms.uPrimary.value.lerp(targetPrimary, lerpRate);
     tunnelUniforms.uSecondary.value.lerp(targetSecondary, lerpRate);
     ringMat.emissive.lerp(targetPrimary, lerpRate);
 
-    portalGroup.rotation.z = time * 0.24;
-
-    // Guard: when VR or AR controls overlay is active, NEVER auto-enter the wormhole tunnel
     const overlayBlocksTunnel = isVrOrArControlsOverlayActive(state);
     const nowMs = performance.now();
 
@@ -453,7 +281,6 @@ export function createRelativisticWormholeTunnel(options = {}) {
       const t = Math.min(1.0, transitState.progress);
       tunnelUniforms.uProgress.value = t;
 
-      // Smooth constant-flow speed through the CatmullRomCurve3 centerline
       const pathT = THREE.MathUtils.clamp(t * 0.96, 0.0, 0.96);
       const lookT = THREE.MathUtils.clamp(pathT + 0.032, 0.01, 0.995);
 
@@ -462,13 +289,11 @@ export function createRelativisticWormholeTunnel(options = {}) {
       tunnelCurve.getTangentAt(pathT, _tangent).normalize();
       tunnelCurve.getTangentAt(lookT, _nextTangent).normalize();
 
-      // Compute subtle banking roll directly from curve turn rate, strictly capped at ±4° in VR comfort mode
       const turnX = _nextTangent.x - _tangent.x;
       const maxRoll = (state.isXR || transitState.vrComfortMode) ? MAX_VR_ROLL_RAD : THREE.MathUtils.degToRad(10.0);
       const targetBank = THREE.MathUtils.clamp(-turnX * 1.4, -maxRoll, maxRoll);
       transitState.currentRollRad = THREE.MathUtils.lerp(transitState.currentRollRad, targetBank, Math.min(1, dt * 5.0));
 
-      // Lock ship position & orientation strictly onto the tunnel curve centerline!
       state.position.copy(_pos);
 
       _lookMat.lookAt(_pos, _ahead, _up);
@@ -476,7 +301,6 @@ export function createRelativisticWormholeTunnel(options = {}) {
       _euler.setFromQuaternion(_targetQuat, 'YXZ');
       _euler.z = transitState.currentRollRad;
 
-      // Sync state.yaw / state.pitch so nothing can ever fight the tunnel trajectory
       state.yaw = _euler.y;
       state.pitch = _euler.x;
 
@@ -515,7 +339,6 @@ export function createRelativisticWormholeTunnel(options = {}) {
 
   return {
     rootGroup,
-    portalGroup,
     tunnelGroup,
     tunnelCurve,
     tunnelRingsMesh,

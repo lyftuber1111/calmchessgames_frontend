@@ -38,6 +38,9 @@ import {
   createRelativisticWormholeTunnel
 } from './warp_tunnel_0.js';
 import {
+  createControlsAndHapticsSuite
+} from './controls_haptics_0.js';
+import {
   ensureEnemyShieldDecals,
   syncEnemyShieldDecals,
   triggerEnemyShieldDecalHit,
@@ -17206,6 +17209,9 @@ if (renderer) {
     if (relativisticWormholeTunnel && typeof relativisticWormholeTunnel.update === 'function') {
       relativisticWormholeTunnel.update(delta, state.time, state, camera, cameraRig, liveDistKm);
     }
+    if (wormholeControls && typeof wormholeControls.update === 'function') {
+      wormholeControls.update(delta);
+    }
   }
 
   // Dynamic Celestial Starfield: Keep stars tiny and push them more distant as ship approaches the wormhole
@@ -17623,6 +17629,111 @@ if (typeof window !== 'undefined') {
   window.isEnemyWithinWeaponRange = isEnemyWithinWeaponRange;
   window.canEnemyHitPlayer = canEnemyHitPlayer;
   window.canPlayerDestroyEnemy = canPlayerDestroyEnemy;
+}
+
+// Smooth Desktop Controls, Mobile Touch Ergonomics, Continuous-Fire Decals & Haptics (Prompt c)
+let wormholeControls = null;
+try {
+  // Programmatic weapon & visor decal controller (matches Decal Skill & Prompt c/h API)
+  const weaponDecalController = {
+    continuousFireActive: false,
+    setContinuousFire(active) {
+      this.continuousFireActive = !!active;
+      const ov = (typeof window.getActiveCockpitCracksOverlay === 'function') ? window.getActiveCockpitCracksOverlay() : null;
+      if (ov && typeof ov.traverse === 'function') {
+        ov.traverse((obj) => {
+          if (obj.isMesh && (obj.name.startsWith('Decal_LaserBurn_') || obj.userData.decalType === 'weapon_continuous')) {
+            if (obj.userData._continuousWeaponSlot) {
+              obj.visible = this.continuousFireActive;
+            }
+          }
+        });
+      }
+      if (state) state.continuousFireDecalActive = this.continuousFireActive;
+      return this.continuousFireActive;
+    },
+    toggle(name, visible) {
+      if (typeof window.toggleDecalMesh === 'function') {
+        return window.toggleDecalMesh(name, visible);
+      }
+      return false;
+    },
+    clearAll() {
+      this.continuousFireActive = false;
+      const ov = (typeof window.getActiveCockpitCracksOverlay === 'function') ? window.getActiveCockpitCracksOverlay() : null;
+      if (ov && typeof resetCockpitOverlayDecals === 'function') {
+        resetCockpitOverlayDecals(ov);
+      }
+      if (state) state.continuousFireDecalActive = false;
+    },
+    list() {
+      const names = [];
+      const ov = (typeof window.getActiveCockpitCracksOverlay === 'function') ? window.getActiveCockpitCracksOverlay() : null;
+      if (ov && typeof ov.traverse === 'function') {
+        ov.traverse((obj) => {
+          if (obj.isMesh && (obj.name.toLowerCase().includes('decal') || (obj.userData && obj.userData.isDecal))) {
+            names.push(obj.name);
+          }
+        });
+      }
+      return names;
+    }
+  };
+  if (typeof window !== 'undefined') {
+    window.weaponDecalController = weaponDecalController;
+    window.DECAL_CONFIG = window.DECAL_CONFIG || {
+      allEnabled: true,
+      spiderWebEnabled: true,
+      burnsEnabled: true,
+      strikesEnabled: true,
+      opacity: 0.9
+    };
+    window.toggleDecalMesh = window.toggleDecalMesh || function toggleDecalMesh(name, visible) {
+      const ov = (typeof window.getActiveCockpitCracksOverlay === 'function') ? window.getActiveCockpitCracksOverlay() : null;
+      if (!ov) return false;
+      const target = ov.getObjectByName(name);
+      if (!target) return false;
+      target.visible = (visible === undefined) ? !target.visible : Boolean(visible);
+      return target.visible;
+    };
+    window.applyDecalsVisibility = window.applyDecalsVisibility || function applyDecalsVisibility() {
+      const cfg = window.DECAL_CONFIG;
+      const ov = (typeof window.getActiveCockpitCracksOverlay === 'function') ? window.getActiveCockpitCracksOverlay() : null;
+      if (!ov || !cfg) return;
+      ov.traverse((obj) => {
+        if (!obj.isMesh || !obj.name.toLowerCase().includes('decal')) return;
+        const lname = obj.name.toLowerCase();
+        if (!cfg.allEnabled) {
+          obj.visible = false;
+        } else if (lname.includes('spider') || lname.includes('web')) {
+          if (!cfg.spiderWebEnabled) obj.visible = false;
+        } else if (lname.includes('burn')) {
+          if (!cfg.burnsEnabled) obj.visible = false;
+        } else if (lname.includes('strike')) {
+          if (!cfg.strikesEnabled) obj.visible = false;
+        }
+        if (obj.material && obj.material.transparent && typeof cfg.opacity === 'number') {
+          obj.material.opacity = cfg.opacity;
+        }
+      });
+    };
+  }
+
+  wormholeControls = createControlsAndHapticsSuite({
+    camera,
+    state,
+    weaponsSystem,
+    scene,
+    getEnemies: () => active3DEnemies,
+    onFire: (opts) => { if (typeof fireLaserBeam === 'function') fireLaserBeam(opts); },
+    onToast: (msg, ms) => { if (typeof showToast === 'function') showToast(msg, ms); },
+    onDecalContinuousFire: (on) => weaponDecalController.setContinuousFire(on)
+  });
+  if (typeof window !== 'undefined') {
+    window.wormholeControls = wormholeControls;
+  }
+} catch (ctrlErr) {
+  console.warn('[Wormhole XR] Controls & haptics init warning:', ctrlErr);
 }
 
 // Quick Red X Exit buttons (HUD and Splash) -> returns to calmchessgames.com

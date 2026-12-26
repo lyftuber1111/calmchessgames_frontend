@@ -1983,9 +1983,10 @@ try {
         try { audioMgr.playWarp(); } catch (_) {}
       }
       return relativisticWormholeTunnel.startTunnelTransit({
-        durationSec: (opts && opts.durationSec) || 6.2,
+        durationSec: (opts && opts.durationSec) || 7.5,
         targetStage: computedNext,
         vrComfortMode: true,
+        force: !!(opts && opts.force),
         onComplete: (nextStg) => {
           state.position.set(0, 0, CONFIG.wormholeDistance);
           state.velocity.set(0, 0, 0);
@@ -17201,7 +17202,7 @@ if (renderer) {
 
   updateCrosshairPosition(delta);
   updateLaserBolts(delta);
-  if (state.hasStarted && typeof updateEnemiesCombat === 'function') {
+  if (state.hasStarted && !state.isInWarpTunnel && typeof updateEnemiesCombat === 'function') {
     updateEnemiesCombat(delta);
   }
   if (state.hasStarted && typeof update3DPowerups === 'function') {

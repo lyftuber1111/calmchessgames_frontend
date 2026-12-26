@@ -29,6 +29,9 @@ import {
   installStageWormhole
 } from './wormhole_graphic_0.js';
 import {
+  createDeepSpaceScenery
+} from './deep_space_scenery_0.js';
+import {
   ensureEnemyShieldDecals,
   syncEnemyShieldDecals,
   triggerEnemyShieldDecalHit,
@@ -1900,6 +1903,21 @@ function createFloatingDust() {
 }
 const floatingDust = createFloatingDust();
 scene.add(floatingDust);
+
+// 3-Layer Procedural Deep-Space Background & Orbital Megastructures (Prompt a)
+let deepSpaceScenery = null;
+try {
+  deepSpaceScenery = createDeepSpaceScenery({
+    scene,
+    camera,
+    device: currentActiveDeviceType
+  });
+  if (typeof window !== 'undefined') {
+    window.deepSpaceScenery = deepSpaceScenery;
+  }
+} catch (sceneryErr) {
+  console.warn('[Wormhole XR] Deep-space scenery init warning:', sceneryErr);
+}
 
 // =============================================================================
 // CUSTOM POST-PROCESSING PIPELINE: BLOOM & REAL-TIME GRAVITATIONAL LENSING
@@ -6582,6 +6600,9 @@ async function loadStageDeviceModule(stageLevel = 1, deviceType = 'desktop', tra
     window.dispatchEvent(new CustomEvent('wormholeStageChanged', {
       detail: { stageLevel: currentActiveStage, stageName: stage.name, deviceType, scriptPath: scriptRelative }
     }));
+    if (deepSpaceScenery && typeof deepSpaceScenery.setStagePalette === 'function') {
+      deepSpaceScenery.setStagePalette(currentActiveStage);
+    }
 
     if (deviceType === 'desktop' && !isMobileInUse() && typeof armDesktopPointerCaptureForStage === 'function') {
       armDesktopPointerCaptureForStage(`loadStageDeviceModule_stage_${currentActiveStage}`);
@@ -17099,6 +17120,10 @@ if (renderer) {
   }
   if (typeof activeSunGraphic !== 'undefined' && activeSunGraphic) {
     activeSunGraphic.update(delta, state.time, camera, state, active3DEnemies);
+  }
+  if (deepSpaceScenery && typeof deepSpaceScenery.update === 'function') {
+    const liveDistKm = (typeof getWormholeDistanceKm === 'function') ? getWormholeDistanceKm() : 92400;
+    deepSpaceScenery.update(delta, state.time, state, camera, liveDistKm);
   }
 
   // Dynamic Celestial Starfield: Keep stars tiny and push them more distant as ship approaches the wormhole

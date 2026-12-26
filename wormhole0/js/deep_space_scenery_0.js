@@ -184,9 +184,10 @@ const nebulaBandFragmentShader = `
 // =============================================================================
 
 /**
- * Builds a Fractured Warp-Gate Ring matching fractured_warp_gate_ring_0.png:
- * 4 misaligned armored titanium arc segments, exposed truss struts at fracture ends,
- * glowing inner-rim conduits, and outer pylon tips for blinking nav-beacons.
+ * Builds a smooth, continuous-arc Fractured Warp-Gate Ring matching fractured_warp_gate_ring_0.png:
+ * 4 smooth curved armored titanium torus arc segments (zero jagged box segments!),
+ * structural truss bulkheads at the fracture ends, subtle continuous inner rim trim,
+ * and blinking outer pylon nav-beacons.
  */
 function buildFracturedWarpGateRing(hullMat, trussMat, conduitMat, beaconPosCollector, scale = 1.0) {
   const group = new THREE.Group();
@@ -195,59 +196,53 @@ function buildFracturedWarpGateRing(hullMat, trussMat, conduitMat, beaconPosColl
 
   const radius = 26 * scale;
   const arcConfigs = [
-    { start: 0.14, span: 1.32, radialOffset: 0.0,   zOffset: 0.0,   tilt: 0.04 },
-    { start: 1.66, span: 1.28, radialOffset: 1.6,   zOffset: -1.4,  tilt: -0.05 },
-    { start: 3.20, span: 1.35, radialOffset: -1.2,  zOffset: 1.2,   tilt: 0.03 },
-    { start: 4.82, span: 1.22, radialOffset: 2.0,   zOffset: -0.8,  tilt: -0.06 }
+    { start: 0.14, span: 1.24, radialOffset: 0.0,   zOffset: 0.0,   tilt: 0.04 },
+    { start: 1.68, span: 1.20, radialOffset: 1.4,   zOffset: -1.2,  tilt: -0.05 },
+    { start: 3.22, span: 1.26, radialOffset: -1.1,  zOffset: 1.1,   tilt: 0.03 },
+    { start: 4.82, span: 1.18, radialOffset: 1.6,   zOffset: -0.8,  tilt: -0.05 }
   ];
 
-  // Shared segment geometries keep draw calls tiny
-  const hullBlockGeo = new THREE.BoxGeometry(5.6 * scale, 3.6 * scale, 4.2 * scale);
-  const ribGeo = new THREE.BoxGeometry(1.1 * scale, 4.4 * scale, 4.9 * scale);
-  const conduitGeo = new THREE.BoxGeometry(5.2 * scale, 0.55 * scale, 1.0 * scale);
-  const trussRodGeo = new THREE.BoxGeometry(3.4 * scale, 0.35 * scale, 0.35 * scale);
-  const pylonMastGeo = new THREE.BoxGeometry(0.55 * scale, 4.2 * scale, 0.55 * scale);
+  const ribGeo = new THREE.BoxGeometry(1.1 * scale, 4.2 * scale, 4.4 * scale);
+  const trussRodGeo = new THREE.BoxGeometry(2.8 * scale, 0.32 * scale, 0.32 * scale);
+  const pylonMastGeo = new THREE.BoxGeometry(0.48 * scale, 3.6 * scale, 0.48 * scale);
 
   arcConfigs.forEach((arc, arcIdx) => {
     const segGroup = new THREE.Group();
     segGroup.rotation.z = arc.tilt;
     segGroup.position.z = arc.zOffset * scale;
-    const steps = 6;
-    for (let i = 0; i < steps; i++) {
-      const t = i / (steps - 1);
+
+    const r = radius + arc.radialOffset * scale;
+
+    // Smooth continuous curved titanium hull arc (zero jagged box stepping!)
+    const hullArcGeo = new THREE.TorusGeometry(r, 1.85 * scale, 12, 32, arc.span);
+    hullArcGeo.rotateZ(arc.start);
+    const hullArc = new THREE.Mesh(hullArcGeo, hullMat);
+    segGroup.add(hullArc);
+
+    // Sleek continuous inner accent filament (smooth curve, subtle glow, never jagged/dashed)
+    const innerRimGeo = new THREE.TorusGeometry(r - 1.85 * scale, 0.16 * scale, 8, 32, arc.span);
+    innerRimGeo.rotateZ(arc.start);
+    const innerRim = new THREE.Mesh(innerRimGeo, conduitMat);
+    segGroup.add(innerRim);
+
+    // Structural reinforcement ribs & outer nav-beacon masts
+    const ribSteps = 4;
+    for (let i = 0; i < ribSteps; i++) {
+      const t = (i + 0.5) / ribSteps;
       const ang = arc.start + t * arc.span;
-      const r = radius + arc.radialOffset * scale;
-      const cx = Math.cos(ang) * r;
-      const cy = Math.sin(ang) * r;
+      const rib = new THREE.Mesh(ribGeo, trussMat);
+      rib.position.set(Math.cos(ang) * r, Math.sin(ang) * r, 0);
+      rib.rotation.z = ang + Math.PI * 0.5;
+      segGroup.add(rib);
 
-      const block = new THREE.Mesh(hullBlockGeo, hullMat);
-      block.position.set(cx, cy, 0);
-      block.rotation.z = ang + Math.PI * 0.5;
-      segGroup.add(block);
-
-      if (i % 2 === 0) {
-        const rib = new THREE.Mesh(ribGeo, trussMat);
-        rib.position.set(cx, cy, 0);
-        rib.rotation.z = ang + Math.PI * 0.5;
-        segGroup.add(rib);
-      }
-
-      // Inner glowing conduit arc
-      const ir = r - 2.05 * scale;
-      const conduit = new THREE.Mesh(conduitGeo, conduitMat);
-      conduit.position.set(Math.cos(ang) * ir, Math.sin(ang) * ir, 0);
-      conduit.rotation.z = ang + Math.PI * 0.5;
-      segGroup.add(conduit);
-
-      // Outer pylon masts + nav-beacon attachment points
-      if (i === 1 || i === 4) {
-        const or = r + 3.4 * scale;
+      if (i === 1 || i === 2) {
+        const or = r + 3.0 * scale;
         const mast = new THREE.Mesh(pylonMastGeo, trussMat);
         mast.position.set(Math.cos(ang) * or, Math.sin(ang) * or, 0);
         mast.rotation.z = ang - Math.PI * 0.5;
         segGroup.add(mast);
 
-        const tipR = r + 5.6 * scale;
+        const tipR = r + 4.9 * scale;
         beaconPosCollector.push({
           parent: segGroup,
           localPos: new THREE.Vector3(Math.cos(ang) * tipR, Math.sin(ang) * tipR, 0),
@@ -257,14 +252,13 @@ function buildFracturedWarpGateRing(hullMat, trussMat, conduitMat, beaconPosColl
       }
     }
 
-    // Exposed fractured truss rods protruding from broken arc ends
-    [arc.start - 0.05, arc.start + arc.span + 0.05].forEach((endAng, endIdx) => {
-      const r = radius + arc.radialOffset * scale;
+    // Exposed fractured titanium truss rods protruding cleanly from broken arc ends
+    [arc.start - 0.04, arc.start + arc.span + 0.04].forEach((endAng, endIdx) => {
       for (let k = -1; k <= 1; k++) {
         const rod = new THREE.Mesh(trussRodGeo, trussMat);
-        const rr = r + k * 1.1 * scale;
-        rod.position.set(Math.cos(endAng) * rr, Math.sin(endAng) * rr, (endIdx === 0 ? 0.5 : -0.5) * k * scale);
-        rod.rotation.z = endAng + Math.PI * 0.5 + k * 0.14;
+        const rr = r + k * 0.95 * scale;
+        rod.position.set(Math.cos(endAng) * rr, Math.sin(endAng) * rr, (endIdx === 0 ? 0.45 : -0.45) * k * scale);
+        rod.rotation.z = endAng + Math.PI * 0.5 + k * 0.12;
         segGroup.add(rod);
       }
     });
@@ -277,24 +271,24 @@ function buildFracturedWarpGateRing(hullMat, trussMat, conduitMat, beaconPosColl
 
 /**
  * Builds a Derelict Dyson Relay Pylon matching derelict_dyson_relay_pylon_0.png:
- * Hexagonal armored vertical spine, 4 glowing circuit rings, radiating collector fins
- * + truss booms, fractured top/bottom antenna masts, and blinking wingtip nav-beacons.
+ * Crisp brushed-titanium hexagonal armored spine, flush beveled module collars (NO floating
+ * thick horizontal cyan bars!), radiating angular collector fins + truss booms, fractured
+ * top/bottom antenna masts, and blinking wingtip nav-beacons.
  */
 function buildDerelictDysonRelayPylon(hullMat, trussMat, conduitMat, beaconPosCollector, scale = 1.0) {
   const group = new THREE.Group();
   group.name = 'Megastructure_DerelictDysonRelayPylon';
   group.userData.isPermanentEnvironment = true;
 
-  // Central hexagonal armored spine
   const spineGeo = new THREE.CylinderGeometry(3.2 * scale, 3.2 * scale, 48 * scale, 6);
   const spine = new THREE.Mesh(spineGeo, hullMat);
   group.add(spine);
 
-  // 3 reinforced hexagonal module collars
-  const moduleGeo = new THREE.CylinderGeometry(4.6 * scale, 4.6 * scale, 8.2 * scale, 6);
-  const ringGeo = new THREE.TorusGeometry(6.4 * scale, 0.42 * scale, 8, 24);
-  const boomGeo = new THREE.BoxGeometry(16 * scale, 1.5 * scale, 1.5 * scale);
-  const finGeo = new THREE.BoxGeometry(10.5 * scale, 0.55 * scale, 3.6 * scale);
+  const moduleGeo = new THREE.CylinderGeometry(4.8 * scale, 4.8 * scale, 8.4 * scale, 6);
+  // Subtle flush-mounted recessed hexagonal trim collar (never floats off spine as thick horizontal bars)
+  const collarTrimGeo = new THREE.CylinderGeometry(4.92 * scale, 4.92 * scale, 0.36 * scale, 6);
+  const boomGeo = new THREE.BoxGeometry(15.5 * scale, 1.6 * scale, 1.6 * scale);
+  const finGeo = new THREE.BoxGeometry(10.5 * scale, 0.6 * scale, 3.8 * scale);
   const mastGeo = new THREE.CylinderGeometry(0.18 * scale, 0.45 * scale, 13 * scale, 5);
 
   [-13, 0, 13].forEach((yOff, tierIdx) => {
@@ -302,8 +296,12 @@ function buildDerelictDysonRelayPylon(hullMat, trussMat, conduitMat, beaconPosCo
     mod.position.y = yOff * scale;
     group.add(mod);
 
-    // 4 radiating truss booms + angled collector fins on top & bottom tiers (6 on mid)
-    const arms = tierIdx === 1 ? 4 : 4;
+    // Subtle thin recessed collar trim seated tightly around the armored module
+    const collar = new THREE.Mesh(collarTrimGeo, conduitMat);
+    collar.position.y = yOff * scale;
+    group.add(collar);
+
+    const arms = 4;
     for (let a = 0; a < arms; a++) {
       const ang = (a / arms) * Math.PI * 2 + (tierIdx === 1 ? Math.PI * 0.25 : 0);
       const armGroup = new THREE.Group();
@@ -311,30 +309,29 @@ function buildDerelictDysonRelayPylon(hullMat, trussMat, conduitMat, beaconPosCo
       armGroup.rotation.y = ang;
 
       const boom = new THREE.Mesh(boomGeo, trussMat);
-      boom.position.x = 10.5 * scale;
+      boom.position.x = 10.2 * scale;
       armGroup.add(boom);
 
       if (tierIdx !== 1) {
         const finUp = new THREE.Mesh(finGeo, hullMat);
-        finUp.position.set(11.5 * scale, 2.4 * scale, 0);
+        finUp.position.set(11.2 * scale, 2.3 * scale, 0);
         finUp.rotation.z = 0.42;
         armGroup.add(finUp);
 
         const finDn = new THREE.Mesh(finGeo, hullMat);
-        finDn.position.set(11.5 * scale, -2.4 * scale, 0);
+        finDn.position.set(11.2 * scale, -2.3 * scale, 0);
         finDn.rotation.z = -0.42;
         armGroup.add(finDn);
       } else {
         const midFin = new THREE.Mesh(finGeo, hullMat);
-        midFin.position.set(10.0 * scale, 0, 0);
-        midFin.scale.set(1.1, 1.6, 1.2);
+        midFin.position.set(9.8 * scale, 0, 0);
+        midFin.scale.set(1.1, 1.5, 1.2);
         armGroup.add(midFin);
       }
 
       group.add(armGroup);
 
-      // Wingtip nav-beacon point
-      const tipR = 18.6 * scale;
+      const tipR = 18.2 * scale;
       beaconPosCollector.push({
         parent: group,
         localPos: new THREE.Vector3(Math.cos(ang) * tipR, yOff * scale, -Math.sin(ang) * tipR),
@@ -342,14 +339,6 @@ function buildDerelictDysonRelayPylon(hullMat, trussMat, conduitMat, beaconPosCo
         phase: tierIdx * 1.1 + a * 0.85
       });
     }
-  });
-
-  // 4 glowing cyan hex-circuit energy rings wrapping the central spine
-  [-19, -7, 7, 19].forEach((ry) => {
-    const ring = new THREE.Mesh(ringGeo, conduitMat);
-    ring.rotation.x = Math.PI * 0.5;
-    ring.position.y = ry * scale;
-    group.add(ring);
   });
 
   // Fractured top & bottom antenna masts
@@ -541,26 +530,29 @@ export function createDeepSpaceScenery(options = {}) {
   // ---------------------------------------------------------------------------
   // LAYER 2: MIDGROUND ORBITAL MEGASTRUCTURES & METALLIC ASTEROID BELTS
   // ---------------------------------------------------------------------------
+  // Crisp metallic materials so megastructure silhouettes read clearly (no disembodied cyan artifacts)
   const hullMat = new THREE.MeshStandardMaterial({
-    color: 0x3b4859,
-    metalness: 0.82,
-    roughness: 0.38,
-    emissive: new THREE.Color(pal.secondary),
-    emissiveIntensity: 0.14
+    color: 0x6b7f96,
+    metalness: 0.74,
+    roughness: 0.34,
+    emissive: new THREE.Color(0x182b3e),
+    emissiveIntensity: 0.38
   });
 
   const trussMat = new THREE.MeshStandardMaterial({
-    color: 0x26313d,
-    metalness: 0.86,
-    roughness: 0.45
+    color: 0x4b5e73,
+    metalness: 0.78,
+    roughness: 0.40,
+    emissive: new THREE.Color(0x0f1c2a),
+    emissiveIntensity: 0.28
   });
 
   const conduitMat = new THREE.MeshStandardMaterial({
     color: pal.primary,
     emissive: new THREE.Color(pal.primary),
-    emissiveIntensity: 1.65,
-    metalness: 0.2,
-    roughness: 0.25
+    emissiveIntensity: 0.52,
+    metalness: 0.35,
+    roughness: 0.28
   });
 
   const beaconEntries = [];
@@ -691,11 +683,11 @@ export function createDeepSpaceScenery(options = {}) {
   // LAYER 3: FOREGROUND SPEED LAYER (EDGE-FRAMED WARP-STARLIGHT STREAKS)
   // ---------------------------------------------------------------------------
   const streakCount = isLightDevice ? 80 : 140;
-  const streakGeo = new THREE.BoxGeometry(0.055, 0.055, 1.0);
+  const streakGeo = new THREE.BoxGeometry(0.024, 0.024, 1.0);
   const streakMat = new THREE.MeshBasicMaterial({
-    color: pal.primary,
+    color: 0xcceeff,
     transparent: true,
-    opacity: 0.55,
+    opacity: 0.36,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
     fog: false
@@ -770,9 +762,9 @@ export function createDeepSpaceScenery(options = {}) {
     }
     if (pbrSet.emissiveMap) {
       hullMat.emissiveMap = pbrSet.emissiveMap;
-      hullMat.emissiveIntensity = 0.65;
+      hullMat.emissiveIntensity = 0.32;
       asteroidMat.emissiveMap = pbrSet.emissiveMap;
-      asteroidMat.emissiveIntensity = 0.42;
+      asteroidMat.emissiveIntensity = 0.22;
     }
     hullMat.needsUpdate = true;
     trussMat.needsUpdate = true;
@@ -809,10 +801,10 @@ export function createDeepSpaceScenery(options = {}) {
 
     conduitMat.color.lerp(targetPrimary, lerpRate);
     conduitMat.emissive.lerp(targetPrimary, lerpRate);
-    hullMat.emissive.lerp(targetSecondary, lerpRate);
+    hullMat.emissive.lerp(targetSecondary, lerpRate * 0.35);
     asteroidMat.emissive.lerp(targetPrimary, lerpRate);
-    streakMat.color.lerp(targetPrimary, lerpRate);
-    streakMat.opacity = Math.min(0.92, (0.24 + approachNorm * 0.52) * (isWarping ? 1.45 : 1.0));
+    streakMat.color.lerp(targetPrimary, lerpRate * 0.4);
+    streakMat.opacity = Math.min(0.52, (0.16 + approachNorm * 0.30) * (isWarping ? 1.35 : 1.0));
 
     // Layer 1 parallax follows ship position with deep celestial lag
     if (state && state.position) {

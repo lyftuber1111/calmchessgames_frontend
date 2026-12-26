@@ -53,6 +53,9 @@ import {
   POOL_PARK_Y
 } from './dual_object_pools_0.js';
 import {
+  createOverclockAndEndgameSuite
+} from './overclock_endgame_0.js';
+import {
   ensureEnemyShieldDecals,
   syncEnemyShieldDecals,
   triggerEnemyShieldDecalHit,
@@ -17238,6 +17241,9 @@ if (renderer) {
     if (dualPoolSystem && typeof dualPoolSystem.update === 'function') {
       dualPoolSystem.update(delta, camera);
     }
+    if (overclockEndgame && typeof overclockEndgame.update === 'function') {
+      overclockEndgame.update(delta, state.time);
+    }
   }
 
   // Dynamic Celestial Starfield: Keep stars tiny and push them more distant as ship approaches the wormhole
@@ -17826,6 +17832,26 @@ try {
   }
 } catch (poolErr) {
   console.warn('[Wormhole XR] Dual pool system init warning:', poolErr);
+}
+
+// Between-Stage 3D Holographic Overclock Cards, Endless Singularity Overdrive, Daily Seeded Runs & Platform Leaderboards (Prompt g)
+try {
+  overclockEndgame = createOverclockAndEndgameSuite({
+    scene,
+    camera,
+    state,
+    onToast: (msg, ms) => { if (typeof showToast === 'function') showToast(msg, ms); },
+    onFireWingman: (origin, dir) => {
+      if (dualPoolSystem && typeof dualPoolSystem.spawnInstancedBolt === 'function') {
+        dualPoolSystem.spawnInstancedBolt(origin, dir, 260);
+      }
+    }
+  });
+  if (typeof window !== 'undefined') {
+    window.overclockEndgame = overclockEndgame;
+  }
+} catch (ocErr) {
+  console.warn('[Wormhole XR] Overclock & Endgame suite init warning:', ocErr);
 }
 
 // Quick Red X Exit buttons (HUD and Splash) -> returns to calmchessgames.com

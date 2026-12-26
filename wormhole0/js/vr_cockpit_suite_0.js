@@ -135,50 +135,173 @@ function buildTrueScaleVRCockpit(pbrSuite) {
 }
 
 /**
+ * Draws a crisp 1024x1024 CanvasTexture for a single curved radial wheel wedge or full wheel
+ * with bold 63px sans-serif text following the exact circular curvature of each segment.
+ */
+function drawCurvedArcText(ctx, text, cx, cy, radius, centerAngle, fontSpec, fillStyle, flipBottom = false) {
+  ctx.save();
+  ctx.font = fontSpec;
+  ctx.fillStyle = fillStyle;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.92)';
+  ctx.shadowBlur = 10;
+
+  // Measure each character width to space smoothly along the arc curvature
+  const chars = Array.from(text);
+  const widths = chars.map((ch) => ctx.measureText(ch).width + 2.5);
+  const totalWidth = widths.reduce((a, b) => a + b, 0);
+  const totalAngle = totalWidth / radius;
+
+  if (!flipBottom) {
+    // Upper half: read left-to-right clockwise around the arc
+    let curAng = centerAngle - totalAngle * 0.5;
+    for (let i = 0; i < chars.length; i++) {
+      const charAng = widths[i] / radius;
+      const midAng = curAng + charAng * 0.5;
+      ctx.save();
+      ctx.translate(cx + Math.cos(midAng) * radius, cy + Math.sin(midAng) * radius);
+      ctx.rotate(midAng + Math.PI * 0.5);
+      ctx.fillText(chars[i], 0, 0);
+      ctx.restore();
+      curAng += charAng;
+    }
+  } else {
+    // Lower half: read left-to-right upright counter-clockwise along the bottom curvature!
+    let curAng = centerAngle + totalAngle * 0.5;
+    for (let i = 0; i < chars.length; i++) {
+      const charAng = widths[i] / radius;
+      const midAng = curAng - charAng * 0.5;
+      ctx.save();
+      ctx.translate(cx + Math.cos(midAng) * radius, cy + Math.sin(midAng) * radius);
+      ctx.rotate(midAng - Math.PI * 0.5);
+      ctx.fillText(chars[i], 0, 0);
+      ctx.restore();
+      curAng -= charAng;
+    }
+  }
+  ctx.restore();
+}
+
+function buildRadialWheelCanvasTexture(selectedSlot = 0) {
+  const size = 1024;
+  const cx = size * 0.5;
+  const cy = size * 0.5;
+  const rInner = 188;
+  const rOuter = 474;
+  const rText = 334;
+
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d');
+  ctx.clearRect(0, 0, size, size);
+
+  // 4 quadrants:
+  // Slot 0 (Top-Right, -PI/2 .. 0): PRIMARY LASER
+  // Slot 1 (Top-Left,  -PI   .. -PI/2): TACHYON BEAM
+  // Slot 2 (Bottom-Left, PI/2 .. PI): PLASMA BURST
+  // Slot 3 (Bottom-Right, 0 .. PI/2): TORPEDO FIRE
+  const slotDefs = [
+    { label: 'PRIMARY LASER', start: -Math.PI * 0.5 + 0.06, end: -0.06,             color: '#00f0ff', fill: 'rgba(0, 175, 220, 0.58)',  activeFill: 'rgba(0, 240, 255, 0.90)', flip: false },
+    { label: 'TACHYON BEAM',  start: -Math.PI + 0.06,       end: -Math.PI * 0.5 - 0.06, color: '#06d6a0', fill: 'rgba(6, 175, 130, 0.58)',  activeFill: 'rgba(6, 232, 168, 0.92)', flip: false },
+    { label: 'PLASMA BURST',  start: Math.PI * 0.5 + 0.06,  end: Math.PI - 0.06,    color: '#ffb703', fill: 'rgba(210, 135, 10, 0.58)', activeFill: 'rgba(255, 195, 25, 0.92)', flip: true  },
+    { label: 'TORPEDO FIRE',  start: 0.06,                  end: Math.PI * 0.5 - 0.06, color: '#ef476f', fill: 'rgba(195, 42, 78, 0.62)',  activeFill: 'rgba(255, 77, 118, 0.92)', flip: true  }
+  ];
+
+  // Subtle dark frosted backing ring so curved 63px text has crisp high contrast over bright space
+  ctx.beginPath();
+  ctx.arc(cx, cy, rOuter + 6, 0, Math.PI * 2);
+  ctx.arc(cx, cy, rInner - 6, 0, Math.PI * 2, true);
+  ctx.closePath();
+  ctx.fillStyle = 'rgba(2, 12, 26, 0.72)';
+  ctx.fill();
+
+  slotDefs.forEach((slot, idx) => {
+    const isSel = idx === selectedSlot;
+    const rrOut = isSel ? rOuter + 10 : rOuter;
+
+    ctx.beginPath();
+    ctx.arc(cx, cy, rrOut, slot.start, slot.end, false);
+    ctx.arc(cx, cy, rInner, slot.end, slot.start, true);
+    ctx.closePath();
+    ctx.fillStyle = isSel ? slot.activeFill : slot.fill;
+    ctx.fill();
+
+    ctx.lineWidth = isSel ? 9 : 5;
+    ctx.strokeStyle = isSel ? '#ffffff' : slot.color;
+    ctx.stroke();
+
+    // Draw exact 63px bold sans-serif text following the exact circular curvature of the segment!
+    const midAngle = (slot.start + slot.end) * 0.5;
+    drawCurvedArcText(
+      ctx,
+      slot.label,
+      cx,
+      cy,
+      rText,
+      midAngle,
+      'bold 63px "Segoe UI", Arial, sans-serif',
+      isSel ? '#031320' : '#ffffff',
+      slot.flip
+    );
+  });
+
+  // Outer & inner crisp neon cyan boundary rings
+  ctx.beginPath();
+  ctx.arc(cx, cy, rOuter + 14, 0, Math.PI * 2);
+  ctx.strokeStyle = 'rgba(0, 240, 255, 0.88)';
+  ctx.lineWidth = 6;
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.arc(cx, cy, rInner - 10, 0, Math.PI * 2);
+  ctx.strokeStyle = 'rgba(0, 240, 255, 0.72)';
+  ctx.lineWidth = 5;
+  ctx.stroke();
+
+  const tex = new THREE.CanvasTexture(c);
+  if ('colorSpace' in tex) tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
  * Builds the floating 3D Holographic Radial Weapon Wheel that opens around the controller hand
- * when the Grip button is pressed (4 glowing holographic sector wedges).
+ * when the Grip button is pressed, featuring crisp curved 63px sans-serif control labels
+ * following the exact curvature of each circular segment.
  */
 function buildHolographicRadialWheel() {
   const wheel = new THREE.Group();
   wheel.name = 'VR_Holographic_Radial_Weapon_Wheel';
   wheel.visible = false;
 
-  const slotLabels = ['BLUE LASER', 'TACHYON LANCE', 'PLASMA PULSE', 'TORPEDO BAY'];
-  const slotColors = [0x00f0ff, 0x00ffaa, 0xffb703, 0xff4d6d];
-  const segments = [];
+  const slotLabels = ['PRIMARY LASER', 'TACHYON BEAM', 'PLASMA BURST', 'TORPEDO FIRE'];
+  const slotTextures = slotLabels.map((_, idx) => buildRadialWheelCanvasTexture(idx));
 
-  for (let i = 0; i < 4; i++) {
-    const startAng = (i * Math.PI) * 0.5 + 0.08;
-    const span = Math.PI * 0.5 - 0.16;
-    const segGeo = new THREE.RingGeometry(0.11, 0.26, 18, 1, startAng, span);
-    const segMat = new THREE.MeshBasicMaterial({
-      color: slotColors[i],
-      transparent: true,
-      opacity: 0.42,
-      side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false
-    });
-    const segMesh = new THREE.Mesh(segGeo, segMat);
-    segMesh.name = `VR_RadialSlot_${i}_${slotLabels[i]}`;
-    segMesh.userData = { slotIndex: i, label: slotLabels[i], baseColor: slotColors[i] };
-    wheel.add(segMesh);
-    segments.push(segMesh);
-  }
-
-  // Outer crisp holographic ring
-  const outerGeo = new THREE.RingGeometry(0.268, 0.28, 36);
-  const outerMat = new THREE.MeshBasicMaterial({
-    color: 0x00f0ff,
+  const wheelGeo = new THREE.PlaneGeometry(0.62, 0.62);
+  const wheelMat = new THREE.MeshBasicMaterial({
+    map: slotTextures[0],
     transparent: true,
-    opacity: 0.8,
+    opacity: 0.96,
     side: THREE.DoubleSide,
-    blending: THREE.AdditiveBlending,
     depthWrite: false
   });
-  wheel.add(new THREE.Mesh(outerGeo, outerMat));
+  const wheelPlane = new THREE.Mesh(wheelGeo, wheelMat);
+  wheelPlane.name = 'VR_RadialWheel_Curved63px_Plane';
+  wheel.add(wheelPlane);
 
-  return { wheel, segments, slotLabels };
+  return {
+    wheel,
+    segments: slotTextures,
+    slotLabels,
+    setSelectedTexture(idx) {
+      const s = ((idx % slotTextures.length) + slotTextures.length) % slotTextures.length;
+      wheelMat.map = slotTextures[s];
+      wheelMat.needsUpdate = true;
+    }
+  };
 }
 
 export function createVRCockpitSuite(options = {}) {
@@ -217,9 +340,9 @@ export function createVRCockpitSuite(options = {}) {
   dualBeamsGroup.add(leftBeam, rightBeam);
   if (hostNode) hostNode.add(dualBeamsGroup);
 
-  // 3. Floating 3D Holographic Radial Weapon Wheel
-  const { wheel: radialWheel, segments: radialSegments, slotLabels } = buildHolographicRadialWheel();
-  radialWheel.position.set(0.32, -0.05, -0.82);
+  // 3. Floating 3D Holographic Radial Weapon Wheel (curved 63px sans-serif segment labels)
+  const { wheel: radialWheel, segments: radialSegments, slotLabels, setSelectedTexture } = buildHolographicRadialWheel();
+  radialWheel.position.set(0.32, -0.04, -0.82);
   if (hostNode) hostNode.add(radialWheel);
 
   // 4. Optional Peripheral Dark Comfort Vignette (attached directly in front of camera)
@@ -268,10 +391,9 @@ export function createVRCockpitSuite(options = {}) {
   function selectRadialSlot(idx) {
     const s = ((idx % radialSegments.length) + radialSegments.length) % radialSegments.length;
     vrState.selectedSlot = s;
-    radialSegments.forEach((seg, i) => {
-      seg.material.opacity = (i === s) ? 0.92 : 0.34;
-      seg.scale.setScalar(i === s ? 1.12 : 1.0);
-    });
+    if (typeof setSelectedTexture === 'function') {
+      setSelectedTexture(s);
+    }
     onSelectWeaponIndex(s);
     onToast(`VR RADIAL WHEEL: ${slotLabels[s]}`, 1500);
   }

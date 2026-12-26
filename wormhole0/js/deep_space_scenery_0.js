@@ -213,17 +213,22 @@ function buildFracturedWarpGateRing(hullMat, trussMat, conduitMat, beaconPosColl
 
     const r = radius + arc.radialOffset * scale;
 
-    // Smooth continuous curved titanium hull arc (zero jagged box stepping!)
-    const hullArcGeo = new THREE.TorusGeometry(r, 1.85 * scale, 12, 32, arc.span);
+    // Smooth continuous curved titanium hull arc (bold, highly visible sci-fi silhouette!)
+    const hullArcGeo = new THREE.TorusGeometry(r, 2.55 * scale, 14, 36, arc.span);
     hullArcGeo.rotateZ(arc.start);
     const hullArc = new THREE.Mesh(hullArcGeo, hullMat);
     segGroup.add(hullArc);
 
-    // Sleek continuous inner accent filament (smooth curve, subtle glow, never jagged/dashed)
-    const innerRimGeo = new THREE.TorusGeometry(r - 1.85 * scale, 0.16 * scale, 8, 32, arc.span);
+    // Sleek continuous inner & outer sci-fi rim trim (smooth curve, highly visible, never jagged/dashed)
+    const innerRimGeo = new THREE.TorusGeometry(r - 2.45 * scale, 0.34 * scale, 8, 36, arc.span);
     innerRimGeo.rotateZ(arc.start);
     const innerRim = new THREE.Mesh(innerRimGeo, conduitMat);
     segGroup.add(innerRim);
+
+    const outerRimGeo = new THREE.TorusGeometry(r + 2.45 * scale, 0.24 * scale, 8, 36, arc.span);
+    outerRimGeo.rotateZ(arc.start);
+    const outerRim = new THREE.Mesh(outerRimGeo, conduitMat);
+    segGroup.add(outerRim);
 
     // Structural reinforcement ribs & outer nav-beacon masts
     const ribSteps = 4;
@@ -280,16 +285,24 @@ function buildDerelictDysonRelayPylon(hullMat, trussMat, conduitMat, beaconPosCo
   group.name = 'Megastructure_DerelictDysonRelayPylon';
   group.userData.isPermanentEnvironment = true;
 
-  const spineGeo = new THREE.CylinderGeometry(3.2 * scale, 3.2 * scale, 48 * scale, 6);
+  const spineGeo = new THREE.CylinderGeometry(3.8 * scale, 3.8 * scale, 52 * scale, 6);
   const spine = new THREE.Mesh(spineGeo, hullMat);
   group.add(spine);
 
-  const moduleGeo = new THREE.CylinderGeometry(4.8 * scale, 4.8 * scale, 8.4 * scale, 6);
-  // Subtle flush-mounted recessed hexagonal trim collar (never floats off spine as thick horizontal bars)
-  const collarTrimGeo = new THREE.CylinderGeometry(4.92 * scale, 4.92 * scale, 0.36 * scale, 6);
-  const boomGeo = new THREE.BoxGeometry(15.5 * scale, 1.6 * scale, 1.6 * scale);
-  const finGeo = new THREE.BoxGeometry(10.5 * scale, 0.6 * scale, 3.8 * scale);
-  const mastGeo = new THREE.CylinderGeometry(0.18 * scale, 0.45 * scale, 13 * scale, 5);
+  // Vertical recessed energy core channels running cleanly along the armored spine (NOT detached horizontal bars!)
+  const vertCoreGeo = new THREE.BoxGeometry(0.65 * scale, 44 * scale, 0.65 * scale);
+  for (let vc = 0; vc < 3; vc++) {
+    const vang = (vc / 3) * Math.PI * 2;
+    const vCore = new THREE.Mesh(vertCoreGeo, conduitMat);
+    vCore.position.set(Math.cos(vang) * 3.7 * scale, 0, Math.sin(vang) * 3.7 * scale);
+    group.add(vCore);
+  }
+
+  const moduleGeo = new THREE.CylinderGeometry(5.6 * scale, 5.6 * scale, 9.2 * scale, 6);
+  const collarTrimGeo = new THREE.CylinderGeometry(5.78 * scale, 5.78 * scale, 0.45 * scale, 6);
+  const boomGeo = new THREE.BoxGeometry(17.0 * scale, 2.0 * scale, 2.0 * scale);
+  const finGeo = new THREE.BoxGeometry(12.2 * scale, 0.85 * scale, 4.4 * scale);
+  const mastGeo = new THREE.CylinderGeometry(0.24 * scale, 0.55 * scale, 14 * scale, 5);
 
   [-13, 0, 13].forEach((yOff, tierIdx) => {
     const mod = new THREE.Mesh(moduleGeo, hullMat);
@@ -530,29 +543,29 @@ export function createDeepSpaceScenery(options = {}) {
   // ---------------------------------------------------------------------------
   // LAYER 2: MIDGROUND ORBITAL MEGASTRUCTURES & METALLIC ASTEROID BELTS
   // ---------------------------------------------------------------------------
-  // Crisp metallic materials so megastructure silhouettes read clearly (no disembodied cyan artifacts)
+  // High-visibility lit sci-fi titanium materials (low metalness so deep space never reflects black!)
   const hullMat = new THREE.MeshStandardMaterial({
-    color: 0x6b7f96,
-    metalness: 0.74,
-    roughness: 0.34,
-    emissive: new THREE.Color(0x182b3e),
-    emissiveIntensity: 0.38
+    color: 0xb6d6f2,
+    metalness: 0.22,
+    roughness: 0.38,
+    emissive: new THREE.Color(0x2d6691),
+    emissiveIntensity: 0.82
   });
 
   const trussMat = new THREE.MeshStandardMaterial({
-    color: 0x4b5e73,
-    metalness: 0.78,
-    roughness: 0.40,
-    emissive: new THREE.Color(0x0f1c2a),
-    emissiveIntensity: 0.28
+    color: 0x8cb3d6,
+    metalness: 0.26,
+    roughness: 0.42,
+    emissive: new THREE.Color(0x1f4c70),
+    emissiveIntensity: 0.68
   });
 
   const conduitMat = new THREE.MeshStandardMaterial({
     color: pal.primary,
     emissive: new THREE.Color(pal.primary),
-    emissiveIntensity: 0.52,
-    metalness: 0.35,
-    roughness: 0.28
+    emissiveIntensity: 0.95,
+    metalness: 0.2,
+    roughness: 0.26
   });
 
   const beaconEntries = [];
@@ -761,10 +774,9 @@ export function createDeepSpaceScenery(options = {}) {
       asteroidMat.roughnessMap = pbrSet.roughnessMap;
     }
     if (pbrSet.emissiveMap) {
-      hullMat.emissiveMap = pbrSet.emissiveMap;
-      hullMat.emissiveIntensity = 0.32;
+      // Keep hullMat self-illuminated across the whole brushed titanium body (don't mask it dark with sparse emissiveMap!)
       asteroidMat.emissiveMap = pbrSet.emissiveMap;
-      asteroidMat.emissiveIntensity = 0.22;
+      asteroidMat.emissiveIntensity = 0.32;
     }
     hullMat.needsUpdate = true;
     trussMat.needsUpdate = true;

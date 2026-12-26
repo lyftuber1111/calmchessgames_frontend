@@ -946,7 +946,7 @@ const CONFIG = {
   bloomStrength: 1.35,
   bloomThreshold: 0.62,
   bloomRadius: 1.15,
-  lensingStrength: 1.0,
+  lensingStrength: 0.0,
   chromaticAberration: 0.0035,
   audioMuted: false,
   flightSpeed: 45.0,
@@ -2148,21 +2148,9 @@ const compositeShader = {
     void main() {
       vec2 uv = vUv;
 
+      // Screen-space UV lensing warp disabled so the wormhole graphic can NEVER deform
+      // VR/AR controls, Overclock Cards, HUD elements, or ships (3D Einstein ring lives in wormhole_graphic_0.js).
       vec2 lensedUv = uv;
-      if (uIsBehind < 0.5 && uLensingStrength > 0.01) {
-        vec2 d = uv - uWormholeScreenPos;
-        d.x *= uAspect;
-        float r = length(d);
-
-        float rE = 0.075 * uLensingStrength;
-        if (r < 0.45) {
-          float deflection = (rE * rE) / (r + 0.015);
-          vec2 dir = (r > 0.0001) ? (d / r) : vec2(0.0, 1.0);
-          vec2 offset = dir * deflection;
-          offset.x /= uAspect;
-          lensedUv = clamp(uv - offset, 0.0, 1.0);
-        }
-      }
 
       vec2 center = vec2(0.5);
       vec2 dir = lensedUv - center;

@@ -307,12 +307,16 @@ export function createDualPoolSystem(options = {}) {
   const _scratchLocal = new THREE.Vector3();
 
   function getDrawCallAudit() {
-    const calls = renderer && renderer.info && renderer.info.render ? renderer.info.render.calls : lastDrawCalls;
-    const tris = renderer && renderer.info && renderer.info.render ? renderer.info.render.triangles : lastTriangles;
+    const sceneCalls = (typeof window !== 'undefined' && typeof window.__WORMHOLE_SCENE_DRAW_CALLS__ === 'number')
+      ? window.__WORMHOLE_SCENE_DRAW_CALLS__
+      : (renderer && renderer.info && renderer.info.render ? renderer.info.render.calls : lastDrawCalls);
+    const sceneTris = (typeof window !== 'undefined' && typeof window.__WORMHOLE_SCENE_TRIANGLES__ === 'number')
+      ? window.__WORMHOLE_SCENE_TRIANGLES__
+      : (renderer && renderer.info && renderer.info.render ? renderer.info.render.triangles : lastTriangles);
     return {
-      drawCalls: calls,
-      triangles: tris,
-      under80Target: calls < 80,
+      drawCalls: sceneCalls,
+      triangles: sceneTris,
+      under80Target: sceneCalls < 80,
       parkY: POOL_PARK_Y,
       behindCameraRecycleZ: BEHIND_CAMERA_RECYCLE_Z,
       environmentPoolSize: environmentPool.items.length + debrisCount,

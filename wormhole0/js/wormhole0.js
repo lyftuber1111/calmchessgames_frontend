@@ -3036,7 +3036,7 @@ class WeaponsSystem {
           energyEl.textContent = `${remSec}s`;
           energyEl.style.color = '#ff85a1';
         } else {
-          energyEl.textContent = `${active.energy}%`;
+          energyEl.textContent = `${Math.round(active.energy)}%`;
           energyEl.style.color = 'var(--cyan-neon)';
         }
       }
@@ -3048,7 +3048,7 @@ class WeaponsSystem {
           meterFillEl.style.width = `${Math.round(Math.max(0, Math.min(100, coolFraction * 100)))}%`;
         } else {
           meterFillEl.classList.add(active.id === 'blue_laser' ? 'blue' : (active.id === 'tachyon_lance' ? 'tachyon' : 'red'));
-          meterFillEl.style.width = `${active.energy}%`;
+          meterFillEl.style.width = `${Math.round(Math.max(0, Math.min(100, active.energy)))}%`;
         }
       }
     }
@@ -3119,12 +3119,12 @@ class WeaponsSystem {
         activeBadgeStatus.style.color = 'var(--accent-green)';
       }
       if (activeEnergyVal) {
-        activeEnergyVal.textContent = `${active.energy}%`;
+        activeEnergyVal.textContent = `${Math.round(active.energy)}%`;
         activeEnergyVal.style.color = 'var(--cyan-neon)';
       }
       if (activeEnergyBar) {
         activeEnergyBar.className = `wpn-energy-bar-fill ${active.id === 'blue_laser' ? 'blue-laser' : (active.id === 'tachyon_lance' ? 'tachyon-lance' : 'red-laser')}`;
-        activeEnergyBar.style.width = `${active.energy}%`;
+        activeEnergyBar.style.width = `${Math.round(Math.max(0, Math.min(100, active.energy)))}%`;
       }
       if (activeCooldownText) activeCooldownText.style.display = 'none';
     }
@@ -6642,6 +6642,10 @@ async function loadStageDeviceModule(stageLevel = 1, deviceType = 'desktop', tra
     state.completedObjectiveEvents = {};
     if (typeof despawnAllActiveEnemies === 'function') {
       despawnAllActiveEnemies();
+    }
+    // Zero cross-stage decal residue: clear continuous-fire weapon & visor decals cleanly on stage transition (Prompt h)
+    if (typeof window !== 'undefined' && window.weaponDecalController && typeof window.weaponDecalController.clearAll === 'function') {
+      window.weaponDecalController.clearAll();
     }
     if (activeCfg) {
       if (activeCfg.required_enemy_kills !== undefined && activeCfg.required_enemy_kills !== null && activeCfg.required_enemy_kills !== '') {
@@ -16646,6 +16650,10 @@ function renderPostProcessing() {
 
     renderer.setRenderTarget(sceneRenderTarget);
     renderer.render(scene, camera);
+    if (typeof window !== 'undefined' && renderer.info && renderer.info.render) {
+      window.__WORMHOLE_SCENE_DRAW_CALLS__ = renderer.info.render.calls;
+      window.__WORMHOLE_SCENE_TRIANGLES__ = renderer.info.render.triangles;
+    }
 
     const prevXrEnabled = renderer.xr.enabled;
     renderer.xr.enabled = false;

@@ -41,6 +41,9 @@ import {
   createControlsAndHapticsSuite
 } from './controls_haptics_0.js';
 import {
+  createVRCockpitSuite
+} from './vr_cockpit_suite_0.js';
+import {
   ensureEnemyShieldDecals,
   syncEnemyShieldDecals,
   triggerEnemyShieldDecalHit,
@@ -17212,6 +17215,9 @@ if (renderer) {
     if (wormholeControls && typeof wormholeControls.update === 'function') {
       wormholeControls.update(delta);
     }
+    if (vrCockpitSuite && typeof vrCockpitSuite.update === 'function') {
+      vrCockpitSuite.update(delta, state.time);
+    }
   }
 
   // Dynamic Celestial Starfield: Keep stars tiny and push them more distant as ship approaches the wormhole
@@ -17734,6 +17740,37 @@ try {
   }
 } catch (ctrlErr) {
   console.warn('[Wormhole XR] Controls & haptics init warning:', ctrlErr);
+}
+
+// Native VR (WebXR / Meta Quest) 6DoF Cockpit & Motion-Comfort Suite (Prompt d)
+let vrCockpitSuite = null;
+try {
+  vrCockpitSuite = createVRCockpitSuite({
+    scene,
+    renderer,
+    camera,
+    cameraRig,
+    state,
+    controllers,
+    pbrSuite: sharedProceduralPBR,
+    onFirePrimary: (opts) => { if (typeof fireLaserBeam === 'function') fireLaserBeam(opts); },
+    onDecalContinuousFire: (on) => {
+      if (typeof window !== 'undefined' && window.weaponDecalController) {
+        window.weaponDecalController.setContinuousFire(on);
+      }
+    },
+    onSelectWeaponIndex: (idx) => {
+      if (wormholeControls && typeof wormholeControls.cycleWeapon === 'function') {
+        wormholeControls.cycleWeapon(1);
+      }
+    },
+    onToast: (msg, ms) => { if (typeof showToast === 'function') showToast(msg, ms); }
+  });
+  if (typeof window !== 'undefined') {
+    window.vrCockpitSuite = vrCockpitSuite;
+  }
+} catch (vrErr) {
+  console.warn('[Wormhole XR] VR cockpit suite init warning:', vrErr);
 }
 
 // Quick Red X Exit buttons (HUD and Splash) -> returns to calmchessgames.com

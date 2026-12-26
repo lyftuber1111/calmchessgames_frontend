@@ -47,6 +47,12 @@ import {
   createARCoreSpatialSuite
 } from './arcore_spatial_0.js';
 import {
+  createDualPoolSystem,
+  EnvironmentPool,
+  CharacterPool,
+  POOL_PARK_Y
+} from './dual_object_pools_0.js';
+import {
   ensureEnemyShieldDecals,
   syncEnemyShieldDecals,
   triggerEnemyShieldDecalHit,
@@ -17229,6 +17235,9 @@ if (renderer) {
     if (arcoreSpatialSuite && typeof arcoreSpatialSuite.update === 'function') {
       arcoreSpatialSuite.update(delta, state.time);
     }
+    if (dualPoolSystem && typeof dualPoolSystem.update === 'function') {
+      dualPoolSystem.update(delta, camera);
+    }
   }
 
   // Dynamic Celestial Starfield: Keep stars tiny and push them more distant as ship approaches the wormhole
@@ -17798,6 +17807,25 @@ try {
   }
 } catch (arErr) {
   console.warn('[Wormhole XR] ARCore spatial suite init warning:', arErr);
+}
+
+// Unified Dual Object Pooling (EnvironmentPool + CharacterPool at y = -10000) & < 80 Draw-Call Batching (Prompt f)
+try {
+  dualPoolSystem = createDualPoolSystem({
+    scene,
+    renderer,
+    camera,
+    device: currentActiveDeviceType
+  });
+  if (typeof window !== 'undefined') {
+    window.dualPoolSystem = dualPoolSystem;
+    window.EnvironmentPool = dualPoolSystem.environmentPool;
+    window.CharacterPool = dualPoolSystem.characterPool;
+    window.POOL_PARK_Y = POOL_PARK_Y;
+    window.getWormholeDrawCallAudit = () => dualPoolSystem.getDrawCallAudit();
+  }
+} catch (poolErr) {
+  console.warn('[Wormhole XR] Dual pool system init warning:', poolErr);
 }
 
 // Quick Red X Exit buttons (HUD and Splash) -> returns to calmchessgames.com

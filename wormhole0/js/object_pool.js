@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { POOL_PARK_Y, BEHIND_CAMERA_RECYCLE_Z, EnvironmentPool, CharacterPool } from './dual_object_pools_0.js';
+export { POOL_PARK_Y, BEHIND_CAMERA_RECYCLE_Z, EnvironmentPool, CharacterPool };
 import {
   DESTRUCT_DECAL_NAME,
   DECIMATE_DECAL_NAME,
@@ -535,7 +537,7 @@ export class MeshPool {
       mesh = new THREE.Group();
     }
 
-    mesh.position.set(0, -1000, 0);
+    mesh.position.set(0, -10000, 0);
     mesh.visible = false;
     mesh.frustumCulled = true;
     mesh.updateMatrix();
@@ -618,7 +620,7 @@ export class MeshPool {
       try { this.onDespawn(mesh); } catch (_) {}
     }
 
-    mesh.position.set(0, -1000, 0);
+    mesh.position.set(0, -10000, 0);
     mesh.visible = false;
     mesh.updateMatrix();
     mesh.matrixAutoUpdate = false;
@@ -640,7 +642,7 @@ export class MeshPool {
       if (typeof this.onDespawn === 'function') {
         try { this.onDespawn(mesh); } catch (_) {}
       }
-      mesh.position.set(0, -1000, 0);
+      mesh.position.set(0, -10000, 0);
       mesh.visible = false;
       mesh.updateMatrix();
       mesh.matrixAutoUpdate = false;
@@ -1145,7 +1147,7 @@ export class StageObjectPool {
         return;
       }
     }
-    mesh.position.set(0, -1000, 0);
+    mesh.position.set(0, -10000, 0);
     mesh.visible = false;
     mesh.userData = mesh.userData || {};
     mesh.userData.inPool = true;
@@ -1204,7 +1206,7 @@ export class StageObjectPool {
           return;
         }
       }
-      mesh.position.set(0, -1000, 0);
+      mesh.position.set(0, -10000, 0);
       mesh.visible = false;
       mesh.userData = mesh.userData || {};
       mesh.userData.inPool = true;
@@ -1274,7 +1276,7 @@ export class StageObjectPool {
         return;
       }
     }
-    mesh.position.set(0, -1000, 0);
+    mesh.position.set(0, -10000, 0);
     mesh.visible = false;
     mesh.userData = mesh.userData || {};
     mesh.userData.inPool = true;

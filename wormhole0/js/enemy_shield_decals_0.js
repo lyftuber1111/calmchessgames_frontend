@@ -1701,3 +1701,6 @@ export function refitEnemyShieldDecals(mesh) {
     ctrl.refitBounds();
   }
 }
+
+export const UNIFIED_POOL_PARK_Y = -10000;
+export const UNIFIED_POOL_GROUP = "CharacterPool";

@@ -1072,7 +1072,7 @@ export class EnemyDestructDecalPool {
     mesh.name = DESTRUCT_DECAL_NAME;
     mesh.visible = false;
     mesh.frustumCulled = false;
-    mesh.position.set(0, -1000, 0);
+    mesh.position.set(0, -10000, 0);
     mesh.updateMatrix();
     mesh.matrixAutoUpdate = false;
     mesh.userData = {
@@ -1182,7 +1182,7 @@ export class EnemyDestructDecalPool {
     slot.loop = false;
     const mesh = slot.mesh;
     mesh.visible = false;
-    mesh.position.set(0, -1000, 0);
+    mesh.position.set(0, -10000, 0);
     mesh.updateMatrix();
     mesh.matrixAutoUpdate = false;
     mesh.userData.inPool = true;
@@ -1294,7 +1294,7 @@ export class EnemyDecimateDecalPool {
     mesh.name = DECIMATE_DECAL_NAME;
     mesh.visible = false;
     mesh.frustumCulled = false;
-    mesh.position.set(0, -1000, 0);
+    mesh.position.set(0, -10000, 0);
     mesh.updateMatrix();
     mesh.matrixAutoUpdate = false;
     mesh.userData = {
@@ -1429,7 +1429,7 @@ export class EnemyDecimateDecalPool {
     slot.followMesh = null;
     const mesh = slot.mesh;
     mesh.visible = false;
-    mesh.position.set(0, -1000, 0);
+    mesh.position.set(0, -10000, 0);
     mesh.updateMatrix();
     mesh.matrixAutoUpdate = false;
     mesh.userData.inPool = true;

@@ -503,3 +503,6 @@ export function createStagePool(scene, stageConfig = {}, options = {}) {
 
 export default createStagePool;
 export { MeshPool, StageObjectPool };
+
+export const UNIFIED_POOL_PARK_Y = -10000;
+export const UNIFIED_POOL_GROUP = "CharacterPool";

@@ -184,12 +184,12 @@ function drawCurvedArcText(ctx, text, cx, cy, radius, centerAngle, fontSpec, fil
 }
 
 function buildRadialWheelCanvasTexture(selectedSlot = 0) {
-  const size = 1024;
+  const size = 1400;
   const cx = size * 0.5;
   const cy = size * 0.5;
-  const rInner = 188;
-  const rOuter = 474;
-  const rText = 334;
+  const rInner = 250;
+  const rOuter = 648;
+  const rText = 458;
 
   const c = document.createElement('canvas');
   c.width = size;
@@ -197,11 +197,7 @@ function buildRadialWheelCanvasTexture(selectedSlot = 0) {
   const ctx = c.getContext('2d');
   ctx.clearRect(0, 0, size, size);
 
-  // 4 quadrants:
-  // Slot 0 (Top-Right, -PI/2 .. 0): PRIMARY LASER
-  // Slot 1 (Top-Left,  -PI   .. -PI/2): TACHYON BEAM
-  // Slot 2 (Bottom-Left, PI/2 .. PI): PLASMA BURST
-  // Slot 3 (Bottom-Right, 0 .. PI/2): TORPEDO FIRE
+  // 4 quadrants with generous angular margin so curved 63px sans-serif text stays 100% inside each segment:
   const slotDefs = [
     { label: 'PRIMARY LASER', start: -Math.PI * 0.5 + 0.06, end: -0.06,             color: '#00f0ff', fill: 'rgba(0, 175, 220, 0.58)',  activeFill: 'rgba(0, 240, 255, 0.90)', flip: false },
     { label: 'TACHYON BEAM',  start: -Math.PI + 0.06,       end: -Math.PI * 0.5 - 0.06, color: '#06d6a0', fill: 'rgba(6, 175, 130, 0.58)',  activeFill: 'rgba(6, 232, 168, 0.92)', flip: false },
@@ -211,15 +207,15 @@ function buildRadialWheelCanvasTexture(selectedSlot = 0) {
 
   // Subtle dark frosted backing ring so curved 63px text has crisp high contrast over bright space
   ctx.beginPath();
-  ctx.arc(cx, cy, rOuter + 6, 0, Math.PI * 2);
-  ctx.arc(cx, cy, rInner - 6, 0, Math.PI * 2, true);
+  ctx.arc(cx, cy, rOuter + 8, 0, Math.PI * 2);
+  ctx.arc(cx, cy, rInner - 8, 0, Math.PI * 2, true);
   ctx.closePath();
-  ctx.fillStyle = 'rgba(2, 12, 26, 0.72)';
+  ctx.fillStyle = 'rgba(2, 12, 26, 0.76)';
   ctx.fill();
 
   slotDefs.forEach((slot, idx) => {
     const isSel = idx === selectedSlot;
-    const rrOut = isSel ? rOuter + 10 : rOuter;
+    const rrOut = isSel ? rOuter + 12 : rOuter;
 
     ctx.beginPath();
     ctx.arc(cx, cy, rrOut, slot.start, slot.end, false);
@@ -228,11 +224,11 @@ function buildRadialWheelCanvasTexture(selectedSlot = 0) {
     ctx.fillStyle = isSel ? slot.activeFill : slot.fill;
     ctx.fill();
 
-    ctx.lineWidth = isSel ? 9 : 5;
+    ctx.lineWidth = isSel ? 10 : 6;
     ctx.strokeStyle = isSel ? '#ffffff' : slot.color;
     ctx.stroke();
 
-    // Draw exact 63px bold sans-serif text following the exact circular curvature of the segment!
+    // Draw exact 63px bold sans-serif text following the exact circular curvature cleanly inside each segment!
     const midAngle = (slot.start + slot.end) * 0.5;
     drawCurvedArcText(
       ctx,
@@ -249,15 +245,15 @@ function buildRadialWheelCanvasTexture(selectedSlot = 0) {
 
   // Outer & inner crisp neon cyan boundary rings
   ctx.beginPath();
-  ctx.arc(cx, cy, rOuter + 14, 0, Math.PI * 2);
-  ctx.strokeStyle = 'rgba(0, 240, 255, 0.88)';
-  ctx.lineWidth = 6;
+  ctx.arc(cx, cy, rOuter + 18, 0, Math.PI * 2);
+  ctx.strokeStyle = 'rgba(0, 240, 255, 0.90)';
+  ctx.lineWidth = 7;
   ctx.stroke();
 
   ctx.beginPath();
-  ctx.arc(cx, cy, rInner - 10, 0, Math.PI * 2);
-  ctx.strokeStyle = 'rgba(0, 240, 255, 0.72)';
-  ctx.lineWidth = 5;
+  ctx.arc(cx, cy, rInner - 12, 0, Math.PI * 2);
+  ctx.strokeStyle = 'rgba(0, 240, 255, 0.74)';
+  ctx.lineWidth = 6;
   ctx.stroke();
 
   const tex = new THREE.CanvasTexture(c);

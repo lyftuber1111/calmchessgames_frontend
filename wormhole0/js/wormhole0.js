@@ -44,6 +44,9 @@ import {
   createVRCockpitSuite
 } from './vr_cockpit_suite_0.js';
 import {
+  createARCoreSpatialSuite
+} from './arcore_spatial_0.js';
+import {
   ensureEnemyShieldDecals,
   syncEnemyShieldDecals,
   triggerEnemyShieldDecalHit,
@@ -17223,6 +17226,9 @@ if (renderer) {
     if (vrCockpitSuite && typeof vrCockpitSuite.update === 'function') {
       vrCockpitSuite.update(delta, state.time);
     }
+    if (arcoreSpatialSuite && typeof arcoreSpatialSuite.update === 'function') {
+      arcoreSpatialSuite.update(delta, state.time);
+    }
   }
 
   // Dynamic Celestial Starfield: Keep stars tiny and push them more distant as ship approaches the wormhole
@@ -17774,6 +17780,24 @@ try {
   }
 } catch (vrErr) {
   console.warn('[Wormhole XR] VR cockpit suite init warning:', vrErr);
+}
+
+// Native ARCore (Mixed Reality) Tabletop & Room-Scale Spatial Mode (Prompt e)
+try {
+  arcoreSpatialSuite = createARCoreSpatialSuite({
+    scene,
+    renderer,
+    camera,
+    state,
+    getEnemies: () => active3DEnemies,
+    onFire: (opts) => { if (typeof fireLaserBeam === 'function') fireLaserBeam(opts); },
+    onToast: (msg, ms) => { if (typeof showToast === 'function') showToast(msg, ms); }
+  });
+  if (typeof window !== 'undefined') {
+    window.arcoreSpatialSuite = arcoreSpatialSuite;
+  }
+} catch (arErr) {
+  console.warn('[Wormhole XR] ARCore spatial suite init warning:', arErr);
 }
 
 // Quick Red X Exit buttons (HUD and Splash) -> returns to calmchessgames.com

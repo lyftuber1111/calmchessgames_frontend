@@ -1276,8 +1276,9 @@ const state = {
 
   // Mobile Crosshair Movement Controls Auto-Hiding State
   mobileControlsHidden: false,
-  // Mobile Lower-Left Thumb Pad Tap-to-Center Aim Grid State (enabled by mobile stage profiles)
+  // Mobile Lower-Left Thumb Pad Lift-to-Center Aim Grid & Edge-Tapered Speed State
   mobileLeftPadTapCenterSnapEnabled: null,
+  mobileAimGridSpeedCurve: { centerMultiplier: 4.0, midMultiplier: 2.0, edgeMultiplier: 1.0 },
   lastCenterSnapTime: 0,
 
   // Wormhole Nav Lock State
@@ -6176,15 +6177,20 @@ function getEngineApi() {
         : (controls.enablePointerLock === undefined
           ? (currentActiveDeviceType === 'desktop')
           : (controls.enablePointerLock === true || controls.enablePointerLock === 'true'));
+      const rawReleaseSnap = (controls.releaseLeftStickSnapsToCenterAimGrid !== undefined)
+        ? controls.releaseLeftStickSnapsToCenterAimGrid
+        : controls.tapLeftStickSnapsToCenterAimGrid;
       const enableMobileLeftPadCenterSnap = typeof parseControlBoolean === 'function'
-        ? parseControlBoolean(controls.tapLeftStickSnapsToCenterAimGrid, currentActiveDeviceType === 'mobile' && showVirtual)
-        : (controls.tapLeftStickSnapsToCenterAimGrid === undefined
+        ? parseControlBoolean(rawReleaseSnap, currentActiveDeviceType === 'mobile' && showVirtual)
+        : (rawReleaseSnap === undefined
           ? (currentActiveDeviceType === 'mobile' && showVirtual)
-          : (controls.tapLeftStickSnapsToCenterAimGrid === true || controls.tapLeftStickSnapsToCenterAimGrid === 'true'));
+          : (rawReleaseSnap === true || rawReleaseSnap === 'true'));
       state.desktopPointerLockEnabled = enableLock;
-      state.mobileLeftPadTapCenterSnapEnabled = (currentActiveDeviceType === 'mobile' || state.xrMode === 'mobile-xr')
-        ? enableMobileLeftPadCenterSnap
-        : false;
+      const isMobileDev = (currentActiveDeviceType === 'mobile' || state.xrMode === 'mobile-xr');
+      state.mobileLeftPadTapCenterSnapEnabled = isMobileDev ? enableMobileLeftPadCenterSnap : false;
+      if (isMobileDev && controls.aimGridSpeedCurve && typeof controls.aimGridSpeedCurve === 'object') {
+        setMobileAimGridSpeedCurve(controls.aimGridSpeedCurve);
+      }
       const aimStick = document.getElementById('aim-stick-zone');
       const touchThrottle = document.getElementById('touch-throttle-zone');
       if (aimStick) aimStick.style.display = showVirtual ? 'flex' : 'none';
@@ -6209,6 +6215,8 @@ function getEngineApi() {
     isMobileInUse: () => isMobileInUse(),
     isMobileLeftPadTapCenterSnapActive: () => isMobileLeftPadTapCenterSnapActive(),
     setMobileLeftPadTapCenterSnap: (enabled) => setMobileLeftPadTapCenterSnap(enabled),
+    setMobileAimGridSpeedCurve: (curve) => setMobileAimGridSpeedCurve(curve),
+    computeMobileEdgeTaperedAimMetrics: (x, y, baseMult) => computeMobileEdgeTaperedAimMetrics(x, y, baseMult),
     snapCrosshairToCenterAimGrid: (opts = {}) => snapCrosshairToCenterAimGrid(opts),
     getCanvasContainer: () => container,
     setSpinAudioEnabled: (enabled) => {
@@ -6932,14 +6940,8 @@ async function abortCurrentStageAndStartFresh(targetStage = 1, options = {}) {
     state.aimMove = { x: 0, y: 0 };
     flightTouchId = null;
     aimTouchId = null;
-    aimTapStartTime = 0;
-    aimTouchMaxDrag = 0;
-    aimTouchSteered = false;
     isMouseFlight = false;
     isMouseAim = false;
-    mouseAimStartTime = 0;
-    mouseAimMaxDrag = 0;
-    mouseAimSteered = false;
     flightTapStartTime = 0;
     mouseFlightStartTime = 0;
     sliderInteracting = false;
@@ -7923,32 +7925,14 @@ let aimTouchId = null;
 let flightTouchStartX = 0;
 let flightTouchStartY = 0;
 let flightTapStartTime = 0;
-let aimTouchStartX = 0;
-let aimTouchStartY = 0;
-let aimTouchLastX = 0;
-let aimTouchLastY = 0;
-let aimTapStartTime = 0;
-let aimTouchMaxDrag = 0;
-let aimTouchSteered = false;
 let isMouseFlight = false;
 let mouseFlightStartX = 0;
 let mouseFlightStartY = 0;
 let mouseFlightStartTime = 0;
 let isMouseAim = false;
-let mouseAimStartX = 0;
-let mouseAimStartY = 0;
-let mouseAimLastX = 0;
-let mouseAimLastY = 0;
-let mouseAimStartTime = 0;
-let mouseAimMaxDrag = 0;
-let mouseAimSteered = false;
 let lastFireTapTime = 0;
 let lastAimCenterTapTime = 0;
-const AIM_TAP_HOLD_GATE_MS = 220;
-const AIM_RIM_HOLD_RADIUS_PX = 24;
-const AIM_TAP_MAX_DURATION_MS = 800;
-const AIM_TAP_MAX_DRAG_PX = 26;
-const AIM_DRAG_START_PX = 10;
+const AIM_STICK_DEADZONE_PX = 6;
 
 // 1. RIGHT THUMB JOYSTICK (TAP TO FIRE LASER / HOLD FOR FLIGHT NAVIGATION)
 if (touchStickZone) {
@@ -8160,18 +8144,8 @@ if (aimStickZone) {
       const touch = e.changedTouches[i];
       if (touch.target === aimStickZone || aimStickZone.contains(touch.target)) {
         aimTouchId = touch.identifier;
-        aimTouchStartX = touch.clientX;
-        aimTouchStartY = touch.clientY;
-        aimTouchLastX = touch.clientX;
-        aimTouchLastY = touch.clientY;
-        aimTapStartTime = performance.now();
-        aimTouchMaxDrag = 0;
-        aimTouchSteered = false;
         state.aimActive = true;
-        // On mobile profiles where tap-to-center is active, hold movement during the brief tap window
-        // so tapping anywhere on the lower-left pad snaps cleanly to center without drifting first.
-        const tapCenterEnabled = isMobileLeftPadTapCenterSnapActive();
-        updateAimStickPos(touch.clientX, touch.clientY, !tapCenterEnabled);
+        updateAimStickPos(touch.clientX, touch.clientY);
         break;
       }
     }
@@ -8187,35 +8161,21 @@ if (aimStickZone) {
         const touch = touchList[i];
         if (touch.identifier === aimTouchId || touch.target === aimStickZone || (aimStickZone && aimStickZone.contains(touch.target))) {
           handleLeftJoystickFocus();
-          aimTouchLastX = touch.clientX;
-          aimTouchLastY = touch.clientY;
-          const dragDelta = Math.hypot(touch.clientX - aimTouchStartX, touch.clientY - aimTouchStartY);
-          if (dragDelta > aimTouchMaxDrag) aimTouchMaxDrag = dragDelta;
-          const tapCenterEnabled = isMobileLeftPadTapCenterSnapActive();
-          if (!tapCenterEnabled || aimTouchSteered || aimTouchMaxDrag >= AIM_DRAG_START_PX) {
-            aimTouchSteered = true;
-            updateAimStickPos(touch.clientX, touch.clientY, true);
-          } else {
-            updateAimStickPos(touch.clientX, touch.clientY, false);
-          }
+          updateAimStickPos(touch.clientX, touch.clientY);
           break;
         }
       }
     }
   }, { passive: true });
 
-  const endAimTouch = (e, isCancel = false) => {
+  const endAimTouch = (e) => {
     if (!state.aimActive) return;
     let ended = false;
-    let endClientX = aimTouchLastX || aimTouchStartX;
-    let endClientY = aimTouchLastY || aimTouchStartY;
 
     if (e && e.changedTouches) {
       for (let i = 0; i < e.changedTouches.length; i++) {
         if (e.changedTouches[i].identifier === aimTouchId || (e.touches && e.touches.length === 0)) {
           ended = true;
-          endClientX = e.changedTouches[i].clientX;
-          endClientY = e.changedTouches[i].clientY;
           break;
         }
       }
@@ -8224,22 +8184,17 @@ if (aimStickZone) {
     }
 
     if (ended) {
-      const duration = performance.now() - aimTapStartTime;
-      const endDragDelta = Math.hypot(endClientX - aimTouchStartX, endClientY - aimTouchStartY);
-      const maxDrag = Math.max(aimTouchMaxDrag, endDragDelta);
-      const wasTap = !isCancel && !aimTouchSteered && duration < AIM_TAP_MAX_DURATION_MS && maxDrag < AIM_TAP_MAX_DRAG_PX;
-
       state.aimActive = false;
       aimTouchId = null;
-      aimTouchSteered = false;
-      aimTouchMaxDrag = 0;
       state.aimMove.x = 0;
       state.aimMove.y = 0;
       if (aimStickKnob) aimStickKnob.style.transform = 'translate(0px, 0px)';
 
-      if (wasTap && isMobileLeftPadTapCenterSnapActive()) {
+      // On mobile device type: touching then lifting finger off the lower-left thumb pad
+      // ALWAYS snaps the crosshair back to the center aim grid so it never stays stuck at an edge.
+      if (isMobileLeftPadTapCenterSnapActive()) {
         lastAimCenterTapTime = performance.now();
-        snapCrosshairToCenterAimGrid({ source: 'left-pad-tap' });
+        snapCrosshairToCenterAimGrid({ source: 'left-pad-release' });
       } else {
         snapCrosshairToCurrentGridCenter();
       }
@@ -8247,10 +8202,10 @@ if (aimStickZone) {
     }
   };
 
-  window.addEventListener('touchend', (e) => endAimTouch(e, false));
-  window.addEventListener('touchcancel', (e) => endAimTouch(e, true));
+  window.addEventListener('touchend', endAimTouch);
+  window.addEventListener('touchcancel', endAimTouch);
 
-  // Mouse interaction for Aim stick (desktop testing and dragging crosshair aim - NO flight control)
+  // Mouse interaction for Aim stick (mobile emulation & testing - lifting pointer snaps to center on mobile)
   aimStickZone.addEventListener('mousedown', (e) => {
     e.preventDefault();
     e.stopPropagation();
@@ -8259,54 +8214,29 @@ if (aimStickZone) {
     const rect = aimStickZone.getBoundingClientRect();
     aimStickCenter = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
     isMouseAim = true;
-    mouseAimStartX = e.clientX;
-    mouseAimStartY = e.clientY;
-    mouseAimLastX = e.clientX;
-    mouseAimLastY = e.clientY;
-    mouseAimStartTime = performance.now();
-    mouseAimMaxDrag = 0;
-    mouseAimSteered = false;
     state.aimActive = true;
-    const tapCenterEnabled = isMobileLeftPadTapCenterSnapActive();
-    updateAimStickPos(e.clientX, e.clientY, !tapCenterEnabled);
+    updateAimStickPos(e.clientX, e.clientY);
   });
 
   window.addEventListener('mousemove', (e) => {
     if (isMouseAim) {
       handleLeftJoystickFocus();
       state.isMouseDown = false;
-      mouseAimLastX = e.clientX;
-      mouseAimLastY = e.clientY;
-      const dragDelta = Math.hypot(e.clientX - mouseAimStartX, e.clientY - mouseAimStartY);
-      if (dragDelta > mouseAimMaxDrag) mouseAimMaxDrag = dragDelta;
-      const tapCenterEnabled = isMobileLeftPadTapCenterSnapActive();
-      if (!tapCenterEnabled || mouseAimSteered || mouseAimMaxDrag >= AIM_DRAG_START_PX) {
-        mouseAimSteered = true;
-        updateAimStickPos(e.clientX, e.clientY, true);
-      } else {
-        updateAimStickPos(e.clientX, e.clientY, false);
-      }
+      updateAimStickPos(e.clientX, e.clientY);
     }
   });
 
-  window.addEventListener('mouseup', (e) => {
+  window.addEventListener('mouseup', () => {
     if (isMouseAim) {
-      const duration = performance.now() - mouseAimStartTime;
-      const endDragDelta = Math.hypot(e.clientX - mouseAimStartX, e.clientY - mouseAimStartY);
-      const maxDrag = Math.max(mouseAimMaxDrag, endDragDelta);
-      const wasTap = !mouseAimSteered && duration < AIM_TAP_MAX_DURATION_MS && maxDrag < AIM_TAP_MAX_DRAG_PX;
-
       isMouseAim = false;
-      mouseAimSteered = false;
-      mouseAimMaxDrag = 0;
       state.aimActive = false;
       state.aimMove.x = 0;
       state.aimMove.y = 0;
       if (aimStickKnob) aimStickKnob.style.transform = 'translate(0px, 0px)';
 
-      if (wasTap && isMobileLeftPadTapCenterSnapActive()) {
+      if (isMobileLeftPadTapCenterSnapActive()) {
         lastAimCenterTapTime = performance.now();
-        snapCrosshairToCenterAimGrid({ source: 'left-pad-tap' });
+        snapCrosshairToCenterAimGrid({ source: 'left-pad-release' });
       } else {
         snapCrosshairToCurrentGridCenter();
       }
@@ -8325,7 +8255,7 @@ if (aimStickZone) {
   });
 }
 
-function updateAimStickPos(clientX, clientY, applyMovement = true) {
+function updateAimStickPos(clientX, clientY) {
   const dx = clientX - aimStickCenter.x;
   const dy = clientY - aimStickCenter.y;
   const dist = Math.hypot(dx, dy);
@@ -8339,13 +8269,14 @@ function updateAimStickPos(clientX, clientY, applyMovement = true) {
     aimStickKnob.style.transform = `translate(${knobX}px, ${knobY}px)`;
   }
 
-  if (!applyMovement) {
+  // Smooth analog deadzone near pad center (6px) so light center touch stays rock-steady
+  if (clampedDist < AIM_STICK_DEADZONE_PX) {
     state.aimMove.x = 0;
     state.aimMove.y = 0;
   } else {
-    // Velocity factor: -1.0 to 1.0
-    state.aimMove.x = knobX / maxStickRadius;
-    state.aimMove.y = knobY / maxStickRadius;
+    const activeMag = (clampedDist - AIM_STICK_DEADZONE_PX) / Math.max(1, maxStickRadius - AIM_STICK_DEADZONE_PX);
+    state.aimMove.x = Math.cos(angle) * activeMag;
+    state.aimMove.y = Math.sin(angle) * activeMag;
   }
   updateMobileControlsVisibility();
 }
@@ -9202,9 +9133,14 @@ const snapGrid = {
   currentCol: -1,
   currentRow: -1,
   pauseUntil: 0,
+  pauseRemainingMs: 0,
   pauseDuration: 180, // dynamically scaled based on crosshairSpeedMultiplier (180ms at default 4.0x)
   virtualX: 0,
   virtualY: 0,
+  lastEdgeFactor: 0,
+  lastEffectiveSpeedMult: 4.0,
+  lastBoxStepMs: 0,
+  lastBoxEnteredAt: 0,
   initialized: false
 };
 
@@ -9309,6 +9245,80 @@ function setMobileLeftPadTapCenterSnap(enabled) {
   return state.mobileLeftPadTapCenterSnapEnabled;
 }
 
+function setMobileAimGridSpeedCurve(curve) {
+  if (!curve || typeof curve !== 'object') return state.mobileAimGridSpeedCurve;
+  const centerM = Math.max(1.0, Number(curve.centerMultiplier) || 4.0);
+  const midM = Math.max(0.5, Number(curve.midMultiplier) || 2.0);
+  const edgeM = Math.max(0.5, Number(curve.edgeMultiplier) || 1.0);
+  state.mobileAimGridSpeedCurve = {
+    centerMultiplier: centerM,
+    midMultiplier: midM,
+    edgeMultiplier: edgeM
+  };
+  return state.mobileAimGridSpeedCurve;
+}
+
+/**
+ * Computes mobile center-to-edge tapered aim grid speed metrics.
+ * - Center aim grid box (edgeFactor = 0.0): 4.0x speed
+ * - Midway toward any edge (edgeFactor = 0.5): 2.0x speed
+ * - Approaching / at any edge (edgeFactor -> 1.0): 2.0x tapering down to 1.0x speed
+ * Both pixel glide velocity and inter-box snap pause scale cleanly with effectiveSpeedMult
+ * so 120fps and 60fps devices share identical, smooth box-to-box deceleration toward every edge.
+ */
+function computeMobileEdgeTaperedAimMetrics(posX, posY, baseSpeedMult = null) {
+  const w = window.innerWidth || 844;
+  const h = window.innerHeight || 390;
+  const cols = Math.max(3, snapGrid.cols || 15);
+  const rows = Math.max(3, snapGrid.rows || 7);
+  const cellW = snapGrid.cellWidth > 0 ? snapGrid.cellWidth : (w / cols);
+  const cellH = snapGrid.cellHeight > 0 ? snapGrid.cellHeight : (h / rows);
+  const centerCol = Math.floor(cols / 2);
+  const centerRow = Math.floor(rows / 2);
+  const centerX = (centerCol + 0.5) * cellW;
+  const centerY = (centerRow + 0.5) * cellH;
+
+  const maxSpanX = Math.max(cellW, centerCol * cellW);
+  const maxSpanY = Math.max(cellH, centerRow * cellH);
+
+  // Chebyshev distance toward ANY screen edge (left, right, top, bottom, or corner)
+  const normX = Math.min(1, Math.abs(posX - centerX) / maxSpanX);
+  const normY = Math.min(1, Math.abs(posY - centerY) / maxSpanY);
+  const edgeFactor = Math.max(normX, normY);
+
+  const curve = (state.mobileAimGridSpeedCurve && typeof state.mobileAimGridSpeedCurve === 'object')
+    ? state.mobileAimGridSpeedCurve
+    : { centerMultiplier: 4.0, midMultiplier: 2.0, edgeMultiplier: 1.0 };
+  const centerM = Math.max(1.0, Number(curve.centerMultiplier) || 4.0);
+  const edgeM = Math.max(0.5, Number(curve.edgeMultiplier) || 1.0);
+
+  // Exact smooth exponential curve: 4.0x at edgeFactor=0 -> 2.0x at edgeFactor=0.5 -> 1.0x at edgeFactor=1.0
+  const curveMult = centerM * Math.pow(edgeM / centerM, edgeFactor);
+
+  // Respect user Crosshair Speed slider proportionally around its 4.0x default
+  const sliderMult = typeof baseSpeedMult === 'number' ? baseSpeedMult : (state.crosshairSpeedMultiplier || 4.0);
+  const sliderScale = Math.max(0.25, sliderMult / 4.0);
+  const effectiveSpeedMult = curveMult * sliderScale;
+
+  // Cell-relative travel speed & snap hold (exact 4:2:1 box-to-box cadence at 120fps):
+  //   - 4.0x center: ~52ms half-cell glide + 35ms snap pause = ~87ms/box (~11.5 boxes/sec)
+  //   - 2.0x mid:    ~104ms half-cell glide + 70ms snap pause = ~174ms/box (~5.75 boxes/sec)
+  //   - 1.0x edge:   ~208ms half-cell glide + 140ms snap pause = ~348ms/box (~2.87 boxes/sec)
+  const cellSize = (cellW + cellH) * 0.5;
+  const pixelsPerSec = cellSize * 2.4 * effectiveSpeedMult;
+  const snapPauseMs = Math.round(140 / Math.max(0.5, effectiveSpeedMult));
+
+  return {
+    edgeFactor,
+    normX,
+    normY,
+    curveMult,
+    effectiveSpeedMult,
+    pixelsPerSec,
+    snapPauseMs
+  };
+}
+
 function snapCrosshairToCenterAimGrid(options = {}) {
   if (snapGrid.cellWidth === 0 || snapGrid.cellHeight === 0) {
     updateMobileSnapGrid();
@@ -9323,6 +9333,10 @@ function snapCrosshairToCenterAimGrid(options = {}) {
   snapGrid.virtualX = centerX;
   snapGrid.virtualY = centerY;
   snapGrid.pauseUntil = 0; // Ready immediately for subsequent steering
+  snapGrid.pauseRemainingMs = 0;
+  snapGrid.lastEdgeFactor = 0;
+  snapGrid.lastEffectiveSpeedMult = (state.mobileAimGridSpeedCurve && state.mobileAimGridSpeedCurve.centerMultiplier) || 4.0;
+  snapGrid.lastBoxEnteredAt = performance.now();
   state.crosshair.x = centerX;
   state.crosshair.y = centerY;
   state.lastCenterSnapTime = performance.now();
@@ -9347,7 +9361,7 @@ function snapCrosshairToCenterAimGrid(options = {}) {
     vectorRing.style.top = `${centerY}px`;
   }
 
-  if (options && (options.source === 'left-pad-tap' || options.source === 'left-pad-click') && aimStickZone) {
+  if (options && (options.source === 'left-pad-release' || options.source === 'left-pad-tap' || options.source === 'left-pad-click') && aimStickZone) {
     aimStickZone.classList.remove('center-snap-pulse');
     void aimStickZone.offsetWidth;
     aimStickZone.classList.add('center-snap-pulse');
@@ -9466,6 +9480,7 @@ function showShieldAndHealthOnHit(durationMs = 1000) {
 
 function updateCrosshairPosition(delta) {
   const now = performance.now();
+  const dt = Math.min(0.05, Math.max(0.0005, typeof delta === 'number' && isFinite(delta) ? delta : (1 / 120)));
   const w = window.innerWidth;
   const h = window.innerHeight;
 
@@ -9473,74 +9488,136 @@ function updateCrosshairPosition(delta) {
     updateMobileSnapGrid();
   }
 
-  // If the user holds the lower-left thumb pad statically on the outer rim past the tap-recognition window
-  // on mobile (outside the 22px-radius center knob), engage rim steering smoothly so continuous hold-steering works.
-  if (state.aimActive && isMobileLeftPadTapCenterSnapActive()) {
-    if (aimTouchId !== null && !aimTouchSteered && (now - aimTapStartTime) >= AIM_TAP_HOLD_GATE_MS) {
-      const holdDist = Math.hypot(aimTouchLastX - aimStickCenter.x, aimTouchLastY - aimStickCenter.y);
-      if (holdDist >= AIM_RIM_HOLD_RADIUS_PX) {
-        aimTouchSteered = true;
-        updateAimStickPos(aimTouchLastX, aimTouchLastY, true);
-      }
-    } else if (isMouseAim && !mouseAimSteered && (now - mouseAimStartTime) >= AIM_TAP_HOLD_GATE_MS) {
-      const holdDist = Math.hypot(mouseAimLastX - aimStickCenter.x, mouseAimLastY - aimStickCenter.y);
-      if (holdDist >= AIM_RIM_HOLD_RADIUS_PX) {
-        mouseAimSteered = true;
-        updateAimStickPos(mouseAimLastX, mouseAimLastY, true);
-      }
-    }
-  }
-
   // Move crosshair when aim stick or gamepad is tilted
   if (state.aimActive && (state.aimMove.x !== 0 || state.aimMove.y !== 0)) {
-    // Hold at center during the short snap pause (0.5 seconds)
-    if (now < snapGrid.pauseUntil) {
-      if (snapGrid.currentCol >= 0 && snapGrid.currentRow >= 0) {
-        state.crosshair.x = (snapGrid.currentCol + 0.5) * snapGrid.cellWidth;
-        state.crosshair.y = (snapGrid.currentRow + 0.5) * snapGrid.cellHeight;
-        snapGrid.virtualX = state.crosshair.x;
-        snapGrid.virtualY = state.crosshair.y;
+    const mobileTaperedMode = isMobileLeftPadTapCenterSnapActive();
+
+    if (mobileTaperedMode) {
+      // Frame-rate-independent delta-driven pause countdown (silky smooth at 120fps & 60fps alike)
+      let moveDt = dt;
+      if (snapGrid.pauseRemainingMs > 0) {
+        const dtMs = dt * 1000;
+        if (dtMs < snapGrid.pauseRemainingMs) {
+          snapGrid.pauseRemainingMs -= dtMs;
+          snapGrid.pauseUntil = now + snapGrid.pauseRemainingMs;
+          moveDt = 0;
+          if (snapGrid.currentCol >= 0 && snapGrid.currentRow >= 0) {
+            state.crosshair.x = (snapGrid.currentCol + 0.5) * snapGrid.cellWidth;
+            state.crosshair.y = (snapGrid.currentRow + 0.5) * snapGrid.cellHeight;
+            snapGrid.virtualX = state.crosshair.x;
+            snapGrid.virtualY = state.crosshair.y;
+          }
+        } else {
+          // Carry over fractional remaining frame time into glide motion so 120fps steps stay exact
+          moveDt = (dtMs - snapGrid.pauseRemainingMs) * 0.001;
+          snapGrid.pauseRemainingMs = 0;
+          snapGrid.pauseUntil = 0;
+        }
+      }
+
+      if (moveDt > 0) {
+        const metrics = computeMobileEdgeTaperedAimMetrics(snapGrid.virtualX, snapGrid.virtualY, state.crosshairSpeedMultiplier);
+        snapGrid.lastEdgeFactor = metrics.edgeFactor;
+        snapGrid.lastEffectiveSpeedMult = metrics.effectiveSpeedMult;
+
+        // Clamp per-frame displacement below 1 full cell so even dropped frames never skip an aim grid box
+        const rawStepX = state.aimMove.x * metrics.pixelsPerSec * moveDt;
+        const rawStepY = state.aimMove.y * metrics.pixelsPerSec * moveDt;
+        const maxStepX = Math.max(8, snapGrid.cellWidth * 0.85);
+        const maxStepY = Math.max(8, snapGrid.cellHeight * 0.85);
+        snapGrid.virtualX += Math.max(-maxStepX, Math.min(maxStepX, rawStepX));
+        snapGrid.virtualY += Math.max(-maxStepY, Math.min(maxStepY, rawStepY));
+
+        const minX = snapGrid.cellWidth * 0.5;
+        const maxX = w - snapGrid.cellWidth * 0.5;
+        const minY = snapGrid.cellHeight * 0.5;
+        const maxY = h - snapGrid.cellHeight * 0.5;
+        snapGrid.virtualX = Math.max(minX, Math.min(maxX, snapGrid.virtualX));
+        snapGrid.virtualY = Math.max(minY, Math.min(maxY, snapGrid.virtualY));
+
+        const newCol = Math.min(snapGrid.cols - 1, Math.max(0, Math.floor(snapGrid.virtualX / snapGrid.cellWidth)));
+        const newRow = Math.min(snapGrid.rows - 1, Math.max(0, Math.floor(snapGrid.virtualY / snapGrid.cellHeight)));
+
+        if (newCol !== snapGrid.currentCol || newRow !== snapGrid.currentRow) {
+          snapGrid.currentCol = newCol;
+          snapGrid.currentRow = newRow;
+
+          const boxCenterX = (newCol + 0.5) * snapGrid.cellWidth;
+          const boxCenterY = (newRow + 0.5) * snapGrid.cellHeight;
+
+          state.crosshair.x = boxCenterX;
+          state.crosshair.y = boxCenterY;
+          snapGrid.virtualX = boxCenterX;
+          snapGrid.virtualY = boxCenterY;
+
+          // Re-evaluate metrics at the newly entered grid box center so the snap pause slows
+          // smoothly as the crosshair gets closer to any edge (4x center -> 2x mid -> 1x edge)
+          const boxMetrics = computeMobileEdgeTaperedAimMetrics(boxCenterX, boxCenterY, state.crosshairSpeedMultiplier);
+          snapGrid.lastEdgeFactor = boxMetrics.edgeFactor;
+          snapGrid.lastEffectiveSpeedMult = boxMetrics.effectiveSpeedMult;
+          snapGrid.pauseRemainingMs = boxMetrics.snapPauseMs;
+          snapGrid.pauseUntil = now + boxMetrics.snapPauseMs;
+          if (snapGrid.lastBoxEnteredAt > 0) {
+            snapGrid.lastBoxStepMs = now - snapGrid.lastBoxEnteredAt;
+          }
+          snapGrid.lastBoxEnteredAt = now;
+
+          highlightActiveGridBox(newCol, newRow);
+        } else {
+          state.crosshair.x = snapGrid.virtualX;
+          state.crosshair.y = snapGrid.virtualY;
+        }
       }
     } else {
-      const baseSpeed = Math.max(w, h);
-      const speed = baseSpeed * (state.crosshairSpeedMultiplier || 4.00);
-
-      // Move virtual coordinate across the screen
-      snapGrid.virtualX += state.aimMove.x * speed * delta;
-      snapGrid.virtualY += state.aimMove.y * speed * delta;
-
-      const margin = 10;
-      snapGrid.virtualX = Math.max(margin, Math.min(w - margin, snapGrid.virtualX));
-      snapGrid.virtualY = Math.max(margin, Math.min(h - margin, snapGrid.virtualY));
-
-      // Calculate which box of the grid the center is entering
-      const newCol = Math.min(snapGrid.cols - 1, Math.max(0, Math.floor(snapGrid.virtualX / snapGrid.cellWidth)));
-      const newRow = Math.min(snapGrid.rows - 1, Math.max(0, Math.floor(snapGrid.virtualY / snapGrid.cellHeight)));
-
-      // When the center of the crosshair crosses into each box of the grid:
-      // The crosshair snaps to the center of the grid box and pauses
-      if (newCol !== snapGrid.currentCol || newRow !== snapGrid.currentRow) {
-        snapGrid.currentCol = newCol;
-        snapGrid.currentRow = newRow;
-
-        const boxCenterX = (newCol + 0.5) * snapGrid.cellWidth;
-        const boxCenterY = (newRow + 0.5) * snapGrid.cellHeight;
-
-        state.crosshair.x = boxCenterX;
-        state.crosshair.y = boxCenterY;
-
-        // Sync virtual coordinate to snapped box center
-        snapGrid.virtualX = boxCenterX;
-        snapGrid.virtualY = boxCenterY;
-
-        // Pause duration scales with speed: lowered delay at speeds above 4.0x allows rapid box transitions
-        const snapPause = typeof snapGrid.pauseDuration === 'number' ? snapGrid.pauseDuration : calculateSnapPauseDuration(state.crosshairSpeedMultiplier);
-        snapGrid.pauseUntil = now + snapPause;
-
-        highlightActiveGridBox(newCol, newRow);
+      // Non-mobile legacy behavior
+      if (now < snapGrid.pauseUntil) {
+        if (snapGrid.currentCol >= 0 && snapGrid.currentRow >= 0) {
+          state.crosshair.x = (snapGrid.currentCol + 0.5) * snapGrid.cellWidth;
+          state.crosshair.y = (snapGrid.currentRow + 0.5) * snapGrid.cellHeight;
+          snapGrid.virtualX = state.crosshair.x;
+          snapGrid.virtualY = state.crosshair.y;
+        }
       } else {
-        state.crosshair.x = snapGrid.virtualX;
-        state.crosshair.y = snapGrid.virtualY;
+        const baseSpeed = Math.max(w, h);
+        const speed = baseSpeed * (state.crosshairSpeedMultiplier || 4.00);
+
+        // Move virtual coordinate across the screen
+        snapGrid.virtualX += state.aimMove.x * speed * dt;
+        snapGrid.virtualY += state.aimMove.y * speed * dt;
+
+        const margin = 10;
+        snapGrid.virtualX = Math.max(margin, Math.min(w - margin, snapGrid.virtualX));
+        snapGrid.virtualY = Math.max(margin, Math.min(h - margin, snapGrid.virtualY));
+
+        // Calculate which box of the grid the center is entering
+        const newCol = Math.min(snapGrid.cols - 1, Math.max(0, Math.floor(snapGrid.virtualX / snapGrid.cellWidth)));
+        const newRow = Math.min(snapGrid.rows - 1, Math.max(0, Math.floor(snapGrid.virtualY / snapGrid.cellHeight)));
+
+        // When the center of the crosshair crosses into each box of the grid:
+        // The crosshair snaps to the center of the grid box and pauses
+        if (newCol !== snapGrid.currentCol || newRow !== snapGrid.currentRow) {
+          snapGrid.currentCol = newCol;
+          snapGrid.currentRow = newRow;
+
+          const boxCenterX = (newCol + 0.5) * snapGrid.cellWidth;
+          const boxCenterY = (newRow + 0.5) * snapGrid.cellHeight;
+
+          state.crosshair.x = boxCenterX;
+          state.crosshair.y = boxCenterY;
+
+          // Sync virtual coordinate to snapped box center
+          snapGrid.virtualX = boxCenterX;
+          snapGrid.virtualY = boxCenterY;
+
+          // Pause duration scales with speed: lowered delay at speeds above 4.0x allows rapid box transitions
+          const snapPause = typeof snapGrid.pauseDuration === 'number' ? snapGrid.pauseDuration : calculateSnapPauseDuration(state.crosshairSpeedMultiplier);
+          snapGrid.pauseUntil = now + snapPause;
+
+          highlightActiveGridBox(newCol, newRow);
+        } else {
+          state.crosshair.x = snapGrid.virtualX;
+          state.crosshair.y = snapGrid.virtualY;
+        }
       }
     }
   }
@@ -17813,6 +17890,8 @@ if (typeof window !== 'undefined') {
   window.snapCrosshairToCenterAimGrid = snapCrosshairToCenterAimGrid;
   window.isMobileLeftPadTapCenterSnapActive = isMobileLeftPadTapCenterSnapActive;
   window.setMobileLeftPadTapCenterSnap = setMobileLeftPadTapCenterSnap;
+  window.setMobileAimGridSpeedCurve = setMobileAimGridSpeedCurve;
+  window.computeMobileEdgeTaperedAimMetrics = computeMobileEdgeTaperedAimMetrics;
   window.setShowTargetGrid = setShowTargetGrid;
   window.execute180Turn = execute180Turn;
   window.cancel180Turn = cancel180Turn;

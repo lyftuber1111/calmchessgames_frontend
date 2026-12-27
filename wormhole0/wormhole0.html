@@ -10,7 +10,7 @@
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
   <meta http-equiv="Pragma" content="no-cache">
   <meta http-equiv="Expires" content="0">
-  <meta name="wormhole-build" content="20261227_mobile_left_pad_center_snap_v1">
+  <meta name="wormhole-build" content="20261227_mobile_lift_center_edge_speed_v1">
   <meta name="author" content="Calm Chess Computers 2026">
   <!-- Calm Chess Computers 2026 -->
   <title>Wormhole XR - Stage 1: Distant Neon Cyan Singularity</title>
@@ -18,7 +18,7 @@
   <!-- Runtime Cache Buster, PWA/bfcache Recovery & Stale HTML/SW Purge -->
   <script>
     (function () {
-      var BUILD_ID = '20261227_mobile_left_pad_center_snap_v1';
+      var BUILD_ID = '20261227_mobile_lift_center_edge_speed_v1';
       var CACHE_BUST = String(Date.now());
       window.__WORMHOLE_BUILD__ = BUILD_ID;
       window.__WORMHOLE_CACHE_BUST__ = CACHE_BUST;
@@ -2483,7 +2483,7 @@
 
     #aim-stick-zone::after,
     .aim-stick-zone::after {
-      content: '🎯 TAP: CENTER / AIM';
+      content: '🎯 AIM (LIFT: CENTER)';
       position: absolute;
       top: -20px;
       bottom: auto;
@@ -5076,8 +5076,8 @@
       </div>
     </div>
 
-    <!-- Left Virtual Joystick Zone (Crosshair Aim Only - Tap to Snap to Center Aim Grid on Mobile) -->
-    <div class="virtual-stick-zone aim-stick-zone" id="aim-stick-zone" title="Tap: Snap Crosshair to Center Aim Grid / Drag: Move Crosshair (Left Hand Joystick)" tabindex="0">
+    <!-- Left Virtual Joystick Zone (Crosshair Aim Only - 4x center to 2x-1x edge taper; lift finger to snap to center aim grid on Mobile) -->
+    <div class="virtual-stick-zone aim-stick-zone" id="aim-stick-zone" title="Drag: Aim Crosshair (4x center to 2x-1x edges) / Lift Finger: Snap Crosshair to Center Aim Grid" tabindex="0">
       <div class="virtual-stick-knob aim-stick-knob" id="aim-stick-knob" tabindex="0"></div>
     </div>
   </div>

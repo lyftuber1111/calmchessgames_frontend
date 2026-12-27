@@ -625,7 +625,13 @@ export const stageConfig = {
     "showVirtualJoysticks": true,
     "enablePointerLock": false,
     "tapLeftStickSnapsToCenterAimGrid": true,
-    "description": "Left virtual joystick for crosshair aim (tap lower-left thumb pad to snap crosshair to center aim grid), Right stick for fire/flight, Speed throttle slider"
+    "releaseLeftStickSnapsToCenterAimGrid": true,
+    "aimGridSpeedCurve": {
+      "centerMultiplier": 4.0,
+      "midMultiplier": 2.0,
+      "edgeMultiplier": 1.0
+    },
+    "description": "Left virtual joystick for crosshair aim (4x speed at center tapering to 2x-1x toward edges; touch then lift finger snaps crosshair to center aim grid), Right stick for fire/flight, Speed throttle slider"
 }
 };
 
@@ -3013,6 +3019,15 @@ export function setupMobileLeftPadCenterSnap(engineApi) {
     window.setMobileLeftPadTapCenterSnap(true);
   } else if (window.state) {
     window.state.mobileLeftPadTapCenterSnapEnabled = true;
+  }
+
+  const speedCurve = controls.aimGridSpeedCurve || { centerMultiplier: 4.0, midMultiplier: 2.0, edgeMultiplier: 1.0 };
+  if (engineApi && typeof engineApi.setMobileAimGridSpeedCurve === 'function') {
+    engineApi.setMobileAimGridSpeedCurve(speedCurve);
+  } else if (typeof window.setMobileAimGridSpeedCurve === 'function') {
+    window.setMobileAimGridSpeedCurve(speedCurve);
+  } else if (window.state) {
+    window.state.mobileAimGridSpeedCurve = speedCurve;
   }
 
   if (typeof window.updateMobileSnapGrid === 'function' && window.snapGrid && (!window.snapGrid.cellWidth || !window.snapGrid.cellHeight)) {

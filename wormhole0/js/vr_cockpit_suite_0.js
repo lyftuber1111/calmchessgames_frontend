@@ -404,10 +404,11 @@ export function createVRCockpitSuite(options = {}) {
 
   function setPreviewEnabled(enabled) {
     vrState.previewEnabled = !!enabled;
-    cockpitMesh.visible = vrState.previewEnabled || !!(state && state.isXR);
+    // Keep view unobstructed in preview (no cyan half-rectangle canopy frame); only mount 1:1 cockpit inside actual WebXR stereo headset sessions
+    cockpitMesh.visible = !!(state && state.isXR);
     dualBeamsGroup.visible = vrState.previewEnabled;
     if (vrState.previewEnabled) {
-      onToast('VR 6DoF COCKPIT SUITE ACTIVE  •  90Hz LOCK  •  HORIZON ±4°', 2200);
+      onToast('VR 6DoF CONTROLS ACTIVE  •  90Hz LOCK  •  HORIZON ±4°', 2200);
     }
   }
 
@@ -507,7 +508,7 @@ export function createVRCockpitSuite(options = {}) {
     }
 
     const active = vrState.previewEnabled || !!(state && state.isXR);
-    cockpitMesh.visible = active;
+    cockpitMesh.visible = !!(state && state.isXR);
 
     if (active) {
       // Horizon-locked roll strictly capped at ±4°

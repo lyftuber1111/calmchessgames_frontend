@@ -12316,7 +12316,22 @@ function spawnEnemySwarmFromWormhole(forcedCount = null) {
 
 function spawnEnemyFromWormhole() {
   if (!state.hasStarted || state.isPaused || state.isGameOver) return;
+  const activeCount = Array.isArray(active3DEnemies)
+    ? active3DEnemies.filter((e) => e && e.mesh && e.mesh.visible && !e.isDestroyed).length
+    : 0;
+  if (activeCount >= 20) return;
   spawnEnemySwarmFromWormhole();
+  // Enforce hard <= 20 simultaneous enemies/characters cap on screen
+  if (Array.isArray(active3DEnemies) && active3DEnemies.length > 20) {
+    while (active3DEnemies.length > 20) {
+      const extra = active3DEnemies.pop();
+      if (extra && extra.mesh) {
+        extra.isDestroyed = true;
+        extra.mesh.visible = false;
+        extra.mesh.position.set(0, -10000, 0);
+      }
+    }
+  }
 }
 
 function enforceEnemyMinDistanceToPlayer(pos, playerPos, minDistUnits, combatDir = null) {
@@ -17275,6 +17290,9 @@ if (renderer) {
     renderer.render(scene, camera);
   } else {
     renderPostProcessing();
+  }
+  if (typeof window !== 'undefined' && typeof window.__onWormholeFrameRendered === 'function') {
+    window.__onWormholeFrameRendered();
   }
 });
 

@@ -692,7 +692,8 @@ export const stageConfig = {
     "inputMode": "touch_virtual_joysticks",
     "showVirtualJoysticks": true,
     "enablePointerLock": false,
-    "description": "Left virtual joystick for pitch/yaw, Right slider for thrust/throttle, On-screen fire button"
+    "tapLeftStickSnapsToCenterAimGrid": true,
+    "description": "Left virtual joystick for crosshair aim (tap lower-left thumb pad to snap crosshair to center aim grid), Right stick for fire/flight, Speed throttle slider"
 }
 };
 
@@ -3145,6 +3146,37 @@ export function setupDesktopPointerCapture(engineApi) {
   return true;
 }
 
+export function setupMobileLeftPadCenterSnap(engineApi) {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return false;
+  const controls = (stageConfig && stageConfig.controls) ? stageConfig.controls : {};
+  const enabled = controls.tapLeftStickSnapsToCenterAimGrid !== false && controls.tapLeftStickSnapsToCenterAimGrid !== 'false';
+  if (!enabled) return false;
+
+  if (engineApi && typeof engineApi.setMobileLeftPadTapCenterSnap === 'function') {
+    engineApi.setMobileLeftPadTapCenterSnap(true);
+  } else if (typeof window.setMobileLeftPadTapCenterSnap === 'function') {
+    window.setMobileLeftPadTapCenterSnap(true);
+  } else if (window.state) {
+    window.state.mobileLeftPadTapCenterSnapEnabled = true;
+  }
+
+  if (typeof window.updateMobileSnapGrid === 'function' && window.snapGrid && (!window.snapGrid.cellWidth || !window.snapGrid.cellHeight)) {
+    window.updateMobileSnapGrid();
+  }
+
+  window.snapMobileCrosshairToCenterAimGrid = (opts = { source: 'mobile-stage' }) => {
+    if (engineApi && typeof engineApi.snapCrosshairToCenterAimGrid === 'function') {
+      return engineApi.snapCrosshairToCenterAimGrid(opts);
+    }
+    if (typeof window.snapCrosshairToCenterAimGrid === 'function') {
+      return window.snapCrosshairToCenterAimGrid(opts);
+    }
+    return null;
+  };
+
+  return true;
+}
+
 export function applyStage(engineApi) {
   if (!engineApi) return stageConfig;
   console.log('[Stage 6: ' + "Nebula Outpost" + '] Applying Mobile Profile configuration...');
@@ -3367,11 +3399,13 @@ export function applyStage(engineApi) {
     window.canPlayerDestroyEnemy = canPlayerDestroyEnemy;
 
     window.setupDesktopPointerCapture = setupDesktopPointerCapture;
+    window.setupMobileLeftPadCenterSnap = setupMobileLeftPadCenterSnap;
     if (typeof window !== 'undefined' && typeof window.applyPendingWormholeCarryoverDecals === 'function') {
       window.applyPendingWormholeCarryoverDecals();
     }
     clearCockpitDecalsIfFullDefense();
     setupDesktopPointerCapture(engineApi);
+    setupMobileLeftPadCenterSnap(engineApi);
   }
 
   return stageConfig;
@@ -3485,6 +3519,7 @@ export default {
   getActiveCockpitDecalNames,
   restoreCockpitOverlayDecals,
   setupDesktopPointerCapture,
+  setupMobileLeftPadCenterSnap,
   createSunGraphic,
   installStageSun,
   enhanceEnemySunlightReflectance,

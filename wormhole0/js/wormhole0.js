@@ -1276,6 +1276,9 @@ const state = {
 
   // Mobile Crosshair Movement Controls Auto-Hiding State
   mobileControlsHidden: false,
+  // Mobile Lower-Left Thumb Pad Tap-to-Center Aim Grid State (enabled by mobile stage profiles)
+  mobileLeftPadTapCenterSnapEnabled: null,
+  lastCenterSnapTime: 0,
 
   // Wormhole Nav Lock State
   isAligningToWormhole: false,
@@ -6173,7 +6176,15 @@ function getEngineApi() {
         : (controls.enablePointerLock === undefined
           ? (currentActiveDeviceType === 'desktop')
           : (controls.enablePointerLock === true || controls.enablePointerLock === 'true'));
+      const enableMobileLeftPadCenterSnap = typeof parseControlBoolean === 'function'
+        ? parseControlBoolean(controls.tapLeftStickSnapsToCenterAimGrid, currentActiveDeviceType === 'mobile' && showVirtual)
+        : (controls.tapLeftStickSnapsToCenterAimGrid === undefined
+          ? (currentActiveDeviceType === 'mobile' && showVirtual)
+          : (controls.tapLeftStickSnapsToCenterAimGrid === true || controls.tapLeftStickSnapsToCenterAimGrid === 'true'));
       state.desktopPointerLockEnabled = enableLock;
+      state.mobileLeftPadTapCenterSnapEnabled = (currentActiveDeviceType === 'mobile' || state.xrMode === 'mobile-xr')
+        ? enableMobileLeftPadCenterSnap
+        : false;
       const aimStick = document.getElementById('aim-stick-zone');
       const touchThrottle = document.getElementById('touch-throttle-zone');
       if (aimStick) aimStick.style.display = showVirtual ? 'flex' : 'none';
@@ -6196,6 +6207,9 @@ function getEngineApi() {
     armDesktopPointerCapture: (reason = 'stage') => armDesktopPointerCaptureForStage(reason),
     isPointerLocked: () => isContainerPointerLocked(),
     isMobileInUse: () => isMobileInUse(),
+    isMobileLeftPadTapCenterSnapActive: () => isMobileLeftPadTapCenterSnapActive(),
+    setMobileLeftPadTapCenterSnap: (enabled) => setMobileLeftPadTapCenterSnap(enabled),
+    snapCrosshairToCenterAimGrid: (opts = {}) => snapCrosshairToCenterAimGrid(opts),
     getCanvasContainer: () => container,
     setSpinAudioEnabled: (enabled) => {
       if (audioMgr && typeof audioMgr.setSpinAudioEnabled === 'function') {
@@ -6918,8 +6932,14 @@ async function abortCurrentStageAndStartFresh(targetStage = 1, options = {}) {
     state.aimMove = { x: 0, y: 0 };
     flightTouchId = null;
     aimTouchId = null;
+    aimTapStartTime = 0;
+    aimTouchMaxDrag = 0;
+    aimTouchSteered = false;
     isMouseFlight = false;
     isMouseAim = false;
+    mouseAimStartTime = 0;
+    mouseAimMaxDrag = 0;
+    mouseAimSteered = false;
     flightTapStartTime = 0;
     mouseFlightStartTime = 0;
     sliderInteracting = false;
@@ -7903,12 +7923,32 @@ let aimTouchId = null;
 let flightTouchStartX = 0;
 let flightTouchStartY = 0;
 let flightTapStartTime = 0;
+let aimTouchStartX = 0;
+let aimTouchStartY = 0;
+let aimTouchLastX = 0;
+let aimTouchLastY = 0;
+let aimTapStartTime = 0;
+let aimTouchMaxDrag = 0;
+let aimTouchSteered = false;
 let isMouseFlight = false;
 let mouseFlightStartX = 0;
 let mouseFlightStartY = 0;
 let mouseFlightStartTime = 0;
 let isMouseAim = false;
+let mouseAimStartX = 0;
+let mouseAimStartY = 0;
+let mouseAimLastX = 0;
+let mouseAimLastY = 0;
+let mouseAimStartTime = 0;
+let mouseAimMaxDrag = 0;
+let mouseAimSteered = false;
 let lastFireTapTime = 0;
+let lastAimCenterTapTime = 0;
+const AIM_TAP_HOLD_GATE_MS = 220;
+const AIM_RIM_HOLD_RADIUS_PX = 24;
+const AIM_TAP_MAX_DURATION_MS = 800;
+const AIM_TAP_MAX_DRAG_PX = 26;
+const AIM_DRAG_START_PX = 10;
 
 // 1. RIGHT THUMB JOYSTICK (TAP TO FIRE LASER / HOLD FOR FLIGHT NAVIGATION)
 if (touchStickZone) {
@@ -8120,8 +8160,18 @@ if (aimStickZone) {
       const touch = e.changedTouches[i];
       if (touch.target === aimStickZone || aimStickZone.contains(touch.target)) {
         aimTouchId = touch.identifier;
+        aimTouchStartX = touch.clientX;
+        aimTouchStartY = touch.clientY;
+        aimTouchLastX = touch.clientX;
+        aimTouchLastY = touch.clientY;
+        aimTapStartTime = performance.now();
+        aimTouchMaxDrag = 0;
+        aimTouchSteered = false;
         state.aimActive = true;
-        updateAimStickPos(touch.clientX, touch.clientY);
+        // On mobile profiles where tap-to-center is active, hold movement during the brief tap window
+        // so tapping anywhere on the lower-left pad snaps cleanly to center without drifting first.
+        const tapCenterEnabled = isMobileLeftPadTapCenterSnapActive();
+        updateAimStickPos(touch.clientX, touch.clientY, !tapCenterEnabled);
         break;
       }
     }
@@ -8137,41 +8187,68 @@ if (aimStickZone) {
         const touch = touchList[i];
         if (touch.identifier === aimTouchId || touch.target === aimStickZone || (aimStickZone && aimStickZone.contains(touch.target))) {
           handleLeftJoystickFocus();
-          updateAimStickPos(touch.clientX, touch.clientY);
+          aimTouchLastX = touch.clientX;
+          aimTouchLastY = touch.clientY;
+          const dragDelta = Math.hypot(touch.clientX - aimTouchStartX, touch.clientY - aimTouchStartY);
+          if (dragDelta > aimTouchMaxDrag) aimTouchMaxDrag = dragDelta;
+          const tapCenterEnabled = isMobileLeftPadTapCenterSnapActive();
+          if (!tapCenterEnabled || aimTouchSteered || aimTouchMaxDrag >= AIM_DRAG_START_PX) {
+            aimTouchSteered = true;
+            updateAimStickPos(touch.clientX, touch.clientY, true);
+          } else {
+            updateAimStickPos(touch.clientX, touch.clientY, false);
+          }
           break;
         }
       }
     }
   }, { passive: true });
 
-  const endAimTouch = (e) => {
+  const endAimTouch = (e, isCancel = false) => {
     if (!state.aimActive) return;
-    if (e.changedTouches) {
+    let ended = false;
+    let endClientX = aimTouchLastX || aimTouchStartX;
+    let endClientY = aimTouchLastY || aimTouchStartY;
+
+    if (e && e.changedTouches) {
       for (let i = 0; i < e.changedTouches.length; i++) {
-        if (e.changedTouches[i].identifier === aimTouchId || e.touches.length === 0) {
-          state.aimActive = false;
-          aimTouchId = null;
-          state.aimMove.x = 0;
-          state.aimMove.y = 0;
-          if (aimStickKnob) aimStickKnob.style.transform = 'translate(0px, 0px)';
-          snapCrosshairToCurrentGridCenter();
-          updateMobileControlsVisibility();
+        if (e.changedTouches[i].identifier === aimTouchId || (e.touches && e.touches.length === 0)) {
+          ended = true;
+          endClientX = e.changedTouches[i].clientX;
+          endClientY = e.changedTouches[i].clientY;
           break;
         }
       }
     } else {
+      ended = true;
+    }
+
+    if (ended) {
+      const duration = performance.now() - aimTapStartTime;
+      const endDragDelta = Math.hypot(endClientX - aimTouchStartX, endClientY - aimTouchStartY);
+      const maxDrag = Math.max(aimTouchMaxDrag, endDragDelta);
+      const wasTap = !isCancel && !aimTouchSteered && duration < AIM_TAP_MAX_DURATION_MS && maxDrag < AIM_TAP_MAX_DRAG_PX;
+
       state.aimActive = false;
       aimTouchId = null;
+      aimTouchSteered = false;
+      aimTouchMaxDrag = 0;
       state.aimMove.x = 0;
       state.aimMove.y = 0;
       if (aimStickKnob) aimStickKnob.style.transform = 'translate(0px, 0px)';
-      snapCrosshairToCurrentGridCenter();
+
+      if (wasTap && isMobileLeftPadTapCenterSnapActive()) {
+        lastAimCenterTapTime = performance.now();
+        snapCrosshairToCenterAimGrid({ source: 'left-pad-tap' });
+      } else {
+        snapCrosshairToCurrentGridCenter();
+      }
       updateMobileControlsVisibility();
     }
   };
 
-  window.addEventListener('touchend', endAimTouch);
-  window.addEventListener('touchcancel', endAimTouch);
+  window.addEventListener('touchend', (e) => endAimTouch(e, false));
+  window.addEventListener('touchcancel', (e) => endAimTouch(e, true));
 
   // Mouse interaction for Aim stick (desktop testing and dragging crosshair aim - NO flight control)
   aimStickZone.addEventListener('mousedown', (e) => {
@@ -8182,26 +8259,57 @@ if (aimStickZone) {
     const rect = aimStickZone.getBoundingClientRect();
     aimStickCenter = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
     isMouseAim = true;
+    mouseAimStartX = e.clientX;
+    mouseAimStartY = e.clientY;
+    mouseAimLastX = e.clientX;
+    mouseAimLastY = e.clientY;
+    mouseAimStartTime = performance.now();
+    mouseAimMaxDrag = 0;
+    mouseAimSteered = false;
     state.aimActive = true;
-    updateAimStickPos(e.clientX, e.clientY);
+    const tapCenterEnabled = isMobileLeftPadTapCenterSnapActive();
+    updateAimStickPos(e.clientX, e.clientY, !tapCenterEnabled);
   });
 
   window.addEventListener('mousemove', (e) => {
     if (isMouseAim) {
       handleLeftJoystickFocus();
       state.isMouseDown = false;
-      updateAimStickPos(e.clientX, e.clientY);
+      mouseAimLastX = e.clientX;
+      mouseAimLastY = e.clientY;
+      const dragDelta = Math.hypot(e.clientX - mouseAimStartX, e.clientY - mouseAimStartY);
+      if (dragDelta > mouseAimMaxDrag) mouseAimMaxDrag = dragDelta;
+      const tapCenterEnabled = isMobileLeftPadTapCenterSnapActive();
+      if (!tapCenterEnabled || mouseAimSteered || mouseAimMaxDrag >= AIM_DRAG_START_PX) {
+        mouseAimSteered = true;
+        updateAimStickPos(e.clientX, e.clientY, true);
+      } else {
+        updateAimStickPos(e.clientX, e.clientY, false);
+      }
     }
   });
 
-  window.addEventListener('mouseup', () => {
+  window.addEventListener('mouseup', (e) => {
     if (isMouseAim) {
+      const duration = performance.now() - mouseAimStartTime;
+      const endDragDelta = Math.hypot(e.clientX - mouseAimStartX, e.clientY - mouseAimStartY);
+      const maxDrag = Math.max(mouseAimMaxDrag, endDragDelta);
+      const wasTap = !mouseAimSteered && duration < AIM_TAP_MAX_DURATION_MS && maxDrag < AIM_TAP_MAX_DRAG_PX;
+
       isMouseAim = false;
+      mouseAimSteered = false;
+      mouseAimMaxDrag = 0;
       state.aimActive = false;
       state.aimMove.x = 0;
       state.aimMove.y = 0;
       if (aimStickKnob) aimStickKnob.style.transform = 'translate(0px, 0px)';
-      snapCrosshairToCurrentGridCenter();
+
+      if (wasTap && isMobileLeftPadTapCenterSnapActive()) {
+        lastAimCenterTapTime = performance.now();
+        snapCrosshairToCenterAimGrid({ source: 'left-pad-tap' });
+      } else {
+        snapCrosshairToCurrentGridCenter();
+      }
       updateMobileControlsVisibility();
     }
   });
@@ -8209,10 +8317,15 @@ if (aimStickZone) {
   aimStickZone.addEventListener('click', (e) => {
     e.preventDefault();
     e.stopPropagation();
+    if (!isMobileLeftPadTapCenterSnapActive()) return;
+    if (performance.now() - lastAimCenterTapTime < 250) return;
+    lastAimCenterTapTime = performance.now();
+    handleLeftJoystickFocus(e);
+    snapCrosshairToCenterAimGrid({ source: 'left-pad-click' });
   });
 }
 
-function updateAimStickPos(clientX, clientY) {
+function updateAimStickPos(clientX, clientY, applyMovement = true) {
   const dx = clientX - aimStickCenter.x;
   const dy = clientY - aimStickCenter.y;
   const dist = Math.hypot(dx, dy);
@@ -8226,9 +8339,14 @@ function updateAimStickPos(clientX, clientY) {
     aimStickKnob.style.transform = `translate(${knobX}px, ${knobY}px)`;
   }
 
-  // Velocity factor: -1.0 to 1.0
-  state.aimMove.x = knobX / maxStickRadius;
-  state.aimMove.y = knobY / maxStickRadius;
+  if (!applyMovement) {
+    state.aimMove.x = 0;
+    state.aimMove.y = 0;
+  } else {
+    // Velocity factor: -1.0 to 1.0
+    state.aimMove.x = knobX / maxStickRadius;
+    state.aimMove.y = knobY / maxStickRadius;
+  }
   updateMobileControlsVisibility();
 }
 
@@ -9180,6 +9298,74 @@ function snapCrosshairToCurrentGridCenter() {
   }
 }
 
+function isMobileLeftPadTapCenterSnapActive() {
+  if (state.mobileLeftPadTapCenterSnapEnabled === true) return true;
+  if (state.mobileLeftPadTapCenterSnapEnabled === false) return false;
+  return currentActiveDeviceType === 'mobile' || state.xrMode === 'mobile-xr';
+}
+
+function setMobileLeftPadTapCenterSnap(enabled) {
+  state.mobileLeftPadTapCenterSnapEnabled = !!enabled;
+  return state.mobileLeftPadTapCenterSnapEnabled;
+}
+
+function snapCrosshairToCenterAimGrid(options = {}) {
+  if (snapGrid.cellWidth === 0 || snapGrid.cellHeight === 0) {
+    updateMobileSnapGrid();
+  }
+  const centerCol = Math.floor(snapGrid.cols / 2);
+  const centerRow = Math.floor(snapGrid.rows / 2);
+  const centerX = (snapGrid.cellWidth > 0) ? (centerCol + 0.5) * snapGrid.cellWidth : (window.innerWidth * 0.5);
+  const centerY = (snapGrid.cellHeight > 0) ? (centerRow + 0.5) * snapGrid.cellHeight : (window.innerHeight * 0.5);
+
+  snapGrid.currentCol = centerCol;
+  snapGrid.currentRow = centerRow;
+  snapGrid.virtualX = centerX;
+  snapGrid.virtualY = centerY;
+  snapGrid.pauseUntil = 0; // Ready immediately for subsequent steering
+  state.crosshair.x = centerX;
+  state.crosshair.y = centerY;
+  state.lastCenterSnapTime = performance.now();
+
+  highlightActiveGridBox(centerCol, centerRow);
+
+  const crosshairEl = document.getElementById('center-crosshair');
+  if (crosshairEl) {
+    crosshairEl.style.left = `${centerX}px`;
+    crosshairEl.style.top = `${centerY}px`;
+    crosshairEl.classList.remove('center-snap-pulse');
+    void crosshairEl.offsetWidth;
+    crosshairEl.classList.add('center-snap-pulse');
+    clearTimeout(crosshairEl._centerSnapPulseTimer);
+    crosshairEl._centerSnapPulseTimer = setTimeout(() => {
+      crosshairEl.classList.remove('center-snap-pulse');
+    }, 240);
+  }
+  const vectorRing = document.getElementById('vector-alignment-ring');
+  if (vectorRing) {
+    vectorRing.style.left = `${centerX}px`;
+    vectorRing.style.top = `${centerY}px`;
+  }
+
+  if (options && (options.source === 'left-pad-tap' || options.source === 'left-pad-click') && aimStickZone) {
+    aimStickZone.classList.remove('center-snap-pulse');
+    void aimStickZone.offsetWidth;
+    aimStickZone.classList.add('center-snap-pulse');
+    clearTimeout(aimStickZone._centerSnapPulseTimer);
+    aimStickZone._centerSnapPulseTimer = setTimeout(() => {
+      aimStickZone.classList.remove('center-snap-pulse');
+    }, 240);
+    try {
+      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        navigator.vibrate(12);
+      }
+    } catch (_) {}
+  }
+
+  updateMobileControlsVisibility();
+  return { col: centerCol, row: centerRow, x: centerX, y: centerY };
+}
+
 function setShowTargetGrid(val) {
   state.showTargetGrid = !!val;
   const gridEl = document.getElementById('mobile-fullscreen-grid');
@@ -9285,6 +9471,24 @@ function updateCrosshairPosition(delta) {
 
   if (snapGrid.cellWidth === 0 || snapGrid.cellHeight === 0) {
     updateMobileSnapGrid();
+  }
+
+  // If the user holds the lower-left thumb pad statically on the outer rim past the tap-recognition window
+  // on mobile (outside the 22px-radius center knob), engage rim steering smoothly so continuous hold-steering works.
+  if (state.aimActive && isMobileLeftPadTapCenterSnapActive()) {
+    if (aimTouchId !== null && !aimTouchSteered && (now - aimTapStartTime) >= AIM_TAP_HOLD_GATE_MS) {
+      const holdDist = Math.hypot(aimTouchLastX - aimStickCenter.x, aimTouchLastY - aimStickCenter.y);
+      if (holdDist >= AIM_RIM_HOLD_RADIUS_PX) {
+        aimTouchSteered = true;
+        updateAimStickPos(aimTouchLastX, aimTouchLastY, true);
+      }
+    } else if (isMouseAim && !mouseAimSteered && (now - mouseAimStartTime) >= AIM_TAP_HOLD_GATE_MS) {
+      const holdDist = Math.hypot(mouseAimLastX - aimStickCenter.x, mouseAimLastY - aimStickCenter.y);
+      if (holdDist >= AIM_RIM_HOLD_RADIUS_PX) {
+        mouseAimSteered = true;
+        updateAimStickPos(mouseAimLastX, mouseAimLastY, true);
+      }
+    }
   }
 
   // Move crosshair when aim stick or gamepad is tilted
@@ -17605,6 +17809,10 @@ if (typeof window !== 'undefined') {
   window.updateSplashGamepadStatus = updateSplashGamepadStatus;
   window.snapGrid = snapGrid;
   window.updateMobileSnapGrid = updateMobileSnapGrid;
+  window.snapCrosshairToCurrentGridCenter = snapCrosshairToCurrentGridCenter;
+  window.snapCrosshairToCenterAimGrid = snapCrosshairToCenterAimGrid;
+  window.isMobileLeftPadTapCenterSnapActive = isMobileLeftPadTapCenterSnapActive;
+  window.setMobileLeftPadTapCenterSnap = setMobileLeftPadTapCenterSnap;
   window.setShowTargetGrid = setShowTargetGrid;
   window.execute180Turn = execute180Turn;
   window.cancel180Turn = cancel180Turn;

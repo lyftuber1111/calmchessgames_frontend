@@ -204,7 +204,7 @@ export function createControlsAndHapticsSuite(options = {}) {
       if (!state || !state.hasStarted || state.isPaused || state.isGameOver) return;
       const halfW = window.innerWidth * 0.5;
       for (const t of Array.from(ev.changedTouches || [])) {
-        if (t.target && t.target.closest && t.target.closest('button, input, select, .drawer-panel')) continue;
+        if (t.target && t.target.closest && t.target.closest('button, input, select, .drawer-panel, #mobile-touch-controls, .virtual-stick-zone, #aim-stick-zone, #touch-stick-zone')) continue;
         if (t.clientX < halfW && touchTrack.leftId === null) {
           touchTrack.leftId = t.identifier;
           touchTrack.leftOriginX = t.clientX;
@@ -303,7 +303,8 @@ export function createControlsAndHapticsSuite(options = {}) {
     }
 
     smoothState.magneticLockTarget = bestEnemy;
-    if (bestEnemy && (touchTrack.rightActive || state.isMobile || smoothState.isHoldFiring)) {
+    const recentlyCentered = !!(state.lastCenterSnapTime && (performance.now() - state.lastCenterSnapTime) < 450);
+    if (!recentlyCentered && bestEnemy && (touchTrack.rightActive || state.isMobile || smoothState.isHoldFiring)) {
       state.crosshair.x = dampValue(state.crosshair.x, bestSX, 16, dt);
       state.crosshair.y = dampValue(state.crosshair.y, bestSY, 16, dt);
     }

@@ -8,6 +8,18 @@ import {
 } from '../js/enemy_decal_pools_0.js';
 import { syncEnemyShieldDecals } from '../js/enemy_shield_decals_0.js';
 import {
+  disableEnemySmoothMotion,
+  isEnemySmoothMotionActive,
+  dampValue,
+  beginEnemySmoothFrame,
+  dampEnemyScale,
+  updateSmoothJukeVelocity,
+  updateSmoothLaserDodge,
+  applySmoothProximityAvoidance,
+  enforceSmoothRadialBounds,
+  finalizeSmoothEnemyOrientation
+} from '../js/enemy_smooth_motion_0.js';
+import {
   createStagePool,
   QuantumRealmObjectPool,
   QuantumRealmProceduralEnemyPool,
@@ -1031,14 +1043,19 @@ function _applyStageEnemyProximityAvoidance(e, dt, activeEnemies, enemyIndex, pl
   }
 }
 
+const _STAGE4_SHIELD_HIT_DIR = new THREE.Vector3();
+
 export function updateEnemyMovement(e, delta, context) {
-  if (!e || !e.mesh || e.mesh.userData.inPool || e.mesh.userData.isActive === false || e.isActive === false || e.mesh.userData.movementActive === false) {
+  if (!isEnemySmoothMotionActive(e)) {
     if (e && e.mesh) {
+      disableEnemySmoothMotion(e);
       resetStage4ProceduralWeaponState(e);
     }
     return false;
   }
   const safeDt = (Number.isFinite(delta) && delta > 0) ? Math.min(delta, 0.1) : 0;
+  const sm = beginEnemySmoothFrame(e, safeDt);
+  if (!sm) return false;
   const isContextObj = context && typeof context === 'object' && !context.isVector3;
   const now = (isContextObj && context.now) || performance.now();
   tickStage4WeaponAndShieldTimers(e, safeDt, now, context);
@@ -1052,12 +1069,11 @@ export function updateEnemyMovement(e, delta, context) {
   const activeEnemies = (isContextObj && context.activeEnemies) || [];
   const enemyIndex = (isContextObj && context.enemyIndex !== undefined) ? context.enemyIndex : -1;
 
-  // Exact distance definitions: at 420 KM per Three.js unit
-  const dist10k = WEAPON_MAX_RANGE_UNITS; // 10,000 KM (~23.8095 units)
-  const dist5k = 5000 / KM_PER_WORLD_UNIT; // 5,000 KM (~11.9048 units)
+  const dist10k = WEAPON_MAX_RANGE_UNITS;
+  const dist5k = 5000 / KM_PER_WORLD_UNIT;
   const weaponRangeEps = 0.35;
-  const forwardTilt10Deg = 10 * (Math.PI / 180); // Exact 10-degree forward dive tilt
-  const hold5kDurationMs = 1000; // Hold 1 second after leveling off at 5,000 KM
+  const forwardTilt10Deg = 10 * (Math.PI / 180);
+  const hold5kDurationMs = 1000;
   const targetZ10k = playerPos.z - dist10k;
   const spawnZ = (e.spawnPos && typeof e.spawnPos.z === 'number') ? e.spawnPos.z : -6.5;
   const baseScale = QUANTUM_DREADNOUGHT_ENEMY_SCALE;
@@ -1074,22 +1090,30 @@ export function updateEnemyMovement(e, delta, context) {
   }
 
   if (e.phase === 'RUSH_OUT' || e.maneuverState === 'RUSH_OUT') {
-    e.mesh.position.z += (e.speed || 45) * safeDt;
-    e.mesh.position.x += (playerPos.x + (e.targetScatterX || 0) * 0.25 - e.mesh.position.x) * safeDt * 0.55;
-    e.mesh.position.y += (playerPos.y + (e.targetScatterY || 0) * 0.25 - e.mesh.position.y) * safeDt * 0.55;
+    const preDist = e.mesh.position.distanceTo(playerPos);
+    const brakeT = THREE.MathUtils.clamp((preDist - dist10k) / 8.0, 0.25, 1.0);
+    const desiredRushSpeed = (e.speed || 45) * brakeT;
+    sm.rushSpeed = dampValue(sm.rushSpeed || desiredRushSpeed, desiredRushSpeed, 5.5, safeDt);
+    e.mesh.position.z += sm.rushSpeed * safeDt;
+    e.mesh.position.x = dampValue(e.mesh.position.x, playerPos.x + (e.targetScatterX || 0) * 0.25, 0.75, safeDt);
+    e.mesh.position.y = dampValue(e.mesh.position.y, playerPos.y + (e.targetScatterY || 0) * 0.25, 0.75, safeDt);
 
     const totalDist = Math.max(10, targetZ10k - spawnZ);
     const distTraveled = e.mesh.position.z - spawnZ;
     const rushProgress = THREE.MathUtils.clamp(distTraveled / totalDist, 0.0, 1.0);
     const curScale = THREE.MathUtils.lerp(0.12, baseScale, rushProgress);
-    e.mesh.scale.set(curScale, curScale, curScale);
+    dampEnemyScale(e.mesh, sm, curScale, safeDt, 7.5);
 
-    // Inter-enemy proximity detection during wormhole rush-out so enemies never collide
-    _applyStageEnemyProximityAvoidance(e, safeDt, activeEnemies, enemyIndex, playerPos, true, baseScale);
+    applySmoothProximityAvoidance(e, sm, safeDt, activeEnemies, enemyIndex, playerPos, {
+      rushMode: true,
+      defaultScale: baseScale,
+      baseMinSep: 7.8,
+      scaleMult: 4.2
+    });
 
     const preClampRushDist = e.mesh.position.distanceTo(playerPos);
-    if (preClampRushDist <= dist10k || e.mesh.position.z >= playerPos.z - 2.0) {
-      _enforceStageEnemyMinDistance(e.mesh.position, playerPos, dist10k);
+    if (preClampRushDist <= dist10k + 0.25 || e.mesh.position.z >= playerPos.z - 2.0) {
+      enforceSmoothRadialBounds(e.mesh.position, playerPos, dist10k, 0, safeDt);
       e.phase = 'SCATTER_AND_EVADE';
       e.maneuverState = 'CRUISE_10K';
       e.stoppedTime = now;
@@ -1105,7 +1129,12 @@ export function updateEnemyMovement(e, delta, context) {
     const rushDz = Math.max(5.0, playerPos.z - e.mesh.position.z);
     const rushLookYaw = THREE.MathUtils.clamp(Math.atan2(rushDx, rushDz), -0.35, 0.35);
     const rushLookPitch = THREE.MathUtils.clamp(-Math.atan2(rushDy, rushDz), -0.20, 0.20);
-    e.mesh.rotation.set(rushLookPitch, rushLookYaw, 0, 'YXZ');
+    finalizeSmoothEnemyOrientation(e, sm, safeDt, {
+      lookYaw: rushLookYaw,
+      lookPitch: rushLookPitch,
+      dynWeight: 0.35,
+      turnSpeed: 6.5
+    });
 
     const postRushDist = e.mesh.position.distanceTo(playerPos);
     e.distanceToPlayerUnits = postRushDist;
@@ -1133,7 +1162,6 @@ export function updateEnemyMovement(e, delta, context) {
     e.targetScatterY = rowSlot * cellH;
   }
 
-  // Project lateral scatter onto exact 10,000 KM / 5,000 KM combat shells
   const rawScatterX = e.targetScatterX || 0;
   const rawScatterY = e.targetScatterY || 0;
   const scatterDirLen = Math.hypot(rawScatterX, rawScatterY, dist10k) || dist10k;
@@ -1150,66 +1178,49 @@ export function updateEnemyMovement(e, delta, context) {
   const shellTargetZ10k = playerPos.z - (dist10k / scatterDirLen) * shellRadius10k;
   const shellTargetZ5k = playerPos.z - (dist10k / scatterDirLen) * dist5k;
 
-  const firingDamp = e._stage4WeaponFiring ? 0.35 : 1.0;
-  e.mesh.position.x += (screenTargetX - e.mesh.position.x) * safeDt * (2.2 * firingDamp);
-  e.mesh.position.y += (screenTargetY - e.mesh.position.y) * safeDt * (2.2 * firingDamp);
+  sm.firingDamp = dampValue(sm.firingDamp, e._stage4WeaponFiring ? 0.35 : 1.0, 6.0, safeDt);
+  const firingDamp = sm.firingDamp;
+
+  if (!sm.targetInitialized) {
+    sm.smoothTargetX = e.mesh.position.x;
+    sm.smoothTargetY = e.mesh.position.y;
+    sm.smoothTargetZ = e.mesh.position.z;
+    sm.targetInitialized = true;
+  } else {
+    sm.smoothTargetX = dampValue(sm.smoothTargetX, screenTargetX, 3.0, safeDt);
+    sm.smoothTargetY = dampValue(sm.smoothTargetY, screenTargetY, 3.0, safeDt);
+  }
 
   const t = (now - (e.stoppedTime || now)) * 0.001;
   const evaVx = Math.sin(t * (e.evaFreqX || 1.8) + (e.evaPhaseX || 0)) * (e.evaAmpX || 3.0) * firingDamp;
   const evaVy = Math.cos(t * (e.evaFreqY || 1.6) + (e.evaPhaseY || 0)) * (e.evaAmpY || 2.4) * firingDamp;
-  e.mesh.position.x += evaVx * safeDt;
-  e.mesh.position.y += evaVy * safeDt;
 
-  if (!e._stage4WeaponFiring && now >= (e.nextJukeTime || 0)) {
-    e.nextJukeTime = now + 1400 + Math.random() * 2000;
-    e.jukeEndTime = now + 350 + Math.random() * 350;
-    if (e.jukeVelocity && typeof e.jukeVelocity.set === 'function') {
-      e.jukeVelocity.set(
-        (Math.random() - 0.5) * 29.4,
-        (Math.random() - 0.5) * 21.6,
-        0
-      );
-    }
-  }
-  if (e.jukeVelocity) {
-    if (!e._stage4WeaponFiring && now < e.jukeEndTime) {
-      e.mesh.position.x += e.jukeVelocity.x * safeDt;
-      e.mesh.position.y += e.jukeVelocity.y * safeDt;
-    } else {
-      e.jukeVelocity.multiplyScalar(Math.max(0, 1.0 - safeDt * (e._stage4WeaponFiring ? 8.5 : 4.5)));
-    }
-  }
+  updateSmoothJukeVelocity(e, sm, safeDt, now, Boolean(e._stage4WeaponFiring), 27.5, 20.0);
 
-  for (let li = 0; li < laserBolts.length; li++) {
-    const lbolt = laserBolts[li];
-    if (!lbolt || !lbolt.mesh) continue;
-    const ldist = lbolt.mesh.position.distanceTo(e.mesh.position);
-    if (ldist < 3.6) {
-      const dodgeDir = new THREE.Vector3().subVectors(e.mesh.position, lbolt.mesh.position);
-      // Trigger hex hit_decal & ripple_decal shockwave only while quantum shield is still active
-      if ((e.currentShieldHits || 0) > 0) {
-        const ctrl = e.mesh.userData && (e.mesh.userData.proceduralController || e.mesh.userData.quantumDreadnought);
-        if (ctrl && typeof ctrl.triggerShieldHit === 'function' && (!e._shieldHitClearAt || now > e._shieldHitClearAt - 800)) {
-          ctrl.triggerShieldHit(new THREE.Vector3(-dodgeDir.x, -dodgeDir.y, Math.max(0.4, -dodgeDir.z)).normalize());
-          e._shieldHitClearAt = now + 1400;
-        }
+  e.mesh.position.x = dampValue(e.mesh.position.x, sm.smoothTargetX, 2.3 * firingDamp, safeDt) + (evaVx + sm.jukeVx) * safeDt;
+  e.mesh.position.y = dampValue(e.mesh.position.y, sm.smoothTargetY, 2.3 * firingDamp, safeDt) + (evaVy + sm.jukeVy) * safeDt;
+
+  updateSmoothLaserDodge(e, sm, safeDt, laserBolts, 3.6, 6.86, null, (_lbolt, bdx, bdy, bdz) => {
+    if ((e.currentShieldHits || 0) > 0) {
+      const ctrl = e.mesh.userData && (e.mesh.userData.proceduralController || e.mesh.userData.quantumDreadnought);
+      if (ctrl && typeof ctrl.triggerShieldHit === 'function' && (!e._shieldHitClearAt || now > e._shieldHitClearAt - 800)) {
+        _STAGE4_SHIELD_HIT_DIR.set(-bdx, -bdy, Math.max(0.4, -bdz)).normalize();
+        ctrl.triggerShieldHit(_STAGE4_SHIELD_HIT_DIR);
+        e._shieldHitClearAt = now + 1400;
       }
-      dodgeDir.z = 0;
-      if (dodgeDir.lengthSq() > 0.001) {
-        dodgeDir.normalize();
-        e.mesh.position.addScaledVector(dodgeDir, 6.86 * safeDt);
-      }
-      break;
     }
-  }
+  });
+
+  let desiredScale = baseScale;
 
   switch (e.maneuverState) {
     case 'CRUISE_10K': {
-      e.mesh.position.z += (shellTargetZ10k - e.mesh.position.z) * safeDt * 3.4;
-      e.forwardTiltProgress = Math.max(0.0, (e.forwardTiltProgress || 0.0) - safeDt * 3.5);
+      sm.smoothTargetZ = dampValue(sm.smoothTargetZ, shellTargetZ10k, 4.0, safeDt);
+      e.mesh.position.z = dampValue(e.mesh.position.z, sm.smoothTargetZ, 3.4, safeDt);
+      e.forwardTiltProgress = dampValue(e.forwardTiltProgress || 0.0, 0.0, 4.5, safeDt);
       e.levelPitchProgress = 1.0 - e.forwardTiltProgress;
       e.isLevel = e.forwardTiltProgress <= 0.05;
-      e.mesh.scale.set(baseScale, baseScale, baseScale);
+      desiredScale = baseScale;
 
       if (now >= (e.nextDive5kTime || 0)) {
         if (Math.random() < 0.54) {
@@ -1227,11 +1238,12 @@ export function updateEnemyMovement(e, delta, context) {
     }
     case 'LEVELING_OFF':
     case 'LEVEL_FIRING': {
-      e.mesh.position.z += (shellTargetZ10k - e.mesh.position.z) * safeDt * 3.4;
-      e.forwardTiltProgress = 0.0;
-      e.levelPitchProgress = 1.0;
+      sm.smoothTargetZ = dampValue(sm.smoothTargetZ, shellTargetZ10k, 4.0, safeDt);
+      e.mesh.position.z = dampValue(e.mesh.position.z, sm.smoothTargetZ, 3.4, safeDt);
+      e.forwardTiltProgress = dampValue(e.forwardTiltProgress || 0.0, 0.0, 5.5, safeDt);
+      e.levelPitchProgress = 1.0 - e.forwardTiltProgress;
       e.isLevel = true;
-      e.mesh.scale.set(baseScale, baseScale, baseScale);
+      desiredScale = baseScale;
       if (!e.hasFiredThisLevel) {
         e.hasFiredThisLevel = true;
         fireEnemyWeapon(e, context);
@@ -1243,13 +1255,13 @@ export function updateEnemyMovement(e, delta, context) {
       break;
     }
     case 'TILTING_FORWARD': {
-      // Randomly triggered: tilt 10 degrees forward before flying inward to 5,000 KM
-      e.mesh.position.z += (shellTargetZ10k - e.mesh.position.z) * safeDt * 3.4;
-      e.forwardTiltProgress = Math.min(1.0, (e.forwardTiltProgress || 0.0) + safeDt * 3.5);
+      sm.smoothTargetZ = dampValue(sm.smoothTargetZ, shellTargetZ10k, 4.0, safeDt);
+      e.mesh.position.z = dampValue(e.mesh.position.z, sm.smoothTargetZ, 3.4, safeDt);
+      e.forwardTiltProgress = dampValue(e.forwardTiltProgress || 0.0, 1.0, 5.2, safeDt);
       e.levelPitchProgress = 1.0 - e.forwardTiltProgress;
       e.isLevel = false;
-      e.mesh.scale.set(baseScale, baseScale, baseScale);
-      if (e.forwardTiltProgress >= 0.98) {
+      desiredScale = baseScale;
+      if (e.forwardTiltProgress >= 0.94) {
         e.forwardTiltProgress = 1.0;
         e.levelPitchProgress = 0.0;
         e.maneuverState = 'ADVANCE_5K';
@@ -1257,31 +1269,28 @@ export function updateEnemyMovement(e, delta, context) {
       break;
     }
     case 'ADVANCE_5K': {
-      // Fly forward to within 5,000 KM while tilted 10 degrees forward
-      e.forwardTiltProgress = 1.0;
-      e.levelPitchProgress = 0.0;
+      e.forwardTiltProgress = dampValue(e.forwardTiltProgress || 1.0, 1.0, 6.0, safeDt);
+      e.levelPitchProgress = 1.0 - e.forwardTiltProgress;
       e.isLevel = false;
-      e.mesh.position.z += (shellTargetZ5k - e.mesh.position.z) * safeDt * 3.6;
+      sm.smoothTargetZ = dampValue(sm.smoothTargetZ, shellTargetZ5k, 4.2, safeDt);
+      e.mesh.position.z = dampValue(e.mesh.position.z, sm.smoothTargetZ, 3.5, safeDt);
       const zSpan5k = Math.max(0.5, shellTargetZ5k - shellTargetZ10k);
       const advanceProgress = THREE.MathUtils.clamp((e.mesh.position.z - shellTargetZ10k) / zSpan5k, 0.0, 1.0);
-      const curScale = baseScale * (1.0 + 0.02 * advanceProgress);
-      e.mesh.scale.set(curScale, curScale, curScale);
+      desiredScale = baseScale * (1.0 + 0.02 * advanceProgress);
       const curDist5kCheck = e.mesh.position.distanceTo(playerPos);
-      if (curDist5kCheck <= dist5k + 0.08 || Math.abs(shellTargetZ5k - e.mesh.position.z) < 0.08) {
-        e.mesh.position.z = shellTargetZ5k;
+      if (curDist5kCheck <= dist5k + 0.22 || Math.abs(shellTargetZ5k - e.mesh.position.z) < 0.22) {
         e.maneuverState = 'LEVELING_OFF_5K';
         e.hasFiredThisLevel = false;
       }
       break;
     }
     case 'LEVELING_OFF_5K': {
-      // Level off from 10 degrees forward tilt to 0 degrees upon reaching 5,000 KM
-      e.mesh.position.z += (shellTargetZ5k - e.mesh.position.z) * safeDt * 3.6;
-      e.forwardTiltProgress = Math.max(0.0, (e.forwardTiltProgress || 1.0) - safeDt * 4.0);
+      sm.smoothTargetZ = dampValue(sm.smoothTargetZ, shellTargetZ5k, 4.2, safeDt);
+      e.mesh.position.z = dampValue(e.mesh.position.z, sm.smoothTargetZ, 3.6, safeDt);
+      e.forwardTiltProgress = dampValue(e.forwardTiltProgress || 1.0, 0.0, 5.5, safeDt);
       e.levelPitchProgress = 1.0 - e.forwardTiltProgress;
-      const curScale = baseScale * 1.02;
-      e.mesh.scale.set(curScale, curScale, curScale);
-      if (e.forwardTiltProgress <= 0.02) {
+      desiredScale = baseScale * 1.02;
+      if (e.forwardTiltProgress <= 0.06) {
         e.forwardTiltProgress = 0.0;
         e.levelPitchProgress = 1.0;
         e.isLevel = true;
@@ -1296,32 +1305,28 @@ export function updateEnemyMovement(e, delta, context) {
     }
     case 'LEVEL_FIRING_5K':
     case 'HOLD_5K': {
-      // Hold level at 5,000 KM for 1 second, then fly back to 10,000 KM
-      e.forwardTiltProgress = 0.0;
-      e.levelPitchProgress = 1.0;
+      e.forwardTiltProgress = dampValue(e.forwardTiltProgress || 0.0, 0.0, 6.0, safeDt);
+      e.levelPitchProgress = 1.0 - e.forwardTiltProgress;
       e.isLevel = true;
-      e.mesh.position.z += (shellTargetZ5k - e.mesh.position.z) * safeDt * 3.6;
-      const curScale = baseScale * 1.02;
-      e.mesh.scale.set(curScale, curScale, curScale);
+      sm.smoothTargetZ = dampValue(sm.smoothTargetZ, shellTargetZ5k, 4.2, safeDt);
+      e.mesh.position.z = dampValue(e.mesh.position.z, sm.smoothTargetZ, 3.6, safeDt);
+      desiredScale = baseScale * 1.02;
       if (now >= (e.hold5kEndTime || 0)) {
         e.maneuverState = 'RETREAT_10K';
       }
       break;
     }
     case 'RETREAT_10K': {
-      // Fly level back to 10,000 KM standoff
-      e.forwardTiltProgress = 0.0;
-      e.levelPitchProgress = 1.0;
+      e.forwardTiltProgress = dampValue(e.forwardTiltProgress || 0.0, 0.0, 6.0, safeDt);
+      e.levelPitchProgress = 1.0 - e.forwardTiltProgress;
       e.isLevel = true;
-      e.mesh.position.z += (shellTargetZ10k - e.mesh.position.z) * safeDt * 3.0;
+      sm.smoothTargetZ = dampValue(sm.smoothTargetZ, shellTargetZ10k, 3.6, safeDt);
+      e.mesh.position.z = dampValue(e.mesh.position.z, sm.smoothTargetZ, 3.0, safeDt);
       const zSpanRetreat = Math.max(0.5, shellTargetZ5k - shellTargetZ10k);
       const retreatProgress = THREE.MathUtils.clamp((shellTargetZ5k - e.mesh.position.z) / zSpanRetreat, 0.0, 1.0);
-      const curScale = baseScale * (1.02 - 0.02 * retreatProgress);
-      e.mesh.scale.set(curScale, curScale, curScale);
+      desiredScale = baseScale * (1.02 - 0.02 * retreatProgress);
       const curRetreatDist = e.mesh.position.distanceTo(playerPos);
-      if (curRetreatDist >= dist10k - 0.08 || Math.abs(shellTargetZ10k - e.mesh.position.z) < 0.08) {
-        e.mesh.position.z = shellTargetZ10k;
-        e.mesh.scale.set(baseScale, baseScale, baseScale);
+      if (curRetreatDist >= dist10k - 0.22 || Math.abs(shellTargetZ10k - e.mesh.position.z) < 0.22) {
         e.maneuverState = 'CRUISE_10K';
         e.nextDive5kTime = now + 3570 + Math.random() * 6120;
         e.nextLevelTime = now + 1836 + Math.random() * 3264;
@@ -1337,10 +1342,15 @@ export function updateEnemyMovement(e, delta, context) {
     }
   }
 
-  // Inter-enemy proximity detection & tangential avoidance (never run into each other)
-  _applyStageEnemyProximityAvoidance(e, safeDt, activeEnemies, enemyIndex, playerPos, false, baseScale);
+  dampEnemyScale(e.mesh, sm, desiredScale, safeDt, 7.0);
 
-  // Strict minimum distance enforcement: 10,000 KM normal, 5,000 KM during random dive
+  applySmoothProximityAvoidance(e, sm, safeDt, activeEnemies, enemyIndex, playerPos, {
+    rushMode: false,
+    defaultScale: baseScale,
+    baseMinSep: 7.8,
+    scaleMult: 4.2
+  });
+
   const isDiveInwardAllowed = (
     e.maneuverState === 'ADVANCE_5K' ||
     e.maneuverState === 'LEVELING_OFF_5K' ||
@@ -1348,34 +1358,23 @@ export function updateEnemyMovement(e, delta, context) {
     e.maneuverState === 'HOLD_5K' ||
     e.maneuverState === 'RETREAT_10K'
   );
-  _enforceStageEnemyMinDistance(e.mesh.position, playerPos, isDiveInwardAllowed ? dist5k : dist10k);
-  // Keep post-rush Stage 4 enemies within the 10,000 KM weapon range shell so tangential separation never renders them unhittable
-  _clampStageEnemyMaxDistance(e.mesh.position, playerPos, dist10k);
+  enforceSmoothRadialBounds(e.mesh.position, playerPos, isDiveInwardAllowed ? dist5k : dist10k, dist10k, safeDt);
 
   const dx = playerPos.x - e.mesh.position.x;
   const dy = playerPos.y - e.mesh.position.y;
   const dz = Math.max(5.0, playerPos.z - e.mesh.position.z);
-  const rawLookYaw = Math.atan2(dx, dz);
-  const rawLookPitch = -Math.atan2(dy, dz);
-  const gridYawStep = cellW / dist10k;
-  const gridPitchStep = cellH / dist10k;
-  const snappedYaw = Math.round(rawLookYaw / gridYawStep) * gridYawStep;
-  const snappedPitch = Math.round(rawLookPitch / gridPitchStep) * gridPitchStep;
-  const snapWeight = e._stage4WeaponFiring ? 0.0 : 0.45;
-  const lookYaw = THREE.MathUtils.clamp(THREE.MathUtils.lerp(rawLookYaw, snappedYaw, snapWeight), -0.45, 0.45);
-  const lookPitch = THREE.MathUtils.clamp(THREE.MathUtils.lerp(rawLookPitch, snappedPitch, snapWeight), -0.28, 0.28);
-
-  const jukeVx = e.jukeVelocity ? e.jukeVelocity.x : 0;
-  const jukeVy = e.jukeVelocity ? e.jukeVelocity.y : 0;
-  const netVx = (screenTargetX - e.mesh.position.x) * 1.1 + jukeVx + evaVx;
-  const netVy = (screenTargetY - e.mesh.position.y) * 1.1 + jukeVy + evaVy;
+  const lookYaw = THREE.MathUtils.clamp(Math.atan2(dx, dz), -0.45, 0.45);
+  const lookPitch = THREE.MathUtils.clamp(-Math.atan2(dy, dz), -0.28, 0.28);
   const isLeveledAt5k = (e.maneuverState === 'HOLD_5K' || e.maneuverState === 'LEVEL_FIRING_5K');
-  const dynWeight = ((e._stage4WeaponFiring || isLeveledAt5k) ? 0.18 : 1.0);
-  const roll = -THREE.MathUtils.clamp(netVx * 0.045, -0.65, 0.65) * dynWeight;
-  const yaw = lookYaw + THREE.MathUtils.clamp(-netVx * 0.02, -0.22, 0.22) * dynWeight;
-  const effectiveForwardTilt = forwardTilt10Deg * (e.forwardTiltProgress || 0.0);
-  const pitch = effectiveForwardTilt + (isLeveledAt5k ? 0.0 : (lookPitch + THREE.MathUtils.clamp(netVy * 0.035, -0.18, 0.18) * dynWeight));
-  e.mesh.rotation.set(pitch, yaw, roll, 'YXZ');
+
+  finalizeSmoothEnemyOrientation(e, sm, safeDt, {
+    lookYaw,
+    lookPitch,
+    forwardTilt: forwardTilt10Deg * (e.forwardTiltProgress || 0.0),
+    dynWeight: (e._stage4WeaponFiring || isLeveledAt5k) ? 0.18 : 1.0,
+    suppressLookPitch: isLeveledAt5k,
+    turnSpeed: 7.5
+  });
 
   const finalDistToPlayer = e.mesh.position.distanceTo(playerPos);
   e.distanceToPlayerUnits = finalDistToPlayer;

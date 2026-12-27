@@ -10,6 +10,11 @@ import {
   prewarmEnemyDestructTemplate,
   resolveEnemyDecalTemplateKey
 } from './enemy_decal_pools_0.js';
+import {
+  ensureEnemySmoothState,
+  enableEnemySmoothMotion,
+  disableEnemySmoothMotion
+} from './enemy_smooth_motion_0.js';
 
 export {
   DESTRUCT_DECAL_NAME,
@@ -549,6 +554,8 @@ export class MeshPool {
     mesh.userData.movementActive = false;
     mesh.userData.physicsActive = false;
     mesh.userData.weaponsActive = false;
+    ensureEnemySmoothState(mesh);
+    disableEnemySmoothMotion(mesh);
 
     if (typeof this.onCreate === 'function') {
       try { this.onCreate(mesh); } catch (_) {}
@@ -604,6 +611,7 @@ export class MeshPool {
     mesh.userData.movementActive = true;
     mesh.userData.physicsActive = true;
     mesh.userData.weaponsActive = true;
+    enableEnemySmoothMotion(mesh, position || mesh.position, quaternion, scale);
 
     if (typeof this.onSpawn === 'function') {
       try { this.onSpawn(mesh); } catch (_) {}
@@ -630,6 +638,7 @@ export class MeshPool {
     mesh.userData.movementActive = false;
     mesh.userData.physicsActive = false;
     mesh.userData.weaponsActive = false;
+    disableEnemySmoothMotion(mesh);
 
     this.active.delete(mesh);
     if (!this.pool.includes(mesh)) {
@@ -652,6 +661,7 @@ export class MeshPool {
       mesh.userData.movementActive = false;
       mesh.userData.physicsActive = false;
       mesh.userData.weaponsActive = false;
+      disableEnemySmoothMotion(mesh);
       if (!this.pool.includes(mesh)) {
         this.pool.push(mesh);
       }
@@ -1155,6 +1165,7 @@ export class StageObjectPool {
     mesh.userData.movementActive = false;
     mesh.userData.physicsActive = false;
     mesh.userData.weaponsActive = false;
+    disableEnemySmoothMotion(mesh);
   }
 
   spawnPlayerLaser(weaponConfig, position, quaternion = null) {

@@ -70,6 +70,19 @@ import {
   DECIMATE_DECAL_NAME,
   getOrCreateSceneDecalPoolsManager
 } from './enemy_decal_pools_0.js';
+import {
+  enableEnemySmoothMotion,
+  disableEnemySmoothMotion,
+  isEnemySmoothMotionActive,
+  dampValue,
+  beginEnemySmoothFrame,
+  dampEnemyScale,
+  updateSmoothJukeVelocity,
+  updateSmoothLaserDodge,
+  applySmoothProximityAvoidance,
+  enforceSmoothRadialBounds,
+  finalizeSmoothEnemyOrientation
+} from './enemy_smooth_motion_0.js';
 
 let fallbackSceneDecalPoolsMgr = null;
 
@@ -8632,6 +8645,7 @@ function destroyEnemyInstance(e, enemyIndex = -1, forceIgnoreRange = false) {
   triggerEnemyDestructDecal(e, deathCfg, { loop: false });
 
   e.isActive = false;
+  disableEnemySmoothMotion(e);
   if (e.mesh) {
     e.mesh.userData.inPool = true;
     e.mesh.userData.isActive = false;
@@ -11469,6 +11483,10 @@ function destroyAllRemainingEnemies(triggerExplosionFx = false) {
   }
   for (let i = active3DEnemies.length - 1; i >= 0; i--) {
     const e = active3DEnemies[i];
+    if (e) {
+      e.isActive = false;
+      disableEnemySmoothMotion(e);
+    }
     if (e && e.mesh) {
       if (e.fromPool && currentStageObjectPool) {
         if (e.mesh && e.mesh.userData && e.mesh.userData.fromProceduralEnemyPool && typeof currentStageObjectPool.despawnProceduralEnemy === 'function') {
@@ -12267,6 +12285,7 @@ function spawnEnemyWaveFromPool(forcedCount = null, waveConfig = null, enemyPool
     if (!fromPool && scene && mesh.parent !== scene) {
       scene.add(mesh);
     }
+    enableEnemySmoothMotion(enemyObj, enemyObj.spawnPos, null, 0.12);
     active3DEnemies.push(enemyObj);
     enhanceEnemySunlightReflectance(enemyObj);
     spawnedList.push(enemyObj);
@@ -12325,10 +12344,20 @@ function spawnEnemyFromWormhole() {
   if (Array.isArray(active3DEnemies) && active3DEnemies.length > 20) {
     while (active3DEnemies.length > 20) {
       const extra = active3DEnemies.pop();
-      if (extra && extra.mesh) {
+      if (extra) {
+        extra.isActive = false;
         extra.isDestroyed = true;
-        extra.mesh.visible = false;
-        extra.mesh.position.set(0, -10000, 0);
+        disableEnemySmoothMotion(extra);
+        if (extra.mesh) {
+          extra.mesh.userData = extra.mesh.userData || {};
+          extra.mesh.userData.inPool = true;
+          extra.mesh.userData.isActive = false;
+          extra.mesh.userData.movementActive = false;
+          extra.mesh.userData.physicsActive = false;
+          extra.mesh.userData.weaponsActive = false;
+          extra.mesh.visible = false;
+          extra.mesh.position.set(0, -10000, 0);
+        }
       }
     }
   }
@@ -12449,9 +12478,11 @@ function applyDefaultEnemyProximityAvoidance(e, delta, activeEnemies, enemyIndex
 }
 
 function defaultEnemyMovement(e, delta, context) {
-  // Movement logic inactive if in pool or flagged inactive
-  if (!e || !e.mesh || e.mesh.userData.inPool || e.mesh.userData.isActive === false || e.isActive === false || e.mesh.userData.movementActive === false) return false;
+  // Movement & smooth physics logic inactive if in pool or flagged inactive
+  if (!isEnemySmoothMotionActive(e)) return false;
   const safeDt = (Number.isFinite(delta) && delta > 0) ? Math.min(delta, 0.1) : 0;
+  const sm = beginEnemySmoothFrame(e, safeDt);
+  if (!sm) return false;
   const now = (context && context.now) || performance.now();
   const playerPos = (context && context.playerPos) || { x: 0, y: 0, z: 0 };
   const laserBolts = (context && context.laserBolts) || [];
@@ -12473,9 +12504,7 @@ function defaultEnemyMovement(e, delta, context) {
   const baseScale = e.baseScale || 1.3;
   const forwardTilt10Deg = ENEMY_FORWARD_TILT_10DEG_RAD; // Exact 10 deg forward dive tilt
 
-  // Requirement: Ensure custom 3D model asset maintains its front-facing orientation:
-  // recon_drone_2.8m.glb: 0 rad (rotated 90 deg CCW)
-  // drone_phase_interceptor_3.glb: Math.PI / 2 rad (rotated 180 deg CW)
+  // Ensure custom 3D model asset maintains its front-facing orientation
   if (e.mesh.userData && e.mesh.userData.loadedAsset) {
     const asset = e.mesh.userData.loadedAsset;
     const targetRotY = (asset.userData && typeof asset.userData.targetRotY === 'number')
@@ -12489,7 +12518,7 @@ function defaultEnemyMovement(e, delta, context) {
   // Initialize tactical maneuver state machine
   if (!e.maneuverState) {
     e.maneuverState = (e.phase === 'RUSH_OUT') ? 'RUSH_OUT' : 'CRUISE_10K';
-    e.forwardTiltProgress = 0.0; // 0.0 = level (0 deg), 1.0 = tilted 10 deg forward
+    e.forwardTiltProgress = 0.0;
     e.levelPitchProgress = 1.0;
     e.isLevel = true;
     e.hasFiredThisLevel = false;
@@ -12498,17 +12527,22 @@ function defaultEnemyMovement(e, delta, context) {
   }
 
   if (e.phase === 'RUSH_OUT' || e.maneuverState === 'RUSH_OUT') {
-    // Fly toward player along -combatDir, stopping strictly at 10,000 KM on the enemy's hemisphere
-    const rushStep = (e.speed || 45) * safeDt;
+    const preDist = e.mesh.position.distanceTo(playerPos);
+    const brakeT = THREE.MathUtils.clamp((preDist - dist10k) / 8.0, 0.25, 1.0);
+    const desiredRushSpeed = (e.speed || 45) * brakeT;
+    sm.rushSpeed = dampValue(sm.rushSpeed || desiredRushSpeed, desiredRushSpeed, 5.5, safeDt);
+    const rushStep = sm.rushSpeed * safeDt;
     e.mesh.position.x -= cDirX * rushStep;
     e.mesh.position.z -= cDirZ * rushStep;
+
     const rushTargetLat = (e.targetScatterX || 0) * 0.25;
     const rushTargetY = playerPos.y + (e.targetScatterY || 0) * 0.25;
     const curLat = (e.mesh.position.x - playerPos.x) * cRightX + (e.mesh.position.z - playerPos.z) * cRightZ;
-    const latDelta = (rushTargetLat - curLat) * safeDt * 0.55;
+    const nextLat = dampValue(curLat, rushTargetLat, 0.75, safeDt);
+    const latDelta = nextLat - curLat;
     e.mesh.position.x += cRightX * latDelta;
     e.mesh.position.z += cRightZ * latDelta;
-    e.mesh.position.y += (rushTargetY - e.mesh.position.y) * safeDt * 0.55;
+    e.mesh.position.y = dampValue(e.mesh.position.y, rushTargetY, 0.75, safeDt);
 
     const spawnProj = e.spawnPos
       ? ((e.spawnPos.x - playerPos.x) * cDirX + (e.spawnPos.z - playerPos.z) * cDirZ)
@@ -12518,15 +12552,19 @@ function defaultEnemyMovement(e, delta, context) {
     const distTraveled = spawnProj - curProj;
     const rushProgress = THREE.MathUtils.clamp(distTraveled / totalDist, 0.0, 1.0);
     const curScale = THREE.MathUtils.lerp(0.12, baseScale, rushProgress);
-    e.mesh.scale.set(curScale, curScale, curScale);
+    dampEnemyScale(e.mesh, sm, curScale, safeDt, 7.5);
 
-    // Inter-enemy proximity detection during rush-out so enemies never collide
-    applyDefaultEnemyProximityAvoidance(e, safeDt, activeEnemies, enemyIndex, playerPos, true, 6.0, 3.2);
+    applySmoothProximityAvoidance(e, sm, safeDt, activeEnemies, enemyIndex, playerPos, {
+      rushMode: true,
+      defaultScale: baseScale,
+      baseMinSep: 6.0,
+      scaleMult: 3.2
+    });
 
     const preClampRushDist = e.mesh.position.distanceTo(playerPos);
     const postAvoidProj = (e.mesh.position.x - playerPos.x) * cDirX + (e.mesh.position.z - playerPos.z) * cDirZ;
-    if (preClampRushDist <= dist10k || postAvoidProj <= 2.0) {
-      enforceEnemyMinDistanceToPlayer(e.mesh.position, playerPos, dist10k, combatDirVec);
+    if (preClampRushDist <= dist10k + 0.25 || postAvoidProj <= 2.0) {
+      enforceSmoothRadialBounds(e.mesh.position, playerPos, dist10k, 0, safeDt, combatDirVec);
       e.phase = 'SCATTER_AND_EVADE';
       e.maneuverState = 'CRUISE_10K';
       e.stoppedTime = now;
@@ -12544,7 +12582,13 @@ function defaultEnemyMovement(e, delta, context) {
     const rushLocalDepth = Math.max(5.0, rToPx * (-cDirX) + rToPz * (-cDirZ));
     const rushLookYaw = baseFacingYaw + THREE.MathUtils.clamp(Math.atan2(rushLocalRight, rushLocalDepth), -0.35, 0.35);
     const rushLookPitch = THREE.MathUtils.clamp(-Math.atan2(rToPy, rushLocalDepth), -0.20, 0.20);
-    e.mesh.rotation.set(rushLookPitch, rushLookYaw, 0, 'YXZ');
+    finalizeSmoothEnemyOrientation(e, sm, safeDt, {
+      combatDir: combatDirVec,
+      lookYaw: rushLookYaw,
+      lookPitch: rushLookPitch,
+      dynWeight: 0.35,
+      turnSpeed: 6.5
+    });
 
     const postRushDist = e.mesh.position.distanceTo(playerPos);
     e.distanceToPlayerUnits = postRushDist;
@@ -12553,7 +12597,7 @@ function defaultEnemyMovement(e, delta, context) {
     return true;
   }
 
-  // --- Dynamic Evasive Maneuvers & Snap Grid Screen Scatter Targeting ---
+  // --- Dynamic Smooth Evasive Maneuvers & Screen Scatter Targeting ---
   const grid = (context && context.snapGrid) || (typeof window !== 'undefined' && window.snapGrid);
   const cols = (grid && grid.cols) ? grid.cols : 15;
   const rows = (grid && grid.rows) ? grid.rows : 7;
@@ -12571,7 +12615,6 @@ function defaultEnemyMovement(e, delta, context) {
     e.targetScatterY = rowSlot * cellH;
   }
 
-  // Project lateral scatter onto exact 10,000 KM / 5,000 KM spherical combat shells along enemy's combatDir hemisphere
   const rawScatterX = e.targetScatterX || 0;
   const rawScatterY = e.targetScatterY || 0;
   const scatterDirLen = Math.hypot(rawScatterX, rawScatterY, dist10k) || dist10k;
@@ -12583,8 +12626,8 @@ function defaultEnemyMovement(e, delta, context) {
     e.maneuverState === 'HOLD_5K'
   );
   const activeShellRadius = isAt5kPhase ? dist5k : shellRadius10k;
-  const targetLatOffset = (rawScatterX / scatterDirLen) * activeShellRadius;
-  const screenTargetY = playerPos.y + (rawScatterY / scatterDirLen) * activeShellRadius;
+  const rawTargetLat = (rawScatterX / scatterDirLen) * activeShellRadius;
+  const rawTargetY = playerPos.y + (rawScatterY / scatterDirLen) * activeShellRadius;
   const targetDepth10k = (dist10k / scatterDirLen) * shellRadius10k;
   const targetDepth5k = (dist10k / scatterDirLen) * dist5k;
   const curRelX = e.mesh.position.x - playerPos.x;
@@ -12592,56 +12635,30 @@ function defaultEnemyMovement(e, delta, context) {
   const curLatOffset = curRelX * cRightX + curRelZ * cRightZ;
   let curDepthOffset = curRelX * cDirX + curRelZ * cDirZ;
 
-  // Multi-frequency sinusoidal evasive weaves
+  if (!sm.targetInitialized) {
+    sm.smoothTargetLat = curLatOffset;
+    sm.smoothTargetY = e.mesh.position.y;
+    sm.smoothTargetDepth = curDepthOffset;
+    sm.targetInitialized = true;
+  } else {
+    sm.smoothTargetLat = dampValue(sm.smoothTargetLat, rawTargetLat, 3.0, safeDt);
+    sm.smoothTargetY = dampValue(sm.smoothTargetY, rawTargetY, 3.0, safeDt);
+  }
+
+  // Multi-frequency sinusoidal evasive weaves + damped juke impulses
   const t = (now - (e.stoppedTime || now)) * 0.001;
   const evaVx = Math.sin(t * (e.evaFreqX || 1.8) + (e.evaPhaseX || 0)) * (e.evaAmpX || 3.0);
   const evaVy = Math.cos(t * (e.evaFreqY || 1.6) + (e.evaPhaseY || 0)) * (e.evaAmpY || 2.4);
 
-  let nextLatOffset = curLatOffset + (targetLatOffset - curLatOffset) * safeDt * 2.2 + evaVx * safeDt;
-  e.mesh.position.y += (screenTargetY - e.mesh.position.y) * safeDt * 2.2 + evaVy * safeDt;
+  updateSmoothJukeVelocity(e, sm, safeDt, now, false, 28.0, 20.0);
 
-  // Tactical thruster bursts / jukes (lateral evasion so radial floor stays clean)
-  if (now >= (e.nextJukeTime || 0)) {
-    e.nextJukeTime = now + 1400 + Math.random() * 2000;
-    e.jukeEndTime = now + 350 + Math.random() * 350;
-    if (e.jukeVelocity && typeof e.jukeVelocity.set === 'function') {
-      e.jukeVelocity.set(
-        (Math.random() - 0.5) * 30,
-        (Math.random() - 0.5) * 22,
-        0
-      );
-    }
-  }
-  if (e.jukeVelocity) {
-    if (now < e.jukeEndTime) {
-      nextLatOffset += e.jukeVelocity.x * safeDt;
-      e.mesh.position.y += e.jukeVelocity.y * safeDt;
-    } else {
-      e.jukeVelocity.multiplyScalar(Math.max(0, 1.0 - safeDt * 4.5));
-    }
-  }
-
-  // Apply updated lateral offset before radial state machine updates depth
+  const nextLatOffset = dampValue(curLatOffset, sm.smoothTargetLat, 2.3, safeDt) + (evaVx + sm.jukeVx) * safeDt;
+  e.mesh.position.y = dampValue(e.mesh.position.y, sm.smoothTargetY, 2.3, safeDt) + (evaVy + sm.jukeVy) * safeDt;
   e.mesh.position.x = playerPos.x + cDirX * curDepthOffset + cRightX * nextLatOffset;
   e.mesh.position.z = playerPos.z + cDirZ * curDepthOffset + cRightZ * nextLatOffset;
 
-  // Reactive dodging of incoming player laser fire
-  for (let li = 0; li < laserBolts.length; li++) {
-    const lbolt = laserBolts[li];
-    if (!lbolt || !lbolt.mesh) continue;
-    const ldist = lbolt.mesh.position.distanceTo(e.mesh.position);
-    if (ldist < 7.2) {
-      const dodgeDir = new THREE.Vector3().subVectors(e.mesh.position, lbolt.mesh.position);
-      const dodgeDepth = dodgeDir.x * cDirX + dodgeDir.z * cDirZ;
-      dodgeDir.x -= cDirX * dodgeDepth;
-      dodgeDir.z -= cDirZ * dodgeDepth;
-      if (dodgeDir.lengthSq() > 0.001) {
-        dodgeDir.normalize();
-        e.mesh.position.addScaledVector(dodgeDir, 20.0 * safeDt);
-      }
-      break;
-    }
-  }
+  // Damped reactive dodging of incoming player laser fire (zero allocations)
+  updateSmoothLaserDodge(e, sm, safeDt, laserBolts, 7.2, 18.0, combatDirVec);
 
   const syncDepthToMesh = (newDepth) => {
     const latNow = (e.mesh.position.x - playerPos.x) * cRightX + (e.mesh.position.z - playerPos.z) * cRightZ;
@@ -12651,14 +12668,17 @@ function defaultEnemyMovement(e, delta, context) {
   };
   curDepthOffset = (e.mesh.position.x - playerPos.x) * cDirX + (e.mesh.position.z - playerPos.z) * cDirZ;
 
-  // --- Tactical State Machine: Cruise & Evade at 10,000 KM, Randomly Tilt 10 deg Forward -> Fly to 5,000 KM -> Level Off -> Hold 1s -> Fly Back to 10,000 KM ---
+  let desiredScale = baseScale;
+
+  // --- Tactical State Machine: Smooth 10k <-> 5k dive & firing ---
   switch (e.maneuverState) {
     case 'CRUISE_10K': {
-      syncDepthToMesh(curDepthOffset + (targetDepth10k - curDepthOffset) * safeDt * 3.4);
-      e.forwardTiltProgress = Math.max(0.0, (e.forwardTiltProgress || 0.0) - safeDt * 3.5);
+      sm.smoothTargetDepth = dampValue(sm.smoothTargetDepth, targetDepth10k, 4.0, safeDt);
+      syncDepthToMesh(dampValue(curDepthOffset, sm.smoothTargetDepth, 3.4, safeDt));
+      e.forwardTiltProgress = dampValue(e.forwardTiltProgress || 0.0, 0.0, 4.5, safeDt);
       e.levelPitchProgress = 1.0 - e.forwardTiltProgress;
       e.isLevel = e.forwardTiltProgress <= 0.05;
-      e.mesh.scale.set(baseScale, baseScale, baseScale);
+      desiredScale = baseScale;
 
       if (now >= (e.nextDive5kTime || 0)) {
         if (Math.random() < 0.55) {
@@ -12677,11 +12697,12 @@ function defaultEnemyMovement(e, delta, context) {
 
     case 'LEVELING_OFF':
     case 'LEVEL_FIRING': {
-      syncDepthToMesh(curDepthOffset + (targetDepth10k - curDepthOffset) * safeDt * 3.4);
-      e.forwardTiltProgress = 0.0;
-      e.levelPitchProgress = 1.0;
+      sm.smoothTargetDepth = dampValue(sm.smoothTargetDepth, targetDepth10k, 4.0, safeDt);
+      syncDepthToMesh(dampValue(curDepthOffset, sm.smoothTargetDepth, 3.4, safeDt));
+      e.forwardTiltProgress = dampValue(e.forwardTiltProgress || 0.0, 0.0, 5.5, safeDt);
+      e.levelPitchProgress = 1.0 - e.forwardTiltProgress;
       e.isLevel = true;
-      e.mesh.scale.set(baseScale, baseScale, baseScale);
+      desiredScale = baseScale;
 
       if (!e.hasFiredThisLevel) {
         e.hasFiredThisLevel = true;
@@ -12699,14 +12720,14 @@ function defaultEnemyMovement(e, delta, context) {
     }
 
     case 'TILTING_FORWARD': {
-      // Smoothly tilt 10 degrees forward before flying to 5,000 KM
-      syncDepthToMesh(curDepthOffset + (targetDepth10k - curDepthOffset) * safeDt * 3.4);
-      e.forwardTiltProgress = Math.min(1.0, (e.forwardTiltProgress || 0.0) + safeDt * 3.5);
+      sm.smoothTargetDepth = dampValue(sm.smoothTargetDepth, targetDepth10k, 4.0, safeDt);
+      syncDepthToMesh(dampValue(curDepthOffset, sm.smoothTargetDepth, 3.4, safeDt));
+      e.forwardTiltProgress = dampValue(e.forwardTiltProgress || 0.0, 1.0, 5.2, safeDt);
       e.levelPitchProgress = 1.0 - e.forwardTiltProgress;
       e.isLevel = false;
-      e.mesh.scale.set(baseScale, baseScale, baseScale);
+      desiredScale = baseScale;
 
-      if (e.forwardTiltProgress >= 0.98) {
+      if (e.forwardTiltProgress >= 0.94) {
         e.forwardTiltProgress = 1.0;
         e.levelPitchProgress = 0.0;
         e.maneuverState = 'ADVANCE_5K';
@@ -12715,20 +12736,18 @@ function defaultEnemyMovement(e, delta, context) {
     }
 
     case 'ADVANCE_5K': {
-      // Fly forward while tilted 10 degrees forward to within 5,000 KM of the player
-      e.forwardTiltProgress = 1.0;
-      e.levelPitchProgress = 0.0;
+      e.forwardTiltProgress = dampValue(e.forwardTiltProgress || 1.0, 1.0, 6.0, safeDt);
+      e.levelPitchProgress = 1.0 - e.forwardTiltProgress;
       e.isLevel = false;
-      syncDepthToMesh(curDepthOffset + (targetDepth5k - curDepthOffset) * safeDt * 3.6);
+      sm.smoothTargetDepth = dampValue(sm.smoothTargetDepth, targetDepth5k, 4.2, safeDt);
+      syncDepthToMesh(dampValue(curDepthOffset, sm.smoothTargetDepth, 3.5, safeDt));
 
       const dSpan5k = Math.max(0.5, targetDepth10k - targetDepth5k);
       const advanceProgress = THREE.MathUtils.clamp((targetDepth10k - curDepthOffset) / dSpan5k, 0.0, 1.0);
-      const curScale = baseScale * (1.0 + 0.02 * advanceProgress);
-      e.mesh.scale.set(curScale, curScale, curScale);
+      desiredScale = baseScale * (1.0 + 0.02 * advanceProgress);
 
       const curDist5kCheck = e.mesh.position.distanceTo(playerPos);
-      if (curDist5kCheck <= dist5k + 0.08 || Math.abs(targetDepth5k - curDepthOffset) < 0.08) {
-        syncDepthToMesh(targetDepth5k);
+      if (curDist5kCheck <= dist5k + 0.22 || Math.abs(targetDepth5k - curDepthOffset) < 0.22) {
         e.maneuverState = 'LEVELING_OFF_5K';
         e.hasFiredThisLevel = false;
       }
@@ -12736,32 +12755,30 @@ function defaultEnemyMovement(e, delta, context) {
     }
 
     case 'LEVELING_OFF_5K': {
-      // Level off from 10-degree forward tilt to 0 degrees at 5,000 KM
-      syncDepthToMesh(curDepthOffset + (targetDepth5k - curDepthOffset) * safeDt * 3.6);
-      e.forwardTiltProgress = Math.max(0.0, (e.forwardTiltProgress || 1.0) - safeDt * 4.0);
+      sm.smoothTargetDepth = dampValue(sm.smoothTargetDepth, targetDepth5k, 4.2, safeDt);
+      syncDepthToMesh(dampValue(curDepthOffset, sm.smoothTargetDepth, 3.6, safeDt));
+      e.forwardTiltProgress = dampValue(e.forwardTiltProgress || 1.0, 0.0, 5.5, safeDt);
       e.levelPitchProgress = 1.0 - e.forwardTiltProgress;
-      const curScale = baseScale * 1.02;
-      e.mesh.scale.set(curScale, curScale, curScale);
+      desiredScale = baseScale * 1.02;
 
-      if (e.forwardTiltProgress <= 0.02) {
+      if (e.forwardTiltProgress <= 0.06) {
         e.forwardTiltProgress = 0.0;
         e.levelPitchProgress = 1.0;
         e.isLevel = true;
         e.maneuverState = 'HOLD_5K';
-        e.hold5kEndTime = now + ENEMY_HOLD_5K_DURATION_MS; // Hold 1 second after leveling off
+        e.hold5kEndTime = now + ENEMY_HOLD_5K_DURATION_MS;
       }
       break;
     }
 
     case 'LEVEL_FIRING_5K':
     case 'HOLD_5K': {
-      // Hold level at 5,000 KM for 1 second, then fly back to 10,000 KM
-      e.forwardTiltProgress = 0.0;
-      e.levelPitchProgress = 1.0;
+      e.forwardTiltProgress = dampValue(e.forwardTiltProgress || 0.0, 0.0, 6.0, safeDt);
+      e.levelPitchProgress = 1.0 - e.forwardTiltProgress;
       e.isLevel = true;
-      syncDepthToMesh(curDepthOffset + (targetDepth5k - curDepthOffset) * safeDt * 3.6);
-      const curScale = baseScale * 1.02;
-      e.mesh.scale.set(curScale, curScale, curScale);
+      sm.smoothTargetDepth = dampValue(sm.smoothTargetDepth, targetDepth5k, 4.2, safeDt);
+      syncDepthToMesh(dampValue(curDepthOffset, sm.smoothTargetDepth, 3.6, safeDt));
+      desiredScale = baseScale * 1.02;
 
       if (now >= (e.hold5kEndTime || 0)) {
         e.maneuverState = 'RETREAT_10K';
@@ -12770,21 +12787,18 @@ function defaultEnemyMovement(e, delta, context) {
     }
 
     case 'RETREAT_10K': {
-      // Fly level back to 10,000 KM from player
-      e.forwardTiltProgress = 0.0;
-      e.levelPitchProgress = 1.0;
+      e.forwardTiltProgress = dampValue(e.forwardTiltProgress || 0.0, 0.0, 6.0, safeDt);
+      e.levelPitchProgress = 1.0 - e.forwardTiltProgress;
       e.isLevel = true;
-      syncDepthToMesh(curDepthOffset + (targetDepth10k - curDepthOffset) * safeDt * 3.0);
+      sm.smoothTargetDepth = dampValue(sm.smoothTargetDepth, targetDepth10k, 3.6, safeDt);
+      syncDepthToMesh(dampValue(curDepthOffset, sm.smoothTargetDepth, 3.0, safeDt));
 
       const dSpanRetreat = Math.max(0.5, targetDepth10k - targetDepth5k);
       const retreatProgress = THREE.MathUtils.clamp((curDepthOffset - targetDepth5k) / dSpanRetreat, 0.0, 1.0);
-      const curScale = baseScale * (1.02 - 0.02 * retreatProgress);
-      e.mesh.scale.set(curScale, curScale, curScale);
+      desiredScale = baseScale * (1.02 - 0.02 * retreatProgress);
 
       const curRetreatDist = e.mesh.position.distanceTo(playerPos);
-      if (curRetreatDist >= dist10k - 0.08 || Math.abs(targetDepth10k - curDepthOffset) < 0.08) {
-        syncDepthToMesh(targetDepth10k);
-        e.mesh.scale.set(baseScale, baseScale, baseScale);
+      if (curRetreatDist >= dist10k - 0.22 || Math.abs(targetDepth10k - curDepthOffset) < 0.22) {
         e.maneuverState = 'CRUISE_10K';
         e.nextDive5kTime = now + 3500 + Math.random() * 6000;
         e.nextLevelTime = now + 1800 + Math.random() * 3200;
@@ -12801,10 +12815,17 @@ function defaultEnemyMovement(e, delta, context) {
     }
   }
 
-  // --- Inter-Enemy Proximity Detection & Tangential Separation ---
-  applyDefaultEnemyProximityAvoidance(e, safeDt, activeEnemies, enemyIndex, playerPos, false, 6.0, 3.2);
+  dampEnemyScale(e.mesh, sm, desiredScale, safeDt, 7.0);
 
-  // --- Strict Minimum Distance Enforcement (10,000 KM normal, 5,000 KM during random dive) ---
+  // Velocity-damped inter-enemy tangential separation
+  applySmoothProximityAvoidance(e, sm, safeDt, activeEnemies, enemyIndex, playerPos, {
+    rushMode: false,
+    defaultScale: baseScale,
+    baseMinSep: 6.0,
+    scaleMult: 3.2
+  });
+
+  // Smooth radial standoff enforcement (10,000 KM normal, 5,000 KM during dive)
   const isDiveInwardAllowed = (
     e.maneuverState === 'ADVANCE_5K' ||
     e.maneuverState === 'LEVELING_OFF_5K' ||
@@ -12812,41 +12833,27 @@ function defaultEnemyMovement(e, delta, context) {
     e.maneuverState === 'HOLD_5K' ||
     e.maneuverState === 'RETREAT_10K'
   );
-  enforceEnemyMinDistanceToPlayer(e.mesh.position, playerPos, isDiveInwardAllowed ? dist5k : dist10k, combatDirVec);
+  enforceSmoothRadialBounds(e.mesh.position, playerPos, isDiveInwardAllowed ? dist5k : dist10k, 0, safeDt, combatDirVec);
 
-  // --- Look-At Player Orientation & 10-Degree Forward Dive Tilt ---
+  // Smooth quaternion slerp orientation (no Euler grid snapping)
   const toPx = playerPos.x - e.mesh.position.x;
   const toPy = playerPos.y - e.mesh.position.y;
   const toPz = playerPos.z - e.mesh.position.z;
   const localRight = toPx * cRightX + toPz * cRightZ;
   const localDepth = Math.max(5.0, toPx * (-cDirX) + toPz * (-cDirZ));
-  const rawLookYaw = Math.atan2(localRight, localDepth);
-  const rawLookPitch = -Math.atan2(toPy, localDepth);
-
-  const gridYawStep = cellW / dist10k;
-  const gridPitchStep = cellH / dist10k;
-  const snappedYaw = Math.round(rawLookYaw / gridYawStep) * gridYawStep;
-  const snappedPitch = Math.round(rawLookPitch / gridPitchStep) * gridPitchStep;
-  const lookYaw = baseFacingYaw + THREE.MathUtils.clamp(THREE.MathUtils.lerp(rawLookYaw, snappedYaw, 0.45), -0.45, 0.45);
-  const lookPitch = THREE.MathUtils.clamp(THREE.MathUtils.lerp(rawLookPitch, snappedPitch, 0.45), -0.28, 0.28);
-
-  const jukeVx = e.jukeVelocity ? e.jukeVelocity.x : 0;
-  const jukeVy = e.jukeVelocity ? e.jukeVelocity.y : 0;
-  const finalLatOffset = (e.mesh.position.x - playerPos.x) * cRightX + (e.mesh.position.z - playerPos.z) * cRightZ;
-  const netVx = (targetLatOffset - finalLatOffset) * 1.1 + jukeVx + evaVx;
-  const netVy = (screenTargetY - e.mesh.position.y) * 1.1 + jukeVy + evaVy;
-
+  const lookYaw = baseFacingYaw + THREE.MathUtils.clamp(Math.atan2(localRight, localDepth), -0.45, 0.45);
+  const lookPitch = THREE.MathUtils.clamp(-Math.atan2(toPy, localDepth), -0.28, 0.28);
   const isLeveledAt5k = (e.maneuverState === 'HOLD_5K' || e.maneuverState === 'LEVEL_FIRING_5K');
-  const dynWeight = isLeveledAt5k ? 0.15 : 1.0;
-  const roll = -THREE.MathUtils.clamp(netVx * 0.045, -0.65, 0.65) * dynWeight;
-  const yaw = lookYaw + THREE.MathUtils.clamp(-netVx * 0.02, -0.22, 0.22) * dynWeight;
-  const effectiveForwardTilt = forwardTilt10Deg * (e.forwardTiltProgress || 0.0);
-  const pitch = effectiveForwardTilt + (isLeveledAt5k ? 0.0 : (lookPitch + THREE.MathUtils.clamp(netVy * 0.035, -0.18, 0.18)));
-  e.mesh.rotation.set(pitch, yaw, roll, 'YXZ');
 
-  if (e.mesh.userData && e.mesh.userData.spinRing) {
-    e.mesh.userData.spinRing.rotation.z += 6.0 * safeDt;
-  }
+  finalizeSmoothEnemyOrientation(e, sm, safeDt, {
+    combatDir: combatDirVec,
+    lookYaw,
+    lookPitch,
+    forwardTilt: forwardTilt10Deg * (e.forwardTiltProgress || 0.0),
+    dynWeight: isLeveledAt5k ? 0.15 : 1.0,
+    suppressLookPitch: isLeveledAt5k,
+    turnSpeed: 7.5
+  });
 
   const finalDistToPlayer = e.mesh.position.distanceTo(playerPos);
   e.distanceToPlayerUnits = finalDistToPlayer;
@@ -12921,8 +12928,8 @@ function updateEnemiesCombat(delta) {
     if (!state.hasStarted || state.isPaused || state.isGameOver) return;
     if (i >= active3DEnemies.length) continue;
     const e = active3DEnemies[i];
-    // Inactive pooled enemies: movement, physics, and weapon actions remain inactive
-    if (!e || !e.mesh || e.mesh.userData.inPool || e.mesh.userData.isActive === false || e.isActive === false) {
+    // Inactive pooled enemies: movement, smooth physics, and weapon actions remain inactive
+    if (!isEnemySmoothMotionActive(e)) {
       continue;
     }
     if (!Number.isFinite(e.mesh.position.x) || !Number.isFinite(e.mesh.position.y) || !Number.isFinite(e.mesh.position.z)) {
@@ -13053,6 +13060,7 @@ function updateEnemiesCombat(delta) {
     const eHemisphereProj = (e.mesh.position.x - playerPos.x) * eCdx + (e.mesh.position.z - playerPos.z) * eCdz;
     if (eHemisphereProj < -30 || distToPlayer > 400) {
       e.isActive = false;
+      disableEnemySmoothMotion(e);
       if (e.mesh) {
         e.mesh.userData.inPool = true;
         e.mesh.userData.isActive = false;

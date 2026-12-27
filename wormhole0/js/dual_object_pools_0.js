@@ -16,6 +16,10 @@
  */
 
 import * as THREE from 'three';
+import {
+  enableEnemySmoothMotion,
+  disableEnemySmoothMotion
+} from './enemy_smooth_motion_0.js';
 
 export const POOL_PARK_Y = -10000;
 export const BEHIND_CAMERA_RECYCLE_Z = 4.0; // Recycle when z > camera.z + 4m behind view
@@ -35,6 +39,9 @@ export class BaseRecyclingPool {
     obj.userData.poolName = this.poolName;
     obj.userData.poolCategory = category;
     obj.userData.poolActive = false;
+    obj.userData.movementActive = false;
+    obj.userData.physicsActive = false;
+    disableEnemySmoothMotion(obj);
     obj.visible = false;
     obj.position.set(0, POOL_PARK_Y, 0);
     if (this.scene && !obj.parent) {
@@ -49,6 +56,9 @@ export class BaseRecyclingPool {
       const it = this.items[i];
       if (!it.userData.poolActive && (!category || it.userData.poolCategory === category)) {
         it.userData.poolActive = true;
+        it.userData.movementActive = true;
+        it.userData.physicsActive = true;
+        enableEnemySmoothMotion(it, it.position, null, it.scale);
         it.visible = true;
         this.activeCount++;
         return it;
@@ -60,6 +70,9 @@ export class BaseRecyclingPool {
   release(obj) {
     if (!obj || !obj.userData || !obj.userData.poolActive) return false;
     obj.userData.poolActive = false;
+    obj.userData.movementActive = false;
+    obj.userData.physicsActive = false;
+    disableEnemySmoothMotion(obj);
     obj.visible = false;
     obj.position.set(0, POOL_PARK_Y, 0);
     if (obj.userData.velocity && obj.userData.velocity.set) {

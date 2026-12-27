@@ -8,6 +8,19 @@ import {
 } from '../js/enemy_decal_pools_0.js';
 import { syncEnemyShieldDecals } from '../js/enemy_shield_decals_0.js';
 import {
+  disableEnemySmoothMotion,
+  isEnemySmoothMotionActive,
+  dampValue,
+  beginEnemySmoothFrame,
+  dampEnemyScale,
+  updateSmoothJukeVelocity,
+  updateSmoothLaserDodge,
+  applySmoothProximityAvoidance,
+  enforceSmoothRadialBounds,
+  stepSmoothSphereDirection,
+  finalizeSmoothEnemyOrientation
+} from '../js/enemy_smooth_motion_0.js';
+import {
   createStagePool,
   SingularityCoreObjectPool,
   SingularityProceduralEnemyPool,
@@ -687,7 +700,7 @@ export function resetCenterAttackCoordinator() {
 function isEnemyAliveAndActive(enemy) {
   if (!enemy || !enemy.mesh || enemy.isActive === false) return false;
   const ud = enemy.mesh.userData;
-  if (ud && (ud.inPool || ud.isActive === false || ud.movementActive === false)) return false;
+  if (ud && (ud.inPool || ud.isActive === false || ud.movementActive === false || ud.physicsActive === false || ud.smoothMovementActive === false || ud.smoothPhysicsActive === false)) return false;
   return true;
 }
 
@@ -1391,14 +1404,17 @@ function _enforceSingularityMinDistance(pos, px, py, pz, minDistUnits) {
 }
 
 export function updateEnemyMovement(e, delta, context) {
-  if (!e || !e.mesh) return false;
-  const ud = e.mesh.userData;
-  if ((ud && (ud.inPool || ud.isActive === false || ud.movementActive === false)) || e.isActive === false) {
-    resetSingularityWeaponState(e);
+  if (!isEnemySmoothMotionActive(e)) {
+    if (e && e.mesh) {
+      disableEnemySmoothMotion(e);
+      resetSingularityWeaponState(e);
+    }
     return false;
   }
 
   const dt = (Number.isFinite(delta) && delta > 0) ? Math.min(delta, 0.1) : 0;
+  const sm = beginEnemySmoothFrame(e, dt);
+  if (!sm) return false;
   const isContextObj = context && typeof context === 'object' && !context.isVector3;
   const now = (isContextObj && context.now) || performance.now();
   tickSingularityWeaponDecalTimer(e, dt, now);
@@ -1435,27 +1451,36 @@ export function updateEnemyMovement(e, delta, context) {
     e.nextDive5kTime = now + 2800 + Math.random() * 5200;
   }
 
-  // Phase 0: Approach from wormhole mouth strictly to 10,000 KM combat shell
   if (e.phase === 'RUSH_OUT' || e.maneuverState === 'RUSH_OUT') {
     const targetZ10k = pz - DIST_10K_UNITS;
     const spawnZ = (e.spawnPos && typeof e.spawnPos.z === 'number') ? e.spawnPos.z : -6.5;
-    const rushLerp = Math.min(1.0, dt * 0.55);
 
-    pos.z += (e.speed || 45) * dt;
-    pos.x += (px + (e.targetScatterX || 0) * 0.25 - pos.x) * rushLerp;
-    pos.y += (py + (e.targetScatterY || 0) * 0.25 - pos.y) * rushLerp;
+    const preDist = Math.hypot(pos.x - px, pos.y - py, pos.z - pz);
+    const brakeT = THREE.MathUtils.clamp((preDist - DIST_10K_UNITS) / 8.0, 0.25, 1.0);
+    const desiredRushSpeed = (e.speed || 45) * brakeT;
+    sm.rushSpeed = dampValue(sm.rushSpeed || desiredRushSpeed, desiredRushSpeed, 5.5, dt);
+
+    pos.z += sm.rushSpeed * dt;
+    pos.x = dampValue(pos.x, px + (e.targetScatterX || 0) * 0.25, 0.75, dt);
+    pos.y = dampValue(pos.y, py + (e.targetScatterY || 0) * 0.25, 0.75, dt);
 
     const totalDist = Math.max(10, targetZ10k - spawnZ);
     const rushProgress = THREE.MathUtils.clamp((pos.z - spawnZ) / totalDist, 0.0, 1.0);
     const curScale = 0.12 + (baseScale - 0.12) * rushProgress;
-    e.mesh.scale.setScalar(curScale);
+    dampEnemyScale(e.mesh, sm, curScale, dt, 7.5);
 
-    // Maintain inter-enemy proximity detection while rushing out so newly spawned enemies never collide
-    resolveEnemyProximitySeparation(e, pos, dt, activeEnemies, enemyIndex, px, py, pz, 0, true);
+    applySmoothProximityAvoidance(e, sm, dt, activeEnemies, enemyIndex, playerPos, {
+      rushMode: true,
+      defaultScale: baseScale,
+      baseMinSep: MIN_ENEMY_SEPARATION_UNITS,
+      scaleMult: 4.2,
+      detectMult: ENEMY_PROXIMITY_DETECT_MULT,
+      centerPriority: true
+    });
 
     const preClampRushDist = Math.hypot(pos.x - px, pos.y - py, pos.z - pz);
-    if (preClampRushDist <= DIST_10K_UNITS || pos.z >= pz - 2.0) {
-      _enforceSingularityMinDistance(pos, px, py, pz, DIST_10K_UNITS);
+    if (preClampRushDist <= DIST_10K_UNITS + 0.25 || pos.z >= pz - 2.0) {
+      enforceSmoothRadialBounds(pos, playerPos, DIST_10K_UNITS, 0, dt);
       e.phase = 'SCATTER_AND_EVADE';
       e.maneuverState = 'CRUISE_10K';
       e._at5kTier = false;
@@ -1477,7 +1502,12 @@ export function updateEnemyMovement(e, delta, context) {
     e.fireTiltProgress = 0.0;
     e.isLevel = true;
     e.isFirePitchReady = false;
-    e.mesh.rotation.set(rushLookPitch, rushLookYaw, 0, 'YXZ');
+    finalizeSmoothEnemyOrientation(e, sm, dt, {
+      lookYaw: rushLookYaw,
+      lookPitch: rushLookPitch,
+      dynWeight: 0.35,
+      turnSpeed: 6.5
+    });
 
     const postRushDist = Math.hypot(pos.x - px, pos.y - py, pos.z - pz);
     e.distanceToPlayerUnits = postRushDist;
@@ -1488,8 +1518,6 @@ export function updateEnemyMovement(e, delta, context) {
     return true;
   }
 
-  // Randomly select one active combat enemy to fly directly to the middle of the screen to fire
-  // while retaining its distance (>= 10,000 KM) from the player.
   const activeCenterAttacker = coordinateCenterScreenAttack(e, activeEnemies, now, px, py, pz);
   const isCenterAttack = Boolean(e._centerScreenAttack);
 
@@ -1499,14 +1527,8 @@ export function updateEnemyMovement(e, delta, context) {
   const cellW = 48.8 / cols;
   const cellH = 27.5 / rows;
 
-  let screenTargetX = pos.x;
-  let screenTargetY = pos.y;
   let shellTargetZ10k = pz - SHELL_RADIUS_10K;
   let shellTargetZ5k = pz - DIST_5K_UNITS;
-  let evaVx = 0;
-  let evaVy = 0;
-  let centerBankVx = 0;
-  let centerBankVy = 0;
   let lockedCenterRadius = 0;
   let triggerFireThisFrame = false;
   let targetScale = e._at5kTier ? (baseScale * 1.02) : baseScale;
@@ -1525,12 +1547,7 @@ export function updateEnemyMovement(e, delta, context) {
     e._centerAttackDist = lockedCenterRadius;
 
     computeScreenCenterTarget(px, py, pz, lockedCenterRadius, isContextObj, context, _TMP_CENTER_POS, _TMP_CENTER_DIR);
-    screenTargetX = _TMP_CENTER_POS.x;
-    screenTargetY = _TMP_CENTER_POS.y;
-
-    if (e.jukeVelocity && typeof e.jukeVelocity.multiplyScalar === 'function') {
-      e.jukeVelocity.multiplyScalar(Math.max(0, 1.0 - dt * 10.0));
-    }
+    updateSmoothJukeVelocity(e, sm, dt, now, true, 28.0, 20.0);
 
     _TMP_CUR_DIR.set(pos.x - px, pos.y - py, pos.z - pz);
     if (_TMP_CUR_DIR.lengthSq() < 1e-6) {
@@ -1539,27 +1556,16 @@ export function updateEnemyMovement(e, delta, context) {
       _TMP_CUR_DIR.normalize();
     }
 
-    const prevX = pos.x;
-    const prevY = pos.y;
     const isApproachingCenter = (e.maneuverState === 'CENTER_APPROACH');
-    const dotToCenter = THREE.MathUtils.clamp(_TMP_CUR_DIR.dot(_TMP_CENTER_DIR), -1.0, 1.0);
-    const angleToCenter = Math.acos(dotToCenter);
-    const angularSpeed = isApproachingCenter
-      ? Math.max(1.15, angleToCenter * 4.2)
-      : Math.max(1.80, angleToCenter * 6.5);
-    const maxAngleStep = angularSpeed * dt;
+    const angLambda = isApproachingCenter ? 4.2 : 6.2;
+    const maxAngSpeed = isApproachingCenter ? 2.1 : 2.8;
+    const postAngleToCenter = stepSmoothSphereDirection(_TMP_CUR_DIR, _TMP_CENTER_DIR, dt, angLambda, maxAngSpeed, _TMP_NEXT_DIR);
 
-    stepDirectionOnSphere(_TMP_CUR_DIR, _TMP_CENTER_DIR, maxAngleStep, _TMP_NEXT_DIR);
     pos.set(
       px + _TMP_NEXT_DIR.x * lockedCenterRadius,
       py + _TMP_NEXT_DIR.y * lockedCenterRadius,
       pz + _TMP_NEXT_DIR.z * lockedCenterRadius
     );
-
-    if (dt > 1e-4) {
-      centerBankVx = THREE.MathUtils.clamp((pos.x - prevX) / dt, -30, 30);
-      centerBankVy = THREE.MathUtils.clamp((pos.y - prevY) / dt, -22, 22);
-    }
 
     const distScaleT = THREE.MathUtils.clamp(
       (SHELL_RADIUS_10K - lockedCenterRadius) / Math.max(0.5, SHELL_RADIUS_10K - DIST_5K_UNITS),
@@ -1567,30 +1573,26 @@ export function updateEnemyMovement(e, delta, context) {
       1.0
     );
     targetScale = baseScale * (1.0 + 0.02 * distScaleT);
-
-    const postDot = THREE.MathUtils.clamp(_TMP_NEXT_DIR.dot(_TMP_CENTER_DIR), -1.0, 1.0);
-    const postAngleToCenter = Math.acos(postDot);
-    e.forwardTiltProgress = 0.0;
+    e.forwardTiltProgress = dampValue(e.forwardTiltProgress || 0.0, 0.0, 6.0, dt);
 
     switch (e.maneuverState) {
       case 'CENTER_APPROACH': {
-        e.levelPitchProgress = Math.min(1.0, (e.levelPitchProgress || 0.0) + dt * LEVEL_PITCH_RATE);
-        e.fireTiltProgress = 0.0;
-        e.isLevel = e.levelPitchProgress >= 0.95;
+        e.levelPitchProgress = dampValue(e.levelPitchProgress || 0.0, 1.0, LEVEL_PITCH_RATE * 1.3, dt);
+        e.fireTiltProgress = dampValue(e.fireTiltProgress || 0.0, 0.0, FIRE_TILT_RATE * 1.3, dt);
+        e.isLevel = e.levelPitchProgress >= 0.94;
         e.isFirePitchReady = false;
         const timedOut = (now - (e._centerAttackStartTime || now)) >= CENTER_ATTACK_TIMEOUT_MS;
         if (postAngleToCenter <= CENTER_ATTACK_ARRIVAL_ANGLE_RAD || timedOut) {
           e.maneuverState = 'LEVELING_OFF';
           e.hasFiredThisLevel = false;
-          e.fireTiltProgress = 0.0;
         }
         break;
       }
       case 'LEVELING_OFF': {
-        e.levelPitchProgress = Math.min(1.0, (e.levelPitchProgress || 0.0) + dt * LEVEL_PITCH_RATE);
-        e.fireTiltProgress = 0.0;
+        e.levelPitchProgress = dampValue(e.levelPitchProgress || 0.0, 1.0, LEVEL_PITCH_RATE * 1.5, dt);
+        e.fireTiltProgress = dampValue(e.fireTiltProgress || 0.0, 0.0, FIRE_TILT_RATE * 1.5, dt);
         e.isFirePitchReady = false;
-        if (e.levelPitchProgress >= 0.995) {
+        if (e.levelPitchProgress >= 0.96) {
           e.levelPitchProgress = 1.0;
           e.isLevel = true;
           e.maneuverState = 'TILTING_TO_FIRE';
@@ -1602,8 +1604,8 @@ export function updateEnemyMovement(e, delta, context) {
       case 'TILTING_TO_FIRE': {
         e.levelPitchProgress = 1.0;
         e.isLevel = true;
-        e.fireTiltProgress = Math.min(1.0, (e.fireTiltProgress || 0.0) + dt * FIRE_TILT_RATE);
-        if (e.fireTiltProgress >= 0.995) {
+        e.fireTiltProgress = dampValue(e.fireTiltProgress || 0.0, 1.0, FIRE_TILT_RATE * 1.6, dt);
+        if (e.fireTiltProgress >= 0.95) {
           e.fireTiltProgress = 1.0;
           e.isFirePitchReady = true;
           e.maneuverState = 'LEVEL_FIRING';
@@ -1620,10 +1622,10 @@ export function updateEnemyMovement(e, delta, context) {
         e.levelPitchProgress = 1.0;
         e.isLevel = true;
         if (e._centralWeaponFiring) {
-          e.fireTiltProgress = 1.0;
+          e.fireTiltProgress = dampValue(e.fireTiltProgress || 1.0, 1.0, FIRE_TILT_RATE * 1.5, dt);
           e.isFirePitchReady = true;
         } else if (e.fireTiltProgress > 0.0) {
-          e.fireTiltProgress = Math.max(0.0, e.fireTiltProgress - dt * FIRE_TILT_RATE);
+          e.fireTiltProgress = dampValue(e.fireTiltProgress, 0.0, FIRE_TILT_RATE * 1.4, dt);
           e.isFirePitchReady = false;
         }
         if (!e._centralWeaponFiring && now >= (e.levelFireEndTime || 0)) {
@@ -1663,8 +1665,8 @@ export function updateEnemyMovement(e, delta, context) {
       e.maneuverState === 'HOLD_5K'
     );
     const activeShellRadius = isAt5kShell ? DIST_5K_UNITS : SHELL_RADIUS_10K;
-    screenTargetX = px + rawScatterX * invScatterLen * activeShellRadius;
-    screenTargetY = py + rawScatterY * invScatterLen * activeShellRadius;
+    const screenTargetX = px + rawScatterX * invScatterLen * activeShellRadius;
+    const screenTargetY = py + rawScatterY * invScatterLen * activeShellRadius;
 
     const isAimOrFireState = (
       e.maneuverState === 'LEVELING_OFF' ||
@@ -1672,56 +1674,31 @@ export function updateEnemyMovement(e, delta, context) {
       e.maneuverState === 'LEVEL_FIRING' ||
       e.maneuverState === 'HOLD_5K'
     );
-    const evadeDamp = isAimOrFireState ? 0.25 : 1.0;
-    const xyLerp = Math.min(1.0, dt * (2.2 * (isAimOrFireState ? 0.55 : 1.0)));
-    pos.x += (screenTargetX - pos.x) * xyLerp;
-    pos.y += (screenTargetY - pos.y) * xyLerp;
+    sm.firingDamp = dampValue(sm.firingDamp, isAimOrFireState ? 0.30 : 1.0, 6.0, dt);
+    const evadeDamp = sm.firingDamp;
+
+    if (!sm.targetInitialized) {
+      sm.smoothTargetX = pos.x;
+      sm.smoothTargetY = pos.y;
+      sm.smoothTargetZ = pos.z;
+      sm.targetInitialized = true;
+    } else {
+      sm.smoothTargetX = dampValue(sm.smoothTargetX, screenTargetX, 3.0, dt);
+      sm.smoothTargetY = dampValue(sm.smoothTargetY, screenTargetY, 3.0, dt);
+    }
 
     const t = (now - (e.stoppedTime || now)) * 0.001;
-    evaVx = Math.sin(t * (e.evaFreqX || 1.8) + (e.evaPhaseX || 0)) * (e.evaAmpX || 3.0) * evadeDamp;
-    evaVy = Math.cos(t * (e.evaFreqY || 1.6) + (e.evaPhaseY || 0)) * (e.evaAmpY || 2.4) * evadeDamp;
-    pos.x += evaVx * dt;
-    pos.y += evaVy * dt;
+    const evaVx = Math.sin(t * (e.evaFreqX || 1.8) + (e.evaPhaseX || 0)) * (e.evaAmpX || 3.0) * evadeDamp;
+    const evaVy = Math.cos(t * (e.evaFreqY || 1.6) + (e.evaPhaseY || 0)) * (e.evaAmpY || 2.4) * evadeDamp;
 
-    if (!isAimOrFireState && now >= (e.nextJukeTime || 0)) {
-      e.nextJukeTime = now + 1400 + Math.random() * 2000;
-      e.jukeEndTime = now + 350 + Math.random() * 350;
-      if (e.jukeVelocity && typeof e.jukeVelocity.set === 'function') {
-        e.jukeVelocity.set(
-          (Math.random() - 0.5) * 30,
-          (Math.random() - 0.5) * 22,
-          0
-        );
-      }
-    }
-    if (e.jukeVelocity) {
-      if (!isAimOrFireState && now < e.jukeEndTime) {
-        pos.x += e.jukeVelocity.x * dt;
-        pos.y += e.jukeVelocity.y * dt;
-      } else {
-        const decay = Math.max(0, 1.0 - dt * (isAimOrFireState ? 8.5 : 4.5));
-        e.jukeVelocity.multiplyScalar(decay);
-      }
-    }
+    updateSmoothJukeVelocity(e, sm, dt, now, isAimOrFireState, 28.0, 20.0);
+
+    const xyLambda = 2.3 * (isAimOrFireState ? 0.6 : 1.0);
+    pos.x = dampValue(pos.x, sm.smoothTargetX, xyLambda, dt) + (evaVx + sm.jukeVx) * dt;
+    pos.y = dampValue(pos.y, sm.smoothTargetY, xyLambda, dt) + (evaVy + sm.jukeVy) * dt;
 
     const laserBolts = (isContextObj && context.laserBolts) || [];
-    for (let li = 0, len = laserBolts.length; li < len; li++) {
-      const lbolt = laserBolts[li];
-      if (!lbolt || !lbolt.mesh) continue;
-      const bp = lbolt.mesh.position;
-      const bdx = pos.x - bp.x;
-      const bdy = pos.y - bp.y;
-      const bdz = pos.z - bp.z;
-      if (bdx * bdx + bdy * bdy + bdz * bdz < LASER_DODGE_RADIUS_SQ) {
-        const xySq = bdx * bdx + bdy * bdy;
-        if (xySq > 0.001) {
-          const dodgeStep = (7.5 * dt) / Math.sqrt(xySq);
-          pos.x += bdx * dodgeStep;
-          pos.y += bdy * dodgeStep;
-        }
-        break;
-      }
-    }
+    updateSmoothLaserDodge(e, sm, dt, laserBolts, Math.sqrt(LASER_DODGE_RADIUS_SQ), 7.5);
 
     if (activeCenterAttacker && activeCenterAttacker !== e) {
       const attackerRadius = (activeCenterAttacker._centerAttackDist > 0.1)
@@ -1735,8 +1712,9 @@ export function updateEnemyMovement(e, delta, context) {
       const laneDistSq = ldx * ldx + ldy * ldy + ldz * ldz;
       if (laneDistSq < laneClearRadius * laneClearRadius) {
         const laneDist = Math.sqrt(laneDistSq);
-        const clearFactor = (laneClearRadius - laneDist) / laneClearRadius;
-        const clearPush = clearFactor * 26.0 * dt;
+        const clearT = (laneClearRadius - laneDist) / laneClearRadius;
+        const smoothClear = clearT * clearT * (3.0 - 2.0 * clearT);
+        const clearPush = smoothClear * 20.0 * dt;
         if (laneDist > 1e-4) {
           const alongRay = (ldx * _TMP_CENTER_DIR.x + ldy * _TMP_CENTER_DIR.y + ldz * _TMP_CENTER_DIR.z);
           let cx = ldx - _TMP_CENTER_DIR.x * alongRay;
@@ -1756,14 +1734,15 @@ export function updateEnemyMovement(e, delta, context) {
     }
 
     const tierTargetZ = e._at5kTier ? shellTargetZ5k : shellTargetZ10k;
-    const tierZLerp = Math.min(1.0, dt * (e._at5kTier ? 3.6 : 3.4));
+    const tierZRate = e._at5kTier ? 3.6 : 3.4;
 
     switch (e.maneuverState) {
       case 'CRUISE_10K': {
-        pos.z += (shellTargetZ10k - pos.z) * Math.min(1.0, dt * 3.4);
-        e.forwardTiltProgress = Math.max(0.0, (e.forwardTiltProgress || 0.0) - dt * LEVEL_PITCH_RATE);
+        sm.smoothTargetZ = dampValue(sm.smoothTargetZ, shellTargetZ10k, 4.0, dt);
+        pos.z = dampValue(pos.z, sm.smoothTargetZ, 3.4, dt);
+        e.forwardTiltProgress = dampValue(e.forwardTiltProgress || 0.0, 0.0, LEVEL_PITCH_RATE * 1.3, dt);
         e.levelPitchProgress = 1.0 - e.forwardTiltProgress;
-        e.fireTiltProgress = Math.max(0.0, (e.fireTiltProgress || 0.0) - dt * FIRE_TILT_RATE);
+        e.fireTiltProgress = dampValue(e.fireTiltProgress || 0.0, 0.0, FIRE_TILT_RATE * 1.3, dt);
         e.isLevel = e.forwardTiltProgress <= 0.05;
         e.isFirePitchReady = false;
         e._at5kTier = false;
@@ -1785,12 +1764,13 @@ export function updateEnemyMovement(e, delta, context) {
         break;
       }
       case 'LEVELING_OFF': {
-        pos.z += (tierTargetZ - pos.z) * tierZLerp;
-        e.forwardTiltProgress = Math.max(0.0, (e.forwardTiltProgress || 0.0) - dt * LEVEL_PITCH_RATE);
+        sm.smoothTargetZ = dampValue(sm.smoothTargetZ, tierTargetZ, 4.0, dt);
+        pos.z = dampValue(pos.z, sm.smoothTargetZ, tierZRate, dt);
+        e.forwardTiltProgress = dampValue(e.forwardTiltProgress || 0.0, 0.0, LEVEL_PITCH_RATE * 1.4, dt);
         e.levelPitchProgress = 1.0 - e.forwardTiltProgress;
-        e.fireTiltProgress = 0.0;
+        e.fireTiltProgress = dampValue(e.fireTiltProgress || 0.0, 0.0, FIRE_TILT_RATE * 1.4, dt);
         e.isFirePitchReady = false;
-        if (e.levelPitchProgress >= 0.995) {
+        if (e.levelPitchProgress >= 0.96) {
           e.forwardTiltProgress = 0.0;
           e.levelPitchProgress = 1.0;
           e.isLevel = true;
@@ -1801,12 +1781,13 @@ export function updateEnemyMovement(e, delta, context) {
         break;
       }
       case 'TILTING_TO_FIRE': {
-        pos.z += (tierTargetZ - pos.z) * tierZLerp;
+        sm.smoothTargetZ = dampValue(sm.smoothTargetZ, tierTargetZ, 4.0, dt);
+        pos.z = dampValue(pos.z, sm.smoothTargetZ, tierZRate, dt);
         e.forwardTiltProgress = 0.0;
         e.levelPitchProgress = 1.0;
         e.isLevel = true;
-        e.fireTiltProgress = Math.min(1.0, (e.fireTiltProgress || 0.0) + dt * FIRE_TILT_RATE);
-        if (e.fireTiltProgress >= 0.995) {
+        e.fireTiltProgress = dampValue(e.fireTiltProgress || 0.0, 1.0, FIRE_TILT_RATE * 1.6, dt);
+        if (e.fireTiltProgress >= 0.95) {
           e.fireTiltProgress = 1.0;
           e.isFirePitchReady = true;
           e.maneuverState = 'LEVEL_FIRING';
@@ -1820,35 +1801,35 @@ export function updateEnemyMovement(e, delta, context) {
         break;
       }
       case 'LEVEL_FIRING': {
-        pos.z += (tierTargetZ - pos.z) * tierZLerp;
+        sm.smoothTargetZ = dampValue(sm.smoothTargetZ, tierTargetZ, 4.0, dt);
+        pos.z = dampValue(pos.z, sm.smoothTargetZ, tierZRate, dt);
         e.forwardTiltProgress = 0.0;
         e.levelPitchProgress = 1.0;
         e.isLevel = true;
         if (e._centralWeaponFiring) {
-          e.fireTiltProgress = 1.0;
+          e.fireTiltProgress = dampValue(e.fireTiltProgress || 1.0, 1.0, FIRE_TILT_RATE * 1.5, dt);
           e.isFirePitchReady = true;
         } else if (e.fireTiltProgress > 0.0) {
-          e.fireTiltProgress = Math.max(0.0, e.fireTiltProgress - dt * FIRE_TILT_RATE);
+          e.fireTiltProgress = dampValue(e.fireTiltProgress, 0.0, FIRE_TILT_RATE * 1.4, dt);
           e.isFirePitchReady = false;
         }
         if (!e._centralWeaponFiring && now >= (e.levelFireEndTime || 0)) {
           e.isFirePitchReady = false;
-          e.fireTiltProgress = 0.0;
           e.maneuverState = e._at5kTier ? 'RETREAT_10K' : 'CRUISE_10K';
           e.nextLevelTime = now + 2200 + Math.random() * 3500;
         }
         break;
       }
       case 'TILTING_FORWARD': {
-        // Randomly triggered: tilt 10 degrees forward before flying to 5,000 KM
-        pos.z += (shellTargetZ10k - pos.z) * Math.min(1.0, dt * 3.4);
-        e.fireTiltProgress = Math.max(0.0, (e.fireTiltProgress || 0.0) - dt * FIRE_TILT_RATE);
-        e.forwardTiltProgress = Math.min(1.0, (e.forwardTiltProgress || 0.0) + dt * RETURN_PITCH_RATE);
+        sm.smoothTargetZ = dampValue(sm.smoothTargetZ, shellTargetZ10k, 4.0, dt);
+        pos.z = dampValue(pos.z, sm.smoothTargetZ, 3.4, dt);
+        e.fireTiltProgress = dampValue(e.fireTiltProgress || 0.0, 0.0, FIRE_TILT_RATE * 1.4, dt);
+        e.forwardTiltProgress = dampValue(e.forwardTiltProgress || 0.0, 1.0, RETURN_PITCH_RATE * 1.4, dt);
         e.levelPitchProgress = 1.0 - e.forwardTiltProgress;
         e.isLevel = false;
         e.isFirePitchReady = false;
         targetScale = baseScale;
-        if (e.forwardTiltProgress >= 0.98) {
+        if (e.forwardTiltProgress >= 0.94) {
           e.forwardTiltProgress = 1.0;
           e.levelPitchProgress = 0.0;
           e.maneuverState = 'ADVANCE_5K';
@@ -1856,19 +1837,18 @@ export function updateEnemyMovement(e, delta, context) {
         break;
       }
       case 'ADVANCE_5K': {
-        // Fly forward to 5,000 KM while tilted 10 degrees forward
-        e.forwardTiltProgress = 1.0;
-        e.levelPitchProgress = 0.0;
+        e.forwardTiltProgress = dampValue(e.forwardTiltProgress || 1.0, 1.0, 6.0, dt);
+        e.levelPitchProgress = 1.0 - e.forwardTiltProgress;
         e.fireTiltProgress = 0.0;
         e.isLevel = false;
         e.isFirePitchReady = false;
-        pos.z += (shellTargetZ5k - pos.z) * Math.min(1.0, dt * 3.6);
+        sm.smoothTargetZ = dampValue(sm.smoothTargetZ, shellTargetZ5k, 4.2, dt);
+        pos.z = dampValue(pos.z, sm.smoothTargetZ, 3.5, dt);
         const zSpan5k = Math.max(0.5, shellTargetZ5k - shellTargetZ10k);
         const advanceProgress = THREE.MathUtils.clamp((pos.z - shellTargetZ10k) / zSpan5k, 0.0, 1.0);
         targetScale = baseScale * (1.0 + 0.02 * advanceProgress);
         const curDist5kCheck = Math.hypot(pos.x - px, pos.y - py, pos.z - pz);
-        if (advanceProgress >= 0.97 || Math.abs(shellTargetZ5k - pos.z) < 0.25 || curDist5kCheck <= DIST_5K_UNITS + 0.25) {
-          pos.z = shellTargetZ5k;
+        if (advanceProgress >= 0.96 || Math.abs(shellTargetZ5k - pos.z) < 0.25 || curDist5kCheck <= DIST_5K_UNITS + 0.25) {
           targetScale = baseScale * 1.02;
           e._at5kTier = true;
           e.maneuverState = 'LEVELING_OFF_5K';
@@ -1877,27 +1857,27 @@ export function updateEnemyMovement(e, delta, context) {
         break;
       }
       case 'LEVELING_OFF_5K': {
-        // Level off from 10-degree forward tilt to 0 degrees at 5,000 KM
-        pos.z += (shellTargetZ5k - pos.z) * Math.min(1.0, dt * 3.6);
-        e.forwardTiltProgress = Math.max(0.0, (e.forwardTiltProgress || 1.0) - dt * LEVEL_PITCH_RATE);
+        sm.smoothTargetZ = dampValue(sm.smoothTargetZ, shellTargetZ5k, 4.2, dt);
+        pos.z = dampValue(pos.z, sm.smoothTargetZ, 3.6, dt);
+        e.forwardTiltProgress = dampValue(e.forwardTiltProgress || 1.0, 0.0, LEVEL_PITCH_RATE * 1.4, dt);
         e.levelPitchProgress = 1.0 - e.forwardTiltProgress;
         e.fireTiltProgress = 0.0;
         e.isFirePitchReady = false;
         targetScale = baseScale * 1.02;
-        if (e.forwardTiltProgress <= 0.02) {
+        if (e.forwardTiltProgress <= 0.06) {
           e.forwardTiltProgress = 0.0;
           e.levelPitchProgress = 1.0;
           e.isLevel = true;
           e.maneuverState = 'HOLD_5K';
-          e.hold5kEndTime = now + HOLD_5K_DURATION_MS; // Exact 1 second hold at 5,000 KM
+          e.hold5kEndTime = now + HOLD_5K_DURATION_MS;
         }
         break;
       }
       case 'HOLD_5K': {
-        // Hold level at 5,000 KM for 1 second, then fly back to 10,000 KM
-        pos.z += (shellTargetZ5k - pos.z) * Math.min(1.0, dt * 3.6);
-        e.forwardTiltProgress = 0.0;
-        e.levelPitchProgress = 1.0;
+        sm.smoothTargetZ = dampValue(sm.smoothTargetZ, shellTargetZ5k, 4.2, dt);
+        pos.z = dampValue(pos.z, sm.smoothTargetZ, 3.6, dt);
+        e.forwardTiltProgress = dampValue(e.forwardTiltProgress || 0.0, 0.0, 6.0, dt);
+        e.levelPitchProgress = 1.0 - e.forwardTiltProgress;
         e.fireTiltProgress = 0.0;
         e.isLevel = true;
         e.isFirePitchReady = false;
@@ -1908,19 +1888,18 @@ export function updateEnemyMovement(e, delta, context) {
         break;
       }
       case 'RETREAT_10K': {
-        // Fly level back to 10,000 KM standoff
-        e.forwardTiltProgress = 0.0;
-        e.levelPitchProgress = 1.0;
+        e.forwardTiltProgress = dampValue(e.forwardTiltProgress || 0.0, 0.0, 6.0, dt);
+        e.levelPitchProgress = 1.0 - e.forwardTiltProgress;
         e.fireTiltProgress = 0.0;
         e.isLevel = true;
         e.isFirePitchReady = false;
-        pos.z += (shellTargetZ10k - pos.z) * Math.min(1.0, dt * 3.0);
+        sm.smoothTargetZ = dampValue(sm.smoothTargetZ, shellTargetZ10k, 3.6, dt);
+        pos.z = dampValue(pos.z, sm.smoothTargetZ, 3.0, dt);
         const zSpanRetreat = Math.max(0.5, shellTargetZ5k - shellTargetZ10k);
         const retreatProgress = THREE.MathUtils.clamp((shellTargetZ5k - pos.z) / zSpanRetreat, 0.0, 1.0);
         targetScale = baseScale * (1.02 - 0.02 * retreatProgress);
         const curRetreatDist = Math.hypot(pos.x - px, pos.y - py, pos.z - pz);
-        if (retreatProgress >= 0.97 || Math.abs(shellTargetZ10k - pos.z) < 0.25 || curRetreatDist >= DIST_10K_UNITS - 0.25) {
-          pos.z = shellTargetZ10k;
+        if (retreatProgress >= 0.96 || Math.abs(shellTargetZ10k - pos.z) < 0.25 || curRetreatDist >= DIST_10K_UNITS - 0.25) {
           targetScale = baseScale;
           e._at5kTier = false;
           e.maneuverState = 'CRUISE_10K';
@@ -1943,14 +1922,19 @@ export function updateEnemyMovement(e, delta, context) {
     }
   }
 
-  if (Math.abs(e.mesh.scale.x - targetScale) > 1e-4) {
-    e.mesh.scale.setScalar(targetScale);
-  }
+  dampEnemyScale(e.mesh, sm, targetScale, dt, 7.0);
 
-  // Inter-enemy proximity detection & separation
-  resolveEnemyProximitySeparation(e, pos, dt, activeEnemies, enemyIndex, px, py, pz, lockedCenterRadius, false);
+  applySmoothProximityAvoidance(e, sm, dt, activeEnemies, enemyIndex, playerPos, {
+    rushMode: false,
+    defaultScale: baseScale,
+    baseMinSep: MIN_ENEMY_SEPARATION_UNITS,
+    scaleMult: 4.2,
+    detectMult: ENEMY_PROXIMITY_DETECT_MULT,
+    lockRadius: lockedCenterRadius,
+    isSelfCenter: isCenterAttack,
+    centerPriority: true
+  });
 
-  // Strict minimum distance enforcement: 10,000 KM normal, 5,000 KM during random dive
   const isDiveInwardAllowed = (
     Boolean(e._at5kTier) ||
     e.maneuverState === 'ADVANCE_5K' ||
@@ -1958,17 +1942,12 @@ export function updateEnemyMovement(e, delta, context) {
     e.maneuverState === 'HOLD_5K' ||
     e.maneuverState === 'RETREAT_10K'
   );
-  _enforceSingularityMinDistance(pos, px, py, pz, isDiveInwardAllowed ? DIST_5K_UNITS : DIST_10K_UNITS);
+  enforceSmoothRadialBounds(pos, playerPos, isDiveInwardAllowed ? DIST_5K_UNITS : DIST_10K_UNITS, 0, dt);
 
   const forwardTiltP = e.forwardTiltProgress || 0.0;
   const fireTiltP = e.fireTiltProgress || 0.0;
   const fireTiltEase = fireTiltP * fireTiltP * (3.0 - 2.0 * fireTiltP);
   const isLeveledAt5k = (e.maneuverState === 'HOLD_5K');
-  const dynWeight = (fireTiltEase > 0.05 || isLeveledAt5k) ? 0.15 : 1.0;
-
-  let pitch;
-  let yaw;
-  let roll = 0.0;
 
   if (isCenterAttack) {
     const toPx = px - pos.x;
@@ -1978,38 +1957,33 @@ export function updateEnemyMovement(e, delta, context) {
     const centerLookYaw = (horizDist > 1e-4) ? Math.atan2(toPx, toPz) : 0.0;
     const centerLookPitch = THREE.MathUtils.clamp(-Math.atan2(toPy, Math.max(0.001, horizDist)), -1.25, 1.25);
 
-    pitch = centerLookPitch + FIRE_PITCH_TARGET_RAD * fireTiltEase;
-    yaw = centerLookYaw + FIRE_YAW_TARGET_RAD * fireTiltEase;
-    if (fireTiltEase < 0.95) {
-      const bankW = 1.0 - fireTiltEase;
-      pitch += THREE.MathUtils.clamp(centerBankVy * 0.025, -0.16, 0.16) * bankW;
-      yaw += THREE.MathUtils.clamp(-centerBankVx * 0.015, -0.18, 0.18) * bankW;
-      roll = -THREE.MathUtils.clamp(centerBankVx * 0.035, -0.55, 0.55) * bankW;
-    }
+    finalizeSmoothEnemyOrientation(e, sm, dt, {
+      lookYaw: centerLookYaw,
+      lookPitch: centerLookPitch,
+      firePitch: FIRE_PITCH_TARGET_RAD * fireTiltEase,
+      fireYaw: FIRE_YAW_TARGET_RAD * fireTiltEase,
+      dynWeight: Math.max(0.0, 1.0 - fireTiltEase),
+      bankScale: 0.030,
+      yawLeadScale: 0.014,
+      pitchLeadScale: 0.020,
+      turnSpeed: 9.5
+    });
   } else {
     const dz = Math.max(5.0, pz - pos.z);
-    const rawLookYaw = Math.atan2(px - pos.x, dz);
-    const gridYawStep = cellW / DIST_10K_UNITS;
-    const snappedYaw = Math.round(rawLookYaw / gridYawStep) * gridYawStep;
-    const lookYaw = THREE.MathUtils.clamp(rawLookYaw + (snappedYaw - rawLookYaw) * (0.45 * dynWeight), -0.45, 0.45);
+    const lookYaw = THREE.MathUtils.clamp(Math.atan2(px - pos.x, dz), -0.45, 0.45);
+    const lookPitch = THREE.MathUtils.clamp(-Math.atan2(py - pos.y, dz), -0.28, 0.28);
 
-    const rawLookPitch = -Math.atan2(py - pos.y, dz);
-    const gridPitchStep = cellH / DIST_10K_UNITS;
-    const snappedPitch = Math.round(rawLookPitch / gridPitchStep) * gridPitchStep;
-    const lookPitch = THREE.MathUtils.clamp(rawLookPitch + (snappedPitch - rawLookPitch) * 0.45, -0.28, 0.28);
-
-    const jukeVx = e.jukeVelocity ? e.jukeVelocity.x : 0;
-    const jukeVy = e.jukeVelocity ? e.jukeVelocity.y : 0;
-    const netVx = (screenTargetX - pos.x) * 1.1 + jukeVx + evaVx;
-    const netVy = (screenTargetY - pos.y) * 1.1 + jukeVy + evaVy;
-
-    const effectiveForwardTilt = BASE_PITCH_DOWN_RAD * forwardTiltP;
-    pitch = effectiveForwardTilt + FIRE_PITCH_TARGET_RAD * fireTiltEase + (isLeveledAt5k || fireTiltEase > 0.5 ? 0.0 : (lookPitch + THREE.MathUtils.clamp(netVy * 0.035, -0.18, 0.18) * dynWeight));
-    yaw = lookYaw + FIRE_YAW_TARGET_RAD * fireTiltEase + THREE.MathUtils.clamp(-netVx * 0.02, -0.22, 0.22) * dynWeight;
-    roll = -THREE.MathUtils.clamp(netVx * 0.045, -0.65, 0.65) * dynWeight;
+    finalizeSmoothEnemyOrientation(e, sm, dt, {
+      lookYaw,
+      lookPitch,
+      forwardTilt: BASE_PITCH_DOWN_RAD * forwardTiltP,
+      firePitch: FIRE_PITCH_TARGET_RAD * fireTiltEase,
+      fireYaw: FIRE_YAW_TARGET_RAD * fireTiltEase,
+      dynWeight: (fireTiltEase > 0.05 || isLeveledAt5k) ? 0.15 : 1.0,
+      suppressLookPitch: (isLeveledAt5k || fireTiltEase > 0.5),
+      turnSpeed: 7.5
+    });
   }
-
-  e.mesh.rotation.set(pitch, yaw, roll, 'YXZ');
 
   if (triggerFireThisFrame) {
     e.hasFiredThisLevel = true;

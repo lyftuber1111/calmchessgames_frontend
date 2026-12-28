@@ -942,6 +942,10 @@ export const stageConfig = {
     "enablePointerLock": false,
     "tapLeftStickSnapsToCenterAimGrid": true,
     "releaseLeftStickSnapsToCenterAimGrid": true,
+    "autoFullscreenOnLaunch": true,
+    "hideBrowserChromeInFullscreen": true,
+    "exitFullscreenOnXButton": true,
+    "exitFullscreenOnSwipeLeft": true,
     "aimGridSpeedCurve": {
       "centerMultiplier": 4.0,
       "midMultiplier": 2.0,
@@ -3868,6 +3872,34 @@ export function setupMobileLeftPadCenterSnap(engineApi) {
   return true;
 }
 
+export function setupMobileAutoFullscreen(engineApi) {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return false;
+  const controls = (stageConfig && stageConfig.controls) ? stageConfig.controls : {};
+  const enabled = controls.autoFullscreenOnLaunch !== false && controls.autoFullscreenOnLaunch !== 'false';
+  const exitOnX = controls.exitFullscreenOnXButton !== false && controls.exitFullscreenOnXButton !== 'false';
+  const exitOnSwipeLeft = controls.exitFullscreenOnSwipeLeft !== false && controls.exitFullscreenOnSwipeLeft !== 'false';
+  const cfg = {
+    enabled,
+    autoFullscreenOnLaunch: enabled,
+    exitOnX,
+    exitFullscreenOnXButton: exitOnX,
+    exitOnSwipeLeft,
+    exitFullscreenOnSwipeLeft: exitOnSwipeLeft
+  };
+
+  if (engineApi && typeof engineApi.setMobileAutoFullscreenConfig === 'function') {
+    engineApi.setMobileAutoFullscreenConfig(cfg);
+  } else if (typeof window.setMobileAutoFullscreenConfig === 'function') {
+    window.setMobileAutoFullscreenConfig(cfg);
+  } else if (window.state) {
+    window.state.mobileAutoFullscreenEnabled = enabled;
+    window.state.mobileExitFullscreenOnX = exitOnX;
+    window.state.mobileExitFullscreenOnSwipeLeft = exitOnSwipeLeft;
+  }
+
+  return enabled;
+}
+
 export function applyStage(engineApi) {
   if (!engineApi) return stageConfig;
   console.log('[Stage 1: ' + "Warp Origin" + '] Applying Mobile Profile configuration...');
@@ -4102,12 +4134,14 @@ export function applyStage(engineApi) {
 
     window.setupDesktopPointerCapture = setupDesktopPointerCapture;
     window.setupMobileLeftPadCenterSnap = setupMobileLeftPadCenterSnap;
+    window.setupMobileAutoFullscreen = setupMobileAutoFullscreen;
     if (typeof window !== 'undefined' && typeof window.applyPendingWormholeCarryoverDecals === 'function') {
       window.applyPendingWormholeCarryoverDecals();
     }
     clearCockpitDecalsIfFullDefense();
     setupDesktopPointerCapture(engineApi);
     setupMobileLeftPadCenterSnap(engineApi);
+    setupMobileAutoFullscreen(engineApi);
   }
 
   return stageConfig;
@@ -4263,6 +4297,7 @@ export default {
   restoreCockpitOverlayDecals,
   setupDesktopPointerCapture,
   setupMobileLeftPadCenterSnap,
+  setupMobileAutoFullscreen,
   createSunGraphic,
   installStageSun,
   enhanceEnemySunlightReflectance,

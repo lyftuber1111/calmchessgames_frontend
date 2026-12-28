@@ -1281,6 +1281,15 @@ const state = {
   mobileAimGridSpeedCurve: { centerMultiplier: 4.0, midMultiplier: 2.0, edgeMultiplier: 1.0 },
   lastCenterSnapTime: 0,
 
+  // Mobile Auto-Fullscreen State (Hides Chrome Border/Controls on Launch; Exit via X Button or Swipe Left)
+  mobileAutoFullscreenEnabled: null,
+  mobileExitFullscreenOnX: true,
+  mobileExitFullscreenOnSwipeLeft: true,
+  mobileFullscreenActive: false,
+  mobileImmersiveFallbackActive: false,
+  mobileFullscreenUserExited: false,
+  lastSwipeLeftFullscreenExitAt: 0,
+
   // Wormhole Nav Lock State
   isAligningToWormhole: false,
   targetYaw: 0,
@@ -6191,6 +6200,24 @@ function getEngineApi() {
       if (isMobileDev && controls.aimGridSpeedCurve && typeof controls.aimGridSpeedCurve === 'object') {
         setMobileAimGridSpeedCurve(controls.aimGridSpeedCurve);
       }
+      if (isMobileDev) {
+        const autoFs = controls.autoFullscreenOnLaunch !== undefined
+          ? (typeof parseControlBoolean === 'function' ? parseControlBoolean(controls.autoFullscreenOnLaunch, true) : (controls.autoFullscreenOnLaunch === true || controls.autoFullscreenOnLaunch === 'true'))
+          : true;
+        const exitOnX = controls.exitFullscreenOnXButton !== undefined
+          ? (typeof parseControlBoolean === 'function' ? parseControlBoolean(controls.exitFullscreenOnXButton, true) : (controls.exitFullscreenOnXButton === true || controls.exitFullscreenOnXButton === 'true'))
+          : true;
+        const exitOnSwipeLeft = controls.exitFullscreenOnSwipeLeft !== undefined
+          ? (typeof parseControlBoolean === 'function' ? parseControlBoolean(controls.exitFullscreenOnSwipeLeft, true) : (controls.exitFullscreenOnSwipeLeft === true || controls.exitFullscreenOnSwipeLeft === 'true'))
+          : true;
+        setMobileAutoFullscreenConfig({
+          enabled: autoFs,
+          exitOnX,
+          exitOnSwipeLeft
+        });
+      } else {
+        setMobileAutoFullscreenConfig({ enabled: false });
+      }
       const aimStick = document.getElementById('aim-stick-zone');
       const touchThrottle = document.getElementById('touch-throttle-zone');
       if (aimStick) aimStick.style.display = showVirtual ? 'flex' : 'none';
@@ -6218,6 +6245,11 @@ function getEngineApi() {
     setMobileAimGridSpeedCurve: (curve) => setMobileAimGridSpeedCurve(curve),
     computeMobileEdgeTaperedAimMetrics: (x, y, baseMult) => computeMobileEdgeTaperedAimMetrics(x, y, baseMult),
     snapCrosshairToCenterAimGrid: (opts = {}) => snapCrosshairToCenterAimGrid(opts),
+    setMobileAutoFullscreenConfig: (cfg) => setMobileAutoFullscreenConfig(cfg),
+    requestMobileAutoFullscreen: (reason = 'stage') => requestMobileAutoFullscreen(reason),
+    exitMobileFullscreen: (reason = 'stage') => exitMobileFullscreen(reason),
+    isMobileFullscreenActive: () => isMobileFullscreenActive(),
+    isMobileAutoFullscreenEnabled: () => isMobileAutoFullscreenEnabled(),
     getCanvasContainer: () => container,
     setSpinAudioEnabled: (enabled) => {
       if (audioMgr && typeof audioMgr.setSpinAudioEnabled === 'function') {
@@ -9656,6 +9688,348 @@ function lockLandscape() {
   if (screen.orientation && typeof screen.orientation.lock === 'function') {
     screen.orientation.lock('landscape').catch(() => {});
   }
+}
+
+// =============================================================================
+// MOBILE AUTO-FULLSCREEN CONTROLLER (CHROME BORDER & CONTROLS AUTO-HIDE)
+// Applies exclusively to the Mobile device type (all 6 mobile stage modules):
+// 1. Automatically enters fullscreen (navigationUI: 'hide') on splash launch
+//    so Chrome browser borders, address bar, and controls disappear.
+// 2. Pressing the X button (#btn-quick-exit / #btn-countdown-exit-fullscreen)
+//    exits fullscreen (pressing X again after exiting fullscreen exits the game).
+// 3. Swiping left on the viewport (outside virtual sticks/sliders/panels)
+//    exits fullscreen cleanly.
+// =============================================================================
+function isMobileDeviceTypeActive() {
+  if (currentActiveDeviceType === 'mobile') return true;
+  if (state.xrMode === 'mobile-xr') return true;
+  return false;
+}
+
+function isMobileAutoFullscreenEnabled() {
+  if (!isMobileDeviceTypeActive()) return false;
+  if (state.mobileAutoFullscreenEnabled === false) return false;
+  return true;
+}
+
+function getNativeFullscreenElement() {
+  if (typeof document === 'undefined') return null;
+  return document.fullscreenElement
+    || document.webkitFullscreenElement
+    || document.mozFullScreenElement
+    || document.msFullscreenElement
+    || null;
+}
+
+function isMobileFullscreenActive() {
+  if (!isMobileDeviceTypeActive()) return false;
+  return !!(getNativeFullscreenElement() || state.mobileImmersiveFallbackActive);
+}
+
+function syncMobileFullscreenUIState(triggerResize = false) {
+  const active = isMobileFullscreenActive();
+  const prevActive = !!state.mobileFullscreenActive;
+  state.mobileFullscreenActive = active;
+
+  if (typeof document !== 'undefined' && document.body) {
+    document.body.classList.toggle('mobile-fullscreen-active', active);
+    document.body.classList.toggle(
+      'mobile-immersive-fullscreen',
+      !!(isMobileDeviceTypeActive() && state.mobileImmersiveFallbackActive)
+    );
+  }
+
+  const btnQuickExitEl = typeof document !== 'undefined' ? document.getElementById('btn-quick-exit') : null;
+  if (btnQuickExitEl) {
+    if (active && state.mobileExitFullscreenOnX !== false) {
+      btnQuickExitEl.title = 'Exit Fullscreen (Tap again to exit game)';
+      btnQuickExitEl.setAttribute('aria-label', 'Exit Fullscreen');
+      btnQuickExitEl.dataset.fullscreenExitMode = 'true';
+    } else {
+      btnQuickExitEl.title = 'Exit Game & Return to CalmChessGames.com';
+      btnQuickExitEl.setAttribute('aria-label', 'Exit Game to CalmChessGames.com');
+      delete btnQuickExitEl.dataset.fullscreenExitMode;
+    }
+  }
+
+  if (triggerResize || prevActive !== active) {
+    try {
+      if (typeof updateMobileSnapGrid === 'function') updateMobileSnapGrid();
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new Event('resize'));
+        setTimeout(() => {
+          try {
+            if (typeof updateMobileSnapGrid === 'function') updateMobileSnapGrid();
+            window.dispatchEvent(new Event('resize'));
+          } catch (_) {}
+        }, 120);
+      }
+    } catch (_) {}
+  }
+
+  return active;
+}
+
+function setMobileAutoFullscreenConfig(cfg = {}) {
+  if (typeof cfg === 'boolean') {
+    state.mobileAutoFullscreenEnabled = cfg;
+  } else if (cfg && typeof cfg === 'object') {
+    if (cfg.enabled !== undefined) state.mobileAutoFullscreenEnabled = !!cfg.enabled;
+    if (cfg.autoFullscreenOnLaunch !== undefined) state.mobileAutoFullscreenEnabled = !!cfg.autoFullscreenOnLaunch;
+    if (cfg.exitOnX !== undefined) state.mobileExitFullscreenOnX = !!cfg.exitOnX;
+    if (cfg.exitFullscreenOnXButton !== undefined) state.mobileExitFullscreenOnX = !!cfg.exitFullscreenOnXButton;
+    if (cfg.exitOnSwipeLeft !== undefined) state.mobileExitFullscreenOnSwipeLeft = !!cfg.exitOnSwipeLeft;
+    if (cfg.exitFullscreenOnSwipeLeft !== undefined) state.mobileExitFullscreenOnSwipeLeft = !!cfg.exitFullscreenOnSwipeLeft;
+  }
+  if (!isMobileDeviceTypeActive() || state.mobileAutoFullscreenEnabled === false) {
+    state.mobileImmersiveFallbackActive = false;
+  }
+  syncMobileFullscreenUIState(false);
+  return {
+    enabled: isMobileAutoFullscreenEnabled(),
+    exitOnX: state.mobileExitFullscreenOnX !== false,
+    exitOnSwipeLeft: state.mobileExitFullscreenOnSwipeLeft !== false,
+    active: isMobileFullscreenActive()
+  };
+}
+
+function requestMobileAutoFullscreen(reason = 'splash-launch') {
+  if (!isMobileAutoFullscreenEnabled()) {
+    return Promise.resolve({ entered: false, native: false, fallback: false, reason: 'not-mobile-or-disabled' });
+  }
+  if (typeof document === 'undefined') {
+    return Promise.resolve({ entered: false, native: false, fallback: false, reason: 'no-document' });
+  }
+
+  state.mobileFullscreenUserExited = false;
+  state.mobileImmersiveFallbackActive = true;
+  syncMobileFullscreenUIState(true);
+
+  // Subtle mobile address-bar collapse nudge for browsers without native Fullscreen API
+  try {
+    if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+      window.scrollTo(0, 1);
+    }
+  } catch (_) {}
+
+  if (getNativeFullscreenElement()) {
+    lockLandscape();
+    syncMobileFullscreenUIState(true);
+    return Promise.resolve({ entered: true, native: true, fallback: false, reason });
+  }
+
+  const docEl = document.documentElement;
+  let fsPromise = null;
+  try {
+    if (docEl && typeof docEl.requestFullscreen === 'function') {
+      try {
+        fsPromise = docEl.requestFullscreen({ navigationUI: 'hide' });
+      } catch (optErr) {
+        fsPromise = docEl.requestFullscreen();
+      }
+    } else if (docEl && typeof docEl.webkitRequestFullscreen === 'function') {
+      fsPromise = docEl.webkitRequestFullscreen();
+    } else if (docEl && typeof docEl.mozRequestFullScreen === 'function') {
+      fsPromise = docEl.mozRequestFullScreen();
+    } else if (docEl && typeof docEl.msRequestFullscreen === 'function') {
+      fsPromise = docEl.msRequestFullscreen();
+    }
+  } catch (syncErr) {
+    fsPromise = null;
+  }
+
+  if (fsPromise && typeof fsPromise.then === 'function') {
+    return fsPromise.then(() => {
+      lockLandscape();
+      syncMobileFullscreenUIState(true);
+      return { entered: true, native: true, fallback: false, reason };
+    }).catch((err) => {
+      // Retry once without navigationUI option if browser rejected the options object
+      if (docEl && typeof docEl.requestFullscreen === 'function' && err && err.name === 'TypeError') {
+        try {
+          const retryP = docEl.requestFullscreen();
+          if (retryP && typeof retryP.then === 'function') {
+            return retryP.then(() => {
+              lockLandscape();
+              syncMobileFullscreenUIState(true);
+              return { entered: true, native: true, fallback: false, reason };
+            }).catch(() => {
+              syncMobileFullscreenUIState(true);
+              return { entered: true, native: false, fallback: true, reason };
+            });
+          }
+        } catch (_) {}
+      }
+      syncMobileFullscreenUIState(true);
+      return { entered: true, native: false, fallback: true, reason };
+    });
+  }
+
+  lockLandscape();
+  syncMobileFullscreenUIState(true);
+  return Promise.resolve({
+    entered: true,
+    native: !!getNativeFullscreenElement(),
+    fallback: !getNativeFullscreenElement(),
+    reason
+  });
+}
+
+function exitMobileFullscreen(reason = 'user') {
+  const wasActive = isMobileFullscreenActive();
+  const nativeEl = getNativeFullscreenElement();
+
+  state.mobileFullscreenUserExited = true;
+  state.mobileImmersiveFallbackActive = false;
+
+  const finalizeExit = () => {
+    syncMobileFullscreenUIState(true);
+    if (wasActive && typeof showToast === 'function') {
+      const msg = reason === 'swipe-left'
+        ? 'EXITED FULLSCREEN (SWIPE LEFT)'
+        : 'EXITED FULLSCREEN — TAP ✕ AGAIN TO EXIT GAME';
+      showToast(msg, 2200);
+    }
+    return { exited: wasActive || !!nativeEl, reason };
+  };
+
+  if (!nativeEl) {
+    return Promise.resolve(finalizeExit());
+  }
+
+  let exitPromise = null;
+  try {
+    if (typeof document.exitFullscreen === 'function') {
+      exitPromise = document.exitFullscreen();
+    } else if (typeof document.webkitExitFullscreen === 'function') {
+      exitPromise = document.webkitExitFullscreen();
+    } else if (typeof document.mozCancelFullScreen === 'function') {
+      exitPromise = document.mozCancelFullScreen();
+    } else if (typeof document.msExitFullscreen === 'function') {
+      exitPromise = document.msExitFullscreen();
+    }
+  } catch (_) {
+    exitPromise = null;
+  }
+
+  if (exitPromise && typeof exitPromise.then === 'function') {
+    return exitPromise.then(finalizeExit).catch(finalizeExit);
+  }
+  return Promise.resolve(finalizeExit());
+}
+
+// Keep UI synchronized if browser exits native fullscreen externally (system back / swipe / Esc)
+if (typeof document !== 'undefined') {
+  const onFullscreenChange = () => {
+    const inNative = !!getNativeFullscreenElement();
+    if (!inNative && state.mobileFullscreenActive) {
+      state.mobileImmersiveFallbackActive = false;
+      state.mobileFullscreenUserExited = true;
+    }
+    syncMobileFullscreenUIState(true);
+  };
+  document.addEventListener('fullscreenchange', onFullscreenChange);
+  document.addEventListener('webkitfullscreenchange', onFullscreenChange);
+}
+
+// Global Mobile Swipe-Left Gesture to Exit Fullscreen (Non-interfering with joysticks, throttle, drawers & buttons)
+if (typeof window !== 'undefined') {
+  const SWIPE_EXIT_IGNORE_SELECTOR = [
+    '#aim-stick-zone',
+    '#touch-stick-zone',
+    '.virtual-stick-zone',
+    '#throttle-slider-container',
+    '#custom-throttle-slider',
+    '.mobile-touch-actions',
+    '.drawer-content',
+    '.drawer-strip-handle',
+    '.top-strip-handle',
+    '.bottom-strip-handle',
+    '#weapon-wheel-overlay',
+    '#btn-quick-exit',
+    '#btn-countdown-exit-fullscreen',
+    '#btn-quick-pause',
+    'button',
+    'a',
+    'input',
+    'select',
+    'textarea',
+    'label'
+  ].join(', ');
+
+  let swipeExitTrack = null;
+
+  window.addEventListener('touchstart', (e) => {
+    if (!isMobileDeviceTypeActive() || state.mobileExitFullscreenOnSwipeLeft === false || !isMobileFullscreenActive()) {
+      swipeExitTrack = null;
+      return;
+    }
+    if (!e.touches || e.touches.length !== 1) {
+      swipeExitTrack = null;
+      return;
+    }
+    const t = e.changedTouches && e.changedTouches[0] ? e.changedTouches[0] : e.touches[0];
+    if (!t) return;
+    if (t.target && typeof t.target.closest === 'function' && t.target.closest(SWIPE_EXIT_IGNORE_SELECTOR)) {
+      swipeExitTrack = null;
+      return;
+    }
+    swipeExitTrack = {
+      id: t.identifier,
+      startX: t.clientX,
+      startY: t.clientY,
+      lastX: t.clientX,
+      lastY: t.clientY,
+      startTime: performance.now()
+    };
+  }, { passive: true });
+
+  window.addEventListener('touchmove', (e) => {
+    if (!swipeExitTrack) return;
+    if (e.touches && e.touches.length > 1) {
+      swipeExitTrack = null;
+      return;
+    }
+    for (const t of Array.from(e.changedTouches || [])) {
+      if (t.identifier === swipeExitTrack.id) {
+        swipeExitTrack.lastX = t.clientX;
+        swipeExitTrack.lastY = t.clientY;
+        break;
+      }
+    }
+  }, { passive: true });
+
+  const finishSwipeLeftCheck = (e) => {
+    if (!swipeExitTrack) return;
+    const tracked = swipeExitTrack;
+    let matched = null;
+    for (const t of Array.from(e.changedTouches || [])) {
+      if (t.identifier === tracked.id) {
+        matched = t;
+        break;
+      }
+    }
+    if (!matched) return;
+    swipeExitTrack = null;
+
+    if (!isMobileDeviceTypeActive() || state.mobileExitFullscreenOnSwipeLeft === false || !isMobileFullscreenActive()) {
+      return;
+    }
+
+    const dx = matched.clientX - tracked.startX;
+    const dy = matched.clientY - tracked.startY;
+    const elapsedMs = performance.now() - tracked.startTime;
+    const minSwipePx = Math.max(60, Math.min(100, (window.innerWidth || 844) * 0.11));
+
+    // Deliberate leftward horizontal swipe: dx <= -minSwipePx, predominantly horizontal, crisp gesture
+    if (dx <= -minSwipePx && Math.abs(dx) >= Math.abs(dy) * 1.45 && Math.abs(dy) <= 115 && elapsedMs <= 750) {
+      state.lastSwipeLeftFullscreenExitAt = performance.now();
+      exitMobileFullscreen('swipe-left');
+    }
+  };
+
+  window.addEventListener('touchend', finishSwipeLeftCheck, { passive: true });
+  window.addEventListener('touchcancel', () => { swipeExitTrack = null; }, { passive: true });
 }
 
 // =============================================================================
@@ -14761,6 +15135,10 @@ function startCountdownAndLaunchGame(isRestart = false) {
     restartGame();
     return;
   }
+  // Automatically enter mobile fullscreen (hiding Chrome border & controls) synchronously within the launch gesture
+  if (isMobileAutoFullscreenEnabled()) {
+    requestMobileAutoFullscreen('splash-launch');
+  }
   clearWormholeStageCarryoverSession();
   if (countdownTimerInterval) {
     clearInterval(countdownTimerInterval);
@@ -14856,12 +15234,18 @@ function startCountdownAndLaunchGame(isRestart = false) {
     if (btnDismissRotate) {
       btnDismissRotate.onclick = (e) => {
         if (e) e.preventDefault();
+        if (isMobileAutoFullscreenEnabled() && !state.mobileFullscreenUserExited && !getNativeFullscreenElement()) {
+          requestMobileAutoFullscreen('rotate-dismiss');
+        }
         launchAfterRotate();
       };
     }
     if (btnCloseRotateTop) {
       btnCloseRotateTop.onclick = (e) => {
         if (e) e.preventDefault();
+        if (isMobileAutoFullscreenEnabled() && !state.mobileFullscreenUserExited && !getNativeFullscreenElement()) {
+          requestMobileAutoFullscreen('rotate-dismiss');
+        }
         launchAfterRotate();
       };
     }
@@ -15015,8 +15399,14 @@ function executeMissionCountdown(isRestart = false, expectedSeq = null) {
   };
 
   if (countdownOverlay) {
-    countdownOverlay.onclick = skipCountdown;
+    countdownOverlay.onclick = (e) => {
+      if (e && e.target && e.target.closest && e.target.closest('#btn-countdown-exit-fullscreen')) return;
+      if (performance.now() - (state.lastSwipeLeftFullscreenExitAt || 0) < 350) return;
+      skipCountdown();
+    };
     countdownOverlay.ontouchend = (e) => {
+      if (e && e.target && e.target.closest && e.target.closest('#btn-countdown-exit-fullscreen')) return;
+      if (performance.now() - (state.lastSwipeLeftFullscreenExitAt || 0) < 350) return;
       if (e && e.cancelable) e.preventDefault();
       skipCountdown();
     };
@@ -17892,6 +18282,11 @@ if (typeof window !== 'undefined') {
   window.setMobileLeftPadTapCenterSnap = setMobileLeftPadTapCenterSnap;
   window.setMobileAimGridSpeedCurve = setMobileAimGridSpeedCurve;
   window.computeMobileEdgeTaperedAimMetrics = computeMobileEdgeTaperedAimMetrics;
+  window.setMobileAutoFullscreenConfig = setMobileAutoFullscreenConfig;
+  window.requestMobileAutoFullscreen = requestMobileAutoFullscreen;
+  window.exitMobileFullscreen = exitMobileFullscreen;
+  window.isMobileFullscreenActive = isMobileFullscreenActive;
+  window.isMobileAutoFullscreenEnabled = isMobileAutoFullscreenEnabled;
   window.setShowTargetGrid = setShowTargetGrid;
   window.execute180Turn = execute180Turn;
   window.cancel180Turn = cancel180Turn;
@@ -18164,14 +18559,48 @@ try {
   console.warn('[Wormhole XR] Overclock & Endgame suite init warning:', ocErr);
 }
 
-// Quick Red X Exit buttons (HUD and Splash) -> returns to calmchessgames.com
+// Quick Red X Exit buttons (HUD, Countdown Fullscreen Exit, and Splash)
+// On Mobile while in Fullscreen: pressing X exits fullscreen first; pressing X again returns to calmchessgames.com
 const btnQuickExit = document.getElementById('btn-quick-exit');
+let lastQuickExitActionAt = 0;
+const handleQuickExitAction = (e) => {
+  if (e) {
+    if (e.cancelable) e.preventDefault();
+    e.stopPropagation();
+  }
+  const now = performance.now();
+  if (now - lastQuickExitActionAt < 280) return;
+  lastQuickExitActionAt = now;
+
+  if (isMobileDeviceTypeActive() && state.mobileExitFullscreenOnX !== false && isMobileFullscreenActive()) {
+    exitMobileFullscreen('x-button');
+    return;
+  }
+  quitGame();
+};
 if (btnQuickExit) {
-  btnQuickExit.addEventListener('click', (e) => {
-    e.preventDefault();
-    quitGame();
-  });
+  btnQuickExit.addEventListener('click', handleQuickExitAction);
+  btnQuickExit.addEventListener('touchend', handleQuickExitAction, { passive: false });
 }
+
+const btnCountdownExitFullscreen = document.getElementById('btn-countdown-exit-fullscreen');
+if (btnCountdownExitFullscreen) {
+  const handleCountdownExitFs = (e) => {
+    if (e) {
+      if (e.cancelable) e.preventDefault();
+      e.stopPropagation();
+    }
+    const now = performance.now();
+    if (now - lastQuickExitActionAt < 280) return;
+    lastQuickExitActionAt = now;
+    if (isMobileDeviceTypeActive() && state.mobileExitFullscreenOnX !== false && isMobileFullscreenActive()) {
+      exitMobileFullscreen('x-button');
+    }
+  };
+  btnCountdownExitFullscreen.addEventListener('click', handleCountdownExitFs);
+  btnCountdownExitFullscreen.addEventListener('touchend', handleCountdownExitFs, { passive: false });
+}
+
 const btnSplashExit = document.getElementById('btn-splash-exit');
 if (btnSplashExit) {
   btnSplashExit.addEventListener('click', (e) => {

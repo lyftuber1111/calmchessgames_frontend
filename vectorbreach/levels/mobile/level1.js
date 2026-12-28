@@ -43,6 +43,13 @@ export const LEVEL_CONFIG = {
     "xrMode": "none",
     "passthroughAlpha": false
   },
+  "mobileFullscreen": {
+    "enabled": true,
+    "autoFullscreenOnLaunch": true,
+    "exitOnXButton": true,
+    "xButtonReturnUrl": "https://calmchessgames.com",
+    "swipeLeftTogglesFullscreen": true
+  },
   "atmosphere": {
     "fogColor": 592930,
     "cyanNeon": 61695,

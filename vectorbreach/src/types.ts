@@ -212,6 +212,25 @@ export interface LevelAtmosphere {
   wormholeRingSecondary: number;
 }
 
+export interface MobileFullscreenConfig {
+  enabled: boolean;
+  autoFullscreenOnLaunch: boolean;
+  exitOnXButton: boolean;
+  xButtonReturnUrl: string;
+  swipeLeftTogglesFullscreen: boolean;
+}
+
+export interface MobileFullscreenStateSnapshot {
+  enabled: boolean;
+  active: boolean;
+  nativeActive: boolean;
+  fallbackActive: boolean;
+  autoFullscreenOnLaunch: boolean;
+  exitOnXButton: boolean;
+  xButtonReturnUrl: string;
+  swipeLeftTogglesFullscreen: boolean;
+}
+
 export interface LevelConfig {
   levelNumber: number;
   levelName: string;
@@ -237,6 +256,7 @@ export interface LevelConfig {
     };
   };
   deviceTweaks: DeviceTweaks;
+  mobileFullscreen?: MobileFullscreenConfig;
   atmosphere: LevelAtmosphere;
   enemies: {
     regular: EnemyKind[];
@@ -428,6 +448,7 @@ export interface GameState {
   activeEnemies?: EnemySnapshot[];
   activeLaserArrays?: LaserArraySnapshot[];
   pool?: PoolStatsSnapshot;
+  mobileFullscreen?: MobileFullscreenStateSnapshot;
 }
 
 export interface GameHandle {
@@ -447,6 +468,10 @@ export interface GameHandle {
   startLevel?(level: number): void;
   triggerParry?(): boolean;
   setAim?(nx: number, ny: number): void;
+  enterMobileFullscreen?(reason?: string): Promise<unknown>;
+  exitMobileFullscreen?(reason?: string): Promise<unknown>;
+  toggleMobileFullscreen?(reason?: string): Promise<unknown>;
+  exitFullscreenAndReturnHome?(reason?: string): Promise<unknown>;
 }
 
 declare global {

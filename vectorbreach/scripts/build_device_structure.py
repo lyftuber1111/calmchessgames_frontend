@@ -427,6 +427,14 @@ def write_level_file(level_num, device):
             "boss": spec["boss"],
         },
     }
+    if device == "mobile":
+        level_config["mobileFullscreen"] = {
+            "enabled": True,
+            "autoFullscreenOnLaunch": True,
+            "exitOnXButton": True,
+            "xButtonReturnUrl": "https://calmchessgames.com",
+            "swipeLeftTogglesFullscreen": True,
+        }
 
     level_dir = ROOT / "levels" / device
     level_dir.mkdir(parents=True, exist_ok=True)

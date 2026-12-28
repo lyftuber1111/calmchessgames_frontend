@@ -12,6 +12,7 @@ import createFallbackPool from '../pools/pool_level1_desktop.js';
 import { ActiveLaserArray, LaserArraySystem } from './laserArrays';
 import { computeGridMetrics, GridMetrics, HudController } from './hud';
 import { LevelHologram } from './levelHologram';
+import { MobileFullscreenController } from './mobileFullscreen';
 import { loadHighScore, registerAutoSave, saveHighScore, setTouchGamepadControls } from './platform';
 import {
   createEmpDomeMaterial,
@@ -136,6 +137,7 @@ export class VectorBreachGame {
   private laserArraySystem!: LaserArraySystem;
   private audio = new AudioEngine();
   private hud: HudController;
+  private mobileFullscreen: MobileFullscreenController;
 
   // Viewmodels
   private viewModelRig = new THREE.Group();
@@ -445,6 +447,14 @@ export class VectorBreachGame {
       },
     });
     this.hud.setTouchMode(this.isTouchDevice);
+
+    this.mobileFullscreen = new MobileFullscreenController({
+      deviceType: this.deviceType,
+      initialConfig: this.levelConfigs[1]?.mobileFullscreen,
+      getScreen: () => this.screen,
+      onResize: () => this.handleResize(),
+      onNotify: (text, tone, duration) => this.hud.showBanner(text, tone, duration),
+    });
 
     this.bindEvents();
     this.handleResize();
@@ -832,13 +842,18 @@ export class VectorBreachGame {
       }
 
       if (e.pointerId === this.firePointerId) {
-        // Quick swipe anywhere in the open viewport also triggers directional dash dodge
+        // Quick swipe anywhere in the open viewport also triggers directional dash dodge,
+        // except deliberate leftward horizontal swipes on mobile which toggle fullscreen.
         if (!this.fireTouchSwiped) {
           const sdx = e.clientX - this.fireTouchOriginX;
           const sdy = e.clientY - this.fireTouchOriginY;
           const sdist = Math.hypot(sdx, sdy);
           const dtSwipe = this.elapsed - this.fireTouchStartTime;
-          if (sdist >= 58 && dtSwipe <= 0.2) {
+          const isMobileSwipeLeftToggle =
+            this.mobileFullscreen.isSwipeLeftToggleEnabled() &&
+            sdx < 0 &&
+            Math.abs(sdx) >= Math.abs(sdy) * 1.45;
+          if (!isMobileSwipeLeftToggle && sdist >= 58 && dtSwipe <= 0.2) {
             this.fireTouchSwiped = true;
             this.triggerDash(sdx / sdist, -sdy / sdist);
           }
@@ -1071,6 +1086,10 @@ export class VectorBreachGame {
   }
 
   startNewRun(): void {
+    const launchedFromSplash = this.screen === 'title';
+    if (launchedFromSplash) {
+      void this.mobileFullscreen.enter('splash-launch');
+    }
     this.clearEntities();
     this.resetInputPointers();
     this.screen = 'playing';
@@ -1155,6 +1174,7 @@ export class VectorBreachGame {
       this.bloomPass.radius = this.activeTweaks.bloomRadius;
       this.bloomPass.threshold = this.activeTweaks.bloomThreshold;
     }
+    this.mobileFullscreen?.applyLevelConfig(cfg?.mobileFullscreen);
 
     if (nextPool && nextPool !== this.pool) {
       // Park any remaining active objects in the outgoing level's pool at y = -10000
@@ -3276,6 +3296,7 @@ export class VectorBreachGame {
           : {}),
       })),
       pool: this.pool?.getStats(),
+      mobileFullscreen: this.mobileFullscreen?.getSnapshot(),
     };
   }
 
@@ -3337,6 +3358,18 @@ export class VectorBreachGame {
       setAim(nx: number, ny: number) {
         self.setRawAimNorm(nx, ny);
       },
+      enterMobileFullscreen(reason?: string) {
+        return self.mobileFullscreen.enter(reason);
+      },
+      exitMobileFullscreen(reason?: string) {
+        return self.mobileFullscreen.exit(reason);
+      },
+      toggleMobileFullscreen(reason?: string) {
+        return self.mobileFullscreen.toggle(reason);
+      },
+      exitFullscreenAndReturnHome(reason?: string) {
+        return self.mobileFullscreen.exitAndReturnHome(reason);
+      },
     };
     window.game = handle;
   }
@@ -3349,6 +3382,7 @@ export class VectorBreachGame {
     this.disposed = true;
     cancelAnimationFrame(this.rafId);
     this.unsubscribeAutoSave();
+    this.mobileFullscreen?.dispose();
     this.trails.dispose();
     window.removeEventListener('resize', this.handleResize);
     window.removeEventListener('keydown', this.onKeyDown);

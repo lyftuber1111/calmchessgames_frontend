@@ -2,7 +2,9 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="pillowfort:mobile-ready" content="any">
   <title>Vector Breach</title>
   <script type="importmap">
@@ -57,6 +59,7 @@
       margin: 0;
       padding: 0;
       width: 100vw;
+      width: 100dvw;
       height: 100dvh;
       overflow: hidden;
       background: #050712;
@@ -64,11 +67,95 @@
       color: #eef6ff;
     }
 
+    html:fullscreen,
+    html:-webkit-full-screen,
+    body.mobile-fullscreen-active,
+    body.mobile-immersive-fullscreen {
+      width: 100vw;
+      width: 100dvw;
+      height: 100vh;
+      height: 100dvh;
+      margin: 0;
+      padding: 0;
+      overflow: hidden;
+      background: #050712;
+    }
+
     #game-root {
       position: relative;
       width: 100vw;
+      width: 100dvw;
       height: 100dvh;
       overflow: hidden;
+    }
+
+    /* Mobile Fullscreen Exit X Button (Exits Fullscreen & Returns to CalmChessGames.com) */
+    .exit-home-btn {
+      position: fixed;
+      top: max(10px, env(safe-area-inset-top, 0px));
+      right: max(10px, env(safe-area-inset-right, 0px));
+      z-index: 35;
+      width: 36px;
+      height: 36px;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      background: rgba(40, 4, 14, 0.88);
+      border: 1.5px solid #ff1e8a;
+      border-radius: 6px;
+      color: #ff4d6d;
+      font-family: 'Audiowide', sans-serif;
+      font-size: 16px;
+      font-weight: 700;
+      line-height: 1;
+      text-decoration: none;
+      cursor: pointer;
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      box-shadow: 0 0 14px rgba(255, 30, 138, 0.48);
+      transition: transform 0.14s ease, background 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+      -webkit-tap-highlight-color: transparent;
+      pointer-events: auto;
+    }
+    html[data-device-type="mobile"] .exit-home-btn,
+    body.device-mobile .exit-home-btn {
+      display: flex;
+    }
+    .exit-home-btn:hover,
+    .exit-home-btn:active {
+      background: rgba(220, 20, 60, 0.96);
+      color: #ffffff;
+      border-color: #ffffff;
+      box-shadow: 0 0 18px rgba(255, 77, 109, 0.92);
+      transform: scale(1.05);
+    }
+    .exit-home-btn:focus-visible {
+      outline: 2px solid #ffffff;
+      outline-offset: 3px;
+    }
+    body.mobile-fullscreen-active .exit-home-btn {
+      display: flex;
+      border-color: #ff4d6d;
+      box-shadow: 0 0 16px rgba(255, 77, 109, 0.78), 0 0 10px rgba(0, 240, 255, 0.42);
+    }
+    @media (pointer: coarse) {
+      .exit-home-btn::after {
+        content: "";
+        position: absolute;
+        inset: -6px;
+      }
+    }
+    html[data-device-type="mobile"] #hud-layer .hud-top,
+    body.device-mobile #hud-layer .hud-top {
+      padding-right: 46px;
+    }
+    .mobile-only-chip {
+      display: none;
+    }
+    html[data-device-type="mobile"] .mobile-only-chip,
+    body.device-mobile .mobile-only-chip {
+      display: flex;
+      grid-column: 1 / -1;
     }
 
     #game-canvas {
@@ -338,7 +425,7 @@
     #hud-layer {
       position: absolute;
       inset: 0;
-      padding: 16px 20px;
+      padding: max(16px, env(safe-area-inset-top, 0px)) max(20px, env(safe-area-inset-right, 0px)) max(16px, env(safe-area-inset-bottom, 0px)) max(20px, env(safe-area-inset-left, 0px));
       pointer-events: none;
       z-index: 10;
       display: flex;
@@ -909,7 +996,7 @@
     }
 
     @media (max-width: 720px) {
-      #hud-layer { padding: 10px 10px; }
+      #hud-layer { padding: max(10px, env(safe-area-inset-top, 0px)) max(10px, env(safe-area-inset-right, 0px)) max(10px, env(safe-area-inset-bottom, 0px)) max(10px, env(safe-area-inset-left, 0px)); }
       .hud-top { gap: 8px; }
       .hud-plate { padding: 7px 9px; }
       .hud-left { min-width: 0; flex: 1 1 auto; max-width: 172px; gap: 5px; }
@@ -920,8 +1007,8 @@
       .wave-pill { font-size: 10px; letter-spacing: 0.9px; }
       .score-label { font-size: 9px; letter-spacing: 1.2px; }
       .score-value { font-size: 18px; }
-      .icon-btn { font-size: 10px; padding: 5px 7px; }
-      .hud-center-top { top: 102px; }
+      .icon-btn { font-size: 10px; padding: 5px 7px; white-space: nowrap; }
+      .hud-center-top { top: 126px; }
       .event-banner { font-size: 12px; letter-spacing: 1.6px; padding: 5px 12px; }
       .hud-bottom-center { gap: 6px; margin-bottom: 8px; }
       .ability-pill { padding: 5px 9px; font-size: 10px; gap: 6px; }
@@ -946,7 +1033,7 @@
       display: none;
     }
     @media (max-height: 450px) {
-      #hud-layer { padding: 8px 12px; }
+      #hud-layer { padding: max(8px, env(safe-area-inset-top, 0px)) max(12px, env(safe-area-inset-right, 0px)) max(8px, env(safe-area-inset-bottom, 0px)) max(12px, env(safe-area-inset-left, 0px)); }
       .hud-plate { padding: 6px 10px; }
       .hud-center-top { top: 92px; }
       .icon-btn { font-size: 10px; padding: 5px 8px; }
@@ -973,6 +1060,9 @@
 </head>
 <body>
   <div id="game-root">
+    <a href="https://calmchessgames.com" id="btn-exit-home" class="exit-home-btn" title="Exit Fullscreen &amp; Return to CalmChessGames.com" aria-label="Exit fullscreen and return to CalmChessGames.com">
+      <span aria-hidden="true">&#x2715;</span>
+    </a>
     <canvas id="game-canvas"></canvas>
     <div id="visor-fx"></div>
     <canvas id="aim-grid-canvas" class="hidden"></canvas>
@@ -1115,6 +1205,7 @@
           <div class="ctrl-chip"><strong>WASD / L-THUMB</strong><span>Strafe &amp; Weave Lanes</span></div>
           <div class="ctrl-chip"><strong>SHIFT / SWIPE</strong><span>Thruster Dash Dodge</span></div>
           <div class="ctrl-chip"><strong>E / Q / EMP</strong><span>EMP Shockwave Stun</span></div>
+          <div class="ctrl-chip mobile-only-chip"><strong>SWIPE LEFT / &#x2715;</strong><span>Toggle Fullscreen / Exit Home</span></div>
         </div>
         <div class="cta-row">
           <button class="primary-btn" id="btn-start" data-start="true">LAUNCH INTERCEPTOR</button>

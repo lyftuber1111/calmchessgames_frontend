@@ -297,6 +297,16 @@
       border-color: #ff1e8a;
       background: rgba(255, 30, 138, 0.35);
     }
+    .touch-zone-pad.move-pad.parry-pulse {
+      border-style: solid;
+      border-color: #ffffff;
+      box-shadow: 0 0 22px rgba(0, 245, 255, 0.9), inset 0 0 14px rgba(255, 255, 255, 0.45);
+      background: radial-gradient(circle, rgba(0, 245, 255, 0.34) 0%, rgba(8, 12, 26, 0.4) 100%);
+    }
+    .touch-zone-pad.move-pad.parry-pulse .touch-pad-inner {
+      border-color: #ffffff;
+      background: rgba(0, 245, 255, 0.55);
+    }
     .touch-puck {
       position: absolute;
       width: 35px;
@@ -1073,7 +1083,7 @@
       </div>
       <div class="touch-zone-pad move-pad" id="touch-move-pad">
         <div class="touch-pad-inner"></div>
-        <span class="touch-pad-label">MOVE / SWIPE</span>
+        <span class="touch-pad-label">MOVE / PARRY</span>
       </div>
       <div class="touch-puck" id="touch-aim-puck"></div>
       <div class="touch-puck" id="touch-move-puck"></div>
@@ -1205,7 +1215,7 @@
           <div class="ctrl-chip"><strong>WASD / L-THUMB</strong><span>Strafe &amp; Weave Lanes</span></div>
           <div class="ctrl-chip"><strong>SHIFT / SWIPE</strong><span>Thruster Dash Dodge</span></div>
           <div class="ctrl-chip"><strong>E / Q / EMP</strong><span>EMP Shockwave Stun</span></div>
-          <div class="ctrl-chip mobile-only-chip"><strong>SWIPE LEFT / &#x2715;</strong><span>Toggle Fullscreen / Exit Home</span></div>
+          <div class="ctrl-chip mobile-only-chip"><strong>L-PAD TAP / SCREEN TAP / TILT L-R</strong><span>Parry / EMP (Outside Pads) / Tilt Strafe &middot; Swipe Left Fullscreen</span></div>
         </div>
         <div class="cta-row">
           <button class="primary-btn" id="btn-start" data-start="true">LAUNCH INTERCEPTOR</button>

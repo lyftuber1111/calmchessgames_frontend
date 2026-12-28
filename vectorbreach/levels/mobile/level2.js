@@ -50,6 +50,11 @@ export const LEVEL_CONFIG = {
     "xButtonReturnUrl": "https://calmchessgames.com",
     "swipeLeftTogglesFullscreen": true
   },
+  "mobileControls": {
+    "tapLowerLeftPadTriggersParry": true,
+    "tapOutsidePadsTriggersEmp": true,
+    "tiltLeftRightMovesPlayer": true
+  },
   "atmosphere": {
     "fogColor": 1116710,
     "cyanNeon": 2946559,

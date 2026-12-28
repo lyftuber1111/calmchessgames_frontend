@@ -7619,6 +7619,7 @@ var HudController = class {
   dashFlashTimer = 0;
   empFlashTimer = 0;
   glitchTimer = 0;
+  movePadParryPulseTimer = 0;
   gridCleared = false;
   constructor(callbacks) {
     document.getElementById("btn-start")?.addEventListener("click", (e) => {
@@ -7722,6 +7723,10 @@ var HudController = class {
     this.empFlashTimer = 0.34;
     this.visorFx.classList.add("emp-flash");
   }
+  triggerMovePadParryPulse() {
+    this.movePadParryPulseTimer = 0.28;
+    this.touchMovePad.classList.add("parry-pulse");
+  }
   triggerGlitchFx() {
     this.glitchTimer = 0.45;
     this.visorFx.classList.remove("glitch-active");
@@ -7811,6 +7816,12 @@ var HudController = class {
       this.glitchTimer -= dt;
       if (this.glitchTimer <= 0) {
         this.reticleEl.classList.remove("glitching");
+      }
+    }
+    if (this.movePadParryPulseTimer > 0) {
+      this.movePadParryPulseTimer -= dt;
+      if (this.movePadParryPulseTimer <= 0) {
+        this.touchMovePad.classList.remove("parry-pulse");
       }
     }
   }
@@ -9058,6 +9069,11 @@ var VectorBreachGame = class {
     xrMode: "none",
     passthroughAlpha: false
   };
+  activeMobileControls = {
+    tapLowerLeftPadTriggersParry: false,
+    tapOutsidePadsTriggersEmp: false,
+    tiltLeftRightMovesPlayer: false
+  };
   trench;
   laserArraySystem;
   audio = new AudioEngine();
@@ -9187,6 +9203,7 @@ var VectorBreachGame = class {
   pointerFiring = false;
   pointerShield = false;
   touchShieldHeld = false;
+  tapParryHoldTimer = 0;
   isTouchDevice = typeof window !== "undefined" && (Boolean(window.matchMedia?.("(pointer: coarse)").matches) || ("ontouchstart" in window || (navigator.maxTouchPoints ?? 0) > 0) && !Boolean(window.matchMedia?.("(pointer: fine)").matches));
   aimPointerId = null;
   aimTouchOriginX = 0;
@@ -9207,6 +9224,7 @@ var VectorBreachGame = class {
   moveTouchCurrX = 0;
   moveTouchCurrY = 0;
   moveTouchStartTime = 0;
+  moveTouchMaxDist = 0;
   moveTouchSwiped = false;
   touchMoveX = 0;
   touchMoveY = 0;
@@ -9215,13 +9233,14 @@ var VectorBreachGame = class {
   fireTouchOriginX = 0;
   fireTouchOriginY = 0;
   fireTouchStartTime = 0;
+  fireTouchMaxDist = 0;
   fireTouchSwiped = false;
-  // Optional mobile tilt dodge/strafe
+  // Mobile tilt left/right movement
   tiltEnabled = false;
+  tiltUserDisabled = false;
+  tiltListenerBound = false;
   tiltMoveX = 0;
   tiltMoveY = 0;
-  tiltPrevGamma = 0;
-  tiltBaselineBeta = null;
   // Close-range combat engagement threshold: enemies cannot be destroyed or hit/fire on the player until z >= ENGAGEMENT_Z
   engagementZ = -26;
   // Loop
@@ -9354,6 +9373,7 @@ var VectorBreachGame = class {
       onResize: () => this.handleResize(),
       onNotify: (text, tone, duration) => this.hud.showBanner(text, tone, duration)
     });
+    this.applyMobileControlsConfig(this.levelConfigs[1]?.mobileControls);
     this.bindEvents();
     this.handleResize();
   }
@@ -9547,6 +9567,7 @@ var VectorBreachGame = class {
     this.pointerFiring = false;
     this.pointerShield = false;
     this.touchShieldHeld = false;
+    this.tapParryHoldTimer = 0;
     this.aimPointerId = null;
     this.movePointerId = null;
     this.firePointerId = null;
@@ -9554,7 +9575,102 @@ var VectorBreachGame = class {
     this.touchAimY = 0;
     this.touchMoveX = 0;
     this.touchMoveY = 0;
+    this.moveTouchMaxDist = 0;
     this.moveTouchSwiped = false;
+    this.fireTouchMaxDist = 0;
+    this.fireTouchSwiped = false;
+  }
+  resolveMobileControls(cfg) {
+    if (this.deviceType !== "mobile") {
+      return {
+        tapLowerLeftPadTriggersParry: false,
+        tapOutsidePadsTriggersEmp: false,
+        tiltLeftRightMovesPlayer: false
+      };
+    }
+    if (!cfg) {
+      return {
+        tapLowerLeftPadTriggersParry: true,
+        tapOutsidePadsTriggersEmp: true,
+        tiltLeftRightMovesPlayer: true
+      };
+    }
+    return {
+      tapLowerLeftPadTriggersParry: cfg.tapLowerLeftPadTriggersParry !== false,
+      tapOutsidePadsTriggersEmp: cfg.tapOutsidePadsTriggersEmp !== false,
+      tiltLeftRightMovesPlayer: cfg.tiltLeftRightMovesPlayer !== false
+    };
+  }
+  applyMobileControlsConfig(cfg) {
+    this.activeMobileControls = this.resolveMobileControls(cfg);
+    if (this.activeMobileControls.tiltLeftRightMovesPlayer && !this.tiltUserDisabled) {
+      this.autoEnableMobileTilt(false);
+    } else if (!this.activeMobileControls.tiltLeftRightMovesPlayer && this.tiltEnabled && this.deviceType === "mobile") {
+      this.tiltEnabled = false;
+      this.tiltMoveX = 0;
+      this.tiltMoveY = 0;
+      this.unbindTiltListener();
+    }
+  }
+  bindTiltListener() {
+    if (this.tiltListenerBound || typeof window === "undefined") return;
+    this.tiltListenerBound = true;
+    window.addEventListener("deviceorientation", this.onDeviceOrientation);
+  }
+  unbindTiltListener() {
+    if (!this.tiltListenerBound || typeof window === "undefined") return;
+    this.tiltListenerBound = false;
+    window.removeEventListener("deviceorientation", this.onDeviceOrientation);
+  }
+  autoEnableMobileTilt(fromUserGesture) {
+    if (this.deviceType !== "mobile" || !this.activeMobileControls.tiltLeftRightMovesPlayer) return;
+    if (this.tiltUserDisabled || this.tiltEnabled) return;
+    if (typeof window === "undefined") return;
+    const DevOrient = typeof DeviceOrientationEvent !== "undefined" ? DeviceOrientationEvent : void 0;
+    if (typeof DevOrient?.requestPermission === "function") {
+      if (!fromUserGesture) return;
+      void DevOrient.requestPermission().then((perm) => {
+        if (perm === "granted" && !this.tiltUserDisabled) {
+          this.tiltEnabled = true;
+          this.bindTiltListener();
+          this.hud.sync(this.buildStateSnapshot());
+        }
+      }).catch(() => {
+      });
+      return;
+    }
+    this.tiltEnabled = true;
+    this.bindTiltListener();
+  }
+  isPointOnThumbPad(padId, clientX, clientY, margin = 24) {
+    if (typeof document !== "undefined") {
+      const el = document.getElementById(padId);
+      if (el) {
+        const rect = el.getBoundingClientRect();
+        if (rect.width > 0 && rect.height > 0) {
+          const cx = rect.left + rect.width * 0.5;
+          const cy = rect.top + rect.height * 0.5;
+          const radius = Math.max(rect.width, rect.height) * 0.5 + margin;
+          return Math.hypot(clientX - cx, clientY - cy) <= radius;
+        }
+      }
+    }
+    const w = Math.max(1, window.innerWidth);
+    const h = Math.max(1, window.innerHeight);
+    return padId === "touch-move-pad" ? clientX < w * 0.5 && clientY >= h * 0.5 : clientX >= w * 0.5 && clientY < h * 0.5;
+  }
+  triggerTapParry() {
+    if (this.screen !== "playing") return;
+    this.tapParryHoldTimer = 0.32;
+    this.parryWindowTimer = 0.28;
+    this.shieldJustPressed = false;
+    if (this.shieldEnergy >= 5 && !this.shieldActive) {
+      this.shieldActive = true;
+      this.audio.play("shield_deploy", 0.62);
+    }
+    this.tryTimedParry();
+    this.hud.triggerMovePadParryPulse();
+    this.triggerHaptic(14);
   }
   triggerHaptic(pattern) {
     if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
@@ -9671,10 +9787,11 @@ var VectorBreachGame = class {
       if (e.pointerId === this.movePointerId) {
         this.moveTouchRawX = e.clientX;
         this.moveTouchRawY = e.clientY;
+        const sdx = e.clientX - this.moveTouchOriginX;
+        const sdy = e.clientY - this.moveTouchOriginY;
+        const sdist = Math.hypot(sdx, sdy);
+        this.moveTouchMaxDist = Math.max(this.moveTouchMaxDist, sdist);
         if (!this.moveTouchSwiped) {
-          const sdx = e.clientX - this.moveTouchOriginX;
-          const sdy = e.clientY - this.moveTouchOriginY;
-          const sdist = Math.hypot(sdx, sdy);
           const dtSwipe = this.elapsed - this.moveTouchStartTime;
           if (sdist >= 48 && dtSwipe <= 0.22) {
             this.moveTouchSwiped = true;
@@ -9685,10 +9802,11 @@ var VectorBreachGame = class {
         return;
       }
       if (e.pointerId === this.firePointerId) {
+        const sdx = e.clientX - this.fireTouchOriginX;
+        const sdy = e.clientY - this.fireTouchOriginY;
+        const sdist = Math.hypot(sdx, sdy);
+        this.fireTouchMaxDist = Math.max(this.fireTouchMaxDist, sdist);
         if (!this.fireTouchSwiped) {
-          const sdx = e.clientX - this.fireTouchOriginX;
-          const sdy = e.clientY - this.fireTouchOriginY;
-          const sdist = Math.hypot(sdx, sdy);
           const dtSwipe = this.elapsed - this.fireTouchStartTime;
           const isMobileSwipeLeftToggle = this.mobileFullscreen.isSwipeLeftToggleEnabled() && sdx < 0 && Math.abs(sdx) >= Math.abs(sdy) * 1.45;
           if (!isMobileSwipeLeftToggle && sdist >= 58 && dtSwipe <= 0.2) {
@@ -9696,7 +9814,9 @@ var VectorBreachGame = class {
             this.triggerDash(sdx / sdist, -sdy / sdist);
           }
         }
-        this.setRawAimFromClient(e.clientX, e.clientY);
+        if (!this.activeMobileControls.tapOutsidePadsTriggersEmp) {
+          this.setRawAimFromClient(e.clientX, e.clientY);
+        }
         return;
       }
       this.setRawAimFromClient(e.clientX, e.clientY);
@@ -9720,8 +9840,9 @@ var VectorBreachGame = class {
       }
       const w = Math.max(1, window.innerWidth);
       const h = Math.max(1, window.innerHeight);
-      const inLowerLeft = e.clientX < w * 0.5 && e.clientY >= h * 0.5;
-      const inUpperRight = e.clientX >= w * 0.5 && e.clientY < h * 0.5;
+      const useExactPadHitTest = this.activeMobileControls.tapLowerLeftPadTriggersParry || this.activeMobileControls.tapOutsidePadsTriggersEmp;
+      const inLowerLeft = useExactPadHitTest ? this.isPointOnThumbPad("touch-move-pad", e.clientX, e.clientY, 24) : e.clientX < w * 0.5 && e.clientY >= h * 0.5;
+      const inUpperRight = useExactPadHitTest ? this.isPointOnThumbPad("touch-aim-pad", e.clientX, e.clientY, 24) : e.clientX >= w * 0.5 && e.clientY < h * 0.5;
       if (inUpperRight && this.aimPointerId === null) {
         this.aimPointerId = e.pointerId;
         this.aimTouchOriginX = e.clientX;
@@ -9748,6 +9869,7 @@ var VectorBreachGame = class {
         this.moveTouchCurrX = e.clientX;
         this.moveTouchCurrY = e.clientY;
         this.moveTouchStartTime = this.elapsed;
+        this.moveTouchMaxDist = 0;
         this.moveTouchSwiped = false;
         this.touchMoveX = 0;
         this.touchMoveY = 0;
@@ -9758,9 +9880,12 @@ var VectorBreachGame = class {
         this.fireTouchOriginX = e.clientX;
         this.fireTouchOriginY = e.clientY;
         this.fireTouchStartTime = this.elapsed;
+        this.fireTouchMaxDist = 0;
         this.fireTouchSwiped = false;
-        this.setRawAimFromClient(e.clientX, e.clientY);
-        this.pointerFiring = true;
+        if (!this.activeMobileControls.tapOutsidePadsTriggersEmp) {
+          this.setRawAimFromClient(e.clientX, e.clientY);
+          this.pointerFiring = true;
+        }
       }
       return;
     }
@@ -9784,14 +9909,64 @@ var VectorBreachGame = class {
       return;
     }
     if (e.pointerId === this.movePointerId) {
+      const endDist = Math.hypot(
+        e.clientX - this.moveTouchOriginX,
+        e.clientY - this.moveTouchOriginY
+      );
+      const maxDist = Math.max(this.moveTouchMaxDist, endDist);
+      const duration = this.elapsed - this.moveTouchStartTime;
+      const wasTap = !this.moveTouchSwiped && maxDist <= 18 && duration <= 0.35;
       this.movePointerId = null;
       this.touchMoveX = 0;
       this.touchMoveY = 0;
+      this.moveTouchMaxDist = 0;
+      this.moveTouchSwiped = false;
+      if (wasTap && this.activeMobileControls.tapLowerLeftPadTriggersParry && this.screen === "playing") {
+        this.triggerTapParry();
+      }
+      return;
+    }
+    if (e.pointerId === this.firePointerId) {
+      const endDist = Math.hypot(
+        e.clientX - this.fireTouchOriginX,
+        e.clientY - this.fireTouchOriginY
+      );
+      const maxDist = Math.max(this.fireTouchMaxDist, endDist);
+      const duration = this.elapsed - this.fireTouchStartTime;
+      const wasTap = !this.fireTouchSwiped && maxDist <= 22 && duration <= 0.35;
+      this.firePointerId = null;
+      this.fireTouchMaxDist = 0;
+      this.fireTouchSwiped = false;
+      this.pointerFiring = false;
+      if (wasTap && this.activeMobileControls.tapOutsidePadsTriggersEmp && this.screen === "playing") {
+        this.triggerEmp();
+      }
+      return;
+    }
+    if (e.button === 2) {
+      this.pointerShield = false;
+    } else if (e.button === 0) {
+      this.pointerFiring = false;
+    }
+  };
+  onPointerCancel = (e) => {
+    if (e.pointerId === this.aimPointerId) {
+      this.aimPointerId = null;
+      this.touchAimX = 0;
+      this.touchAimY = 0;
+      return;
+    }
+    if (e.pointerId === this.movePointerId) {
+      this.movePointerId = null;
+      this.touchMoveX = 0;
+      this.touchMoveY = 0;
+      this.moveTouchMaxDist = 0;
       this.moveTouchSwiped = false;
       return;
     }
     if (e.pointerId === this.firePointerId) {
       this.firePointerId = null;
+      this.fireTouchMaxDist = 0;
       this.fireTouchSwiped = false;
       this.pointerFiring = false;
       return;
@@ -9802,9 +9977,6 @@ var VectorBreachGame = class {
       this.pointerFiring = false;
     }
   };
-  onPointerCancel = (e) => {
-    this.onPointerUp(e);
-  };
   onWindowBlur = () => {
     this.resetInputPointers();
   };
@@ -9812,36 +9984,29 @@ var VectorBreachGame = class {
     if (!this.tiltEnabled || this.screen !== "playing") return;
     const rawGamma = e.gamma ?? 0;
     const rawBeta = e.beta ?? 0;
-    const isLandscape = window.innerWidth > window.innerHeight;
-    const lateral = isLandscape ? rawBeta : rawGamma;
-    const vertical = isLandscape ? -rawGamma : rawBeta;
-    if (this.tiltBaselineBeta === null) {
-      this.tiltBaselineBeta = vertical;
+    const screenAngle = typeof window !== "undefined" ? window.screen?.orientation?.angle ?? window.orientation ?? 0 : 0;
+    const isLandscape = window.innerWidth > window.innerHeight || screenAngle === 90 || screenAngle === 270 || screenAngle === -90;
+    let lateral = rawGamma;
+    if (isLandscape) {
+      lateral = screenAngle === 270 || screenAngle === -90 ? -rawBeta : rawBeta;
     }
-    const relY = vertical - this.tiltBaselineBeta;
-    const dead = 5;
-    const normX = Math.abs(lateral) > dead ? THREE19.MathUtils.clamp((lateral - Math.sign(lateral) * dead) / 22, -1, 1) : 0;
-    const normY = Math.abs(relY) > dead ? THREE19.MathUtils.clamp(-(relY - Math.sign(relY) * dead) / 22, -1, 1) : 0;
+    const dead = 4;
+    const normX = Math.abs(lateral) > dead ? THREE19.MathUtils.clamp((lateral - Math.sign(lateral) * dead) / 20, -1, 1) : 0;
     this.tiltMoveX = normX;
-    this.tiltMoveY = normY;
-    const deltaLat = lateral - this.tiltPrevGamma;
-    this.tiltPrevGamma = lateral;
-    if (Math.abs(deltaLat) > 14 && this.dashCooldown <= 0) {
-      this.triggerDash(Math.sign(deltaLat), 0);
-    }
+    this.tiltMoveY = 0;
   };
   async toggleTiltDodge() {
     if (this.tiltEnabled) {
       this.tiltEnabled = false;
+      this.tiltUserDisabled = true;
       this.tiltMoveX = 0;
       this.tiltMoveY = 0;
-      this.tiltBaselineBeta = null;
-      window.removeEventListener("deviceorientation", this.onDeviceOrientation);
-      this.hud.showBanner("TILT DODGE DISABLED", "cyan", 1.2);
+      this.unbindTiltListener();
+      this.hud.showBanner("TILT MOVE DISABLED", "cyan", 1.2);
       this.hud.sync(this.buildStateSnapshot());
       return;
     }
-    const DevOrient = DeviceOrientationEvent;
+    const DevOrient = typeof DeviceOrientationEvent !== "undefined" ? DeviceOrientationEvent : void 0;
     if (typeof DevOrient?.requestPermission === "function") {
       try {
         const perm = await DevOrient.requestPermission();
@@ -9854,10 +10019,10 @@ var VectorBreachGame = class {
         return;
       }
     }
+    this.tiltUserDisabled = false;
     this.tiltEnabled = true;
-    this.tiltBaselineBeta = null;
-    window.addEventListener("deviceorientation", this.onDeviceOrientation);
-    this.hud.showBanner("TILT DODGE ACTIVE", "cyan", 1.2);
+    this.bindTiltListener();
+    this.hud.showBanner("TILT MOVE ACTIVE", "cyan", 1.2);
     this.hud.sync(this.buildStateSnapshot());
   }
   toggleMute() {
@@ -9895,6 +10060,7 @@ var VectorBreachGame = class {
     const launchedFromSplash = this.screen === "title";
     if (launchedFromSplash) {
       void this.mobileFullscreen.enter("splash-launch");
+      this.autoEnableMobileTilt(true);
     }
     this.clearEntities();
     this.resetInputPointers();
@@ -9976,6 +10142,7 @@ var VectorBreachGame = class {
       this.bloomPass.threshold = this.activeTweaks.bloomThreshold;
     }
     this.mobileFullscreen?.applyLevelConfig(cfg?.mobileFullscreen);
+    this.applyMobileControlsConfig(cfg?.mobileControls);
     if (nextPool && nextPool !== this.pool) {
       this.clearEntities();
       this.pool?.releaseAll();
@@ -10662,7 +10829,10 @@ var VectorBreachGame = class {
     const dashRoll = this.dashTimer > 0 ? -this.dashDirX * 0.14 : 0;
     const bankRoll = -this.playerVx * 0.015 + curveBank + dashRoll;
     this.camera.rotation.set(this.camPitch, this.camYaw, bankRoll, "YXZ");
-    const wantsShield = this.pointerShield || this.touchShieldHeld || this.keys.has("Space") || gp.shield;
+    if (this.tapParryHoldTimer > 0) {
+      this.tapParryHoldTimer = Math.max(0, this.tapParryHoldTimer - dt);
+    }
+    const wantsShield = this.pointerShield || this.touchShieldHeld || this.tapParryHoldTimer > 0 || this.keys.has("Space") || gp.shield;
     if (this.shieldJustPressed) {
       this.shieldJustPressed = false;
       this.parryWindowTimer = 0.28;
@@ -11752,7 +11922,8 @@ var VectorBreachGame = class {
         } : {}
       })),
       pool: this.pool?.getStats(),
-      mobileFullscreen: this.mobileFullscreen?.getSnapshot()
+      mobileFullscreen: this.mobileFullscreen?.getSnapshot(),
+      mobileControls: { ...this.activeMobileControls }
     };
   }
   exposeWindowHandle() {
@@ -11843,7 +12014,7 @@ var VectorBreachGame = class {
     window.removeEventListener("pointerup", this.onPointerUp);
     window.removeEventListener("pointercancel", this.onPointerCancel);
     window.removeEventListener("blur", this.onWindowBlur);
-    window.removeEventListener("deviceorientation", this.onDeviceOrientation);
+    this.unbindTiltListener();
   }
 };
 
@@ -12093,6 +12264,11 @@ var LEVEL_CONFIG4 = {
     "xButtonReturnUrl": "https://calmchessgames.com",
     "swipeLeftTogglesFullscreen": true
   },
+  "mobileControls": {
+    "tapLowerLeftPadTriggersParry": true,
+    "tapOutsidePadsTriggersEmp": true,
+    "tiltLeftRightMovesPlayer": true
+  },
   "atmosphere": {
     "fogColor": 592930,
     "cyanNeon": 61695,
@@ -12166,6 +12342,11 @@ var LEVEL_CONFIG5 = {
     "xButtonReturnUrl": "https://calmchessgames.com",
     "swipeLeftTogglesFullscreen": true
   },
+  "mobileControls": {
+    "tapLowerLeftPadTriggersParry": true,
+    "tapOutsidePadsTriggersEmp": true,
+    "tiltLeftRightMovesPlayer": true
+  },
   "atmosphere": {
     "fogColor": 1116710,
     "cyanNeon": 2946559,
@@ -12236,6 +12417,11 @@ var LEVEL_CONFIG6 = {
     "exitOnXButton": true,
     "xButtonReturnUrl": "https://calmchessgames.com",
     "swipeLeftTogglesFullscreen": true
+  },
+  "mobileControls": {
+    "tapLowerLeftPadTriggersParry": true,
+    "tapOutsidePadsTriggersEmp": true,
+    "tiltLeftRightMovesPlayer": true
   },
   "atmosphere": {
     "fogColor": 1575196,

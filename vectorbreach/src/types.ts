@@ -220,6 +220,12 @@ export interface MobileFullscreenConfig {
   swipeLeftTogglesFullscreen: boolean;
 }
 
+export interface MobileControlsConfig {
+  tapLowerLeftPadTriggersParry: boolean;
+  tapOutsidePadsTriggersEmp: boolean;
+  tiltLeftRightMovesPlayer: boolean;
+}
+
 export interface MobileFullscreenStateSnapshot {
   enabled: boolean;
   active: boolean;
@@ -257,6 +263,7 @@ export interface LevelConfig {
   };
   deviceTweaks: DeviceTweaks;
   mobileFullscreen?: MobileFullscreenConfig;
+  mobileControls?: MobileControlsConfig;
   atmosphere: LevelAtmosphere;
   enemies: {
     regular: EnemyKind[];
@@ -449,6 +456,7 @@ export interface GameState {
   activeLaserArrays?: LaserArraySnapshot[];
   pool?: PoolStatsSnapshot;
   mobileFullscreen?: MobileFullscreenStateSnapshot;
+  mobileControls?: MobileControlsConfig;
 }
 
 export interface GameHandle {

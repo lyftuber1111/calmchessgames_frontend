@@ -435,6 +435,11 @@ def write_level_file(level_num, device):
             "xButtonReturnUrl": "https://calmchessgames.com",
             "swipeLeftTogglesFullscreen": True,
         }
+        level_config["mobileControls"] = {
+            "tapLowerLeftPadTriggersParry": True,
+            "tapOutsidePadsTriggersEmp": True,
+            "tiltLeftRightMovesPlayer": True,
+        }
 
     level_dir = ROOT / "levels" / device
     level_dir.mkdir(parents=True, exist_ok=True)

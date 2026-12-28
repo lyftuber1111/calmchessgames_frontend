@@ -112,6 +112,7 @@ export class HudController {
   private dashFlashTimer = 0;
   private empFlashTimer = 0;
   private glitchTimer = 0;
+  private movePadParryPulseTimer = 0;
 
   private gridCleared = false;
 
@@ -237,6 +238,11 @@ export class HudController {
     this.visorFx.classList.add('emp-flash');
   }
 
+  triggerMovePadParryPulse(): void {
+    this.movePadParryPulseTimer = 0.28;
+    this.touchMovePad.classList.add('parry-pulse');
+  }
+
   triggerGlitchFx(): void {
     this.glitchTimer = 0.45;
     this.visorFx.classList.remove('glitch-active');
@@ -344,6 +350,12 @@ export class HudController {
       this.glitchTimer -= dt;
       if (this.glitchTimer <= 0) {
         this.reticleEl.classList.remove('glitching');
+      }
+    }
+    if (this.movePadParryPulseTimer > 0) {
+      this.movePadParryPulseTimer -= dt;
+      if (this.movePadParryPulseTimer <= 0) {
+        this.touchMovePad.classList.remove('parry-pulse');
       }
     }
   }

@@ -430,6 +430,7 @@ def write_level_file(level_num, device):
     if device == "mobile":
         level_config["mobileFullscreen"] = {
             "enabled": True,
+            "autoFullscreenOnSplash": True,
             "autoFullscreenOnLaunch": True,
             "exitOnXButton": True,
             "xButtonReturnUrl": "https://calmchessgames.com",

@@ -9,6 +9,7 @@ export const CALMCHESS_HOME_URL = 'https://calmchessgames.com';
 
 const DEFAULT_MOBILE_CONFIG: MobileFullscreenConfig = {
   enabled: true,
+  autoFullscreenOnSplash: true,
   autoFullscreenOnLaunch: true,
   exitOnXButton: true,
   xButtonReturnUrl: CALMCHESS_HOME_URL,
@@ -17,6 +18,7 @@ const DEFAULT_MOBILE_CONFIG: MobileFullscreenConfig = {
 
 const DISABLED_CONFIG: MobileFullscreenConfig = {
   enabled: false,
+  autoFullscreenOnSplash: false,
   autoFullscreenOnLaunch: false,
   exitOnXButton: false,
   xButtonReturnUrl: CALMCHESS_HOME_URL,
@@ -80,6 +82,8 @@ export class MobileFullscreenController {
 
   private immersiveFallbackActive = false;
   private lastKnownActive = false;
+  private userExited = false;
+  private splashGestureBound = false;
   private exitingToHome = false;
   private touchSwipeTrack: SwipeTrack | null = null;
   private pointerSwipeTrack: SwipeTrack | null = null;
@@ -111,6 +115,7 @@ export class MobileFullscreenController {
     }
     return {
       enabled: cfg.enabled !== false,
+      autoFullscreenOnSplash: cfg.autoFullscreenOnSplash !== false,
       autoFullscreenOnLaunch: cfg.autoFullscreenOnLaunch !== false,
       exitOnXButton: cfg.exitOnXButton !== false,
       xButtonReturnUrl: cfg.xButtonReturnUrl || CALMCHESS_HOME_URL,
@@ -129,6 +134,7 @@ export class MobileFullscreenController {
     this.config = this.resolveConfig(cfg);
     if (!this.isEnabled()) {
       this.immersiveFallbackActive = false;
+      this.unbindSplashGesture();
     }
     this.syncUI(false);
   }
@@ -139,6 +145,10 @@ export class MobileFullscreenController {
 
   isEnabled(): boolean {
     return this.deviceType === 'mobile' && this.config.enabled;
+  }
+
+  isAutoSplashEnabled(): boolean {
+    return this.isEnabled() && this.config.autoFullscreenOnSplash;
   }
 
   isAutoLaunchEnabled(): boolean {
@@ -173,6 +183,7 @@ export class MobileFullscreenController {
       active: this.isActive(),
       nativeActive,
       fallbackActive: this.isMobileDevice() && this.immersiveFallbackActive && !nativeActive,
+      autoFullscreenOnSplash: this.config.autoFullscreenOnSplash,
       autoFullscreenOnLaunch: this.config.autoFullscreenOnLaunch,
       exitOnXButton: this.config.exitOnXButton,
       xButtonReturnUrl: this.config.xButtonReturnUrl,
@@ -234,6 +245,17 @@ export class MobileFullscreenController {
         reason: 'not-mobile-or-disabled',
       });
     }
+    if (
+      (reason === 'splash-init' || reason === 'splash-gesture') &&
+      !this.config.autoFullscreenOnSplash
+    ) {
+      return Promise.resolve({
+        entered: false,
+        native: false,
+        fallback: false,
+        reason: 'auto-splash-disabled',
+      });
+    }
     if (reason === 'splash-launch' && !this.config.autoFullscreenOnLaunch) {
       return Promise.resolve({
         entered: false,
@@ -251,6 +273,7 @@ export class MobileFullscreenController {
       });
     }
 
+    this.userExited = false;
     this.immersiveFallbackActive = true;
     this.syncUI(true);
 
@@ -357,6 +380,7 @@ export class MobileFullscreenController {
     const wasActive = this.isActive();
     const nativeEl = this.getNativeFullscreenElement();
 
+    this.userExited = true;
     this.immersiveFallbackActive = false;
 
     const finalize = () => {
@@ -510,10 +534,71 @@ export class MobileFullscreenController {
     }
   }
 
+  /**
+   * Engages fullscreen immediately at the initial splash screen on mobile:
+   * 1. Activates immersive edge-to-edge fullscreen layout and requests native
+   *    Fullscreen API (navigationUI: 'hide') right away on startup.
+   * 2. If the browser requires a first user gesture to promote native fullscreen,
+   *    promotes native fullscreen synchronously on the first touch/pointerdown
+   *    anywhere on the splash screen (excluding the X exit button, and respecting
+   *    if the user intentionally swiped left to exit).
+   */
+  activateSplashFullscreen(): boolean {
+    if (!this.isAutoSplashEnabled()) return false;
+    if (this.userExited) return false;
+    if (this.getScreen() !== 'title') return false;
+
+    void this.enter('splash-init');
+
+    if (!this.splashGestureBound && typeof window !== 'undefined') {
+      this.splashGestureBound = true;
+      // Listen on activation-triggering events (touchend/pointerup/click for touchscreens,
+      // pointerdown for mouse) in bubble phase so swipe-left exit runs first and sets userExited.
+      window.addEventListener('touchend', this.onSplashFirstGesture, { passive: true });
+      window.addEventListener('pointerup', this.onSplashFirstGesture, { passive: true });
+      window.addEventListener('click', this.onSplashFirstGesture, { passive: true });
+      window.addEventListener('pointerdown', this.onSplashFirstGesture, { passive: true });
+    }
+    return true;
+  }
+
+  private unbindSplashGesture(): void {
+    if (!this.splashGestureBound || typeof window === 'undefined') return;
+    this.splashGestureBound = false;
+    window.removeEventListener('touchend', this.onSplashFirstGesture);
+    window.removeEventListener('pointerup', this.onSplashFirstGesture);
+    window.removeEventListener('click', this.onSplashFirstGesture);
+    window.removeEventListener('pointerdown', this.onSplashFirstGesture);
+  }
+
+  private onSplashFirstGesture = (e: Event): void => {
+    if (this.getScreen() !== 'title') {
+      this.unbindSplashGesture();
+      return;
+    }
+    if (!this.isAutoSplashEnabled() || this.userExited) {
+      return;
+    }
+    // Touch pointerdown does not grant user activation in Chromium; wait for touchend/pointerup/click
+    if (e.type === 'pointerdown' && 'pointerType' in e && (e as PointerEvent).pointerType === 'touch') {
+      return;
+    }
+    if (performance.now() - this.lastSwipeToggleAt < 300) {
+      return;
+    }
+    if (e.target instanceof Element && e.target.closest('#btn-exit-home')) {
+      return;
+    }
+    if (!this.getNativeFullscreenElement()) {
+      void this.enter('splash-gesture');
+    }
+  };
+
   private onFullscreenChange = (): void => {
     const inNative = Boolean(this.getNativeFullscreenElement());
     if (!inNative && this.lastKnownActive) {
       this.immersiveFallbackActive = false;
+      this.userExited = true;
     }
     this.syncUI(true);
   };
@@ -653,6 +738,7 @@ export class MobileFullscreenController {
   dispose(): void {
     if (!this.bound || typeof document === 'undefined' || typeof window === 'undefined') return;
     this.bound = false;
+    this.unbindSplashGesture();
 
     if (this.exitBtnEl) {
       this.exitBtnEl.removeEventListener('click', this.onExitButtonClick);

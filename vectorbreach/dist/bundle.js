@@ -8168,6 +8168,7 @@ var LevelHologram = class {
 var CALMCHESS_HOME_URL = "https://calmchessgames.com";
 var DEFAULT_MOBILE_CONFIG = {
   enabled: true,
+  autoFullscreenOnSplash: true,
   autoFullscreenOnLaunch: true,
   exitOnXButton: true,
   xButtonReturnUrl: CALMCHESS_HOME_URL,
@@ -8175,6 +8176,7 @@ var DEFAULT_MOBILE_CONFIG = {
 };
 var DISABLED_CONFIG = {
   enabled: false,
+  autoFullscreenOnSplash: false,
   autoFullscreenOnLaunch: false,
   exitOnXButton: false,
   xButtonReturnUrl: CALMCHESS_HOME_URL,
@@ -8202,6 +8204,8 @@ var MobileFullscreenController = class {
   onStateChange;
   immersiveFallbackActive = false;
   lastKnownActive = false;
+  userExited = false;
+  splashGestureBound = false;
   exitingToHome = false;
   touchSwipeTrack = null;
   pointerSwipeTrack = null;
@@ -8229,6 +8233,7 @@ var MobileFullscreenController = class {
     }
     return {
       enabled: cfg.enabled !== false,
+      autoFullscreenOnSplash: cfg.autoFullscreenOnSplash !== false,
       autoFullscreenOnLaunch: cfg.autoFullscreenOnLaunch !== false,
       exitOnXButton: cfg.exitOnXButton !== false,
       xButtonReturnUrl: cfg.xButtonReturnUrl || CALMCHESS_HOME_URL,
@@ -8245,6 +8250,7 @@ var MobileFullscreenController = class {
     this.config = this.resolveConfig(cfg);
     if (!this.isEnabled()) {
       this.immersiveFallbackActive = false;
+      this.unbindSplashGesture();
     }
     this.syncUI(false);
   }
@@ -8253,6 +8259,9 @@ var MobileFullscreenController = class {
   }
   isEnabled() {
     return this.deviceType === "mobile" && this.config.enabled;
+  }
+  isAutoSplashEnabled() {
+    return this.isEnabled() && this.config.autoFullscreenOnSplash;
   }
   isAutoLaunchEnabled() {
     return this.isEnabled() && this.config.autoFullscreenOnLaunch;
@@ -8276,6 +8285,7 @@ var MobileFullscreenController = class {
       active: this.isActive(),
       nativeActive,
       fallbackActive: this.isMobileDevice() && this.immersiveFallbackActive && !nativeActive,
+      autoFullscreenOnSplash: this.config.autoFullscreenOnSplash,
       autoFullscreenOnLaunch: this.config.autoFullscreenOnLaunch,
       exitOnXButton: this.config.exitOnXButton,
       xButtonReturnUrl: this.config.xButtonReturnUrl,
@@ -8324,6 +8334,14 @@ var MobileFullscreenController = class {
         reason: "not-mobile-or-disabled"
       });
     }
+    if ((reason === "splash-init" || reason === "splash-gesture") && !this.config.autoFullscreenOnSplash) {
+      return Promise.resolve({
+        entered: false,
+        native: false,
+        fallback: false,
+        reason: "auto-splash-disabled"
+      });
+    }
     if (reason === "splash-launch" && !this.config.autoFullscreenOnLaunch) {
       return Promise.resolve({
         entered: false,
@@ -8340,6 +8358,7 @@ var MobileFullscreenController = class {
         reason: "no-document"
       });
     }
+    this.userExited = false;
     this.immersiveFallbackActive = true;
     this.syncUI(true);
     const notifyEntered = () => {
@@ -8423,6 +8442,7 @@ var MobileFullscreenController = class {
   exit(reason = "user", options = {}) {
     const wasActive = this.isActive();
     const nativeEl = this.getNativeFullscreenElement();
+    this.userExited = true;
     this.immersiveFallbackActive = false;
     const finalize = () => {
       this.syncUI(true);
@@ -8544,10 +8564,63 @@ var MobileFullscreenController = class {
       void this.toggle("swipe-left");
     }
   }
+  /**
+   * Engages fullscreen immediately at the initial splash screen on mobile:
+   * 1. Activates immersive edge-to-edge fullscreen layout and requests native
+   *    Fullscreen API (navigationUI: 'hide') right away on startup.
+   * 2. If the browser requires a first user gesture to promote native fullscreen,
+   *    promotes native fullscreen synchronously on the first touch/pointerdown
+   *    anywhere on the splash screen (excluding the X exit button, and respecting
+   *    if the user intentionally swiped left to exit).
+   */
+  activateSplashFullscreen() {
+    if (!this.isAutoSplashEnabled()) return false;
+    if (this.userExited) return false;
+    if (this.getScreen() !== "title") return false;
+    void this.enter("splash-init");
+    if (!this.splashGestureBound && typeof window !== "undefined") {
+      this.splashGestureBound = true;
+      window.addEventListener("touchend", this.onSplashFirstGesture, { passive: true });
+      window.addEventListener("pointerup", this.onSplashFirstGesture, { passive: true });
+      window.addEventListener("click", this.onSplashFirstGesture, { passive: true });
+      window.addEventListener("pointerdown", this.onSplashFirstGesture, { passive: true });
+    }
+    return true;
+  }
+  unbindSplashGesture() {
+    if (!this.splashGestureBound || typeof window === "undefined") return;
+    this.splashGestureBound = false;
+    window.removeEventListener("touchend", this.onSplashFirstGesture);
+    window.removeEventListener("pointerup", this.onSplashFirstGesture);
+    window.removeEventListener("click", this.onSplashFirstGesture);
+    window.removeEventListener("pointerdown", this.onSplashFirstGesture);
+  }
+  onSplashFirstGesture = (e) => {
+    if (this.getScreen() !== "title") {
+      this.unbindSplashGesture();
+      return;
+    }
+    if (!this.isAutoSplashEnabled() || this.userExited) {
+      return;
+    }
+    if (e.type === "pointerdown" && "pointerType" in e && e.pointerType === "touch") {
+      return;
+    }
+    if (performance.now() - this.lastSwipeToggleAt < 300) {
+      return;
+    }
+    if (e.target instanceof Element && e.target.closest("#btn-exit-home")) {
+      return;
+    }
+    if (!this.getNativeFullscreenElement()) {
+      void this.enter("splash-gesture");
+    }
+  };
   onFullscreenChange = () => {
     const inNative = Boolean(this.getNativeFullscreenElement());
     if (!inNative && this.lastKnownActive) {
       this.immersiveFallbackActive = false;
+      this.userExited = true;
     }
     this.syncUI(true);
   };
@@ -8672,6 +8745,7 @@ var MobileFullscreenController = class {
   dispose() {
     if (!this.bound || typeof document === "undefined" || typeof window === "undefined") return;
     this.bound = false;
+    this.unbindSplashGesture();
     if (this.exitBtnEl) {
       this.exitBtnEl.removeEventListener("click", this.onExitButtonClick);
     }
@@ -9376,6 +9450,7 @@ var VectorBreachGame = class {
     this.applyMobileControlsConfig(this.levelConfigs[1]?.mobileControls);
     this.bindEvents();
     this.handleResize();
+    this.mobileFullscreen.activateSplashFullscreen();
   }
   async init() {
     this.assets = await loadGameAssets(this.levelConfigs[1]);
@@ -11984,6 +12059,9 @@ var VectorBreachGame = class {
       setAim(nx, ny) {
         self.setRawAimNorm(nx, ny);
       },
+      activateSplashFullscreen() {
+        return self.mobileFullscreen.activateSplashFullscreen();
+      },
       enterMobileFullscreen(reason) {
         return self.mobileFullscreen.enter(reason);
       },
@@ -12259,6 +12337,7 @@ var LEVEL_CONFIG4 = {
   },
   "mobileFullscreen": {
     "enabled": true,
+    "autoFullscreenOnSplash": true,
     "autoFullscreenOnLaunch": true,
     "exitOnXButton": true,
     "xButtonReturnUrl": "https://calmchessgames.com",
@@ -12337,6 +12416,7 @@ var LEVEL_CONFIG5 = {
   },
   "mobileFullscreen": {
     "enabled": true,
+    "autoFullscreenOnSplash": true,
     "autoFullscreenOnLaunch": true,
     "exitOnXButton": true,
     "xButtonReturnUrl": "https://calmchessgames.com",
@@ -12413,6 +12493,7 @@ var LEVEL_CONFIG6 = {
   },
   "mobileFullscreen": {
     "enabled": true,
+    "autoFullscreenOnSplash": true,
     "autoFullscreenOnLaunch": true,
     "exitOnXButton": true,
     "xButtonReturnUrl": "https://calmchessgames.com",
@@ -13494,6 +13575,7 @@ async function boot() {
   const deviceType = await detectDeviceType();
   if (typeof document !== "undefined") {
     document.documentElement.dataset.deviceType = deviceType;
+    document.body?.classList.toggle("device-mobile", deviceType === "mobile");
   }
   const levels = LEVELS_BY_DEVICE[deviceType];
   const poolModules = POOLS_BY_DEVICE[deviceType];

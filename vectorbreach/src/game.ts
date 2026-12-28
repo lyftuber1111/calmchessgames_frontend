@@ -469,6 +469,7 @@ export class VectorBreachGame {
 
     this.bindEvents();
     this.handleResize();
+    this.mobileFullscreen.activateSplashFullscreen();
   }
 
   async init(): Promise<void> {
@@ -3570,6 +3571,9 @@ export class VectorBreachGame {
       },
       setAim(nx: number, ny: number) {
         self.setRawAimNorm(nx, ny);
+      },
+      activateSplashFullscreen() {
+        return self.mobileFullscreen.activateSplashFullscreen();
       },
       enterMobileFullscreen(reason?: string) {
         return self.mobileFullscreen.enter(reason);

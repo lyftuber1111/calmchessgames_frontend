@@ -214,6 +214,7 @@ export interface LevelAtmosphere {
 
 export interface MobileFullscreenConfig {
   enabled: boolean;
+  autoFullscreenOnSplash: boolean;
   autoFullscreenOnLaunch: boolean;
   exitOnXButton: boolean;
   xButtonReturnUrl: string;
@@ -231,6 +232,7 @@ export interface MobileFullscreenStateSnapshot {
   active: boolean;
   nativeActive: boolean;
   fallbackActive: boolean;
+  autoFullscreenOnSplash: boolean;
   autoFullscreenOnLaunch: boolean;
   exitOnXButton: boolean;
   xButtonReturnUrl: string;
@@ -476,6 +478,7 @@ export interface GameHandle {
   startLevel?(level: number): void;
   triggerParry?(): boolean;
   setAim?(nx: number, ny: number): void;
+  activateSplashFullscreen?(): boolean;
   enterMobileFullscreen?(reason?: string): Promise<unknown>;
   exitMobileFullscreen?(reason?: string): Promise<unknown>;
   toggleMobileFullscreen?(reason?: string): Promise<unknown>;

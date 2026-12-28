@@ -45,6 +45,7 @@ export const LEVEL_CONFIG = {
   },
   "mobileFullscreen": {
     "enabled": true,
+    "autoFullscreenOnSplash": true,
     "autoFullscreenOnLaunch": true,
     "exitOnXButton": true,
     "xButtonReturnUrl": "https://calmchessgames.com",

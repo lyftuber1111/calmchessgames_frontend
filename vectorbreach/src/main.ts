@@ -25,6 +25,7 @@ async function boot(): Promise<void> {
   const deviceType = await detectDeviceType();
   if (typeof document !== 'undefined') {
     document.documentElement.dataset.deviceType = deviceType;
+    document.body?.classList.toggle('device-mobile', deviceType === 'mobile');
   }
 
   const levels = LEVELS_BY_DEVICE[deviceType];

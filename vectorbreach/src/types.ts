@@ -225,6 +225,11 @@ export interface MobileControlsConfig {
   tapLowerLeftPadTriggersParry: boolean;
   tapOutsidePadsTriggersEmp: boolean;
   tiltLeftRightMovesPlayer: boolean;
+  tiltUpDownMovesPlayer: boolean;
+  tiltVerticalMaxSpeed?: number;
+  tiltVerticalResponseRate?: number;
+  tiltVerticalDeadzoneDeg?: number;
+  tiltVerticalFullAngleDeg?: number;
 }
 
 export interface MobileFullscreenStateSnapshot {

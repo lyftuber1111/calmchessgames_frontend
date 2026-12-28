@@ -4,7 +4,7 @@ var __export = (target, all) => {
     __defProp(target, name, { get: all[name], enumerable: true });
 };
 
-// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/src/game.ts
+// src/game.ts
 import * as THREE22 from "three";
 import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
 import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
@@ -12,7 +12,7 @@ import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js"
 import { ShaderPass } from "three/addons/postprocessing/ShaderPass.js";
 import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
 
-// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/src/assets.ts
+// src/assets.ts
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 function configureTexture(tex, repeatX, repeatY, isColor) {
@@ -92,7 +92,7 @@ async function loadGameAssets(levelConfig) {
   };
 }
 
-// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/src/audio.ts
+// src/audio.ts
 var SFX_FILES = {
   laser_fire: "assets/audio/laser_fire.wav",
   enemy_fire: "assets/audio/enemy_fire.wav",
@@ -503,10 +503,10 @@ var AudioEngine = class {
   }
 };
 
-// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/pools/pool_base.js
+// pools/pool_base.js
 import * as THREE10 from "three";
 
-// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/js/enemy/enemy_shared.js
+// js/enemy/enemy_shared.js
 import * as THREE2 from "three";
 var POOL_PARK_Y = -1e4;
 var PITCH_FORWARD_RAD = THREE2.MathUtils.degToRad(10);
@@ -1175,7 +1175,7 @@ function applyOrientationAndFeedback(enemy, dt, ctx, prevLocalX, targetPitchRad,
   enemy.rig.eyeCoreMat.emissiveIntensity = 3.2 + enemy.chargeGlow * 3;
 }
 
-// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/js/enemy/sentinel_drone.js
+// js/enemy/sentinel_drone.js
 var SENTINEL_DRONE_CONFIG = {
   kind: "sentinel",
   poolSize: 18,
@@ -1254,7 +1254,7 @@ function updateSentinelDrone(enemy, dt, ctx) {
   return "alive";
 }
 
-// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/js/enemy/energy_torpedo.js
+// js/enemy/energy_torpedo.js
 import * as THREE3 from "three";
 var ENERGY_TORPEDO_CONFIG = {
   kind: "torpedo",
@@ -1483,7 +1483,7 @@ function updateEnergyTorpedo(enemy, dt, ctx) {
   return "alive";
 }
 
-// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/js/enemy/stealth_fighter.js
+// js/enemy/stealth_fighter.js
 var STEALTH_FIGHTER_CONFIG = {
   kind: "stealth",
   poolSize: 10,
@@ -1569,7 +1569,7 @@ function updateStealthFighter(enemy, dt, ctx) {
   return "alive";
 }
 
-// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/js/enemy/interceptor.js
+// js/enemy/interceptor.js
 import * as THREE4 from "three";
 var INTERCEPTOR_CONFIG = {
   kind: "interceptor",
@@ -2214,7 +2214,7 @@ function updateInterceptor(enemy, dt, ctx) {
   return "alive";
 }
 
-// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/js/enemy/rail_striders.js
+// js/enemy/rail_striders.js
 import * as THREE5 from "three";
 var RAIL_STRIDERS_CONFIG = {
   kind: "rail_striders",
@@ -2519,7 +2519,7 @@ function updateRailStriders(enemy, dt, ctx) {
   return "alive";
 }
 
-// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/js/enemy/aegis_weavers.js
+// js/enemy/aegis_weavers.js
 import * as THREE6 from "three";
 var AEGIS_WEAVERS_CONFIG = {
   kind: "aegis_weavers",
@@ -2799,7 +2799,7 @@ function updateAegisWeavers(enemy, dt, ctx) {
   return "alive";
 }
 
-// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/js/enemy/splitter_swarms.js
+// js/enemy/splitter_swarms.js
 import * as THREE7 from "three";
 var SPLITTER_SWARMS_CONFIG = {
   kind: "splitter_swarms",
@@ -3009,7 +3009,7 @@ function updateSplitterSwarms(enemy, dt, ctx) {
   return "alive";
 }
 
-// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/js/enemy/null_siphons.js
+// js/enemy/null_siphons.js
 import * as THREE8 from "three";
 var NULL_SIPHONS_CONFIG = {
   kind: "null_siphons",
@@ -3219,7 +3219,7 @@ function updateNullSiphons(enemy, dt, ctx) {
   return "alive";
 }
 
-// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/js/enemy/sector_boss.js
+// js/enemy/sector_boss.js
 import * as THREE9 from "three";
 var SECTOR_BOSS_CONFIG = {
   kind: "sector_boss",
@@ -3465,7 +3465,7 @@ function updateSectorBoss(enemy, dt, ctx) {
   return "alive";
 }
 
-// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/pools/pool_base.js
+// pools/pool_base.js
 var ENEMY_REGISTRY = {
   sentinel: {
     config: SENTINEL_DRONE_CONFIG,
@@ -4484,7 +4484,7 @@ var LevelPoolManager = class {
   }
 };
 
-// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/pools/pool_level1_desktop.js
+// pools/pool_level1_desktop.js
 var pool_level1_desktop_exports = {};
 __export(pool_level1_desktop_exports, {
   POOL_CONFIG: () => POOL_CONFIG,
@@ -4536,10 +4536,10 @@ function createLevelPool(scene, assets, options = {}) {
 }
 var pool_level1_desktop_default = createLevelPool;
 
-// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/src/laserArrays.ts
+// src/laserArrays.ts
 import * as THREE16 from "three";
 
-// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/src/shaders.ts
+// src/shaders.ts
 import * as THREE11 from "three";
 function createWormholeMaterial() {
   return new THREE11.ShaderMaterial({
@@ -5223,14 +5223,14 @@ function createPortalHazeMaterial() {
   });
 }
 
-// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/src/trench.ts
+// src/trench.ts
 import * as THREE15 from "three";
 import { Reflector } from "three/addons/objects/Reflector.js";
 
-// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/src/megastructures.ts
+// src/megastructures.ts
 import * as THREE13 from "three";
 
-// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/src/trenchCurve.ts
+// src/trenchCurve.ts
 import * as THREE12 from "three";
 function createCurveFrame() {
   return {
@@ -5352,7 +5352,7 @@ var TrenchCurve = class {
   }
 };
 
-// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/src/megastructures.ts
+// src/megastructures.ts
 var Z_NEAR = 28;
 var Z_FAR = -242;
 var Z_SPAN = Z_NEAR - Z_FAR;
@@ -5835,7 +5835,7 @@ var MegastructureSkyline = class {
   }
 };
 
-// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/src/trenchSegments.ts
+// src/trenchSegments.ts
 import * as THREE14 from "three";
 var TRENCH_HALF_W = 8.2;
 var TRENCH_HALF_H = 5.4;
@@ -6985,7 +6985,7 @@ var ModularTrenchSegment = class {
   }
 };
 
-// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/src/trench.ts
+// src/trench.ts
 var WORMHOLE_DIST = 152;
 var WORMHOLE_Z = -WORMHOLE_DIST;
 var POOL_PARK_Y2 = -1e4;
@@ -7501,7 +7501,7 @@ var TrenchEnvironment = class {
   }
 };
 
-// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/src/laserArrays.ts
+// src/laserArrays.ts
 var POOL_PARK_Y3 = -1e4;
 function createHazardStripeTexture() {
   const canvas = document.createElement("canvas");
@@ -8418,7 +8418,7 @@ var LaserArraySystem = class {
   }
 };
 
-// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/src/hud.ts
+// src/hud.ts
 var CSS_5CM_PX = 5 * 96 / 2.54;
 function measureSnapGridZonePx() {
   if (typeof document === "undefined") return CSS_5CM_PX;
@@ -8843,7 +8843,7 @@ var HudController = class {
   }
 };
 
-// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/src/levelHologram.ts
+// src/levelHologram.ts
 import * as THREE17 from "three";
 var LevelHologram = class {
   group = new THREE17.Group();
@@ -9103,7 +9103,7 @@ var LevelHologram = class {
   }
 };
 
-// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/src/mobileFullscreen.ts
+// src/mobileFullscreen.ts
 var CALMCHESS_HOME_URL = "https://calmchessgames.com";
 var DEFAULT_MOBILE_CONFIG = {
   enabled: true,
@@ -9701,7 +9701,7 @@ var MobileFullscreenController = class {
   }
 };
 
-// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/src/platform.ts
+// src/platform.ts
 var memoryFallback = /* @__PURE__ */ new Map();
 function readFallback(key, defaultValue) {
   if (memoryFallback.has(key)) {
@@ -9768,7 +9768,7 @@ function setTouchGamepadControls(_playing) {
   window.pillowfort?.gamepad?.setControls(null);
 }
 
-// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/src/trails.ts
+// src/trails.ts
 import * as THREE18 from "three";
 var MAX_TRAIL_PARTICLES = 1400;
 var NeonTrailSystem = class {
@@ -10047,7 +10047,7 @@ var NeonTrailSystem = class {
   }
 };
 
-// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/src/weapons.ts
+// src/weapons.ts
 import * as THREE19 from "three";
 var TwinRailgunRig = class {
   root = new THREE19.Group();
@@ -10304,7 +10304,7 @@ var TwinRailgunRig = class {
   }
 };
 
-// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/src/cockpitHud.ts
+// src/cockpitHud.ts
 import * as THREE20 from "three";
 var DiegeticCockpitHud = class {
   group = new THREE20.Group();
@@ -10452,7 +10452,7 @@ var DiegeticCockpitHud = class {
   }
 };
 
-// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/src/shatter.ts
+// src/shatter.ts
 import * as THREE21 from "three";
 var POOL_PARK_Y4 = -1e4;
 var ShatterDebrisSystem = class {
@@ -10590,7 +10590,7 @@ var ShatterDebrisSystem = class {
   }
 };
 
-// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/src/game.ts
+// src/game.ts
 var VectorBreachGame = class {
   canvas;
   renderer;
@@ -10628,7 +10628,12 @@ var VectorBreachGame = class {
   activeMobileControls = {
     tapLowerLeftPadTriggersParry: false,
     tapOutsidePadsTriggersEmp: false,
-    tiltLeftRightMovesPlayer: false
+    tiltLeftRightMovesPlayer: false,
+    tiltUpDownMovesPlayer: false,
+    tiltVerticalMaxSpeed: 16,
+    tiltVerticalResponseRate: 12,
+    tiltVerticalDeadzoneDeg: 3.5,
+    tiltVerticalFullAngleDeg: 15
   };
   trench;
   laserArraySystem;
@@ -10849,12 +10854,14 @@ var VectorBreachGame = class {
   fireTouchStartTime = 0;
   fireTouchMaxDist = 0;
   fireTouchSwiped = false;
-  // Mobile tilt left/right movement
+  // Mobile tilt left/right + up/down movement
   tiltEnabled = false;
   tiltUserDisabled = false;
   tiltListenerBound = false;
   tiltMoveX = 0;
   tiltMoveY = 0;
+  tiltBaselinePitch = null;
+  tiltLastOrientationKey = "";
   // Close-range combat engagement threshold: enemies cannot be destroyed or hit/fire on the player until z >= ENGAGEMENT_Z
   engagementZ = -26;
   // Loop
@@ -11283,30 +11290,47 @@ var VectorBreachGame = class {
       return {
         tapLowerLeftPadTriggersParry: false,
         tapOutsidePadsTriggersEmp: false,
-        tiltLeftRightMovesPlayer: false
+        tiltLeftRightMovesPlayer: false,
+        tiltUpDownMovesPlayer: false,
+        tiltVerticalMaxSpeed: 16,
+        tiltVerticalResponseRate: 12,
+        tiltVerticalDeadzoneDeg: 3.5,
+        tiltVerticalFullAngleDeg: 15
       };
     }
     if (!cfg) {
       return {
         tapLowerLeftPadTriggersParry: true,
         tapOutsidePadsTriggersEmp: true,
-        tiltLeftRightMovesPlayer: true
+        tiltLeftRightMovesPlayer: true,
+        tiltUpDownMovesPlayer: true,
+        tiltVerticalMaxSpeed: 16,
+        tiltVerticalResponseRate: 12,
+        tiltVerticalDeadzoneDeg: 3.5,
+        tiltVerticalFullAngleDeg: 15
       };
     }
     return {
       tapLowerLeftPadTriggersParry: cfg.tapLowerLeftPadTriggersParry !== false,
       tapOutsidePadsTriggersEmp: cfg.tapOutsidePadsTriggersEmp !== false,
-      tiltLeftRightMovesPlayer: cfg.tiltLeftRightMovesPlayer !== false
+      tiltLeftRightMovesPlayer: cfg.tiltLeftRightMovesPlayer !== false,
+      tiltUpDownMovesPlayer: cfg.tiltUpDownMovesPlayer !== false,
+      tiltVerticalMaxSpeed: cfg.tiltVerticalMaxSpeed ?? 16,
+      tiltVerticalResponseRate: cfg.tiltVerticalResponseRate ?? 12,
+      tiltVerticalDeadzoneDeg: cfg.tiltVerticalDeadzoneDeg ?? 3.5,
+      tiltVerticalFullAngleDeg: cfg.tiltVerticalFullAngleDeg ?? 15
     };
   }
   applyMobileControlsConfig(cfg) {
     this.activeMobileControls = this.resolveMobileControls(cfg);
-    if (this.activeMobileControls.tiltLeftRightMovesPlayer && !this.tiltUserDisabled) {
+    const wantsTilt = this.activeMobileControls.tiltLeftRightMovesPlayer || this.activeMobileControls.tiltUpDownMovesPlayer;
+    if (wantsTilt && !this.tiltUserDisabled) {
       this.autoEnableMobileTilt(false);
-    } else if (!this.activeMobileControls.tiltLeftRightMovesPlayer && this.tiltEnabled && this.deviceType === "mobile") {
+    } else if (!wantsTilt && this.tiltEnabled && this.deviceType === "mobile") {
       this.tiltEnabled = false;
       this.tiltMoveX = 0;
       this.tiltMoveY = 0;
+      this.tiltBaselinePitch = null;
       this.unbindTiltListener();
     }
   }
@@ -11321,7 +11345,8 @@ var VectorBreachGame = class {
     window.removeEventListener("deviceorientation", this.onDeviceOrientation);
   }
   autoEnableMobileTilt(fromUserGesture) {
-    if (this.deviceType !== "mobile" || !this.activeMobileControls.tiltLeftRightMovesPlayer) return;
+    const wantsTilt = this.activeMobileControls.tiltLeftRightMovesPlayer || this.activeMobileControls.tiltUpDownMovesPlayer;
+    if (this.deviceType !== "mobile" || !wantsTilt) return;
     if (this.tiltUserDisabled || this.tiltEnabled) return;
     if (typeof window === "undefined") return;
     const DevOrient = typeof DeviceOrientationEvent !== "undefined" ? DeviceOrientationEvent : void 0;
@@ -11698,14 +11723,43 @@ var VectorBreachGame = class {
     const rawBeta = e.beta ?? 0;
     const screenAngle = typeof window !== "undefined" ? window.screen?.orientation?.angle ?? window.orientation ?? 0 : 0;
     const isLandscape = window.innerWidth > window.innerHeight || screenAngle === 90 || screenAngle === 270 || screenAngle === -90;
-    let lateral = rawGamma;
+    const orientationKey = `${isLandscape ? "L" : "P"}:${screenAngle}`;
+    if (orientationKey !== this.tiltLastOrientationKey) {
+      this.tiltLastOrientationKey = orientationKey;
+      this.tiltBaselinePitch = null;
+    }
+    let lateral = screenAngle === 180 ? -rawGamma : rawGamma;
     if (isLandscape) {
       lateral = screenAngle === 270 || screenAngle === -90 ? -rawBeta : rawBeta;
     }
-    const dead = 4;
-    const normX = Math.abs(lateral) > dead ? THREE22.MathUtils.clamp((lateral - Math.sign(lateral) * dead) / 20, -1, 1) : 0;
+    const deadX = 4;
+    const normX = this.activeMobileControls.tiltLeftRightMovesPlayer && Math.abs(lateral) > deadX ? THREE22.MathUtils.clamp((lateral - Math.sign(lateral) * deadX) / 20, -1, 1) : 0;
     this.tiltMoveX = normX;
-    this.tiltMoveY = 0;
+    if (!this.activeMobileControls.tiltUpDownMovesPlayer) {
+      this.tiltMoveY = 0;
+      return;
+    }
+    let pitchDeg = screenAngle === 180 ? -rawBeta : rawBeta;
+    if (isLandscape) {
+      pitchDeg = screenAngle === 270 || screenAngle === -90 ? rawGamma : -rawGamma;
+    }
+    if (this.tiltBaselinePitch === null) {
+      this.tiltBaselinePitch = pitchDeg;
+      this.tiltMoveY = 0;
+      return;
+    }
+    let relPitch = pitchDeg - this.tiltBaselinePitch;
+    if (relPitch > 180) relPitch -= 360;
+    if (relPitch < -180) relPitch += 360;
+    const deadY = this.activeMobileControls.tiltVerticalDeadzoneDeg ?? 3.5;
+    const fullAngleY = Math.max(4, this.activeMobileControls.tiltVerticalFullAngleDeg ?? 15);
+    if (Math.abs(relPitch) > deadY) {
+      const linear = THREE22.MathUtils.clamp((Math.abs(relPitch) - deadY) / fullAngleY, 0, 1);
+      const curved = Math.pow(linear, 0.85);
+      this.tiltMoveY = Math.sign(relPitch) * curved;
+    } else {
+      this.tiltMoveY = 0;
+    }
   };
   async toggleTiltDodge() {
     if (this.tiltEnabled) {
@@ -11713,6 +11767,7 @@ var VectorBreachGame = class {
       this.tiltUserDisabled = true;
       this.tiltMoveX = 0;
       this.tiltMoveY = 0;
+      this.tiltBaselinePitch = null;
       this.unbindTiltListener();
       this.hud.showBanner("TILT MOVE DISABLED", "cyan", 1.2);
       this.hud.sync(this.buildStateSnapshot());
@@ -11733,6 +11788,7 @@ var VectorBreachGame = class {
     }
     this.tiltUserDisabled = false;
     this.tiltEnabled = true;
+    this.tiltBaselinePitch = null;
     this.bindTiltListener();
     this.hud.showBanner("TILT MOVE ACTIVE", "cyan", 1.2);
     this.hud.sync(this.buildStateSnapshot());
@@ -11762,6 +11818,8 @@ var VectorBreachGame = class {
   resume() {
     if (this.screen !== "paused") return;
     this.screen = "playing";
+    this.tiltBaselinePitch = null;
+    this.tiltMoveY = 0;
     this.syncTouchControls();
     this.hud.sync(this.buildStateSnapshot());
   }
@@ -11790,6 +11848,9 @@ var VectorBreachGame = class {
     this.playerY = 0;
     this.playerVx = 0;
     this.playerVy = 0;
+    this.tiltBaselinePitch = null;
+    this.tiltMoveX = 0;
+    this.tiltMoveY = 0;
     this.rawAimNormX = 0;
     this.rawAimNormY = 0;
     this.snapAimToGrid();
@@ -11841,6 +11902,13 @@ var VectorBreachGame = class {
     this.bossPendingForLevel = false;
     this.bossActive = false;
     this.waveDelayTimer = 0;
+    this.playerX = 0;
+    this.playerY = 0;
+    this.playerVx = 0;
+    this.playerVy = 0;
+    this.tiltBaselinePitch = null;
+    this.tiltMoveX = 0;
+    this.tiltMoveY = 0;
     this.switchToLevelPool(clamped);
     const firstWaveOfLevel = (clamped - 1) * this.wavesPerLevel + 1;
     this.beginWave(firstWaveOfLevel, true);
@@ -12672,10 +12740,16 @@ var VectorBreachGame = class {
     if (this.keys.has("KeyD") || this.keys.has("ArrowRight")) ix += 1;
     if (this.keys.has("KeyW") || this.keys.has("ArrowUp")) iy += 1;
     if (this.keys.has("KeyS") || this.keys.has("ArrowDown")) iy -= 1;
-    const mag = Math.hypot(ix, iy);
-    if (mag > 1) {
-      ix /= mag;
-      iy /= mag;
+    const mobileVerticalTiltActive = this.deviceType === "mobile" && this.tiltEnabled && this.activeMobileControls.tiltUpDownMovesPlayer;
+    if (mobileVerticalTiltActive) {
+      ix = THREE22.MathUtils.clamp(ix, -1, 1);
+      iy = THREE22.MathUtils.clamp(iy, -1, 1);
+    } else {
+      const mag = Math.hypot(ix, iy);
+      if (mag > 1) {
+        ix /= mag;
+        iy /= mag;
+      }
     }
     this.dashCooldown = Math.max(0, this.dashCooldown - dt);
     this.dashInvulnTimer = Math.max(0, this.dashInvulnTimer - dt);
@@ -12688,7 +12762,14 @@ var VectorBreachGame = class {
       const accel = 62;
       const damping = Math.exp(-8.5 * dt);
       this.playerVx = (this.playerVx + ix * accel * dt) * damping;
-      this.playerVy = (this.playerVy + iy * accel * dt) * damping;
+      if (mobileVerticalTiltActive) {
+        const vMaxY = this.activeMobileControls.tiltVerticalMaxSpeed ?? 16;
+        const responseRateY = this.activeMobileControls.tiltVerticalResponseRate ?? 12;
+        const targetVy = iy * vMaxY;
+        this.playerVy += (targetVy - this.playerVy) * (1 - Math.exp(-responseRateY * dt));
+      } else {
+        this.playerVy = (this.playerVy + iy * accel * dt) * damping;
+      }
     }
     if (this.warpFovBoost > 0.05) {
       this.warpFovBoost *= Math.exp(-1.9 * dt);
@@ -14141,7 +14222,7 @@ var VectorBreachGame = class {
   }
 };
 
-// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/levels/desktop/level1.js
+// levels/desktop/level1.js
 var LEVEL_CONFIG = {
   "levelNumber": 1,
   "levelName": "level1",
@@ -14207,7 +14288,7 @@ var LEVEL_CONFIG = {
 };
 var level1_default = LEVEL_CONFIG;
 
-// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/levels/desktop/level2.js
+// levels/desktop/level2.js
 var LEVEL_CONFIG2 = {
   "levelNumber": 2,
   "levelName": "level2",
@@ -14271,7 +14352,7 @@ var LEVEL_CONFIG2 = {
 };
 var level2_default = LEVEL_CONFIG2;
 
-// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/levels/desktop/level3.js
+// levels/desktop/level3.js
 var LEVEL_CONFIG3 = {
   "levelNumber": 3,
   "levelName": "level3",
@@ -14335,7 +14416,7 @@ var LEVEL_CONFIG3 = {
 };
 var level3_default = LEVEL_CONFIG3;
 
-// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/levels/mobile/level1.js
+// levels/mobile/level1.js
 var LEVEL_CONFIG4 = {
   "levelNumber": 1,
   "levelName": "level1",
@@ -14391,7 +14472,12 @@ var LEVEL_CONFIG4 = {
   "mobileControls": {
     "tapLowerLeftPadTriggersParry": true,
     "tapOutsidePadsTriggersEmp": true,
-    "tiltLeftRightMovesPlayer": true
+    "tiltLeftRightMovesPlayer": true,
+    "tiltUpDownMovesPlayer": true,
+    "tiltVerticalMaxSpeed": 16,
+    "tiltVerticalResponseRate": 12,
+    "tiltVerticalDeadzoneDeg": 3.5,
+    "tiltVerticalFullAngleDeg": 15
   },
   "atmosphere": {
     "fogColor": 592930,
@@ -14414,7 +14500,7 @@ var LEVEL_CONFIG4 = {
 };
 var level1_default2 = LEVEL_CONFIG4;
 
-// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/levels/mobile/level2.js
+// levels/mobile/level2.js
 var LEVEL_CONFIG5 = {
   "levelNumber": 2,
   "levelName": "level2",
@@ -14470,7 +14556,12 @@ var LEVEL_CONFIG5 = {
   "mobileControls": {
     "tapLowerLeftPadTriggersParry": true,
     "tapOutsidePadsTriggersEmp": true,
-    "tiltLeftRightMovesPlayer": true
+    "tiltLeftRightMovesPlayer": true,
+    "tiltUpDownMovesPlayer": true,
+    "tiltVerticalMaxSpeed": 17.5,
+    "tiltVerticalResponseRate": 12.5,
+    "tiltVerticalDeadzoneDeg": 3.5,
+    "tiltVerticalFullAngleDeg": 15
   },
   "atmosphere": {
     "fogColor": 1116710,
@@ -14491,7 +14582,7 @@ var LEVEL_CONFIG5 = {
 };
 var level2_default2 = LEVEL_CONFIG5;
 
-// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/levels/mobile/level3.js
+// levels/mobile/level3.js
 var LEVEL_CONFIG6 = {
   "levelNumber": 3,
   "levelName": "level3",
@@ -14547,7 +14638,12 @@ var LEVEL_CONFIG6 = {
   "mobileControls": {
     "tapLowerLeftPadTriggersParry": true,
     "tapOutsidePadsTriggersEmp": true,
-    "tiltLeftRightMovesPlayer": true
+    "tiltLeftRightMovesPlayer": true,
+    "tiltUpDownMovesPlayer": true,
+    "tiltVerticalMaxSpeed": 19,
+    "tiltVerticalResponseRate": 13,
+    "tiltVerticalDeadzoneDeg": 3.5,
+    "tiltVerticalFullAngleDeg": 15
   },
   "atmosphere": {
     "fogColor": 1575196,
@@ -14568,7 +14664,7 @@ var LEVEL_CONFIG6 = {
 };
 var level3_default2 = LEVEL_CONFIG6;
 
-// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/levels/vr/level1.js
+// levels/vr/level1.js
 var LEVEL_CONFIG7 = {
   "levelNumber": 1,
   "levelName": "level1",
@@ -14634,7 +14730,7 @@ var LEVEL_CONFIG7 = {
 };
 var level1_default3 = LEVEL_CONFIG7;
 
-// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/levels/vr/level2.js
+// levels/vr/level2.js
 var LEVEL_CONFIG8 = {
   "levelNumber": 2,
   "levelName": "level2",
@@ -14698,7 +14794,7 @@ var LEVEL_CONFIG8 = {
 };
 var level2_default3 = LEVEL_CONFIG8;
 
-// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/levels/vr/level3.js
+// levels/vr/level3.js
 var LEVEL_CONFIG9 = {
   "levelNumber": 3,
   "levelName": "level3",
@@ -14762,7 +14858,7 @@ var LEVEL_CONFIG9 = {
 };
 var level3_default3 = LEVEL_CONFIG9;
 
-// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/levels/ar/level1.js
+// levels/ar/level1.js
 var LEVEL_CONFIG10 = {
   "levelNumber": 1,
   "levelName": "level1",
@@ -14828,7 +14924,7 @@ var LEVEL_CONFIG10 = {
 };
 var level1_default4 = LEVEL_CONFIG10;
 
-// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/levels/ar/level2.js
+// levels/ar/level2.js
 var LEVEL_CONFIG11 = {
   "levelNumber": 2,
   "levelName": "level2",
@@ -14892,7 +14988,7 @@ var LEVEL_CONFIG11 = {
 };
 var level2_default4 = LEVEL_CONFIG11;
 
-// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/levels/ar/level3.js
+// levels/ar/level3.js
 var LEVEL_CONFIG12 = {
   "levelNumber": 3,
   "levelName": "level3",
@@ -14956,7 +15052,7 @@ var LEVEL_CONFIG12 = {
 };
 var level3_default4 = LEVEL_CONFIG12;
 
-// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/pools/pool_level2_desktop.js
+// pools/pool_level2_desktop.js
 var pool_level2_desktop_exports = {};
 __export(pool_level2_desktop_exports, {
   POOL_CONFIG: () => POOL_CONFIG2,
@@ -15006,7 +15102,7 @@ function createLevelPool2(scene, assets, options = {}) {
 }
 var pool_level2_desktop_default = createLevelPool2;
 
-// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/pools/pool_level3_desktop.js
+// pools/pool_level3_desktop.js
 var pool_level3_desktop_exports = {};
 __export(pool_level3_desktop_exports, {
   POOL_CONFIG: () => POOL_CONFIG3,
@@ -15056,7 +15152,7 @@ function createLevelPool3(scene, assets, options = {}) {
 }
 var pool_level3_desktop_default = createLevelPool3;
 
-// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/pools/pool_level1_mobile.js
+// pools/pool_level1_mobile.js
 var pool_level1_mobile_exports = {};
 __export(pool_level1_mobile_exports, {
   POOL_CONFIG: () => POOL_CONFIG4,
@@ -15108,7 +15204,7 @@ function createLevelPool4(scene, assets, options = {}) {
 }
 var pool_level1_mobile_default = createLevelPool4;
 
-// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/pools/pool_level2_mobile.js
+// pools/pool_level2_mobile.js
 var pool_level2_mobile_exports = {};
 __export(pool_level2_mobile_exports, {
   POOL_CONFIG: () => POOL_CONFIG5,
@@ -15158,7 +15254,7 @@ function createLevelPool5(scene, assets, options = {}) {
 }
 var pool_level2_mobile_default = createLevelPool5;
 
-// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/pools/pool_level3_mobile.js
+// pools/pool_level3_mobile.js
 var pool_level3_mobile_exports = {};
 __export(pool_level3_mobile_exports, {
   POOL_CONFIG: () => POOL_CONFIG6,
@@ -15208,7 +15304,7 @@ function createLevelPool6(scene, assets, options = {}) {
 }
 var pool_level3_mobile_default = createLevelPool6;
 
-// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/pools/pool_level1_vr.js
+// pools/pool_level1_vr.js
 var pool_level1_vr_exports = {};
 __export(pool_level1_vr_exports, {
   POOL_CONFIG: () => POOL_CONFIG7,
@@ -15260,7 +15356,7 @@ function createLevelPool7(scene, assets, options = {}) {
 }
 var pool_level1_vr_default = createLevelPool7;
 
-// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/pools/pool_level2_vr.js
+// pools/pool_level2_vr.js
 var pool_level2_vr_exports = {};
 __export(pool_level2_vr_exports, {
   POOL_CONFIG: () => POOL_CONFIG8,
@@ -15310,7 +15406,7 @@ function createLevelPool8(scene, assets, options = {}) {
 }
 var pool_level2_vr_default = createLevelPool8;
 
-// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/pools/pool_level3_vr.js
+// pools/pool_level3_vr.js
 var pool_level3_vr_exports = {};
 __export(pool_level3_vr_exports, {
   POOL_CONFIG: () => POOL_CONFIG9,
@@ -15360,7 +15456,7 @@ function createLevelPool9(scene, assets, options = {}) {
 }
 var pool_level3_vr_default = createLevelPool9;
 
-// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/pools/pool_level1_ar.js
+// pools/pool_level1_ar.js
 var pool_level1_ar_exports = {};
 __export(pool_level1_ar_exports, {
   POOL_CONFIG: () => POOL_CONFIG10,
@@ -15412,7 +15508,7 @@ function createLevelPool10(scene, assets, options = {}) {
 }
 var pool_level1_ar_default = createLevelPool10;
 
-// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/pools/pool_level2_ar.js
+// pools/pool_level2_ar.js
 var pool_level2_ar_exports = {};
 __export(pool_level2_ar_exports, {
   POOL_CONFIG: () => POOL_CONFIG11,
@@ -15462,7 +15558,7 @@ function createLevelPool11(scene, assets, options = {}) {
 }
 var pool_level2_ar_default = createLevelPool11;
 
-// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/pools/pool_level3_ar.js
+// pools/pool_level3_ar.js
 var pool_level3_ar_exports = {};
 __export(pool_level3_ar_exports, {
   POOL_CONFIG: () => POOL_CONFIG12,
@@ -15512,7 +15608,7 @@ function createLevelPool12(scene, assets, options = {}) {
 }
 var pool_level3_ar_default = createLevelPool12;
 
-// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/src/deviceRegistry.ts
+// src/deviceRegistry.ts
 var VALID_DEVICES = /* @__PURE__ */ new Set(["desktop", "mobile", "vr", "ar"]);
 var LEVELS_BY_DEVICE = {
   desktop: {
@@ -15601,7 +15697,7 @@ async function detectDeviceType() {
   return "desktop";
 }
 
-// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/src/main.ts
+// src/main.ts
 var booted = false;
 async function bootstrapVectorBreach(bootConfig) {
   if (booted) return;

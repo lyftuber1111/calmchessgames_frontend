@@ -54,7 +54,12 @@ export const LEVEL_CONFIG = {
   "mobileControls": {
     "tapLowerLeftPadTriggersParry": true,
     "tapOutsidePadsTriggersEmp": true,
-    "tiltLeftRightMovesPlayer": true
+    "tiltLeftRightMovesPlayer": true,
+    "tiltUpDownMovesPlayer": true,
+    "tiltVerticalMaxSpeed": 17.5,
+    "tiltVerticalResponseRate": 12.5,
+    "tiltVerticalDeadzoneDeg": 3.5,
+    "tiltVerticalFullAngleDeg": 15.0
   },
   "atmosphere": {
     "fogColor": 1116710,

@@ -436,10 +436,21 @@ def write_level_file(level_num, device):
             "xButtonReturnUrl": "https://calmchessgames.com",
             "swipeLeftTogglesFullscreen": True,
         }
+        vertical_tilt_by_level = {
+            1: {"tiltVerticalMaxSpeed": 16.0, "tiltVerticalResponseRate": 12.0},
+            2: {"tiltVerticalMaxSpeed": 17.5, "tiltVerticalResponseRate": 12.5},
+            3: {"tiltVerticalMaxSpeed": 19.0, "tiltVerticalResponseRate": 13.0},
+        }
+        v_cfg = vertical_tilt_by_level.get(level_num, vertical_tilt_by_level[1])
         level_config["mobileControls"] = {
             "tapLowerLeftPadTriggersParry": True,
             "tapOutsidePadsTriggersEmp": True,
             "tiltLeftRightMovesPlayer": True,
+            "tiltUpDownMovesPlayer": True,
+            "tiltVerticalMaxSpeed": v_cfg["tiltVerticalMaxSpeed"],
+            "tiltVerticalResponseRate": v_cfg["tiltVerticalResponseRate"],
+            "tiltVerticalDeadzoneDeg": 3.5,
+            "tiltVerticalFullAngleDeg": 15.0,
         }
 
     level_dir = ROOT / "levels" / device

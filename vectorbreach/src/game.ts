@@ -151,6 +151,11 @@ export class VectorBreachGame {
     tapLowerLeftPadTriggersParry: false,
     tapOutsidePadsTriggersEmp: false,
     tiltLeftRightMovesPlayer: false,
+    tiltUpDownMovesPlayer: false,
+    tiltVerticalMaxSpeed: 16.0,
+    tiltVerticalResponseRate: 12.0,
+    tiltVerticalDeadzoneDeg: 3.5,
+    tiltVerticalFullAngleDeg: 15.0,
   };
   private trench!: TrenchEnvironment;
   private laserArraySystem!: LaserArraySystem;
@@ -385,12 +390,14 @@ export class VectorBreachGame {
   private fireTouchMaxDist = 0;
   private fireTouchSwiped = false;
 
-  // Mobile tilt left/right movement
+  // Mobile tilt left/right + up/down movement
   private tiltEnabled = false;
   private tiltUserDisabled = false;
   private tiltListenerBound = false;
   private tiltMoveX = 0;
   private tiltMoveY = 0;
+  private tiltBaselinePitch: number | null = null;
+  private tiltLastOrientationKey = '';
 
   // Close-range combat engagement threshold: enemies cannot be destroyed or hit/fire on the player until z >= ENGAGEMENT_Z
   private readonly engagementZ = -26;
@@ -876,6 +883,11 @@ export class VectorBreachGame {
         tapLowerLeftPadTriggersParry: false,
         tapOutsidePadsTriggersEmp: false,
         tiltLeftRightMovesPlayer: false,
+        tiltUpDownMovesPlayer: false,
+        tiltVerticalMaxSpeed: 16.0,
+        tiltVerticalResponseRate: 12.0,
+        tiltVerticalDeadzoneDeg: 3.5,
+        tiltVerticalFullAngleDeg: 15.0,
       };
     }
     if (!cfg) {
@@ -883,23 +895,37 @@ export class VectorBreachGame {
         tapLowerLeftPadTriggersParry: true,
         tapOutsidePadsTriggersEmp: true,
         tiltLeftRightMovesPlayer: true,
+        tiltUpDownMovesPlayer: true,
+        tiltVerticalMaxSpeed: 16.0,
+        tiltVerticalResponseRate: 12.0,
+        tiltVerticalDeadzoneDeg: 3.5,
+        tiltVerticalFullAngleDeg: 15.0,
       };
     }
     return {
       tapLowerLeftPadTriggersParry: cfg.tapLowerLeftPadTriggersParry !== false,
       tapOutsidePadsTriggersEmp: cfg.tapOutsidePadsTriggersEmp !== false,
       tiltLeftRightMovesPlayer: cfg.tiltLeftRightMovesPlayer !== false,
+      tiltUpDownMovesPlayer: cfg.tiltUpDownMovesPlayer !== false,
+      tiltVerticalMaxSpeed: cfg.tiltVerticalMaxSpeed ?? 16.0,
+      tiltVerticalResponseRate: cfg.tiltVerticalResponseRate ?? 12.0,
+      tiltVerticalDeadzoneDeg: cfg.tiltVerticalDeadzoneDeg ?? 3.5,
+      tiltVerticalFullAngleDeg: cfg.tiltVerticalFullAngleDeg ?? 15.0,
     };
   }
 
   private applyMobileControlsConfig(cfg?: MobileControlsConfig): void {
     this.activeMobileControls = this.resolveMobileControls(cfg);
-    if (this.activeMobileControls.tiltLeftRightMovesPlayer && !this.tiltUserDisabled) {
+    const wantsTilt =
+      this.activeMobileControls.tiltLeftRightMovesPlayer ||
+      this.activeMobileControls.tiltUpDownMovesPlayer;
+    if (wantsTilt && !this.tiltUserDisabled) {
       this.autoEnableMobileTilt(false);
-    } else if (!this.activeMobileControls.tiltLeftRightMovesPlayer && this.tiltEnabled && this.deviceType === 'mobile') {
+    } else if (!wantsTilt && this.tiltEnabled && this.deviceType === 'mobile') {
       this.tiltEnabled = false;
       this.tiltMoveX = 0;
       this.tiltMoveY = 0;
+      this.tiltBaselinePitch = null;
       this.unbindTiltListener();
     }
   }
@@ -917,7 +943,10 @@ export class VectorBreachGame {
   }
 
   private autoEnableMobileTilt(fromUserGesture: boolean): void {
-    if (this.deviceType !== 'mobile' || !this.activeMobileControls.tiltLeftRightMovesPlayer) return;
+    const wantsTilt =
+      this.activeMobileControls.tiltLeftRightMovesPlayer ||
+      this.activeMobileControls.tiltUpDownMovesPlayer;
+    if (this.deviceType !== 'mobile' || !wantsTilt) return;
     if (this.tiltUserDisabled || this.tiltEnabled) return;
     if (typeof window === 'undefined') return;
 
@@ -1375,22 +1404,64 @@ export class VectorBreachGame {
       screenAngle === 90 ||
       screenAngle === 270 ||
       screenAngle === -90;
+    const orientationKey = `${isLandscape ? 'L' : 'P'}:${screenAngle}`;
+    if (orientationKey !== this.tiltLastOrientationKey) {
+      this.tiltLastOrientationKey = orientationKey;
+      this.tiltBaselinePitch = null;
+    }
 
-    // Portrait: gamma < 0 tilts left, gamma > 0 tilts right
+    // Lateral axis (left/right):
+    // Portrait (0°): gamma < 0 tilts left, gamma > 0 tilts right (inverted at 180°)
     // Landscape primary (90°): beta < 0 tilts left, beta > 0 tilts right
     // Landscape secondary (270° / -90°): invert beta so left tilt stays negative
-    let lateral = rawGamma;
+    let lateral = screenAngle === 180 ? -rawGamma : rawGamma;
     if (isLandscape) {
       lateral = screenAngle === 270 || screenAngle === -90 ? -rawBeta : rawBeta;
     }
 
-    const dead = 4;
+    const deadX = 4;
     const normX =
-      Math.abs(lateral) > dead
-        ? THREE.MathUtils.clamp((lateral - Math.sign(lateral) * dead) / 20, -1, 1)
+      this.activeMobileControls.tiltLeftRightMovesPlayer && Math.abs(lateral) > deadX
+        ? THREE.MathUtils.clamp((lateral - Math.sign(lateral) * deadX) / 20, -1, 1)
         : 0;
     this.tiltMoveX = normX;
-    this.tiltMoveY = 0;
+
+    // Vertical axis (up/down) for mobile obstacle clearance (over high_gap / under low_gap / scanner):
+    // Portrait (0°): +beta increases when tilting top of phone up, decreases when tilting down
+    // Portrait (180°): -beta
+    // Landscape primary (90°): -gamma increases when tilting top edge up, decreases when tilting down
+    // Landscape secondary (270° / -90°): +gamma
+    if (!this.activeMobileControls.tiltUpDownMovesPlayer) {
+      this.tiltMoveY = 0;
+      return;
+    }
+
+    let pitchDeg = screenAngle === 180 ? -rawBeta : rawBeta;
+    if (isLandscape) {
+      pitchDeg = screenAngle === 270 || screenAngle === -90 ? rawGamma : -rawGamma;
+    }
+
+    if (this.tiltBaselinePitch === null) {
+      this.tiltBaselinePitch = pitchDeg;
+      this.tiltMoveY = 0;
+      return;
+    }
+
+    // Wrap angle difference cleanly to [-180, 180]
+    let relPitch = pitchDeg - this.tiltBaselinePitch;
+    if (relPitch > 180) relPitch -= 360;
+    if (relPitch < -180) relPitch += 360;
+
+    const deadY = this.activeMobileControls.tiltVerticalDeadzoneDeg ?? 3.5;
+    const fullAngleY = Math.max(4, this.activeMobileControls.tiltVerticalFullAngleDeg ?? 15.0);
+    if (Math.abs(relPitch) > deadY) {
+      const linear = THREE.MathUtils.clamp((Math.abs(relPitch) - deadY) / fullAngleY, 0, 1);
+      // Responsive slight power curve so moderate wrist tilts (~8-12°) travel swiftly over/under obstacles
+      const curved = Math.pow(linear, 0.85);
+      this.tiltMoveY = Math.sign(relPitch) * curved;
+    } else {
+      this.tiltMoveY = 0;
+    }
   };
 
   async toggleTiltDodge(): Promise<void> {
@@ -1399,6 +1470,7 @@ export class VectorBreachGame {
       this.tiltUserDisabled = true;
       this.tiltMoveX = 0;
       this.tiltMoveY = 0;
+      this.tiltBaselinePitch = null;
       this.unbindTiltListener();
       this.hud.showBanner('TILT MOVE DISABLED', 'cyan', 1.2);
       this.hud.sync(this.buildStateSnapshot());
@@ -1426,6 +1498,7 @@ export class VectorBreachGame {
 
     this.tiltUserDisabled = false;
     this.tiltEnabled = true;
+    this.tiltBaselinePitch = null;
     this.bindTiltListener();
     this.hud.showBanner('TILT MOVE ACTIVE', 'cyan', 1.2);
     this.hud.sync(this.buildStateSnapshot());
@@ -1458,6 +1531,8 @@ export class VectorBreachGame {
   resume(): void {
     if (this.screen !== 'paused') return;
     this.screen = 'playing';
+    this.tiltBaselinePitch = null;
+    this.tiltMoveY = 0;
     this.syncTouchControls();
     this.hud.sync(this.buildStateSnapshot());
   }
@@ -1489,6 +1564,9 @@ export class VectorBreachGame {
     this.playerY = 0;
     this.playerVx = 0;
     this.playerVy = 0;
+    this.tiltBaselinePitch = null;
+    this.tiltMoveX = 0;
+    this.tiltMoveY = 0;
     this.rawAimNormX = 0;
     this.rawAimNormY = 0;
     this.snapAimToGrid();
@@ -1543,6 +1621,13 @@ export class VectorBreachGame {
     this.bossPendingForLevel = false;
     this.bossActive = false;
     this.waveDelayTimer = 0;
+    this.playerX = 0;
+    this.playerY = 0;
+    this.playerVx = 0;
+    this.playerVy = 0;
+    this.tiltBaselinePitch = null;
+    this.tiltMoveX = 0;
+    this.tiltMoveY = 0;
     this.switchToLevelPool(clamped);
     const firstWaveOfLevel = (clamped - 1) * this.wavesPerLevel + 1;
     this.beginWave(firstWaveOfLevel, true);
@@ -2523,10 +2608,21 @@ export class VectorBreachGame {
     if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) iy += 1;
     if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) iy -= 1;
 
-    const mag = Math.hypot(ix, iy);
-    if (mag > 1) {
-      ix /= mag;
-      iy /= mag;
+    const mobileVerticalTiltActive =
+      this.deviceType === 'mobile' &&
+      this.tiltEnabled &&
+      this.activeMobileControls.tiltUpDownMovesPlayer;
+
+    if (mobileVerticalTiltActive) {
+      // Keep full independent vertical speed while also tilting left/right on mobile
+      ix = THREE.MathUtils.clamp(ix, -1, 1);
+      iy = THREE.MathUtils.clamp(iy, -1, 1);
+    } else {
+      const mag = Math.hypot(ix, iy);
+      if (mag > 1) {
+        ix /= mag;
+        iy /= mag;
+      }
     }
 
     this.dashCooldown = Math.max(0, this.dashCooldown - dt);
@@ -2541,7 +2637,16 @@ export class VectorBreachGame {
       const accel = 62;
       const damping = Math.exp(-8.5 * dt);
       this.playerVx = (this.playerVx + ix * accel * dt) * damping;
-      this.playerVy = (this.playerVy + iy * accel * dt) * damping;
+
+      if (mobileVerticalTiltActive) {
+        const vMaxY = this.activeMobileControls.tiltVerticalMaxSpeed ?? 16.0;
+        const responseRateY = this.activeMobileControls.tiltVerticalResponseRate ?? 12.0;
+        // Frame-rate-independent exponential velocity convergence for fast, precise vertical dodging
+        const targetVy = iy * vMaxY;
+        this.playerVy += (targetVy - this.playerVy) * (1 - Math.exp(-responseRateY * dt));
+      } else {
+        this.playerVy = (this.playerVy + iy * accel * dt) * damping;
+      }
     }
 
     // Smooth dynamic FOV kick during thruster dash & between-wave portal hyper-warp burst

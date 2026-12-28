@@ -727,10 +727,13 @@ export const stageConfig = {
     "enablePointerLock": false,
     "tapLeftStickSnapsToCenterAimGrid": true,
     "releaseLeftStickSnapsToCenterAimGrid": true,
+    "autoFullscreenOnSplash": true,
     "autoFullscreenOnLaunch": true,
     "hideBrowserChromeInFullscreen": true,
     "exitFullscreenOnXButton": true,
+    "xButtonExitsFullscreenAndReturnsHome": true,
     "exitFullscreenOnSwipeLeft": true,
+    "swipeLeftTogglesFullscreen": true,
     "aimGridSpeedCurve": {
       "centerMultiplier": 4.0,
       "midMultiplier": 2.0,
@@ -3374,15 +3377,22 @@ export function setupMobileAutoFullscreen(engineApi) {
   if (typeof window === 'undefined' || typeof document === 'undefined') return false;
   const controls = (stageConfig && stageConfig.controls) ? stageConfig.controls : {};
   const enabled = controls.autoFullscreenOnLaunch !== false && controls.autoFullscreenOnLaunch !== 'false';
+  const splashFs = controls.autoFullscreenOnSplash !== false && controls.autoFullscreenOnSplash !== 'false';
   const exitOnX = controls.exitFullscreenOnXButton !== false && controls.exitFullscreenOnXButton !== 'false';
-  const exitOnSwipeLeft = controls.exitFullscreenOnSwipeLeft !== false && controls.exitFullscreenOnSwipeLeft !== 'false';
+  const xReturnsHome = controls.xButtonExitsFullscreenAndReturnsHome !== false && controls.xButtonExitsFullscreenAndReturnsHome !== 'false';
+  const swipeToggles = (controls.swipeLeftTogglesFullscreen !== false && controls.swipeLeftTogglesFullscreen !== 'false')
+    && (controls.exitFullscreenOnSwipeLeft !== false && controls.exitFullscreenOnSwipeLeft !== 'false');
   const cfg = {
     enabled,
     autoFullscreenOnLaunch: enabled,
+    autoFullscreenOnSplash: splashFs,
     exitOnX,
     exitFullscreenOnXButton: exitOnX,
-    exitOnSwipeLeft,
-    exitFullscreenOnSwipeLeft: exitOnSwipeLeft
+    xButtonReturnsHome: xReturnsHome,
+    xButtonExitsFullscreenAndReturnsHome: xReturnsHome,
+    exitOnSwipeLeft: swipeToggles,
+    exitFullscreenOnSwipeLeft: swipeToggles,
+    swipeLeftTogglesFullscreen: swipeToggles
   };
 
   if (engineApi && typeof engineApi.setMobileAutoFullscreenConfig === 'function') {
@@ -3391,8 +3401,15 @@ export function setupMobileAutoFullscreen(engineApi) {
     window.setMobileAutoFullscreenConfig(cfg);
   } else if (window.state) {
     window.state.mobileAutoFullscreenEnabled = enabled;
+    window.state.mobileAutoFullscreenOnSplash = splashFs;
     window.state.mobileExitFullscreenOnX = exitOnX;
-    window.state.mobileExitFullscreenOnSwipeLeft = exitOnSwipeLeft;
+    window.state.mobileXButtonReturnsHome = xReturnsHome;
+    window.state.mobileExitFullscreenOnSwipeLeft = swipeToggles;
+    window.state.mobileSwipeLeftTogglesFullscreen = swipeToggles;
+  }
+
+  if (enabled && splashFs && typeof window.activateSplashMobileFullscreen === 'function') {
+    window.activateSplashMobileFullscreen();
   }
 
   return enabled;

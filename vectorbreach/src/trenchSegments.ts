@@ -12,7 +12,11 @@ export type SegmentType =
   | 'open_canyon'
   | 'split_bridge'
   | 'cyber_ribs'
-  | 'monolith_pillars';
+  | 'monolith_pillars'
+  | 'data_trench'
+  | 'neon_spire_canyon'
+  | 'core_reactor_conduit'
+  | 'shattered_void_bridge';
 
 export const ALL_SEGMENT_TYPES: SegmentType[] = [
   'hex_vault',
@@ -20,17 +24,31 @@ export const ALL_SEGMENT_TYPES: SegmentType[] = [
   'split_bridge',
   'cyber_ribs',
   'monolith_pillars',
+  'data_trench',
+  'neon_spire_canyon',
+  'core_reactor_conduit',
+  'shattered_void_bridge',
 ];
+
+export type VisualSectorId = 1 | 2 | 3 | 4;
+
+export const SECTOR_META: Record<VisualSectorId, { name: string; primaryType: SegmentType; secondaryType: SegmentType }> = {
+  1: { name: 'DATA TRENCH', primaryType: 'data_trench', secondaryType: 'open_canyon' },
+  2: { name: 'NEON SPIRE CANYON', primaryType: 'neon_spire_canyon', secondaryType: 'monolith_pillars' },
+  3: { name: 'CORE REACTOR CONDUIT', primaryType: 'core_reactor_conduit', secondaryType: 'hex_vault' },
+  4: { name: 'SHATTERED VOID BRIDGE', primaryType: 'shattered_void_bridge', secondaryType: 'split_bridge' },
+};
 
 export interface EmpWaveUniforms {
   uEmpWaveDist: { value: number };
   uEmpWaveStrength: { value: number };
   uEmpWaveWidth: { value: number };
   uEmpTime: { value: number };
+  uBeatPulse: { value: number };
 }
 
 export interface SharedTrenchMaterials {
-  floorMat: THREE.MeshStandardMaterial;
+  floorMat: THREE.MeshPhysicalMaterial;
   wallMat: THREE.MeshStandardMaterial;
   wallDoubleMat: THREE.MeshStandardMaterial;
   darkArmorMat: THREE.MeshStandardMaterial;
@@ -44,7 +62,7 @@ export interface SharedTrenchMaterials {
 function injectEmpTunnelShader(
   mat: THREE.MeshStandardMaterial,
   empUniforms: EmpWaveUniforms,
-  mode: 'surface' | 'neon',
+  mode: 'surface' | 'floor' | 'neon',
   cacheKey: string
 ): void {
   mat.customProgramCacheKey = () => cacheKey;
@@ -53,6 +71,7 @@ function injectEmpTunnelShader(
     shader.uniforms.uEmpWaveStrength = empUniforms.uEmpWaveStrength;
     shader.uniforms.uEmpWaveWidth = empUniforms.uEmpWaveWidth;
     shader.uniforms.uEmpTime = empUniforms.uEmpTime;
+    shader.uniforms.uBeatPulse = empUniforms.uBeatPulse;
 
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -68,9 +87,47 @@ vEmpUv = uv;
 vEmpWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;`
       );
 
-    const fragLogic =
-      mode === 'surface'
+    // For floor: modulate roughness/metalness so matte dark carbon panels contrast sharply with
+    // wet glossy glass & chrome circuit channels that catch overhead cyan/magenta highlights
+    if (mode === 'floor') {
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <roughnessmap_fragment>',
+          `#include <roughnessmap_fragment>
+  vec2 fGrid1 = abs(fract(vEmpUv * 2.0) - 0.5);
+  float fChannelMain = 1.0 - smoothstep(0.022, 0.068, min(fGrid1.x, fGrid1.y));
+  vec2 fGrid2 = abs(fract(vEmpUv * 6.0 + 0.25) - 0.5);
+  float fChannelFine = (1.0 - smoothstep(0.015, 0.048, min(fGrid2.x, fGrid2.y))) * 0.65;
+  float fGlossMask = clamp(fChannelMain + fChannelFine, 0.0, 1.0);
+  // Matte dark carbon tiles (0.76 roughness) vs glossy wet glass/chrome channels (0.07 roughness)
+  roughnessFactor = mix(0.76, 0.07, fGlossMask);`
+        )
+        .replace(
+          '#include <metalnessmap_fragment>',
+          `#include <metalnessmap_fragment>
+  vec2 mGrid = abs(fract(vEmpUv * 2.0) - 0.5);
+  float mChannel = 1.0 - smoothstep(0.022, 0.068, min(mGrid.x, mGrid.y));
+  metalnessFactor = mix(0.28, 0.94, mChannel);`
+        );
+    }
+
+    const floorSpecularGlow =
+      mode === 'floor'
         ? `
+  // Subtle wet-channel neon shimmer + audio-reactive floor circuit grid pulse
+  vec2 fc1 = abs(fract(vEmpUv * 2.0) - 0.5);
+  float fTrace = 1.0 - smoothstep(0.014, 0.046, min(fc1.x, fc1.y));
+  float ribRefl = pow(0.5 + 0.5 * sin(vEmpWorldPos.z * 0.65 - uEmpTime * 2.2), 4.0);
+  vec3 reflTint = mix(vec3(0.0, 0.72, 1.0), vec3(1.0, 0.14, 0.58), ribRefl * 0.55);
+  totalEmissiveRadiance += reflTint * fTrace * (0.14 + uBeatPulse * 0.52 + ribRefl * 0.18);`
+        : mode === 'neon'
+          ? `
+  totalEmissiveRadiance *= (1.0 + uBeatPulse * 0.55);`
+          : '';
+
+    const fragLogic =
+      mode === 'surface' || mode === 'floor'
+        ? `${floorSpecularGlow}
   if (uEmpWaveStrength > 0.001) {
     float empD = mix(max(0.0, -vEmpWorldPos.z), length(vEmpWorldPos), 0.22);
     float empDelta = empD - uEmpWaveDist;
@@ -78,7 +135,6 @@ vEmpWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;`
     float trailBand = smoothstep(2.5, -5.0, empDelta) * smoothstep(-32.0, -4.0, empDelta) * 0.52;
     float empPulse = (frontBand + trailBand) * uEmpWaveStrength;
 
-    // Procedural neon-cyan floor circuits and wall rib traces
     vec2 cg1 = abs(fract(vEmpUv * 2.0) - 0.5);
     float circuitMain = 1.0 - smoothstep(0.012, 0.045, min(cg1.x, cg1.y));
     vec2 cg2 = abs(fract(vEmpUv * 6.0 + 0.25) - 0.5);
@@ -89,7 +145,7 @@ vEmpWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;`
     vec3 empCol = mix(vec3(0.0, 0.82, 1.0), vec3(0.38, 0.98, 1.0), frontBand * 0.55);
     totalEmissiveRadiance += empCol * empPulse * traceMask * 1.35;
   }`
-        : `
+        : `${floorSpecularGlow}
   if (uEmpWaveStrength > 0.001) {
     float empD = mix(max(0.0, -vEmpWorldPos.z), length(vEmpWorldPos), 0.22);
     float empDelta = empD - uEmpWaveDist;
@@ -107,6 +163,7 @@ uniform float uEmpWaveDist;
 uniform float uEmpWaveStrength;
 uniform float uEmpWaveWidth;
 uniform float uEmpTime;
+uniform float uBeatPulse;
 varying vec3 vEmpWorldPos;
 varying vec2 vEmpUv;`
       )
@@ -124,17 +181,22 @@ export function createSharedTrenchMaterials(assets: GameAssets): SharedTrenchMat
     uEmpWaveStrength: { value: 0 },
     uEmpWaveWidth: { value: 9.5 },
     uEmpTime: { value: 0 },
+    uBeatPulse: { value: 0 },
   };
 
-  const floorMat = new THREE.MeshStandardMaterial({
+  // Matte dark carbon panels separated by glossy wet-looking glass & chrome circuit channels
+  const floorMat = new THREE.MeshPhysicalMaterial({
     map: assets.trenchFloorMap,
     normalMap: assets.trenchFloorNormal,
     roughnessMap: assets.trenchFloorRoughness,
-    metalness: 0.5,
-    roughness: 0.44,
-    color: new THREE.Color(0x9ec0e6),
-    emissive: new THREE.Color(0x0c1b36),
-    emissiveIntensity: 0.32,
+    metalness: 0.62,
+    roughness: 0.36,
+    clearcoat: 0.92,
+    clearcoatRoughness: 0.08,
+    reflectivity: 0.95,
+    color: new THREE.Color(0x6d8eb8),
+    emissive: new THREE.Color(0x0a1832),
+    emissiveIntensity: 0.34,
   });
 
   const wallMat = new THREE.MeshStandardMaterial({
@@ -209,7 +271,7 @@ export function createSharedTrenchMaterials(assets: GameAssets): SharedTrenchMat
     side: THREE.DoubleSide,
   });
 
-  injectEmpTunnelShader(floorMat, empUniforms, 'surface', 'trench-emp-surface-floor');
+  injectEmpTunnelShader(floorMat, empUniforms, 'floor', 'trench-emp-surface-floor');
   injectEmpTunnelShader(wallMat, empUniforms, 'surface', 'trench-emp-surface-wall');
   injectEmpTunnelShader(wallDoubleMat, empUniforms, 'surface', 'trench-emp-surface-wall2');
   injectEmpTunnelShader(darkArmorMat, empUniforms, 'surface', 'trench-emp-surface-armor');
@@ -248,6 +310,8 @@ interface AnchoredProp {
   floatAmp: number;
   floatSpeed: number;
   floatPhase: number;
+  rotZSpeed?: number;
+  waterfall?: boolean;
   placedBasePos: THREE.Vector3;
   placedUp: THREE.Vector3;
 }
@@ -315,6 +379,18 @@ export class ModularTrenchSegment {
         break;
       case 'monolith_pillars':
         this.buildMonolithPillars(mats);
+        break;
+      case 'data_trench':
+        this.buildDataTrench(mats);
+        break;
+      case 'neon_spire_canyon':
+        this.buildNeonSpireCanyon(mats);
+        break;
+      case 'core_reactor_conduit':
+        this.buildCoreReactorConduit(mats);
+        break;
+      case 'shattered_void_bridge':
+        this.buildShatteredVoidBridge(mats);
         break;
     }
   }
@@ -410,7 +486,9 @@ export class ModularTrenchSegment {
     baseQuat: THREE.Quaternion = IDENTITY_QUAT,
     floatAmp = 0,
     floatSpeed = 0,
-    floatPhase = 0
+    floatPhase = 0,
+    rotZSpeed = 0,
+    waterfall = false
   ): void {
     obj.traverse((child) => {
       if ((child as THREE.Mesh).isMesh) {
@@ -427,11 +505,13 @@ export class ModularTrenchSegment {
       floatAmp,
       floatSpeed,
       floatPhase,
+      rotZSpeed,
+      waterfall,
       placedBasePos: new THREE.Vector3(),
       placedUp: new THREE.Vector3(0, 1, 0),
     };
     this.props.push(entry);
-    if (floatAmp > 0) {
+    if (floatAmp > 0 || rotZSpeed !== 0 || waterfall) {
       this.floatingProps.push(entry);
     }
   }
@@ -1068,6 +1148,257 @@ export class ModularTrenchSegment {
     }
   }
 
+  // =========================================================================
+  // SECTOR 1: DATA TRENCH
+  // Classic open-sky starfield corridor with glowing circuit floor & rim rails
+  // =========================================================================
+  private buildDataTrench(mats: SharedTrenchMaterials): void {
+    this.buildOpenCanyon(mats);
+    const H = TRENCH_HALF_H;
+    // Extra glowing center circuit channel rails along the floor
+    this.addNeonRail(-2.6, -H + 0.06, 0.1, 0.03, mats.cyanNeonMat);
+    this.addNeonRail(2.6, -H + 0.06, 0.1, 0.03, mats.cyanNeonMat);
+    this.addNeonRail(0, -H + 0.06, 0.08, 0.03, mats.magentaNeonMat);
+  }
+
+  // =========================================================================
+  // SECTOR 2: NEON SPIRE CANYON
+  // Tall dark monolith walls framing a narrow strip of sky, lined with pulsing
+  // magenta server stacks and vertical cyan data waterfalls
+  // =========================================================================
+  private buildNeonSpireCanyon(mats: SharedTrenchMaterials): void {
+    const W = TRENCH_HALF_W;
+    const H = TRENCH_HALF_H;
+    const topY = 16.5;
+
+    this.addStandardFloorDeck(mats);
+
+    // Towering narrow-sky monolith walls leaning slightly inward near the top
+    this.addLoft(
+      [
+        [W, -H],
+        [W + 0.3, 3.0],
+        [W - 1.4, topY],
+        [W + 1.2, topY + 0.6],
+      ],
+      mats.monolithMat,
+      5.5,
+      5.5,
+      true
+    );
+    this.addLoft(
+      [
+        [-W - 1.2, topY + 0.6],
+        [-W + 1.4, topY],
+        [-W - 0.3, 3.0],
+        [-W, -H],
+      ],
+      mats.monolithMat,
+      5.5,
+      5.5,
+      true
+    );
+
+    // High sky-slit rim lighting
+    for (const s of [-1, 1]) {
+      this.addNeonRail(s * (W - 1.35), topY - 0.15, 0.1, 0.24, mats.cyanNeonMat);
+      this.addNeonRail(s * (W - 0.1), -H + 0.9, 0.08, 0.14, mats.magentaNeonMat);
+    }
+
+    // Pulsing magenta server stacks + vertical cyan data waterfalls along both walls
+    const stackU = [0.16, 0.48, 0.8];
+    const rackGeo = new THREE.BoxGeometry(1.1, 13.0, 2.2);
+    const bladeGeo = new THREE.BoxGeometry(0.16, 0.24, 1.85);
+    const fallGeo = new THREE.BoxGeometry(0.14, 14.2, 0.42);
+
+    stackU.forEach((u, idx) => {
+      const bay = new THREE.Group();
+      for (const s of [-1, 1]) {
+        const rack = new THREE.Mesh(rackGeo, mats.darkArmorMat);
+        rack.position.set(s * (W + 0.2), 1.8, 0);
+        bay.add(rack);
+
+        // Horizontal pulsing magenta server rack LEDs
+        for (let b = 0; b < 7; b++) {
+          const led = new THREE.Mesh(bladeGeo, mats.magentaNeonMat);
+          led.position.set(s * (W - 0.32), -3.2 + b * 1.75, 0);
+          bay.add(led);
+        }
+      }
+      this.addAnchoredProp(bay, u, 0, 0);
+
+      // Vertical cyan data waterfall sheets flanking server bays
+      const fallGroup = new THREE.Group();
+      for (const s of [-1, 1]) {
+        const streamA = new THREE.Mesh(fallGeo, mats.cyanNeonMat);
+        streamA.position.set(s * (W - 0.18), 2.2, 1.6);
+        fallGroup.add(streamA);
+
+        const streamB = new THREE.Mesh(fallGeo, mats.cyanNeonMat);
+        streamB.position.set(s * (W - 0.18), 2.2, -1.6);
+        fallGroup.add(streamB);
+      }
+      this.addAnchoredProp(fallGroup, u, 0, 0, IDENTITY_QUAT, 0.9, 4.2, idx * 1.7, 0, true);
+    });
+  }
+
+  // =========================================================================
+  // SECTOR 3: CORE REACTOR CONDUIT
+  // Enclosed 8-sided (octagonal) rotating tunnel rings with suspended central
+  // energy pillars that the player weaves around
+  // =========================================================================
+  private buildCoreReactorConduit(mats: SharedTrenchMaterials): void {
+    const W = TRENCH_HALF_W;
+    const H = TRENCH_HALF_H;
+    const R = 9.4;
+
+    this.addStandardFloorDeck(mats);
+
+    // Enclosed octagonal outer shell (upper 6 facets around the floor deck)
+    const octoRight: [number, number][] = [
+      [W, -H],
+      [R, -1.8],
+      [R, 2.2],
+      [4.8, H + 1.8],
+      [0, H + 2.4],
+    ];
+    const octoLeft: [number, number][] = [
+      [0, H + 2.4],
+      [-4.8, H + 1.8],
+      [-R, 2.2],
+      [-R, -1.8],
+      [-W, -H],
+    ];
+    this.addLoft(octoRight, mats.wallMat, 5.5, 5.5, true);
+    this.addLoft(octoLeft, mats.wallMat, 5.5, 5.5, true);
+
+    this.addNeonRail(0, H + 2.25, 0.35, 0.06, mats.amberNeonMat);
+    for (const s of [-1, 1]) {
+      this.addNeonRail(s * (R - 0.14), 0.2, 0.06, 0.2, mats.cyanNeonMat);
+    }
+
+    // 3 enclosed eight-sided rotating reactor rings
+    const ringU = [0.22, 0.54, 0.84];
+    ringU.forEach((u, idx) => {
+      const octRing = new THREE.Group();
+      const sides = 8;
+      const rad = 8.4;
+      const segLen = 2 * rad * Math.sin(Math.PI / sides) + 0.35;
+      const strutGeo = new THREE.BoxGeometry(segLen, 0.48, 0.65);
+      const trimGeo = new THREE.BoxGeometry(segLen - 0.3, 0.1, 0.2);
+      const neonMat = idx % 2 === 0 ? mats.cyanNeonMat : mats.magentaNeonMat;
+
+      for (let k = 0; k < sides; k++) {
+        const ang = (k / sides) * Math.PI * 2 + Math.PI / 8;
+        const cx = Math.cos(ang) * rad;
+        const cy = Math.sin(ang) * (rad * 0.72) + 0.8;
+        const bar = new THREE.Mesh(strutGeo, mats.darkArmorMat);
+        bar.position.set(cx, cy, 0);
+        bar.rotation.z = ang + Math.PI / 2;
+        octRing.add(bar);
+
+        const trim = new THREE.Mesh(trimGeo, neonMat);
+        trim.position.set(cx * 0.94, cy * 0.94, 0.28);
+        trim.rotation.z = ang + Math.PI / 2;
+        octRing.add(trim);
+      }
+      const rotSpeed = (idx % 2 === 0 ? 1 : -1) * (0.42 + idx * 0.12);
+      this.addAnchoredProp(octRing, u, 0, 0, IDENTITY_QUAT, 0, 0, idx * 1.1, rotSpeed);
+    });
+
+    // Suspended central reactor energy pillars (alternating weave lanes so player threads smoothly past them)
+    const pillarConfigs = [
+      { u: 0.35, x: -2.4, y: 1.6, neon: mats.amberNeonMat },
+      { u: 0.72, x: 2.6, y: -1.1, neon: mats.cyanNeonMat },
+    ];
+    for (const pc of pillarConfigs) {
+      const pylon = new THREE.Group();
+      const core = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 6.2, 8), mats.darkArmorMat);
+      pylon.add(core);
+      const energy = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 6.6, 8), pc.neon);
+      pylon.add(energy);
+      for (const ry of [-2.2, 0, 2.2]) {
+        const collar = new THREE.Mesh(new THREE.TorusGeometry(0.68, 0.08, 8, 16), mats.magentaNeonMat);
+        collar.rotation.x = Math.PI * 0.5;
+        collar.position.y = ry;
+        pylon.add(collar);
+      }
+      this.addAnchoredProp(pylon, pc.u, pc.x, pc.y, IDENTITY_QUAT, 0.45, 2.2, pc.u * 6.0);
+    }
+  }
+
+  // =========================================================================
+  // SECTOR 4: SHATTERED VOID BRIDGE
+  // Broken floating floor slab segments suspended over an endless starry abyss
+  // where enemies can swoop upward from underneath the track
+  // =========================================================================
+  private buildShatteredVoidBridge(mats: SharedTrenchMaterials): void {
+    const W = TRENCH_HALF_W;
+    const H = TRENCH_HALF_H;
+
+    // Sparse broken glowing guide rails over the open starfield abyss (no solid continuous floor!)
+    for (const s of [-1, 1]) {
+      this.addNeonRail(s * (W - 0.15), -H + 0.12, 0.12, 0.05, mats.magentaNeonMat);
+      this.addNeonRail(s * (W + 1.1), -H - 0.8, 0.08, 0.04, mats.cyanNeonMat);
+    }
+
+    // Broken, tilted floating bridge slabs with dramatic open abyss gaps between them
+    const slabs = [
+      { u: 0.16, lx: -2.4, ly: -H - 0.05, w: 6.8, len: 5.2, tiltZ: 0.05, tiltX: -0.04, ph: 0.0 },
+      { u: 0.42, lx: 2.8, ly: -H - 0.15, w: 7.4, len: 5.6, tiltZ: -0.06, tiltX: 0.03, ph: 1.8 },
+      { u: 0.72, lx: -0.4, ly: -H + 0.05, w: 8.6, len: 4.8, tiltZ: 0.03, tiltX: -0.02, ph: 3.4 },
+    ];
+    for (const sl of slabs) {
+      const slabGroup = new THREE.Group();
+      const deck = new THREE.Mesh(
+        new THREE.BoxGeometry(sl.w, 0.42, sl.len),
+        mats.floorMat
+      );
+      slabGroup.add(deck);
+
+      // Glowing fractured cyan & amber edge strips along broken slab perimeter
+      const frontEdge = new THREE.Mesh(
+        new THREE.BoxGeometry(sl.w + 0.12, 0.12, 0.16),
+        mats.cyanNeonMat
+      );
+      frontEdge.position.set(0, 0.18, sl.len * 0.5);
+      slabGroup.add(frontEdge);
+
+      const backEdge = new THREE.Mesh(
+        new THREE.BoxGeometry(sl.w + 0.12, 0.12, 0.16),
+        mats.magentaNeonMat
+      );
+      backEdge.position.set(0, 0.18, -sl.len * 0.5);
+      slabGroup.add(backEdge);
+
+      // Under-slab glowing amber thruster stabilizers hovering over the void
+      const coreUnder = new THREE.Mesh(
+        new THREE.BoxGeometry(sl.w * 0.5, 0.16, sl.len * 0.5),
+        mats.amberNeonMat
+      );
+      coreUnder.position.y = -0.28;
+      slabGroup.add(coreUnder);
+
+      const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(sl.tiltX, 0, sl.tiltZ));
+      this.addAnchoredProp(slabGroup, sl.u, sl.lx, sl.ly, q, 0.34, 1.8, sl.ph);
+    }
+
+    // Broken floating side pylons hovering in the open starry abyss
+    for (const [u, s, yOff] of [
+      [0.25, -1, 1.5],
+      [0.6, 1, -2.2],
+      [0.85, -1, -1.4],
+    ] as [number, number, number][]) {
+      const shard = new THREE.Group();
+      const col = new THREE.Mesh(new THREE.BoxGeometry(1.6, 8.5, 1.6), mats.monolithMat);
+      shard.add(col);
+      const glow = new THREE.Mesh(new THREE.BoxGeometry(0.18, 7.6, 0.24), mats.cyanNeonMat);
+      glow.position.x = -s * 0.82;
+      shard.add(glow);
+      this.addAnchoredProp(shard, u, s * (W + 3.2), yOff, IDENTITY_QUAT, 0.65, 1.35, u * 5.0);
+    }
+  }
+
   /**
    * Deforms all lofted meshes and places all anchored props along `curve` from `sStart` to `sStart + SEG_LEN`.
    * Executes in-place on pre-allocated typed arrays (zero runtime allocations).
@@ -1147,12 +1478,19 @@ export class ModularTrenchSegment {
   }
 
   /**
-   * Smoothly levitates floating monolith pillars along their local curve `up` vector.
+   * Animates floating monoliths, rotating octagonal Core Reactor rings, and cyan data waterfalls.
    */
   updateAnimatedProps(elapsed: number): void {
     for (const prop of this.floatingProps) {
-      const offset = Math.sin(elapsed * prop.floatSpeed + prop.floatPhase) * prop.floatAmp;
-      prop.obj.position.copy(prop.placedBasePos).addScaledVector(prop.placedUp, offset);
+      if (prop.floatAmp > 0) {
+        const offset = prop.waterfall
+          ? (((-elapsed * prop.floatSpeed + prop.floatPhase) % 2.0) - 1.0) * prop.floatAmp
+          : Math.sin(elapsed * prop.floatSpeed + prop.floatPhase) * prop.floatAmp;
+        prop.obj.position.copy(prop.placedBasePos).addScaledVector(prop.placedUp, offset);
+      }
+      if (prop.rotZSpeed && prop.rotZSpeed !== 0) {
+        prop.obj.rotation.z = elapsed * prop.rotZSpeed;
+      }
     }
   }
 }

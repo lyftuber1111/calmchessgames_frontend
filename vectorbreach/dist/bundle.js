@@ -4,15 +4,15 @@ var __export = (target, all) => {
     __defProp(target, name, { get: all[name], enumerable: true });
 };
 
-// src/game.ts
-import * as THREE19 from "three";
+// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/src/game.ts
+import * as THREE22 from "three";
 import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
 import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
 import { ShaderPass } from "three/addons/postprocessing/ShaderPass.js";
 import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
 
-// src/assets.ts
+// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/src/assets.ts
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 function configureTexture(tex, repeatX, repeatY, isColor) {
@@ -92,7 +92,7 @@ async function loadGameAssets(levelConfig) {
   };
 }
 
-// src/audio.ts
+// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/src/audio.ts
 var SFX_FILES = {
   laser_fire: "assets/audio/laser_fire.wav",
   enemy_fire: "assets/audio/enemy_fire.wav",
@@ -108,26 +108,53 @@ var SFX_FILES = {
   thruster_dash: "assets/audio/thruster_dash.wav",
   ui_click: "assets/audio/ui_click.wav"
 };
+var BASS_NOTES = [73.42, 73.42, 58.27, 65.41];
+var ARP_PATTERN = [293.66, 349.23, 440, 523.25, 587.33, 523.25, 440, 349.23];
+var LEAD_NOTES = [587.33, 659.25, 698.46, 880, 783.99, 698.46, 659.25, 523.25];
+var CHIME_SEMITONES = [0, 2, 3, 5, 7, 10, 12, 14, 15, 17, 19];
 var AudioEngine = class {
   ctx = null;
   masterGain = null;
+  musicBusGain = null;
   bgmGain = null;
   bgmFilter = null;
   bgmSource = null;
   bgmBuffer = null;
+  analyser = null;
+  freqBins = null;
+  noiseBuffer = null;
   buffers = /* @__PURE__ */ new Map();
   loadingPromise = null;
   unlocked = false;
   _muted = false;
+  _musicMuted = false;
   bgmStarted = false;
   lastPlayedAt = /* @__PURE__ */ new Map();
+  // Adaptive synthwave layer sequencer state
+  seqTimer = null;
+  seqStep = 0;
+  combatActive = false;
+  currentIntensity = 0.25;
+  bossMode = false;
+  lowHullTension = false;
+  smoothBeat = 0;
+  lastFlybyAt = 0;
   get muted() {
     return this._muted;
+  }
+  get musicMuted() {
+    return this._musicMuted;
   }
   setMuted(muted) {
     this._muted = muted;
     if (this.masterGain && this.ctx) {
       this.masterGain.gain.setTargetAtTime(muted ? 0 : 0.85, this.ctx.currentTime, 0.03);
+    }
+  }
+  setMusicMuted(muted) {
+    this._musicMuted = muted;
+    if (this.musicBusGain && this.ctx) {
+      this.musicBusGain.gain.setTargetAtTime(muted ? 0 : 1, this.ctx.currentTime, 0.05);
     }
   }
   toggleMute() {
@@ -142,14 +169,29 @@ var AudioEngine = class {
       this.masterGain = this.ctx.createGain();
       this.masterGain.gain.value = this._muted ? 0 : 0.85;
       this.masterGain.connect(this.ctx.destination);
+      this.musicBusGain = this.ctx.createGain();
+      this.musicBusGain.gain.value = this._musicMuted ? 0 : 1;
+      this.analyser = this.ctx.createAnalyser();
+      this.analyser.fftSize = 256;
+      this.analyser.smoothingTimeConstant = 0.72;
+      this.freqBins = new Uint8Array(new ArrayBuffer(this.analyser.frequencyBinCount));
+      this.musicBusGain.connect(this.analyser);
+      this.analyser.connect(this.masterGain);
       this.bgmFilter = this.ctx.createBiquadFilter();
       this.bgmFilter.type = "lowpass";
       this.bgmFilter.frequency.value = 1400;
       this.bgmFilter.Q.value = 1.4;
       this.bgmGain = this.ctx.createGain();
-      this.bgmGain.gain.value = 0.34;
+      this.bgmGain.gain.value = 0.28;
       this.bgmFilter.connect(this.bgmGain);
-      this.bgmGain.connect(this.masterGain);
+      this.bgmGain.connect(this.musicBusGain);
+      const sr = this.ctx.sampleRate;
+      this.noiseBuffer = this.ctx.createBuffer(1, sr * 1.5, sr);
+      const ch = this.noiseBuffer.getChannelData(0);
+      for (let i = 0; i < ch.length; i++) {
+        ch[i] = Math.random() * 2 - 1;
+      }
+      this.startAdaptiveSequencer();
     }
     if (this.ctx.state === "suspended") {
       void this.ctx.resume();
@@ -202,12 +244,148 @@ var AudioEngine = class {
     } catch {
     }
   }
-  setCombatIntensity(intensity, activePlay) {
+  /**
+   * Layered adaptive synthwave engine (132 BPM 16th-note pulse):
+   * - Always: dark-synth bassline + repeating melodic arpeggio
+   * - Combat intensity climb: driving punchy kick & hats
+   * - Boss or high intensity: soaring cyber lead
+   * - Boss or Hull < 25%: filtered rising tension sweep
+   */
+  startAdaptiveSequencer() {
+    if (this.seqTimer !== null) return;
+    const stepMs = Math.round(60 / 132 / 4 * 1e3);
+    this.seqTimer = window.setInterval(() => {
+      if (!this.ctx || !this.musicBusGain || this._muted || this._musicMuted || !this.combatActive) {
+        return;
+      }
+      if (this.ctx.state !== "running") return;
+      this.triggerAdaptiveStep(this.seqStep++);
+    }, stepMs);
+  }
+  triggerAdaptiveStep(step) {
+    if (!this.ctx || !this.musicBusGain) return;
+    const now = this.ctx.currentTime;
+    const barIdx = Math.floor(step / 16) % BASS_NOTES.length;
+    const sub = step % 16;
+    if (sub % 2 === 0) {
+      const osc = this.ctx.createOscillator();
+      const filt = this.ctx.createBiquadFilter();
+      const gain = this.ctx.createGain();
+      osc.type = "sawtooth";
+      osc.frequency.setValueAtTime(BASS_NOTES[barIdx], now);
+      filt.type = "lowpass";
+      filt.frequency.setValueAtTime(360 + this.currentIntensity * 520, now);
+      filt.frequency.exponentialRampToValueAtTime(140, now + 0.14);
+      gain.gain.setValueAtTime(0.11, now);
+      gain.gain.exponentialRampToValueAtTime(1e-3, now + 0.17);
+      osc.connect(filt).connect(gain).connect(this.musicBusGain);
+      osc.start(now);
+      osc.stop(now + 0.18);
+    }
+    const arpFreq = ARP_PATTERN[step % ARP_PATTERN.length];
+    const arpOsc = this.ctx.createOscillator();
+    const arpFilt = this.ctx.createBiquadFilter();
+    const arpGain = this.ctx.createGain();
+    arpOsc.type = "triangle";
+    arpOsc.frequency.setValueAtTime(arpFreq, now);
+    arpFilt.type = "bandpass";
+    arpFilt.frequency.setValueAtTime(900 + this.currentIntensity * 1400, now);
+    arpGain.gain.setValueAtTime(0.045 + this.currentIntensity * 0.03, now);
+    arpGain.gain.exponentialRampToValueAtTime(1e-3, now + 0.11);
+    arpOsc.connect(arpFilt).connect(arpGain).connect(this.musicBusGain);
+    arpOsc.start(now);
+    arpOsc.stop(now + 0.12);
+    if (this.currentIntensity >= 0.32 || this.bossMode) {
+      if (sub % 4 === 0) {
+        const kOsc = this.ctx.createOscillator();
+        const kGain = this.ctx.createGain();
+        kOsc.type = "sine";
+        kOsc.frequency.setValueAtTime(135, now);
+        kOsc.frequency.exponentialRampToValueAtTime(38, now + 0.12);
+        kGain.gain.setValueAtTime(0.22, now);
+        kGain.gain.exponentialRampToValueAtTime(1e-3, now + 0.14);
+        kOsc.connect(kGain).connect(this.musicBusGain);
+        kOsc.start(now);
+        kOsc.stop(now + 0.15);
+      }
+      if (sub % 4 === 2 && this.noiseBuffer) {
+        const hat = this.ctx.createBufferSource();
+        hat.buffer = this.noiseBuffer;
+        const hp = this.ctx.createBiquadFilter();
+        hp.type = "highpass";
+        hp.frequency.setValueAtTime(7500, now);
+        const hGain = this.ctx.createGain();
+        hGain.gain.setValueAtTime(0.045, now);
+        hGain.gain.exponentialRampToValueAtTime(1e-3, now + 0.05);
+        hat.connect(hp).connect(hGain).connect(this.musicBusGain);
+        hat.start(now);
+        hat.stop(now + 0.06);
+      }
+    }
+    if ((this.bossMode || this.currentIntensity >= 0.62) && sub % 4 === 0) {
+      const leadFreq = LEAD_NOTES[step / 4 % LEAD_NOTES.length];
+      const lOsc = this.ctx.createOscillator();
+      const lGain = this.ctx.createGain();
+      lOsc.type = "sawtooth";
+      lOsc.frequency.setValueAtTime(leadFreq, now);
+      const lFilt = this.ctx.createBiquadFilter();
+      lFilt.type = "lowpass";
+      lFilt.frequency.setValueAtTime(2600, now);
+      lGain.gain.setValueAtTime(0.05, now);
+      lGain.gain.exponentialRampToValueAtTime(1e-3, now + 0.36);
+      lOsc.connect(lFilt).connect(lGain).connect(this.musicBusGain);
+      lOsc.start(now);
+      lOsc.stop(now + 0.38);
+    }
+    if ((this.bossMode || this.lowHullTension) && sub === 0 && this.noiseBuffer) {
+      const riser = this.ctx.createBufferSource();
+      riser.buffer = this.noiseBuffer;
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = "bandpass";
+      bp.Q.value = 3.2;
+      bp.frequency.setValueAtTime(320, now);
+      bp.frequency.exponentialRampToValueAtTime(2800, now + 1.2);
+      const rGain = this.ctx.createGain();
+      rGain.gain.setValueAtTime(5e-3, now);
+      rGain.gain.linearRampToValueAtTime(0.07, now + 1);
+      rGain.gain.exponentialRampToValueAtTime(1e-3, now + 1.25);
+      riser.connect(bp).connect(rGain).connect(this.musicBusGain);
+      riser.start(now);
+      riser.stop(now + 1.3);
+    }
+  }
+  /**
+   * Real-time Web Audio FFT beat energy analyzer (0..1) driving shader glow pulses.
+   * Calm & atmospheric in Wave 1; scales harder as enemy density and combo multipliers climb.
+   */
+  sampleBeatEnergy(wave, enemyCount, multiplier, elapsed) {
+    let rawEnergy = 0;
+    if (this.analyser && this.freqBins && this.ctx && this.ctx.state === "running" && !this._muted && !this._musicMuted) {
+      this.analyser.getByteFrequencyData(this.freqBins);
+      let sum = 0;
+      const count = Math.min(10, this.freqBins.length);
+      for (let i = 0; i < count; i++) {
+        sum += this.freqBins[i];
+      }
+      rawEnergy = sum / (count * 255);
+    } else {
+      rawEnergy = 0.35 + 0.35 * Math.pow(0.5 + 0.5 * Math.sin(elapsed * Math.PI * 2 * (132 / 60)), 2.5);
+    }
+    const waveScale = wave <= 1 && multiplier <= 1 ? 0.42 : 0.65 + Math.min(0.65, (multiplier - 1) * 0.09 + enemyCount * 0.04);
+    const target = Math.min(1.25, rawEnergy * waveScale * 1.45);
+    this.smoothBeat += (target - this.smoothBeat) * 0.24;
+    return this.smoothBeat;
+  }
+  setCombatIntensity(intensity, activePlay, bossActive = false, lowHull = false) {
+    this.combatActive = activePlay;
+    this.currentIntensity = Math.max(0, Math.min(1, intensity));
+    this.bossMode = bossActive;
+    this.lowHullTension = lowHull;
     if (!this.ctx || !this.bgmFilter || !this.bgmGain) return;
     const now = this.ctx.currentTime;
-    const clamped = Math.max(0, Math.min(1, intensity));
+    const clamped = this.currentIntensity;
     const cutoff = activePlay ? 1800 + clamped * 14e3 : 1100;
-    const vol = activePlay ? 0.34 + clamped * 0.14 : 0.22;
+    const vol = activePlay ? 0.28 + clamped * 0.14 : 0.18;
     this.bgmFilter.frequency.setTargetAtTime(cutoff, now, 0.18);
     this.bgmGain.gain.setTargetAtTime(vol, now, 0.18);
     if (this.bgmSource) {
@@ -222,7 +400,7 @@ var AudioEngine = class {
     this.bgmFilter.frequency.setValueAtTime(16e3, now);
     this.bgmFilter.frequency.exponentialRampToValueAtTime(4200, now + 0.55);
   }
-  play(name, volume = 0.7, pitchJitter = 0.04, minIntervalMs = 25) {
+  play(name, volume = 0.7, pitchJitter = 0.04, minIntervalMs = 25, panX = 0, pitchBias = 1) {
     if (this._muted || !this.unlocked || !this.ctx || !this.masterGain) return;
     const buf = this.buffers.get(name);
     if (!buf) return;
@@ -232,20 +410,103 @@ var AudioEngine = class {
     this.lastPlayedAt.set(name, nowMs);
     const src = this.ctx.createBufferSource();
     src.buffer = buf;
-    const rate = 1 + (Math.random() * 2 - 1) * pitchJitter;
+    const rate = Math.max(0.5, pitchBias * (1 + (Math.random() * 2 - 1) * pitchJitter));
     src.playbackRate.value = rate;
     const gain = this.ctx.createGain();
     gain.gain.value = volume;
-    src.connect(gain);
-    gain.connect(this.masterGain);
+    if (typeof this.ctx.createStereoPanner === "function" && Math.abs(panX) > 0.02) {
+      const panner = this.ctx.createStereoPanner();
+      panner.pan.value = Math.max(-1, Math.min(1, panX));
+      src.connect(gain).connect(panner).connect(this.masterGain);
+    } else {
+      src.connect(gain).connect(this.masterGain);
+    }
     src.start(0);
+  }
+  /**
+   * Musical hit chime that steps upward in pitch along a minor pentatonic scale during kill streaks.
+   */
+  playStreakChime(streak, panX = 0) {
+    if (this._muted || !this.unlocked || !this.ctx || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+    const idx = Math.max(0, Math.min(CHIME_SEMITONES.length - 1, streak % CHIME_SEMITONES.length));
+    const freq = 587.33 * Math.pow(2, CHIME_SEMITONES[idx] / 12);
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(freq, now);
+    osc.frequency.exponentialRampToValueAtTime(freq * 1.015, now + 0.14);
+    gain.gain.setValueAtTime(0.14, now);
+    gain.gain.exponentialRampToValueAtTime(1e-3, now + 0.18);
+    if (typeof this.ctx.createStereoPanner === "function") {
+      const pan = this.ctx.createStereoPanner();
+      pan.pan.value = Math.max(-1, Math.min(1, panX));
+      osc.connect(gain).connect(pan).connect(this.masterGain);
+    } else {
+      osc.connect(gain).connect(this.masterGain);
+    }
+    osc.start(now);
+    osc.stop(now + 0.19);
+  }
+  /**
+   * Resonant metallic gong-snap layered onto Shield Parries.
+   */
+  playParryGong() {
+    if (this._muted || !this.unlocked || !this.ctx || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+    const freqs = [220, 349.23, 554.37, 880];
+    for (let i = 0; i < freqs.length; i++) {
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = i === 0 ? "triangle" : "sine";
+      osc.frequency.setValueAtTime(freqs[i], now);
+      osc.frequency.exponentialRampToValueAtTime(freqs[i] * 0.96, now + 0.45);
+      g.gain.setValueAtTime(0.12 / (i + 1), now);
+      g.gain.exponentialRampToValueAtTime(1e-3, now + 0.48);
+      osc.connect(g).connect(this.masterGain);
+      osc.start(now);
+      osc.stop(now + 0.5);
+    }
+  }
+  /**
+   * Left-to-right 3D stereo enemy flyby whoosh as hostiles rush past the cockpit.
+   */
+  playFlybyWhoosh(panX) {
+    if (this._muted || !this.unlocked || !this.ctx || !this.masterGain || !this.noiseBuffer) return;
+    const nowMs = performance.now();
+    if (nowMs - this.lastFlybyAt < 420) return;
+    this.lastFlybyAt = nowMs;
+    const now = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = "bandpass";
+    bp.Q.value = 2.4;
+    bp.frequency.setValueAtTime(420, now);
+    bp.frequency.exponentialRampToValueAtTime(1650, now + 0.14);
+    bp.frequency.exponentialRampToValueAtTime(240, now + 0.36);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(5e-3, now);
+    g.gain.linearRampToValueAtTime(0.16, now + 0.12);
+    g.gain.exponentialRampToValueAtTime(1e-3, now + 0.38);
+    if (typeof this.ctx.createStereoPanner === "function") {
+      const panner = this.ctx.createStereoPanner();
+      const clampedPan = Math.max(-0.95, Math.min(0.95, panX));
+      panner.pan.setValueAtTime(clampedPan * 0.65, now);
+      panner.pan.linearRampToValueAtTime(clampedPan, now + 0.34);
+      src.connect(bp).connect(g).connect(panner).connect(this.masterGain);
+    } else {
+      src.connect(bp).connect(g).connect(this.masterGain);
+    }
+    src.start(now);
+    src.stop(now + 0.4);
   }
 };
 
-// pools/pool_base.js
+// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/pools/pool_base.js
 import * as THREE10 from "three";
 
-// js/enemy/enemy_shared.js
+// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/js/enemy/enemy_shared.js
 import * as THREE2 from "three";
 var POOL_PARK_Y = -1e4;
 var PITCH_FORWARD_RAD = THREE2.MathUtils.degToRad(10);
@@ -914,7 +1175,7 @@ function applyOrientationAndFeedback(enemy, dt, ctx, prevLocalX, targetPitchRad,
   enemy.rig.eyeCoreMat.emissiveIntensity = 3.2 + enemy.chargeGlow * 3;
 }
 
-// js/enemy/sentinel_drone.js
+// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/js/enemy/sentinel_drone.js
 var SENTINEL_DRONE_CONFIG = {
   kind: "sentinel",
   poolSize: 18,
@@ -993,7 +1254,7 @@ function updateSentinelDrone(enemy, dt, ctx) {
   return "alive";
 }
 
-// js/enemy/energy_torpedo.js
+// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/js/enemy/energy_torpedo.js
 import * as THREE3 from "three";
 var ENERGY_TORPEDO_CONFIG = {
   kind: "torpedo",
@@ -1222,7 +1483,7 @@ function updateEnergyTorpedo(enemy, dt, ctx) {
   return "alive";
 }
 
-// js/enemy/stealth_fighter.js
+// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/js/enemy/stealth_fighter.js
 var STEALTH_FIGHTER_CONFIG = {
   kind: "stealth",
   poolSize: 10,
@@ -1308,7 +1569,7 @@ function updateStealthFighter(enemy, dt, ctx) {
   return "alive";
 }
 
-// js/enemy/interceptor.js
+// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/js/enemy/interceptor.js
 import * as THREE4 from "three";
 var INTERCEPTOR_CONFIG = {
   kind: "interceptor",
@@ -1953,7 +2214,7 @@ function updateInterceptor(enemy, dt, ctx) {
   return "alive";
 }
 
-// js/enemy/rail_striders.js
+// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/js/enemy/rail_striders.js
 import * as THREE5 from "three";
 var RAIL_STRIDERS_CONFIG = {
   kind: "rail_striders",
@@ -2258,7 +2519,7 @@ function updateRailStriders(enemy, dt, ctx) {
   return "alive";
 }
 
-// js/enemy/aegis_weavers.js
+// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/js/enemy/aegis_weavers.js
 import * as THREE6 from "three";
 var AEGIS_WEAVERS_CONFIG = {
   kind: "aegis_weavers",
@@ -2538,7 +2799,7 @@ function updateAegisWeavers(enemy, dt, ctx) {
   return "alive";
 }
 
-// js/enemy/splitter_swarms.js
+// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/js/enemy/splitter_swarms.js
 import * as THREE7 from "three";
 var SPLITTER_SWARMS_CONFIG = {
   kind: "splitter_swarms",
@@ -2748,7 +3009,7 @@ function updateSplitterSwarms(enemy, dt, ctx) {
   return "alive";
 }
 
-// js/enemy/null_siphons.js
+// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/js/enemy/null_siphons.js
 import * as THREE8 from "three";
 var NULL_SIPHONS_CONFIG = {
   kind: "null_siphons",
@@ -2958,7 +3219,7 @@ function updateNullSiphons(enemy, dt, ctx) {
   return "alive";
 }
 
-// js/enemy/sector_boss.js
+// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/js/enemy/sector_boss.js
 import * as THREE9 from "three";
 var SECTOR_BOSS_CONFIG = {
   kind: "sector_boss",
@@ -3204,7 +3465,7 @@ function updateSectorBoss(enemy, dt, ctx) {
   return "alive";
 }
 
-// pools/pool_base.js
+// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/pools/pool_base.js
 var ENEMY_REGISTRY = {
   sentinel: {
     config: SENTINEL_DRONE_CONFIG,
@@ -3515,16 +3776,69 @@ var ProjectilePool = class {
     this.createEmpDomeMaterial = options.createEmpDomeMaterial || null;
     this.preloaded = false;
     const palette = poolConfig.projectilePalette || {};
-    this.playerBoltGeo = new THREE10.CylinderGeometry(0.08, 0.08, 2.2, 8);
-    this.playerBoltGeo.rotateX(Math.PI / 2);
-    this.playerBoltMat = new THREE10.MeshBasicMaterial({ color: palette.playerBolt ?? 61695 });
-    this.parryBoltMat = new THREE10.MeshBasicMaterial({ color: palette.parryBolt ?? 62975 });
-    this.enemyBoltGeo = new THREE10.SphereGeometry(0.3, 12, 12);
-    this.enemyBoltMat = new THREE10.MeshBasicMaterial({ color: palette.enemyBolt ?? 16719615 });
+    this.playerLanceTipGeo = new THREE10.ConeGeometry(0.085, 0.75, 6);
+    this.playerLanceTipGeo.rotateX(-Math.PI / 2);
+    this.playerLanceCoreGeo = new THREE10.CylinderGeometry(0.055, 0.022, 1.95, 6);
+    this.playerLanceCoreGeo.rotateX(Math.PI / 2);
+    this.playerLanceWakeGeo = new THREE10.ConeGeometry(0.11, 2.4, 6, 1, true);
+    this.playerLanceWakeGeo.rotateX(Math.PI / 2);
+    this.playerBoltMat = new THREE10.MeshStandardMaterial({
+      color: 14221311,
+      emissive: palette.playerBolt ?? 61695,
+      emissiveIntensity: 2.3,
+      roughness: 0.15,
+      metalness: 0.1
+    });
+    this.playerWakeMat = new THREE10.MeshBasicMaterial({
+      color: palette.playerBolt ?? 54527,
+      transparent: true,
+      opacity: 0.42,
+      blending: THREE10.AdditiveBlending,
+      depthWrite: false,
+      side: THREE10.DoubleSide
+    });
+    this.parryBoltMat = new THREE10.MeshStandardMaterial({
+      color: 16777215,
+      emissive: palette.parryBolt ?? 63743,
+      emissiveIntensity: 2.8,
+      roughness: 0.1,
+      metalness: 0.1
+    });
+    this.enemyCoreGeo = new THREE10.IcosahedronGeometry(0.26, 0);
+    this.enemyCoreMat = new THREE10.MeshStandardMaterial({
+      color: 16765173,
+      emissive: palette.enemyBolt ?? 16719498,
+      emissiveIntensity: 2.4,
+      roughness: 0.2,
+      metalness: 0.25
+    });
+    this.enemyWireRingGeo = new THREE10.TorusGeometry(0.42, 0.028, 6, 14);
+    this.enemyWireRingMat = new THREE10.MeshBasicMaterial({
+      color: 16723632,
+      wireframe: true,
+      transparent: true,
+      opacity: 0.95
+    });
+    this.enemyWireOuterGeo = new THREE10.TorusGeometry(0.54, 0.022, 5, 12);
+    this.enemyWireOuterMat = new THREE10.MeshBasicMaterial({
+      color: 16740569,
+      wireframe: true,
+      transparent: true,
+      opacity: 0.82
+    });
     this.enemyRingOuterGeo = new THREE10.TorusGeometry(0.62, 0.11, 10, 28);
     this.enemyRingInnerGeo = new THREE10.TorusGeometry(0.62, 0.045, 8, 24);
-    this.enemyRingOuterMat = new THREE10.MeshBasicMaterial({ color: palette.enemyRingOuter ?? 16719615 });
-    this.enemyRingInnerMat = new THREE10.MeshBasicMaterial({ color: palette.enemyRingInner ?? 16765183 });
+    this.enemyRingOuterMat = new THREE10.MeshStandardMaterial({
+      color: 3869486,
+      emissive: palette.enemyRingOuter ?? 16719498,
+      emissiveIntensity: 1.9,
+      roughness: 0.22,
+      metalness: 0.65
+    });
+    this.enemyRingInnerMat = new THREE10.MeshBasicMaterial({
+      color: palette.enemyRingInner ?? 16759026,
+      wireframe: true
+    });
     this.timingRingGeo = new THREE10.RingGeometry(0.935, 1, 48);
     this.superBeamCoreGeo = new THREE10.CylinderGeometry(0.055, 0.055, 1, 10);
     this.superBeamCoreGeo.rotateX(Math.PI / 2);
@@ -3598,19 +3912,35 @@ var ProjectilePool = class {
     let obj;
     if (kind === "enemyRing") {
       const group = new THREE10.Group();
-      group.add(new THREE10.Mesh(this.enemyRingOuterGeo, this.enemyRingOuterMat));
-      group.add(new THREE10.Mesh(this.enemyRingInnerGeo, this.enemyRingInnerMat));
+      const outer = new THREE10.Mesh(this.enemyRingOuterGeo, this.enemyRingOuterMat);
+      const inner = new THREE10.Mesh(this.enemyRingInnerGeo, this.enemyRingInnerMat);
+      const wire = new THREE10.Mesh(this.enemyWireOuterGeo, this.enemyWireOuterMat);
+      wire.scale.setScalar(1.35);
+      group.add(outer, inner, wire);
+      group.userData.wireRings = [inner, wire];
+      obj = group;
+    } else if (kind === "enemyBolt") {
+      const group = new THREE10.Group();
+      const core = new THREE10.Mesh(this.enemyCoreGeo, this.enemyCoreMat);
+      const ringA = new THREE10.Mesh(this.enemyWireRingGeo, this.enemyWireRingMat);
+      const ringB = new THREE10.Mesh(this.enemyWireOuterGeo, this.enemyWireOuterMat);
+      ringB.rotation.x = Math.PI * 0.5;
+      ringB.rotation.y = Math.PI * 0.25;
+      group.add(core, ringA, ringB);
+      group.userData.coreMesh = core;
+      group.userData.wireRings = [ringA, ringB];
       obj = group;
     } else {
-      let geo = this.playerBoltGeo;
-      let mat = this.playerBoltMat;
-      if (kind === "parryBolt") {
-        mat = this.parryBoltMat;
-      } else if (kind === "enemyBolt") {
-        geo = this.enemyBoltGeo;
-        mat = this.enemyBoltMat;
-      }
-      obj = new THREE10.Mesh(geo, mat);
+      const group = new THREE10.Group();
+      const mat = kind === "parryBolt" ? this.parryBoltMat : this.playerBoltMat;
+      const tip = new THREE10.Mesh(this.playerLanceTipGeo, mat);
+      tip.position.z = 0.85;
+      const core = new THREE10.Mesh(this.playerLanceCoreGeo, mat);
+      core.position.z = -0.15;
+      const wake = new THREE10.Mesh(this.playerLanceWakeGeo, this.playerWakeMat);
+      wake.position.z = -0.95;
+      group.add(tip, core, wake);
+      obj = group;
     }
     this._parkObj(obj);
     this.scene.add(obj);
@@ -4154,7 +4484,7 @@ var LevelPoolManager = class {
   }
 };
 
-// pools/pool_level1_desktop.js
+// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/pools/pool_level1_desktop.js
 var pool_level1_desktop_exports = {};
 __export(pool_level1_desktop_exports, {
   POOL_CONFIG: () => POOL_CONFIG,
@@ -4206,10 +4536,10 @@ function createLevelPool(scene, assets, options = {}) {
 }
 var pool_level1_desktop_default = createLevelPool;
 
-// src/laserArrays.ts
+// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/src/laserArrays.ts
 import * as THREE16 from "three";
 
-// src/shaders.ts
+// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/src/shaders.ts
 import * as THREE11 from "three";
 function createWormholeMaterial() {
   return new THREE11.ShaderMaterial({
@@ -4795,14 +5125,112 @@ function createEmpDomeMaterial() {
     )
   });
 }
+function createVolumetricShaftMaterial() {
+  return new THREE11.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: THREE11.DoubleSide,
+    blending: THREE11.AdditiveBlending,
+    uniforms: {
+      uTime: { value: 0 },
+      uSurge: { value: 0 },
+      uBeat: { value: 0 },
+      uColorA: { value: new THREE11.Color(59647) },
+      uColorB: { value: new THREE11.Color(10309341) }
+    },
+    vertexShader: (
+      /* glsl */
+      `
+      varying vec2 vUv;
+      varying vec3 vNormalView;
+      varying vec3 vPosView;
+      void main() {
+        vUv = uv;
+        vec4 mv = modelViewMatrix * vec4(position, 1.0);
+        vPosView = mv.xyz;
+        vNormalView = normalize(normalMatrix * normal);
+        gl_Position = projectionMatrix * mv;
+      }
+    `
+    ),
+    fragmentShader: (
+      /* glsl */
+      `
+      uniform float uTime;
+      uniform float uSurge;
+      uniform float uBeat;
+      uniform vec3 uColorA;
+      uniform vec3 uColorB;
+      varying vec2 vUv;
+      varying vec3 vNormalView;
+      varying vec3 vPosView;
 
-// src/trench.ts
+      void main() {
+        vec3 viewDir = normalize(-vPosView);
+        float edgeSoft = pow(abs(dot(normalize(vNormalView), viewDir)), 1.35);
+        // vUv.y = 1 near portal mouth, 0 streaming forward toward player
+        float lenFade = smoothstep(0.0, 0.55, vUv.y) * (1.0 - smoothstep(0.86, 1.0, vUv.y));
+        float streaks = 0.55 + 0.45 * sin(vUv.x * 25.1327 + uTime * 0.9) * cos(vUv.x * 12.566 - uTime * 0.6);
+        vec3 col = mix(uColorB, uColorA, 0.35 + 0.65 * streaks);
+        float alpha = edgeSoft * lenFade * (0.11 + streaks * 0.1 + uSurge * 0.14 + uBeat * 0.06);
+        gl_FragColor = vec4(col * (1.1 + uSurge * 0.8 + uBeat * 0.35), clamp(alpha, 0.0, 0.38));
+      }
+    `
+    )
+  });
+}
+function createPortalHazeMaterial() {
+  return new THREE11.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: THREE11.DoubleSide,
+    blending: THREE11.AdditiveBlending,
+    uniforms: {
+      uTime: { value: 0 },
+      uIntensity: { value: 1 },
+      uColor: { value: new THREE11.Color(4925096) }
+    },
+    vertexShader: (
+      /* glsl */
+      `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `
+    ),
+    fragmentShader: (
+      /* glsl */
+      `
+      uniform float uTime;
+      uniform float uIntensity;
+      uniform vec3 uColor;
+      varying vec2 vUv;
+
+      void main() {
+        vec2 p = (vUv - 0.5) * 2.0;
+        float r = length(p);
+        float glow = exp(-r * r * 2.2);
+        float drift = 0.85 + 0.15 * sin(p.x * 3.0 + uTime * 0.7) * cos(p.y * 2.5 - uTime * 0.5);
+        vec3 cyanTint = vec3(0.0, 0.75, 1.0);
+        vec3 col = mix(uColor, cyanTint, smoothstep(0.55, 0.0, r) * 0.45);
+        float alpha = glow * drift * 0.22 * uIntensity;
+        gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.34));
+      }
+    `
+    )
+  });
+}
+
+// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/src/trench.ts
 import * as THREE15 from "three";
+import { Reflector } from "three/addons/objects/Reflector.js";
 
-// src/megastructures.ts
+// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/src/megastructures.ts
 import * as THREE13 from "three";
 
-// src/trenchCurve.ts
+// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/src/trenchCurve.ts
 import * as THREE12 from "three";
 function createCurveFrame() {
   return {
@@ -4924,7 +5352,7 @@ var TrenchCurve = class {
   }
 };
 
-// src/megastructures.ts
+// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/src/megastructures.ts
 var Z_NEAR = 28;
 var Z_FAR = -242;
 var Z_SPAN = Z_NEAR - Z_FAR;
@@ -5407,7 +5835,7 @@ var MegastructureSkyline = class {
   }
 };
 
-// src/trenchSegments.ts
+// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/src/trenchSegments.ts
 import * as THREE14 from "three";
 var TRENCH_HALF_W = 8.2;
 var TRENCH_HALF_H = 5.4;
@@ -5418,8 +5846,18 @@ var ALL_SEGMENT_TYPES = [
   "open_canyon",
   "split_bridge",
   "cyber_ribs",
-  "monolith_pillars"
+  "monolith_pillars",
+  "data_trench",
+  "neon_spire_canyon",
+  "core_reactor_conduit",
+  "shattered_void_bridge"
 ];
+var SECTOR_META = {
+  1: { name: "DATA TRENCH", primaryType: "data_trench", secondaryType: "open_canyon" },
+  2: { name: "NEON SPIRE CANYON", primaryType: "neon_spire_canyon", secondaryType: "monolith_pillars" },
+  3: { name: "CORE REACTOR CONDUIT", primaryType: "core_reactor_conduit", secondaryType: "hex_vault" },
+  4: { name: "SHATTERED VOID BRIDGE", primaryType: "shattered_void_bridge", secondaryType: "split_bridge" }
+};
 function injectEmpTunnelShader(mat, empUniforms, mode, cacheKey) {
   mat.customProgramCacheKey = () => cacheKey;
   mat.onBeforeCompile = (shader) => {
@@ -5427,6 +5865,7 @@ function injectEmpTunnelShader(mat, empUniforms, mode, cacheKey) {
     shader.uniforms.uEmpWaveStrength = empUniforms.uEmpWaveStrength;
     shader.uniforms.uEmpWaveWidth = empUniforms.uEmpWaveWidth;
     shader.uniforms.uEmpTime = empUniforms.uEmpTime;
+    shader.uniforms.uBeatPulse = empUniforms.uBeatPulse;
     shader.vertexShader = shader.vertexShader.replace(
       "#include <common>",
       `#include <common>
@@ -5438,7 +5877,34 @@ varying vec2 vEmpUv;`
 vEmpUv = uv;
 vEmpWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;`
     );
-    const fragLogic = mode === "surface" ? `
+    if (mode === "floor") {
+      shader.fragmentShader = shader.fragmentShader.replace(
+        "#include <roughnessmap_fragment>",
+        `#include <roughnessmap_fragment>
+  vec2 fGrid1 = abs(fract(vEmpUv * 2.0) - 0.5);
+  float fChannelMain = 1.0 - smoothstep(0.022, 0.068, min(fGrid1.x, fGrid1.y));
+  vec2 fGrid2 = abs(fract(vEmpUv * 6.0 + 0.25) - 0.5);
+  float fChannelFine = (1.0 - smoothstep(0.015, 0.048, min(fGrid2.x, fGrid2.y))) * 0.65;
+  float fGlossMask = clamp(fChannelMain + fChannelFine, 0.0, 1.0);
+  // Matte dark carbon tiles (0.76 roughness) vs glossy wet glass/chrome channels (0.07 roughness)
+  roughnessFactor = mix(0.76, 0.07, fGlossMask);`
+      ).replace(
+        "#include <metalnessmap_fragment>",
+        `#include <metalnessmap_fragment>
+  vec2 mGrid = abs(fract(vEmpUv * 2.0) - 0.5);
+  float mChannel = 1.0 - smoothstep(0.022, 0.068, min(mGrid.x, mGrid.y));
+  metalnessFactor = mix(0.28, 0.94, mChannel);`
+      );
+    }
+    const floorSpecularGlow = mode === "floor" ? `
+  // Subtle wet-channel neon shimmer + audio-reactive floor circuit grid pulse
+  vec2 fc1 = abs(fract(vEmpUv * 2.0) - 0.5);
+  float fTrace = 1.0 - smoothstep(0.014, 0.046, min(fc1.x, fc1.y));
+  float ribRefl = pow(0.5 + 0.5 * sin(vEmpWorldPos.z * 0.65 - uEmpTime * 2.2), 4.0);
+  vec3 reflTint = mix(vec3(0.0, 0.72, 1.0), vec3(1.0, 0.14, 0.58), ribRefl * 0.55);
+  totalEmissiveRadiance += reflTint * fTrace * (0.14 + uBeatPulse * 0.52 + ribRefl * 0.18);` : mode === "neon" ? `
+  totalEmissiveRadiance *= (1.0 + uBeatPulse * 0.55);` : "";
+    const fragLogic = mode === "surface" || mode === "floor" ? `${floorSpecularGlow}
   if (uEmpWaveStrength > 0.001) {
     float empD = mix(max(0.0, -vEmpWorldPos.z), length(vEmpWorldPos), 0.22);
     float empDelta = empD - uEmpWaveDist;
@@ -5446,7 +5912,6 @@ vEmpWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;`
     float trailBand = smoothstep(2.5, -5.0, empDelta) * smoothstep(-32.0, -4.0, empDelta) * 0.52;
     float empPulse = (frontBand + trailBand) * uEmpWaveStrength;
 
-    // Procedural neon-cyan floor circuits and wall rib traces
     vec2 cg1 = abs(fract(vEmpUv * 2.0) - 0.5);
     float circuitMain = 1.0 - smoothstep(0.012, 0.045, min(cg1.x, cg1.y));
     vec2 cg2 = abs(fract(vEmpUv * 6.0 + 0.25) - 0.5);
@@ -5456,7 +5921,7 @@ vEmpWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;`
 
     vec3 empCol = mix(vec3(0.0, 0.82, 1.0), vec3(0.38, 0.98, 1.0), frontBand * 0.55);
     totalEmissiveRadiance += empCol * empPulse * traceMask * 1.35;
-  }` : `
+  }` : `${floorSpecularGlow}
   if (uEmpWaveStrength > 0.001) {
     float empD = mix(max(0.0, -vEmpWorldPos.z), length(vEmpWorldPos), 0.22);
     float empDelta = empD - uEmpWaveDist;
@@ -5472,6 +5937,7 @@ uniform float uEmpWaveDist;
 uniform float uEmpWaveStrength;
 uniform float uEmpWaveWidth;
 uniform float uEmpTime;
+uniform float uBeatPulse;
 varying vec3 vEmpWorldPos;
 varying vec2 vEmpUv;`
     ).replace(
@@ -5486,17 +5952,21 @@ function createSharedTrenchMaterials(assets) {
     uEmpWaveDist: { value: -100 },
     uEmpWaveStrength: { value: 0 },
     uEmpWaveWidth: { value: 9.5 },
-    uEmpTime: { value: 0 }
+    uEmpTime: { value: 0 },
+    uBeatPulse: { value: 0 }
   };
-  const floorMat = new THREE14.MeshStandardMaterial({
+  const floorMat = new THREE14.MeshPhysicalMaterial({
     map: assets.trenchFloorMap,
     normalMap: assets.trenchFloorNormal,
     roughnessMap: assets.trenchFloorRoughness,
-    metalness: 0.5,
-    roughness: 0.44,
-    color: new THREE14.Color(10404070),
-    emissive: new THREE14.Color(793398),
-    emissiveIntensity: 0.32
+    metalness: 0.62,
+    roughness: 0.36,
+    clearcoat: 0.92,
+    clearcoatRoughness: 0.08,
+    reflectivity: 0.95,
+    color: new THREE14.Color(7179960),
+    emissive: new THREE14.Color(661554),
+    emissiveIntensity: 0.34
   });
   const wallMat = new THREE14.MeshStandardMaterial({
     map: assets.trenchWallMap,
@@ -5563,7 +6033,7 @@ function createSharedTrenchMaterials(assets) {
     metalness: 0.1,
     side: THREE14.DoubleSide
   });
-  injectEmpTunnelShader(floorMat, empUniforms, "surface", "trench-emp-surface-floor");
+  injectEmpTunnelShader(floorMat, empUniforms, "floor", "trench-emp-surface-floor");
   injectEmpTunnelShader(wallMat, empUniforms, "surface", "trench-emp-surface-wall");
   injectEmpTunnelShader(wallDoubleMat, empUniforms, "surface", "trench-emp-surface-wall2");
   injectEmpTunnelShader(darkArmorMat, empUniforms, "surface", "trench-emp-surface-armor");
@@ -5627,6 +6097,18 @@ var ModularTrenchSegment = class {
       case "monolith_pillars":
         this.buildMonolithPillars(mats);
         break;
+      case "data_trench":
+        this.buildDataTrench(mats);
+        break;
+      case "neon_spire_canyon":
+        this.buildNeonSpireCanyon(mats);
+        break;
+      case "core_reactor_conduit":
+        this.buildCoreReactorConduit(mats);
+        break;
+      case "shattered_void_bridge":
+        this.buildShatteredVoidBridge(mats);
+        break;
     }
   }
   /**
@@ -5688,7 +6170,7 @@ var ModularTrenchSegment = class {
     ];
     this.addLoft(profile, material, 2, 2, false);
   }
-  addAnchoredProp(obj, u, lx, ly, baseQuat = IDENTITY_QUAT, floatAmp = 0, floatSpeed = 0, floatPhase = 0) {
+  addAnchoredProp(obj, u, lx, ly, baseQuat = IDENTITY_QUAT, floatAmp = 0, floatSpeed = 0, floatPhase = 0, rotZSpeed = 0, waterfall = false) {
     obj.traverse((child) => {
       if (child.isMesh) {
         child.frustumCulled = false;
@@ -5704,11 +6186,13 @@ var ModularTrenchSegment = class {
       floatAmp,
       floatSpeed,
       floatPhase,
+      rotZSpeed,
+      waterfall,
       placedBasePos: new THREE14.Vector3(),
       placedUp: new THREE14.Vector3(0, 1, 0)
     };
     this.props.push(entry);
-    if (floatAmp > 0) {
+    if (floatAmp > 0 || rotZSpeed !== 0 || waterfall) {
       this.floatingProps.push(entry);
     }
   }
@@ -6213,6 +6697,217 @@ var ModularTrenchSegment = class {
       );
     }
   }
+  // =========================================================================
+  // SECTOR 1: DATA TRENCH
+  // Classic open-sky starfield corridor with glowing circuit floor & rim rails
+  // =========================================================================
+  buildDataTrench(mats) {
+    this.buildOpenCanyon(mats);
+    const H = TRENCH_HALF_H;
+    this.addNeonRail(-2.6, -H + 0.06, 0.1, 0.03, mats.cyanNeonMat);
+    this.addNeonRail(2.6, -H + 0.06, 0.1, 0.03, mats.cyanNeonMat);
+    this.addNeonRail(0, -H + 0.06, 0.08, 0.03, mats.magentaNeonMat);
+  }
+  // =========================================================================
+  // SECTOR 2: NEON SPIRE CANYON
+  // Tall dark monolith walls framing a narrow strip of sky, lined with pulsing
+  // magenta server stacks and vertical cyan data waterfalls
+  // =========================================================================
+  buildNeonSpireCanyon(mats) {
+    const W = TRENCH_HALF_W;
+    const H = TRENCH_HALF_H;
+    const topY = 16.5;
+    this.addStandardFloorDeck(mats);
+    this.addLoft(
+      [
+        [W, -H],
+        [W + 0.3, 3],
+        [W - 1.4, topY],
+        [W + 1.2, topY + 0.6]
+      ],
+      mats.monolithMat,
+      5.5,
+      5.5,
+      true
+    );
+    this.addLoft(
+      [
+        [-W - 1.2, topY + 0.6],
+        [-W + 1.4, topY],
+        [-W - 0.3, 3],
+        [-W, -H]
+      ],
+      mats.monolithMat,
+      5.5,
+      5.5,
+      true
+    );
+    for (const s of [-1, 1]) {
+      this.addNeonRail(s * (W - 1.35), topY - 0.15, 0.1, 0.24, mats.cyanNeonMat);
+      this.addNeonRail(s * (W - 0.1), -H + 0.9, 0.08, 0.14, mats.magentaNeonMat);
+    }
+    const stackU = [0.16, 0.48, 0.8];
+    const rackGeo = new THREE14.BoxGeometry(1.1, 13, 2.2);
+    const bladeGeo = new THREE14.BoxGeometry(0.16, 0.24, 1.85);
+    const fallGeo = new THREE14.BoxGeometry(0.14, 14.2, 0.42);
+    stackU.forEach((u, idx) => {
+      const bay = new THREE14.Group();
+      for (const s of [-1, 1]) {
+        const rack = new THREE14.Mesh(rackGeo, mats.darkArmorMat);
+        rack.position.set(s * (W + 0.2), 1.8, 0);
+        bay.add(rack);
+        for (let b = 0; b < 7; b++) {
+          const led = new THREE14.Mesh(bladeGeo, mats.magentaNeonMat);
+          led.position.set(s * (W - 0.32), -3.2 + b * 1.75, 0);
+          bay.add(led);
+        }
+      }
+      this.addAnchoredProp(bay, u, 0, 0);
+      const fallGroup = new THREE14.Group();
+      for (const s of [-1, 1]) {
+        const streamA = new THREE14.Mesh(fallGeo, mats.cyanNeonMat);
+        streamA.position.set(s * (W - 0.18), 2.2, 1.6);
+        fallGroup.add(streamA);
+        const streamB = new THREE14.Mesh(fallGeo, mats.cyanNeonMat);
+        streamB.position.set(s * (W - 0.18), 2.2, -1.6);
+        fallGroup.add(streamB);
+      }
+      this.addAnchoredProp(fallGroup, u, 0, 0, IDENTITY_QUAT, 0.9, 4.2, idx * 1.7, 0, true);
+    });
+  }
+  // =========================================================================
+  // SECTOR 3: CORE REACTOR CONDUIT
+  // Enclosed 8-sided (octagonal) rotating tunnel rings with suspended central
+  // energy pillars that the player weaves around
+  // =========================================================================
+  buildCoreReactorConduit(mats) {
+    const W = TRENCH_HALF_W;
+    const H = TRENCH_HALF_H;
+    const R = 9.4;
+    this.addStandardFloorDeck(mats);
+    const octoRight = [
+      [W, -H],
+      [R, -1.8],
+      [R, 2.2],
+      [4.8, H + 1.8],
+      [0, H + 2.4]
+    ];
+    const octoLeft = [
+      [0, H + 2.4],
+      [-4.8, H + 1.8],
+      [-R, 2.2],
+      [-R, -1.8],
+      [-W, -H]
+    ];
+    this.addLoft(octoRight, mats.wallMat, 5.5, 5.5, true);
+    this.addLoft(octoLeft, mats.wallMat, 5.5, 5.5, true);
+    this.addNeonRail(0, H + 2.25, 0.35, 0.06, mats.amberNeonMat);
+    for (const s of [-1, 1]) {
+      this.addNeonRail(s * (R - 0.14), 0.2, 0.06, 0.2, mats.cyanNeonMat);
+    }
+    const ringU = [0.22, 0.54, 0.84];
+    ringU.forEach((u, idx) => {
+      const octRing = new THREE14.Group();
+      const sides = 8;
+      const rad = 8.4;
+      const segLen = 2 * rad * Math.sin(Math.PI / sides) + 0.35;
+      const strutGeo = new THREE14.BoxGeometry(segLen, 0.48, 0.65);
+      const trimGeo = new THREE14.BoxGeometry(segLen - 0.3, 0.1, 0.2);
+      const neonMat = idx % 2 === 0 ? mats.cyanNeonMat : mats.magentaNeonMat;
+      for (let k = 0; k < sides; k++) {
+        const ang = k / sides * Math.PI * 2 + Math.PI / 8;
+        const cx = Math.cos(ang) * rad;
+        const cy = Math.sin(ang) * (rad * 0.72) + 0.8;
+        const bar = new THREE14.Mesh(strutGeo, mats.darkArmorMat);
+        bar.position.set(cx, cy, 0);
+        bar.rotation.z = ang + Math.PI / 2;
+        octRing.add(bar);
+        const trim = new THREE14.Mesh(trimGeo, neonMat);
+        trim.position.set(cx * 0.94, cy * 0.94, 0.28);
+        trim.rotation.z = ang + Math.PI / 2;
+        octRing.add(trim);
+      }
+      const rotSpeed = (idx % 2 === 0 ? 1 : -1) * (0.42 + idx * 0.12);
+      this.addAnchoredProp(octRing, u, 0, 0, IDENTITY_QUAT, 0, 0, idx * 1.1, rotSpeed);
+    });
+    const pillarConfigs = [
+      { u: 0.35, x: -2.4, y: 1.6, neon: mats.amberNeonMat },
+      { u: 0.72, x: 2.6, y: -1.1, neon: mats.cyanNeonMat }
+    ];
+    for (const pc of pillarConfigs) {
+      const pylon = new THREE14.Group();
+      const core = new THREE14.Mesh(new THREE14.CylinderGeometry(0.42, 0.42, 6.2, 8), mats.darkArmorMat);
+      pylon.add(core);
+      const energy = new THREE14.Mesh(new THREE14.CylinderGeometry(0.18, 0.18, 6.6, 8), pc.neon);
+      pylon.add(energy);
+      for (const ry of [-2.2, 0, 2.2]) {
+        const collar = new THREE14.Mesh(new THREE14.TorusGeometry(0.68, 0.08, 8, 16), mats.magentaNeonMat);
+        collar.rotation.x = Math.PI * 0.5;
+        collar.position.y = ry;
+        pylon.add(collar);
+      }
+      this.addAnchoredProp(pylon, pc.u, pc.x, pc.y, IDENTITY_QUAT, 0.45, 2.2, pc.u * 6);
+    }
+  }
+  // =========================================================================
+  // SECTOR 4: SHATTERED VOID BRIDGE
+  // Broken floating floor slab segments suspended over an endless starry abyss
+  // where enemies can swoop upward from underneath the track
+  // =========================================================================
+  buildShatteredVoidBridge(mats) {
+    const W = TRENCH_HALF_W;
+    const H = TRENCH_HALF_H;
+    for (const s of [-1, 1]) {
+      this.addNeonRail(s * (W - 0.15), -H + 0.12, 0.12, 0.05, mats.magentaNeonMat);
+      this.addNeonRail(s * (W + 1.1), -H - 0.8, 0.08, 0.04, mats.cyanNeonMat);
+    }
+    const slabs = [
+      { u: 0.16, lx: -2.4, ly: -H - 0.05, w: 6.8, len: 5.2, tiltZ: 0.05, tiltX: -0.04, ph: 0 },
+      { u: 0.42, lx: 2.8, ly: -H - 0.15, w: 7.4, len: 5.6, tiltZ: -0.06, tiltX: 0.03, ph: 1.8 },
+      { u: 0.72, lx: -0.4, ly: -H + 0.05, w: 8.6, len: 4.8, tiltZ: 0.03, tiltX: -0.02, ph: 3.4 }
+    ];
+    for (const sl of slabs) {
+      const slabGroup = new THREE14.Group();
+      const deck = new THREE14.Mesh(
+        new THREE14.BoxGeometry(sl.w, 0.42, sl.len),
+        mats.floorMat
+      );
+      slabGroup.add(deck);
+      const frontEdge = new THREE14.Mesh(
+        new THREE14.BoxGeometry(sl.w + 0.12, 0.12, 0.16),
+        mats.cyanNeonMat
+      );
+      frontEdge.position.set(0, 0.18, sl.len * 0.5);
+      slabGroup.add(frontEdge);
+      const backEdge = new THREE14.Mesh(
+        new THREE14.BoxGeometry(sl.w + 0.12, 0.12, 0.16),
+        mats.magentaNeonMat
+      );
+      backEdge.position.set(0, 0.18, -sl.len * 0.5);
+      slabGroup.add(backEdge);
+      const coreUnder = new THREE14.Mesh(
+        new THREE14.BoxGeometry(sl.w * 0.5, 0.16, sl.len * 0.5),
+        mats.amberNeonMat
+      );
+      coreUnder.position.y = -0.28;
+      slabGroup.add(coreUnder);
+      const q = new THREE14.Quaternion().setFromEuler(new THREE14.Euler(sl.tiltX, 0, sl.tiltZ));
+      this.addAnchoredProp(slabGroup, sl.u, sl.lx, sl.ly, q, 0.34, 1.8, sl.ph);
+    }
+    for (const [u, s, yOff] of [
+      [0.25, -1, 1.5],
+      [0.6, 1, -2.2],
+      [0.85, -1, -1.4]
+    ]) {
+      const shard = new THREE14.Group();
+      const col = new THREE14.Mesh(new THREE14.BoxGeometry(1.6, 8.5, 1.6), mats.monolithMat);
+      shard.add(col);
+      const glow = new THREE14.Mesh(new THREE14.BoxGeometry(0.18, 7.6, 0.24), mats.cyanNeonMat);
+      glow.position.x = -s * 0.82;
+      shard.add(glow);
+      this.addAnchoredProp(shard, u, s * (W + 3.2), yOff, IDENTITY_QUAT, 0.65, 1.35, u * 5);
+    }
+  }
   /**
    * Deforms all lofted meshes and places all anchored props along `curve` from `sStart` to `sStart + SEG_LEN`.
    * Executes in-place on pre-allocated typed arrays (zero runtime allocations).
@@ -6275,17 +6970,22 @@ var ModularTrenchSegment = class {
     }
   }
   /**
-   * Smoothly levitates floating monolith pillars along their local curve `up` vector.
+   * Animates floating monoliths, rotating octagonal Core Reactor rings, and cyan data waterfalls.
    */
   updateAnimatedProps(elapsed) {
     for (const prop of this.floatingProps) {
-      const offset = Math.sin(elapsed * prop.floatSpeed + prop.floatPhase) * prop.floatAmp;
-      prop.obj.position.copy(prop.placedBasePos).addScaledVector(prop.placedUp, offset);
+      if (prop.floatAmp > 0) {
+        const offset = prop.waterfall ? ((-elapsed * prop.floatSpeed + prop.floatPhase) % 2 - 1) * prop.floatAmp : Math.sin(elapsed * prop.floatSpeed + prop.floatPhase) * prop.floatAmp;
+        prop.obj.position.copy(prop.placedBasePos).addScaledVector(prop.placedUp, offset);
+      }
+      if (prop.rotZSpeed && prop.rotZSpeed !== 0) {
+        prop.obj.rotation.z = elapsed * prop.rotZSpeed;
+      }
     }
   }
 };
 
-// src/trench.ts
+// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/src/trench.ts
 var WORMHOLE_DIST = 152;
 var WORMHOLE_Z = -WORMHOLE_DIST;
 var POOL_PARK_Y2 = -1e4;
@@ -6299,6 +6999,14 @@ var TrenchEnvironment = class {
   starField;
   wormholeRings = [];
   wormholeLight;
+  volumetricShafts = [];
+  volumetricMat;
+  hazePlanes = [];
+  hazeMat;
+  planarReflector = null;
+  warpStreaksGroup = new THREE15.Group();
+  warpStreaksMat;
+  isDesktopQuality;
   mats;
   envPool = null;
   registeredPools = /* @__PURE__ */ new WeakSet();
@@ -6309,9 +7017,11 @@ var TrenchEnvironment = class {
   travelS = 0;
   nextSpawnS = -SEG_LEN;
   seqIndex = 0;
-  lastPickedType = "open_canyon";
+  lastPickedType = "data_trench";
   sameTypeRun = 0;
   surgeIntensity = 0;
+  currentSector = 1;
+  warpIntensity = 0;
   // Curated opening showcase so players immediately see all 5 modular segment types
   openingSequence = [
     "open_canyon",
@@ -6336,13 +7046,14 @@ var TrenchEnvironment = class {
     this.activeSegmentCount = options?.activeSegmentCount ?? 9;
     this.poolPerType = options?.poolPerType ?? 3;
     this.speedScale = options?.speedScale ?? 1;
-    const starCount = 900;
+    this.isDesktopQuality = (options?.deviceType ?? "desktop") === "desktop";
+    const starCount = 1200;
     const starPos = new Float32Array(starCount * 3);
     const starCols = new Float32Array(starCount * 3);
     for (let i = 0; i < starCount; i++) {
       const theta = Math.random() * Math.PI * 2;
-      const phi = Math.acos(THREE15.MathUtils.clamp(Math.random() * 1.18 - 0.18, -1, 1));
-      const r = 265 + Math.random() * 60;
+      const phi = Math.acos(THREE15.MathUtils.clamp(Math.random() * 2 - 1, -1, 1));
+      const r = 255 + Math.random() * 70;
       starPos[i * 3] = r * Math.sin(phi) * Math.cos(theta);
       starPos[i * 3 + 1] = r * Math.cos(phi);
       starPos[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
@@ -6396,6 +7107,116 @@ var TrenchEnvironment = class {
     this.wormholeLight = new THREE15.PointLight(10309341, 28, 120, 1.5);
     this.wormholeLight.position.set(0, 1, 12);
     this.wormholeGroup.add(this.wormholeLight);
+    this.volumetricMat = createVolumetricShaftMaterial();
+    const shaftSpecs = [
+      { rTop: 5.5, rBot: 17.5, len: 68, z: 34, rotZ: 0 },
+      { rTop: 3.4, rBot: 12, len: 54, z: 27, rotZ: 0.9 }
+    ];
+    for (const spec of shaftSpecs) {
+      const coneGeo = new THREE15.CylinderGeometry(spec.rTop, spec.rBot, spec.len, 24, 1, true);
+      coneGeo.rotateX(Math.PI * 0.5);
+      const shaft = new THREE15.Mesh(coneGeo, this.volumetricMat);
+      shaft.position.set(0, 0.3, spec.z);
+      shaft.rotation.z = spec.rotZ;
+      shaft.frustumCulled = false;
+      this.volumetricShafts.push(shaft);
+      this.wormholeGroup.add(shaft);
+    }
+    this.hazeMat = createPortalHazeMaterial();
+    const hazeDepths = this.isDesktopQuality ? [12, 30, 52] : [18];
+    for (const hz of hazeDepths) {
+      const plane = new THREE15.Mesh(new THREE15.PlaneGeometry(34, 24), this.hazeMat);
+      plane.position.set(0, 0.2, hz);
+      plane.frustumCulled = false;
+      this.hazePlanes.push(plane);
+      this.wormholeGroup.add(plane);
+    }
+    if (this.isDesktopQuality) {
+      const reflGeo = new THREE15.PlaneGeometry(TRENCH_HALF_W * 1.92, 54);
+      const customReflectorShader = {
+        name: "VectorBreachWetFloorReflector",
+        uniforms: {
+          color: { value: null },
+          tDiffuse: { value: null },
+          textureMatrix: { value: null }
+        },
+        vertexShader: (
+          /* glsl */
+          `
+          uniform mat4 textureMatrix;
+          varying vec4 vUv;
+          varying vec2 vPlaneUv;
+          void main() {
+            vPlaneUv = uv;
+            vUv = textureMatrix * vec4( position, 1.0 );
+            gl_Position = projectionMatrix * modelViewMatrix * vec4( position, 1.0 );
+          }
+        `
+        ),
+        fragmentShader: (
+          /* glsl */
+          `
+          uniform vec3 color;
+          uniform sampler2D tDiffuse;
+          varying vec4 vUv;
+          varying vec2 vPlaneUv;
+          void main() {
+            vec4 base = texture2DProj( tDiffuse, vUv );
+            // Smooth edge feathering so the wet reflection melts invisibly into curved trench deck
+            float edgeX = smoothstep(0.0, 0.14, vPlaneUv.x) * (1.0 - smoothstep(0.86, 1.0, vPlaneUv.x));
+            float edgeZ = smoothstep(0.0, 0.18, vPlaneUv.y) * (1.0 - smoothstep(0.65, 1.0, vPlaneUv.y));
+            // Emphasize bright overhead neon ribs, magenta gates, plasma lances, and explosions
+            float luma = dot(base.rgb, vec3(0.299, 0.587, 0.114));
+            float mask = edgeX * edgeZ * (0.16 + smoothstep(0.22, 0.88, luma) * 0.28);
+            gl_FragColor = vec4( base.rgb * color * 0.92, clamp(mask, 0.0, 0.36) );
+          }
+        `
+        )
+      };
+      this.planarReflector = new Reflector(reflGeo, {
+        clipBias: 3e-3,
+        textureWidth: 512,
+        textureHeight: 512,
+        color: 8104156,
+        shader: customReflectorShader
+      });
+      const rMat = this.planarReflector.material;
+      rMat.transparent = true;
+      rMat.depthWrite = false;
+      rMat.blending = THREE15.AdditiveBlending;
+      this.planarReflector.rotation.x = -Math.PI * 0.5;
+      this.planarReflector.position.set(0, -TRENCH_HALF_H + 0.04, -30);
+      this.planarReflector.renderOrder = 2;
+      this.planarReflector.frustumCulled = false;
+      this.group.add(this.planarReflector);
+    }
+    this.warpStreaksMat = new THREE15.MeshBasicMaterial({
+      color: 8452351,
+      transparent: true,
+      opacity: 0,
+      blending: THREE15.AdditiveBlending,
+      depthWrite: false
+    });
+    const streakGeo = new THREE15.BoxGeometry(0.08, 0.08, 16);
+    for (let i = 0; i < 84; i++) {
+      const ang = i / 84 * Math.PI * 2 + i % 5 * 0.14;
+      const rad = 3.2 + i % 7 * 1.35;
+      const m = new THREE15.Mesh(
+        streakGeo,
+        i % 3 === 0 ? new THREE15.MeshBasicMaterial({
+          color: 16723632,
+          transparent: true,
+          opacity: 0,
+          blending: THREE15.AdditiveBlending,
+          depthWrite: false
+        }) : this.warpStreaksMat
+      );
+      m.position.set(Math.cos(ang) * rad, Math.sin(ang) * (rad * 0.72), -10 - i * 1.8 % 115);
+      m.frustumCulled = false;
+      this.warpStreaksGroup.add(m);
+    }
+    this.warpStreaksGroup.visible = false;
+    this.group.add(this.warpStreaksGroup);
     this.group.add(this.wormholeGroup);
     if (options?.environmentPool) {
       this.setEnvironmentPool(options.environmentPool);
@@ -6441,27 +7262,59 @@ var TrenchEnvironment = class {
     }
   }
   pickNextSegmentType() {
-    if (!this.envPool) return "open_canyon";
-    if (this.seqIndex < this.openingSequence.length) {
-      const chosen2 = this.openingSequence[this.seqIndex++];
-      if (this.envPool.hasFreeTrenchSegment(chosen2)) {
-        this.lastPickedType = chosen2;
-        this.sameTypeRun = 1;
-        return chosen2;
-      }
-    }
-    const canRepeat = this.sameTypeRun < 2 && Math.random() < 0.25;
-    if (canRepeat && this.envPool.hasFreeTrenchSegment(this.lastPickedType)) {
+    if (!this.envPool) return "data_trench";
+    const meta = SECTOR_META[this.currentSector];
+    const primary = meta.primaryType;
+    const secondary = meta.secondaryType;
+    if (this.envPool.hasFreeTrenchSegment(primary) && (this.sameTypeRun < 3 || Math.random() < 0.75)) {
+      this.lastPickedType = primary;
       this.sameTypeRun++;
-      return this.lastPickedType;
+      return primary;
+    }
+    if (this.envPool.hasFreeTrenchSegment(secondary)) {
+      this.lastPickedType = secondary;
+      this.sameTypeRun = 0;
+      return secondary;
     }
     const candidates = ALL_SEGMENT_TYPES.filter(
       (t) => t !== this.lastPickedType && this.envPool.hasFreeTrenchSegment(t)
     );
-    const chosen = candidates.length > 0 ? candidates[Math.floor(Math.random() * candidates.length)] : ALL_SEGMENT_TYPES.find((t) => this.envPool.hasFreeTrenchSegment(t)) ?? "open_canyon";
+    const chosen = candidates.length > 0 ? candidates[Math.floor(Math.random() * candidates.length)] : ALL_SEGMENT_TYPES.find((t) => this.envPool.hasFreeTrenchSegment(t)) ?? "data_trench";
     this.lastPickedType = chosen;
     this.sameTypeRun = 1;
     return chosen;
+  }
+  getSector() {
+    return this.currentSector;
+  }
+  getSectorName() {
+    return SECTOR_META[this.currentSector].name;
+  }
+  /**
+   * Switches active visual sector (1..4) and immediately re-materializes the upcoming
+   * corridor segments ahead while triggering the portal hyper-warp surge.
+   */
+  setSector(sector, triggerWarp = true) {
+    this.currentSector = sector;
+    this.sameTypeRun = 0;
+    if (this.planarReflector) {
+      this.planarReflector.visible = sector !== 4;
+    }
+    if (this.envPool && this.activeSegments.length > 2) {
+      while (this.activeSegments.length > 2) {
+        const tail = this.activeSegments.pop();
+        this.envPool.releaseTrenchSegment(tail);
+      }
+      const lastKept = this.activeSegments[this.activeSegments.length - 1];
+      this.nextSpawnS = lastKept ? lastKept.sEnd : Math.floor(this.travelS / SEG_LEN) * SEG_LEN;
+      while (this.activeSegments.length < this.activeSegmentCount) {
+        this.spawnNextSegment();
+      }
+    }
+    if (triggerWarp) {
+      this.warpIntensity = 1;
+      this.triggerWormholeSurge();
+    }
   }
   spawnNextSegment() {
     if (!this.envPool) return;
@@ -6539,11 +7392,20 @@ var TrenchEnvironment = class {
       seg.updateAnimatedProps(elapsed);
     }
   }
-  update(dt, elapsed, waveIntensity) {
+  update(dt, elapsed, waveIntensity, beatPulse = 0) {
     this.surgeIntensity = Math.max(0, this.surgeIntensity - dt * 1.4);
     this.wormholeMat.uniforms.uTime.value = elapsed;
-    this.wormholeMat.uniforms.uSurge.value = this.surgeIntensity;
-    this.wormholeLight.intensity = 24 + this.surgeIntensity * 45 + Math.sin(elapsed * 4.5) * 6;
+    this.wormholeMat.uniforms.uSurge.value = this.surgeIntensity + beatPulse * 0.45;
+    this.wormholeLight.intensity = 26 + this.surgeIntensity * 48 + beatPulse * 24 + Math.sin(elapsed * 4.5) * 6;
+    this.volumetricMat.uniforms.uTime.value = elapsed;
+    this.volumetricMat.uniforms.uSurge.value = this.surgeIntensity;
+    this.volumetricMat.uniforms.uBeat.value = beatPulse;
+    this.volumetricShafts.forEach((s, idx) => {
+      s.rotation.z += dt * (idx === 0 ? 0.14 : -0.22);
+    });
+    this.hazeMat.uniforms.uTime.value = elapsed;
+    this.hazeMat.uniforms.uIntensity.value = 0.85 + this.surgeIntensity * 0.6 + beatPulse * 0.35;
+    this.mats.empUniforms.uBeatPulse.value = beatPulse;
     this.wormholeRings.forEach((ring, idx) => {
       const dir = idx % 2 === 0 ? 1 : -1;
       ring.rotation.z += dt * (0.45 + idx * 0.25) * dir;
@@ -6551,8 +7413,25 @@ var TrenchEnvironment = class {
       const s = 1 + this.surgeIntensity * 0.12;
       ring.scale.setScalar(s);
     });
-    const speed = (19 + waveIntensity * 8.5) * this.speedScale;
+    this.warpIntensity = Math.max(0, this.warpIntensity - dt * 0.72);
+    const warpMult = 1 + this.warpIntensity * 2.8;
+    const speed = (19 + waveIntensity * 8.5) * this.speedScale * warpMult;
     this.travelS += dt * speed;
+    if (this.warpIntensity > 0.02) {
+      this.warpStreaksGroup.visible = true;
+      const op = Math.min(0.88, this.warpIntensity * 1.15);
+      this.warpStreaksMat.opacity = op;
+      for (const child of this.warpStreaksGroup.children) {
+        const m = child;
+        m.position.z += dt * (110 + this.warpIntensity * 140);
+        if (m.position.z > 8) m.position.z -= 122;
+        if (m.material !== this.warpStreaksMat) {
+          m.material.opacity = op * 0.85;
+        }
+      }
+    } else if (this.warpStreaksGroup.visible) {
+      this.warpStreaksGroup.visible = false;
+    }
     while (this.activeSegments.length > 0 && this.activeSegments[0].sEnd < this.travelS - SEG_LEN * 0.85) {
       const old = this.activeSegments.shift();
       this.envPool?.releaseTrenchSegment(old);
@@ -6622,7 +7501,7 @@ var TrenchEnvironment = class {
   }
 };
 
-// src/laserArrays.ts
+// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/src/laserArrays.ts
 var POOL_PARK_Y3 = -1e4;
 function createHazardStripeTexture() {
   const canvas = document.createElement("canvas");
@@ -7539,7 +8418,7 @@ var LaserArraySystem = class {
   }
 };
 
-// src/hud.ts
+// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/src/hud.ts
 var CSS_5CM_PX = 5 * 96 / 2.54;
 function measureSnapGridZonePx() {
   if (typeof document === "undefined") return CSS_5CM_PX;
@@ -7584,6 +8463,9 @@ var HudController = class {
   titleScreen = document.getElementById("screen-title");
   pauseScreen = document.getElementById("screen-pause");
   gameOverScreen = document.getElementById("screen-gameover");
+  draftScreen = document.getElementById("screen-upgrade-draft");
+  draftCardsContainer = document.getElementById("draft-cards-container");
+  draftTimerBar = document.getElementById("draft-timer-bar");
   hullVal = document.getElementById("hud-hull-val");
   hullBar = document.getElementById("hud-hull-bar");
   shieldVal = document.getElementById("hud-shield-val");
@@ -7604,6 +8486,12 @@ var HudController = class {
   parryText = document.getElementById("hud-parry-text");
   titleBest = document.getElementById("title-best-score");
   muteBtn = document.getElementById("btn-mute");
+  musicToggleBtn = document.getElementById("btn-music-toggle");
+  aimAssistBtn = document.getElementById("btn-aim-assist");
+  sensInput = document.getElementById("input-sens");
+  sensLabel = document.getElementById("lbl-sens");
+  fullscreenMenuBtn = document.getElementById("btn-fullscreen-menu");
+  hostilesBar = document.getElementById("hud-hostiles-bar");
   tiltBtn = document.getElementById("btn-tilt");
   titleMuteBtn = document.getElementById("btn-title-mute");
   goScore = document.getElementById("go-score");
@@ -7653,6 +8541,24 @@ var HudController = class {
     this.titleMuteBtn.addEventListener("click", (e) => {
       e.stopPropagation();
       callbacks.onToggleMute();
+    });
+    this.musicToggleBtn?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      callbacks.onToggleMusic?.();
+    });
+    this.aimAssistBtn?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      callbacks.onToggleAimAssist?.();
+    });
+    this.sensInput?.addEventListener("input", (e) => {
+      e.stopPropagation();
+      const v = parseFloat(this.sensInput.value) || 1;
+      if (this.sensLabel) this.sensLabel.textContent = `${v.toFixed(1)}x`;
+      callbacks.onChangeSensitivity?.(v);
+    });
+    this.fullscreenMenuBtn?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      callbacks.onToggleFullscreen?.();
     });
     if (this.touchParryBtn) {
       let parryPointerId = null;
@@ -7825,6 +8731,35 @@ var HudController = class {
       }
     }
   }
+  showUpgradeDraft(cards, onSelect) {
+    if (!this.draftScreen || !this.draftCardsContainer) return;
+    this.draftCardsContainer.innerHTML = "";
+    cards.forEach((card, idx) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "upgrade-card";
+      btn.innerHTML = `
+        <span class="upgrade-key-badge">[${idx + 1}]</span>
+        <div class="upgrade-card-name">${card.name}</div>
+        <div class="upgrade-card-desc">${card.desc}</div>
+        <div class="upgrade-card-tag">${card.tag}</div>
+      `;
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        onSelect(idx);
+      });
+      this.draftCardsContainer.appendChild(btn);
+    });
+    this.draftScreen.classList.remove("hidden");
+  }
+  updateUpgradeDraftTimer(fraction) {
+    if (!this.draftTimerBar) return;
+    const pct = Math.max(0, Math.min(100, fraction * 100));
+    this.draftTimerBar.style.width = `${pct}%`;
+  }
+  hideUpgradeDraft() {
+    this.draftScreen?.classList.add("hidden");
+  }
   setTouchMode(isTouch) {
     this.rootEl.classList.toggle("touch-mode", isTouch);
   }
@@ -7856,6 +8791,10 @@ var HudController = class {
     this.shieldBar.style.width = `${shieldPct}%`;
     this.waveLabel.textContent = `LVL ${state.level} \xB7 W${String(state.wave).padStart(2, "0")}`;
     this.threatLabel.textContent = state.bossActive ? "SECTOR BOSS" : `HOSTILES: ${state.enemiesRemaining}`;
+    if (this.hostilesBar) {
+      const pct = state.bossActive ? 100 : Math.min(100, state.enemiesRemaining * 10);
+      this.hostilesBar.style.width = `${Math.max(4, pct)}%`;
+    }
     this.scoreEl.textContent = state.score.toLocaleString("en-US").padStart(6, "0");
     this.multEl.textContent = state.multiplier >= 8 ? "8x MAX" : `${state.multiplier}x`;
     this.multEl.classList.toggle("max-tier", state.multiplier >= 6);
@@ -7904,7 +8843,7 @@ var HudController = class {
   }
 };
 
-// src/levelHologram.ts
+// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/src/levelHologram.ts
 import * as THREE17 from "three";
 var LevelHologram = class {
   group = new THREE17.Group();
@@ -8164,7 +9103,7 @@ var LevelHologram = class {
   }
 };
 
-// src/mobileFullscreen.ts
+// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/src/mobileFullscreen.ts
 var CALMCHESS_HOME_URL = "https://calmchessgames.com";
 var DEFAULT_MOBILE_CONFIG = {
   enabled: true,
@@ -8762,7 +9701,7 @@ var MobileFullscreenController = class {
   }
 };
 
-// src/platform.ts
+// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/src/platform.ts
 var memoryFallback = /* @__PURE__ */ new Map();
 function readFallback(key, defaultValue) {
   if (memoryFallback.has(key)) {
@@ -8829,7 +9768,7 @@ function setTouchGamepadControls(_playing) {
   window.pillowfort?.gamepad?.setControls(null);
 }
 
-// src/trails.ts
+// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/src/trails.ts
 import * as THREE18 from "three";
 var MAX_TRAIL_PARTICLES = 1400;
 var NeonTrailSystem = class {
@@ -9108,7 +10047,550 @@ var NeonTrailSystem = class {
   }
 };
 
-// src/game.ts
+// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/src/weapons.ts
+import * as THREE19 from "three";
+var TwinRailgunRig = class {
+  root = new THREE19.Group();
+  left;
+  right;
+  muzzleLight;
+  activeBarrel = 0;
+  heat = 0;
+  // 0..1
+  coolColor = new THREE19.Color(59647);
+  midColor = new THREE19.Color(10309341);
+  hotColor = new THREE19.Color(16719498);
+  tmpColor = new THREE19.Color();
+  targetQuat = new THREE19.Quaternion();
+  lookMatrix = new THREE19.Matrix4();
+  upVec = new THREE19.Vector3(0, 1, 0);
+  constructor() {
+    this.left = this.buildRailgun(-1);
+    this.right = this.buildRailgun(1);
+    this.root.add(this.left.gimbalMount);
+    this.root.add(this.right.gimbalMount);
+    this.muzzleLight = new THREE19.PointLight(61695, 0, 9, 2);
+    this.muzzleLight.position.set(0, -0.25, -1.1);
+    this.root.add(this.muzzleLight);
+  }
+  getHeat() {
+    return this.heat;
+  }
+  buildRailgun(side) {
+    const gimbalMount = new THREE19.Group();
+    gimbalMount.position.set(side * 0.62, -0.44, -0.78);
+    const titaniumMat = new THREE19.MeshStandardMaterial({
+      color: 1778483,
+      metalness: 0.86,
+      roughness: 0.28,
+      emissive: 330004,
+      emissiveIntensity: 0.2
+    });
+    const gunmetalMat = new THREE19.MeshStandardMaterial({
+      color: 2897484,
+      metalness: 0.82,
+      roughness: 0.34
+    });
+    const chromePistonMat = new THREE19.MeshStandardMaterial({
+      color: 9348296,
+      metalness: 0.94,
+      roughness: 0.16
+    });
+    const cyanStripMat = new THREE19.MeshStandardMaterial({
+      color: 61695,
+      emissive: 61695,
+      emissiveIntensity: 2.1,
+      roughness: 0.15,
+      metalness: 0.1
+    });
+    const heatVentMat = new THREE19.MeshStandardMaterial({
+      color: 59647,
+      emissive: 59647,
+      emissiveIntensity: 1.35,
+      roughness: 0.2,
+      metalness: 0.15
+    });
+    const yoke = new THREE19.Mesh(new THREE19.TorusGeometry(0.11, 0.018, 8, 18, Math.PI), gunmetalMat);
+    yoke.rotation.x = Math.PI * 0.5;
+    yoke.position.set(0, -0.05, 0.08);
+    gimbalMount.add(yoke);
+    const swivelCollar = new THREE19.Mesh(new THREE19.CylinderGeometry(0.065, 0.08, 0.1, 10), titaniumMat);
+    swivelCollar.position.set(0, -0.07, 0.08);
+    gimbalMount.add(swivelCollar);
+    const barrelGroup = new THREE19.Group();
+    gimbalMount.add(barrelGroup);
+    const receiver = new THREE19.Mesh(new THREE19.BoxGeometry(0.13, 0.11, 0.34), titaniumMat);
+    receiver.position.set(0, 0, 0.04);
+    barrelGroup.add(receiver);
+    const bevelGeo = new THREE19.BoxGeometry(0.025, 0.07, 0.32);
+    const bevelL = new THREE19.Mesh(bevelGeo, gunmetalMat);
+    bevelL.position.set(-0.072, 0.01, 0.03);
+    bevelL.rotation.z = 0.28;
+    barrelGroup.add(bevelL);
+    const bevelR = new THREE19.Mesh(bevelGeo, gunmetalMat);
+    bevelR.position.set(0.072, 0.01, 0.03);
+    bevelR.rotation.z = -0.28;
+    barrelGroup.add(bevelR);
+    const recoilSlide = new THREE19.Group();
+    barrelGroup.add(recoilSlide);
+    const railGeo = new THREE19.BoxGeometry(0.042, 0.032, 0.62);
+    const upperRail = new THREE19.Mesh(railGeo, titaniumMat);
+    upperRail.position.set(0, 0.046, -0.34);
+    recoilSlide.add(upperRail);
+    const lowerRail = new THREE19.Mesh(railGeo, titaniumMat);
+    lowerRail.position.set(0, -0.036, -0.32);
+    recoilSlide.add(lowerRail);
+    const finGeo = new THREE19.BoxGeometry(0.018, 0.068, 0.44);
+    const finOut = new THREE19.Mesh(finGeo, gunmetalMat);
+    finOut.position.set(side * 0.062, 6e-3, -0.24);
+    recoilSlide.add(finOut);
+    const stripGeo = new THREE19.BoxGeometry(0.01, 8e-3, 0.58);
+    const stripTop = new THREE19.Mesh(stripGeo, cyanStripMat);
+    stripTop.position.set(0, 0.026, -0.34);
+    recoilSlide.add(stripTop);
+    const stripBot = new THREE19.Mesh(stripGeo, cyanStripMat);
+    stripBot.position.set(0, -0.016, -0.33);
+    recoilSlide.add(stripBot);
+    const sideStrip = new THREE19.Mesh(new THREE19.BoxGeometry(7e-3, 8e-3, 0.42), cyanStripMat);
+    sideStrip.position.set(-side * 0.048, 0.036, -0.26);
+    recoilSlide.add(sideStrip);
+    const pistonCylinder = new THREE19.Mesh(
+      new THREE19.CylinderGeometry(0.016, 0.016, 0.22, 10),
+      gunmetalMat
+    );
+    pistonCylinder.rotation.x = Math.PI * 0.5;
+    pistonCylinder.position.set(-side * 0.056, -0.022, -0.08);
+    barrelGroup.add(pistonCylinder);
+    const pistonMesh = new THREE19.Mesh(
+      new THREE19.CylinderGeometry(0.01, 0.01, 0.28, 10),
+      chromePistonMat
+    );
+    pistonMesh.rotation.x = Math.PI * 0.5;
+    pistonMesh.position.set(-side * 0.056, -0.022, -0.24);
+    recoilSlide.add(pistonMesh);
+    const ventGeo = new THREE19.BoxGeometry(0.095, 0.012, 0.036);
+    for (let i = 0; i < 3; i++) {
+      const vent = new THREE19.Mesh(ventGeo, heatVentMat);
+      vent.position.set(0, 0.064, -0.08 - i * 0.075);
+      vent.rotation.x = -0.35;
+      recoilSlide.add(vent);
+    }
+    const arcMat = new THREE19.MeshBasicMaterial({
+      color: 63743,
+      transparent: true,
+      opacity: 0,
+      blending: THREE19.AdditiveBlending,
+      depthWrite: false
+    });
+    const overclockArcMesh = new THREE19.Mesh(
+      new THREE19.CylinderGeometry(0.012, 0.026, 0.56, 6, 1, true),
+      arcMat
+    );
+    overclockArcMesh.rotation.x = Math.PI * 0.5;
+    overclockArcMesh.position.set(0, 5e-3, -0.34);
+    recoilSlide.add(overclockArcMesh);
+    const muzzlePoint = new THREE19.Object3D();
+    muzzlePoint.position.set(0, 5e-3, -0.68);
+    recoilSlide.add(muzzlePoint);
+    const muzzleFlash = new THREE19.Group();
+    const spikeMat = new THREE19.MeshBasicMaterial({
+      color: 10944511,
+      transparent: true,
+      opacity: 0.92,
+      blending: THREE19.AdditiveBlending,
+      depthWrite: false
+    });
+    const coreSpike = new THREE19.Mesh(new THREE19.ConeGeometry(0.035, 0.26, 6), spikeMat);
+    coreSpike.rotation.x = -Math.PI * 0.5;
+    coreSpike.position.z = -0.11;
+    muzzleFlash.add(coreSpike);
+    const crossA = new THREE19.Mesh(new THREE19.PlaneGeometry(0.18, 0.024), spikeMat);
+    const crossB = new THREE19.Mesh(new THREE19.PlaneGeometry(0.024, 0.18), spikeMat);
+    muzzleFlash.add(crossA, crossB);
+    muzzleFlash.position.copy(muzzlePoint.position);
+    muzzleFlash.visible = false;
+    recoilSlide.add(muzzleFlash);
+    return {
+      side,
+      gimbalMount,
+      barrelGroup,
+      recoilSlide,
+      pistonMesh,
+      muzzlePoint,
+      muzzleFlash,
+      heatVentMats: [heatVentMat],
+      cyanStripMats: [cyanStripMat],
+      overclockArcMesh,
+      recoilOffset: 0,
+      muzzleTimer: 0
+    };
+  }
+  /**
+   * Fires next alternating barrel (or twin-linked at high Overclock tiers) and returns muzzle world positions.
+   */
+  triggerFire(twinLinked, camera) {
+    camera.updateMatrixWorld(true);
+    const muzzles = [];
+    const primary = this.activeBarrel === 0 ? this.left : this.right;
+    this.activeBarrel = this.activeBarrel === 0 ? 1 : 0;
+    const triggerOne = (gun) => {
+      gun.recoilOffset = 0.145;
+      gun.muzzleTimer = 0.048;
+      gun.muzzleFlash.visible = true;
+      gun.muzzleFlash.rotation.z = Math.random() * Math.PI;
+      const wp = new THREE19.Vector3();
+      gun.muzzlePoint.getWorldPosition(wp);
+      muzzles.push(wp);
+    };
+    triggerOne(primary);
+    if (twinLinked) {
+      triggerOne(primary === this.left ? this.right : this.left);
+    }
+    this.heat = Math.min(1, this.heat + (twinLinked ? 0.095 : 0.068));
+    this.muzzleLight.intensity = twinLinked ? 5.2 : 3.6;
+    this.muzzleLight.position.set(primary.side * 0.55, -0.32, -1.25);
+    return { muzzles, firedSide: primary.side };
+  }
+  update(dt, elapsed, aimNormX, aimNormY, wantsFire, overclockTier, beatPulse = 0) {
+    const coolRate = wantsFire ? 0.14 : 0.42;
+    this.heat = Math.max(0, this.heat - dt * coolRate);
+    if (this.heat < 0.5) {
+      this.tmpColor.copy(this.coolColor).lerp(this.midColor, this.heat * 2);
+    } else {
+      this.tmpColor.copy(this.midColor).lerp(this.hotColor, (this.heat - 0.5) * 2);
+    }
+    const aimTargetCam = new THREE19.Vector3(aimNormX * 8.5, aimNormY * 5.2, -18);
+    const swivelLerp = 1 - Math.exp(-18 * dt);
+    const guns = [this.left, this.right];
+    for (const gun of guns) {
+      gun.recoilOffset *= Math.exp(-22 * dt);
+      if (gun.recoilOffset < 5e-4) gun.recoilOffset = 0;
+      gun.recoilSlide.position.z = gun.recoilOffset;
+      gun.pistonMesh.position.z = -0.24 - gun.recoilOffset * 0.55;
+      gun.gimbalMount.position.x = gun.side * 0.62 + aimNormX * 0.06;
+      gun.gimbalMount.position.y = -0.44 + aimNormY * 0.045 + Math.sin(elapsed * 2.6 + gun.side) * 6e-3;
+      this.lookMatrix.lookAt(gun.gimbalMount.position, aimTargetCam, this.upVec);
+      this.targetQuat.setFromRotationMatrix(this.lookMatrix);
+      gun.barrelGroup.quaternion.slerp(this.targetQuat, swivelLerp);
+      if (gun.muzzleTimer > 0) {
+        gun.muzzleTimer -= dt;
+        if (gun.muzzleTimer <= 0) {
+          gun.muzzleFlash.visible = false;
+        }
+      }
+      for (const hMat of gun.heatVentMats) {
+        hMat.color.copy(this.tmpColor);
+        hMat.emissive.copy(this.tmpColor);
+        hMat.emissiveIntensity = 1.15 + this.heat * 2.1 + beatPulse * 0.35;
+      }
+      const ocBoost = Math.min(1.6, (overclockTier - 1) * 0.22);
+      for (const cMat of gun.cyanStripMats) {
+        cMat.emissiveIntensity = 1.9 + ocBoost + beatPulse * 0.45;
+      }
+      const arcMat = gun.overclockArcMesh.material;
+      if (overclockTier >= 2) {
+        const tierFrac = Math.min(1, (overclockTier - 1) / 7);
+        arcMat.opacity = (0.28 + tierFrac * 0.52) * (0.75 + 0.25 * Math.sin(elapsed * 28 + gun.side));
+        gun.overclockArcMesh.rotation.z = elapsed * (8 + overclockTier * 2);
+      } else {
+        arcMat.opacity = 0;
+      }
+    }
+    if (this.muzzleLight.intensity > 0.02) {
+      this.muzzleLight.intensity *= Math.exp(-26 * dt);
+    } else {
+      this.muzzleLight.intensity = 0;
+    }
+  }
+};
+
+// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/src/cockpitHud.ts
+import * as THREE20 from "three";
+var DiegeticCockpitHud = class {
+  group = new THREE20.Group();
+  shieldSegments = [];
+  shieldSegMats = [];
+  cornerBracketMats = [];
+  threatArcMats;
+  threatArcTimers = { left: 0, right: 0, top: 0, bottom: 0 };
+  colCyan = new THREE20.Color(61695);
+  colAmber = new THREE20.Color(16758531);
+  colMagenta = new THREE20.Color(16719498);
+  tmpCol = new THREE20.Color();
+  constructor() {
+    this.group.position.set(0, 0, -1.85);
+    this.group.renderOrder = 920;
+    const segCount = 14;
+    const arcRadius = 0.78;
+    const totalAngle = Math.PI * 0.44;
+    const startAngle = -Math.PI * 0.5 - totalAngle * 0.5;
+    const segArc = totalAngle / segCount * 0.78;
+    for (let i = 0; i < segCount; i++) {
+      const a0 = startAngle + i / segCount * totalAngle;
+      const geo = new THREE20.RingGeometry(arcRadius - 0.014, arcRadius + 0.014, 6, 1, a0, segArc);
+      const mat = new THREE20.MeshBasicMaterial({
+        color: 61695,
+        transparent: true,
+        opacity: 0.72,
+        side: THREE20.DoubleSide,
+        blending: THREE20.AdditiveBlending,
+        depthTest: false,
+        depthWrite: false
+      });
+      const mesh = new THREE20.Mesh(geo, mat);
+      mesh.position.set(0, 0.14, 0);
+      this.shieldSegments.push(mesh);
+      this.shieldSegMats.push(mat);
+      this.group.add(mesh);
+    }
+    const frameRail = new THREE20.Mesh(
+      new THREE20.RingGeometry(arcRadius - 0.022, arcRadius - 0.018, 32, 1, startAngle, totalAngle),
+      new THREE20.MeshBasicMaterial({
+        color: 43212,
+        transparent: true,
+        opacity: 0.28,
+        side: THREE20.DoubleSide,
+        depthTest: false,
+        depthWrite: false
+      })
+    );
+    frameRail.position.set(0, 0.14, 0);
+    this.group.add(frameRail);
+    const corners = [
+      [-1, 1],
+      [1, 1],
+      [-1, -1],
+      [1, -1]
+    ];
+    for (const [sx, sy] of corners) {
+      const mat = new THREE20.MeshBasicMaterial({
+        color: 61695,
+        transparent: true,
+        opacity: 0.34,
+        blending: THREE20.AdditiveBlending,
+        depthTest: false,
+        depthWrite: false
+      });
+      this.cornerBracketMats.push(mat);
+      const bracket = new THREE20.Group();
+      const hBar = new THREE20.Mesh(new THREE20.PlaneGeometry(0.16, 0.011), mat);
+      hBar.position.set(-sx * 0.08, 0, 0);
+      const vBar = new THREE20.Mesh(new THREE20.PlaneGeometry(0.011, 0.14), mat);
+      vBar.position.set(0, -sy * 0.07, 0);
+      bracket.add(hBar, vBar);
+      bracket.position.set(sx * 1.48, sy * 0.78, 0);
+      this.group.add(bracket);
+    }
+    const makeThreatArc = (centerAngle, radius) => {
+      const span = 0.52;
+      const geo = new THREE20.RingGeometry(radius - 0.018, radius + 0.018, 16, 1, centerAngle - span * 0.5, span);
+      const mat = new THREE20.MeshBasicMaterial({
+        color: 16719498,
+        transparent: true,
+        opacity: 0,
+        side: THREE20.DoubleSide,
+        blending: THREE20.AdditiveBlending,
+        depthTest: false,
+        depthWrite: false
+      });
+      const m = new THREE20.Mesh(geo, mat);
+      this.group.add(m);
+      return mat;
+    };
+    this.threatArcMats = {
+      right: makeThreatArc(0, 0.62),
+      top: makeThreatArc(Math.PI * 0.5, 0.52),
+      left: makeThreatArc(Math.PI, 0.62),
+      bottom: makeThreatArc(-Math.PI * 0.5, 0.52)
+    };
+  }
+  triggerDirectionalThreat(dir, duration = 0.45) {
+    this.threatArcTimers[dir] = Math.max(this.threatArcTimers[dir], duration);
+  }
+  update(dt, elapsed, visible, aspect, hullFrac, shieldFrac, shieldActive, parryFlash) {
+    this.group.visible = visible;
+    if (!visible) return;
+    const clampedAspect = THREE20.MathUtils.clamp(aspect, 0.58, 2.35);
+    const scaleX = THREE20.MathUtils.clamp(clampedAspect / 1.777, 0.45, 1.32);
+    this.group.scale.set(scaleX, 1, 1);
+    const activeSegs = Math.round(THREE20.MathUtils.clamp(shieldFrac, 0, 1) * this.shieldSegments.length);
+    for (let i = 0; i < this.shieldSegments.length; i++) {
+      const filled = i < activeSegs;
+      const mat = this.shieldSegMats[i];
+      if (filled) {
+        mat.color.setHex(parryFlash > 0.2 ? 16777215 : shieldActive ? 6750207 : 61695);
+        mat.opacity = 0.52 + (shieldActive ? 0.34 : 0) + parryFlash * 0.35;
+      } else {
+        mat.color.setHex(1981023);
+        mat.opacity = 0.16;
+      }
+    }
+    let bracketOp = 0.26;
+    if (hullFrac <= 0.32) {
+      const pulse = 0.5 + 0.5 * Math.sin(elapsed * 12);
+      this.tmpCol.copy(this.colMagenta);
+      bracketOp = 0.45 + pulse * 0.5;
+    } else if (hullFrac <= 0.6) {
+      this.tmpCol.copy(this.colAmber);
+      bracketOp = 0.36;
+    } else {
+      this.tmpCol.copy(this.colCyan);
+      bracketOp = 0.26;
+    }
+    for (const mat of this.cornerBracketMats) {
+      mat.color.copy(this.tmpCol);
+      mat.opacity = bracketOp;
+    }
+    for (const key of ["left", "right", "top", "bottom"]) {
+      if (this.threatArcTimers[key] > 0) {
+        this.threatArcTimers[key] = Math.max(0, this.threatArcTimers[key] - dt);
+        this.threatArcMats[key].opacity = Math.min(0.92, this.threatArcTimers[key] * 2.4);
+      } else {
+        this.threatArcMats[key].opacity = 0;
+      }
+    }
+  }
+};
+
+// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/src/shatter.ts
+import * as THREE21 from "three";
+var POOL_PARK_Y4 = -1e4;
+var ShatterDebrisSystem = class {
+  shards = [];
+  amberCol = new THREE21.Color(16758531);
+  magentaCol = new THREE21.Color(16719498);
+  hotCoreCol = new THREE21.Color(16770457);
+  constructor(scene, poolSize = 48) {
+    const geos = [
+      new THREE21.TetrahedronGeometry(0.46, 0),
+      new THREE21.OctahedronGeometry(0.38, 0),
+      new THREE21.BoxGeometry(0.62, 0.22, 0.44)
+    ];
+    const darkMetalMat = new THREE21.MeshStandardMaterial({
+      color: 1712692,
+      metalness: 0.88,
+      roughness: 0.26,
+      emissive: 2821663,
+      emissiveIntensity: 0.55
+    });
+    const hotEdgeMat = new THREE21.MeshStandardMaterial({
+      color: 2371140,
+      metalness: 0.85,
+      roughness: 0.22,
+      emissive: 16739098,
+      emissiveIntensity: 0.95
+    });
+    for (let i = 0; i < poolSize; i++) {
+      const geo = geos[i % geos.length];
+      const mesh = new THREE21.Mesh(geo, i % 3 === 0 ? hotEdgeMat : darkMetalMat);
+      mesh.visible = false;
+      mesh.position.set(0, POOL_PARK_Y4, 0);
+      mesh.frustumCulled = false;
+      scene.add(mesh);
+      this.shards.push({
+        mesh,
+        active: false,
+        vel: new THREE21.Vector3(),
+        rotVel: new THREE21.Vector3(),
+        prevPos: new THREE21.Vector3(),
+        life: 0,
+        maxLife: 1.5,
+        bounced: false,
+        sparkAmber: i % 2 === 0
+      });
+    }
+  }
+  clear() {
+    for (const s of this.shards) {
+      s.active = false;
+      s.mesh.visible = false;
+      s.mesh.position.set(0, POOL_PARK_Y4, 0);
+    }
+  }
+  burst(origin, count = 6) {
+    const n = Math.max(4, Math.min(8, Math.round(count)));
+    let spawned = 0;
+    for (const s of this.shards) {
+      if (s.active) continue;
+      s.active = true;
+      s.bounced = false;
+      s.sparkAmber = spawned % 2 === 0;
+      s.maxLife = 1.15 + Math.random() * 0.65;
+      s.life = s.maxLife;
+      s.mesh.visible = true;
+      s.mesh.position.copy(origin);
+      s.mesh.position.x += (Math.random() - 0.5) * 0.7;
+      s.mesh.position.y += (Math.random() - 0.5) * 0.7;
+      s.mesh.scale.set(
+        0.7 + Math.random() * 0.75,
+        0.6 + Math.random() * 0.65,
+        0.7 + Math.random() * 0.75
+      );
+      s.mesh.rotation.set(Math.random() * 6, Math.random() * 6, Math.random() * 6);
+      s.prevPos.copy(s.mesh.position);
+      const ang = spawned / n * Math.PI * 2 + (Math.random() - 0.5) * 0.5;
+      const spreadSpeed = 5.5 + Math.random() * 7.5;
+      s.vel.set(
+        Math.cos(ang) * spreadSpeed,
+        2.5 + Math.random() * 6.5,
+        16 + Math.random() * 18
+      );
+      s.rotVel.set(
+        (Math.random() - 0.5) * 16,
+        (Math.random() - 0.5) * 16,
+        (Math.random() - 0.5) * 16
+      );
+      spawned++;
+      if (spawned >= n) break;
+    }
+  }
+  update(dt, trails, hasSolidFloor = true) {
+    const floorY = -TRENCH_HALF_H + 0.25;
+    for (const s of this.shards) {
+      if (!s.active) continue;
+      s.life -= dt;
+      if (s.life <= 0 || s.mesh.position.z > 5) {
+        s.active = false;
+        s.mesh.visible = false;
+        s.mesh.position.set(0, POOL_PARK_Y4, 0);
+        continue;
+      }
+      s.prevPos.copy(s.mesh.position);
+      s.vel.y -= 26 * dt;
+      s.mesh.position.addScaledVector(s.vel, dt);
+      if (hasSolidFloor && s.mesh.position.y <= floorY) {
+        s.mesh.position.y = floorY;
+        s.vel.y = Math.abs(s.vel.y) * 0.58 + 2.2;
+        s.vel.x *= 0.88;
+        s.vel.z *= 0.94;
+        s.bounced = true;
+      }
+      s.mesh.rotation.x += s.rotVel.x * dt;
+      s.mesh.rotation.y += s.rotVel.y * dt;
+      s.mesh.rotation.z += s.rotVel.z * dt;
+      const t = s.life / s.maxLife;
+      if (t < 0.25) {
+        s.mesh.scale.multiplyScalar(Math.max(0.85, 1 - dt * 2.5));
+      }
+      trails.emitSegment({
+        from: s.prevPos,
+        to: s.mesh.position,
+        spacing: 0.48,
+        coreColor: s.sparkAmber ? this.hotCoreCol : this.magentaCol,
+        tailColor: s.sparkAmber ? this.amberCol : this.magentaCol,
+        life: 0.34,
+        size: s.bounced ? 0.85 : 0.65,
+        spread: 0.14,
+        drift: 1.5,
+        exhaustSpeed: 2.2,
+        sparksPerSample: 1,
+        intensity: 2
+      });
+    }
+  }
+};
+
+// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/src/game.ts
 var VectorBreachGame = class {
   canvas;
   renderer;
@@ -9153,16 +10635,22 @@ var VectorBreachGame = class {
   audio = new AudioEngine();
   hud;
   mobileFullscreen;
-  // Viewmodels
-  viewModelRig = new THREE19.Group();
-  blasterGroup = new THREE19.Group();
-  shieldGroup = new THREE19.Group();
-  muzzleFlashMesh;
-  muzzleLight;
+  // Viewmodels & Built-in Diegetic 3D Cockpit HUD
+  viewModelRig = new THREE22.Group();
+  railguns = new TwinRailgunRig();
+  cockpitHud = new DiegeticCockpitHud();
+  shieldGroup = new THREE22.Group();
   shieldBarrierMesh;
   shieldBarrierMat;
   parryBucklerMesh;
   parryBucklerMat;
+  reticle3DGroup = new THREE22.Group();
+  reticle3DRing;
+  reticle3DHitGroup = new THREE22.Group();
+  reticle3DHitTimer = 0;
+  aimAssistEnabled = true;
+  aimSensitivity = 1;
+  lockedTargetId = null;
   // Game Entities (enemies, bolts, particles, and EMP waves managed by js/pool_0.js)
   nextEntityId = 1;
   bolts = [];
@@ -9172,33 +10660,35 @@ var VectorBreachGame = class {
   particles = [];
   hexParticles = [];
   empWaves = [];
+  combatLightPool = [];
+  shatter;
   trails = new NeonTrailSystem();
-  tempTailWorld = new THREE19.Vector3();
+  tempTailWorld = new THREE22.Vector3();
   scratchFrame = createCurveFrame();
-  scratchQuat = new THREE19.Quaternion();
-  scratchLocalQuat = new THREE19.Quaternion();
-  scratchInvQuat = new THREE19.Quaternion();
-  scratchEuler = new THREE19.Euler(0, 0, 0, "YXZ");
-  scratchPrevPos = new THREE19.Vector3();
-  scratchPlayerPos = new THREE19.Vector3();
-  scratchAb = new THREE19.Vector3();
-  scratchAc = new THREE19.Vector3();
-  scratchClosest = new THREE19.Vector3();
-  scratchLookTarget = new THREE19.Vector3();
-  scratchLocalA = new THREE19.Vector3();
-  scratchLocalB = new THREE19.Vector3();
-  scratchWorldCenter = new THREE19.Vector3();
-  scratchBasisRight = new THREE19.Vector3();
-  scratchBasisUp = new THREE19.Vector3();
-  scratchBasisFwd = new THREE19.Vector3();
-  scratchTowardCam = new THREE19.Vector3();
-  scratchMidpoint = new THREE19.Vector3();
-  torpedoCoreColor = new THREE19.Color(16752155);
-  torpedoTailColor = new THREE19.Color(16716920);
-  enemyBoltCoreColor = new THREE19.Color(16735462);
-  enemyBoltTailColor = new THREE19.Color(16716904);
-  parryCoreColor = new THREE19.Color(62975);
-  parryTailColor = new THREE19.Color(8978431);
+  scratchQuat = new THREE22.Quaternion();
+  scratchLocalQuat = new THREE22.Quaternion();
+  scratchInvQuat = new THREE22.Quaternion();
+  scratchEuler = new THREE22.Euler(0, 0, 0, "YXZ");
+  scratchPrevPos = new THREE22.Vector3();
+  scratchPlayerPos = new THREE22.Vector3();
+  scratchAb = new THREE22.Vector3();
+  scratchAc = new THREE22.Vector3();
+  scratchClosest = new THREE22.Vector3();
+  scratchLookTarget = new THREE22.Vector3();
+  scratchLocalA = new THREE22.Vector3();
+  scratchLocalB = new THREE22.Vector3();
+  scratchWorldCenter = new THREE22.Vector3();
+  scratchBasisRight = new THREE22.Vector3();
+  scratchBasisUp = new THREE22.Vector3();
+  scratchBasisFwd = new THREE22.Vector3();
+  scratchTowardCam = new THREE22.Vector3();
+  scratchMidpoint = new THREE22.Vector3();
+  torpedoCoreColor = new THREE22.Color(16752155);
+  torpedoTailColor = new THREE22.Color(16716920);
+  enemyBoltCoreColor = new THREE22.Color(16735462);
+  enemyBoltTailColor = new THREE22.Color(16716904);
+  parryCoreColor = new THREE22.Color(62975);
+  parryTailColor = new THREE22.Color(8978431);
   get enemies() {
     return this.pool ? this.pool.activeEnemies : [];
   }
@@ -9255,11 +10745,61 @@ var VectorBreachGame = class {
   dashDirX = 0;
   dashDirY = 0;
   dashFovBoost = 0;
+  warpFovBoost = 0;
+  currentSector = 1;
+  // Replayable Wave Upgrades & Overclock Draft State
+  upgradeCatalog = [
+    {
+      id: "prism_split",
+      name: "PRISM SPLIT-SHOT",
+      desc: "Refracts railgun plasma into a 3-way twin-arc spread for massive lane coverage.",
+      tag: "WEAPON AUGMENT"
+    },
+    {
+      id: "parry_nova",
+      name: "PARRY NOVA WAVE",
+      desc: "Shield Parries unleash an expanding cyan shockwave that shatters & stuns hostiles.",
+      tag: "DEFENSE OVERCLOCK"
+    },
+    {
+      id: "seeker_micro",
+      name: "SEEKER MICRO-BOLTS",
+      desc: "Every 3rd volley launches homing cyan micro-bolts locked onto nearby drones.",
+      tag: "AUTO-TRACKING"
+    },
+    {
+      id: "aegis_repair",
+      name: "AEGIS AUTO-REPAIR",
+      desc: "Nanites continuously restore Hull Integrity and boost Shield recharge speed.",
+      tag: "HULL REGEN"
+    },
+    {
+      id: "emp_chain",
+      name: "EMP CHAIN LIGHTNING",
+      desc: "EMP arcs chain high-voltage cyan lightning across stunned hostiles for bonus damage.",
+      tag: "ARC OVERLOAD"
+    }
+  ];
+  activeUpgrades = /* @__PURE__ */ new Set();
+  draftActive = false;
+  draftTimer = 0;
+  draftMaxDuration = 2.6;
+  draftChoices = [];
+  pendingNextWave = null;
+  prevWingLeft = new THREE22.Vector3();
+  prevWingRight = new THREE22.Vector3();
+  currWingLeft = new THREE22.Vector3();
+  currWingRight = new THREE22.Vector3();
+  wingTrailReady = false;
   get baseFov() {
     return this.activeTweaks.fov;
   }
   glitchShaderTimer = 0;
   cameraShake = 0;
+  shakeDirX = 0;
+  shakeDirY = 0;
+  camRecoilBump = 0;
+  beatPulse = 0;
   // Wave & Level Director (3 waves per level, 3 levels total, Sector Boss at end of each level)
   levelHologram = new LevelHologram();
   level = 1;
@@ -9318,11 +10858,11 @@ var VectorBreachGame = class {
   // Close-range combat engagement threshold: enemies cannot be destroyed or hit/fire on the player until z >= ENGAGEMENT_Z
   engagementZ = -26;
   // Loop
-  timer = new THREE19.Timer();
+  timer = new THREE22.Timer();
   elapsed = 0;
   rafId = 0;
   disposed = false;
-  raycaster = new THREE19.Raycaster();
+  raycaster = new THREE22.Raycaster();
   unsubscribeAutoSave = () => {
   };
   constructor(canvas, bootConfig) {
@@ -9339,7 +10879,7 @@ var VectorBreachGame = class {
         this.isTouchDevice = true;
       }
     }
-    this.renderer = new THREE19.WebGLRenderer({
+    this.renderer = new THREE22.WebGLRenderer({
       canvas,
       antialias: true,
       alpha: this.activeTweaks.passthroughAlpha,
@@ -9348,35 +10888,35 @@ var VectorBreachGame = class {
     this.renderer.setPixelRatio(
       Math.min(window.devicePixelRatio || 1, this.activeTweaks.maxPixelRatio)
     );
-    this.renderer.outputColorSpace = THREE19.SRGBColorSpace;
-    this.renderer.toneMapping = THREE19.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.15;
+    this.renderer.outputColorSpace = THREE22.SRGBColorSpace;
+    this.renderer.toneMapping = THREE22.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.08;
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE19.PCFShadowMap;
-    this.scene = new THREE19.Scene();
-    this.scene.background = this.activeTweaks.passthroughAlpha ? null : new THREE19.Color(329751);
-    this.scene.fog = new THREE19.FogExp2(592930, this.activeTweaks.fogDensity);
+    this.renderer.shadowMap.type = THREE22.PCFShadowMap;
+    this.scene = new THREE22.Scene();
+    this.scene.background = this.activeTweaks.passthroughAlpha ? null : new THREE22.Color(329751);
+    this.scene.fog = new THREE22.FogExp2(592930, this.activeTweaks.fogDensity);
     const w = window.innerWidth || 1280;
     const h = window.innerHeight || 720;
-    this.camera = new THREE19.PerspectiveCamera(this.activeTweaks.fov, w / h, 0.1, 380);
+    this.camera = new THREE22.PerspectiveCamera(this.activeTweaks.fov, w / h, 0.1, 380);
     this.camera.position.set(0, 0, 0);
     this.scene.add(this.camera);
     this.scene.add(this.trails.points);
     this.composer = new EffectComposer(this.renderer);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
     this.bloomPass = new UnrealBloomPass(
-      new THREE19.Vector2(w, h),
-      this.activeTweaks.bloomStrength,
-      this.activeTweaks.bloomRadius,
-      this.activeTweaks.bloomThreshold
+      new THREE22.Vector2(w, h),
+      Math.min(this.activeTweaks.bloomStrength, 0.34),
+      Math.min(this.activeTweaks.bloomRadius, 0.32),
+      Math.max(this.activeTweaks.bloomThreshold, 0.92)
     );
     this.composer.addPass(this.bloomPass);
     this.glitchPass = new ShaderPass(VisorGlitchShader);
     this.composer.addPass(this.glitchPass);
     this.composer.addPass(new OutputPass());
-    const hemi = new THREE19.HemisphereLight(9230591, 3807320, 1.8);
+    const hemi = new THREE22.HemisphereLight(9230591, 3807320, 1.8);
     this.scene.add(hemi);
-    const dirLight = new THREE19.DirectionalLight(14677759, 2.1);
+    const dirLight = new THREE22.DirectionalLight(14677759, 2.1);
     dirLight.position.set(6, 18, 12);
     dirLight.castShadow = true;
     dirLight.shadow.mapSize.set(
@@ -9390,7 +10930,7 @@ var VectorBreachGame = class {
     dirLight.shadow.camera.top = 16;
     dirLight.shadow.camera.bottom = -16;
     this.scene.add(dirLight);
-    const rigLight = new THREE19.PointLight(6745855, 1.8, 10, 1.8);
+    const rigLight = new THREE22.PointLight(6745855, 1.8, 10, 1.8);
     rigLight.position.set(0, 0.6, 0.4);
     this.camera.add(rigLight);
     this.hud = new HudController({
@@ -9415,6 +10955,28 @@ var VectorBreachGame = class {
       onToggleMute: () => {
         this.audio.unlock();
         this.toggleMute();
+      },
+      onToggleMusic: () => {
+        this.audio.unlock();
+        const musicBtn = document.getElementById("btn-music-toggle");
+        const nextMuted = !musicBtn?.textContent?.includes("OFF");
+        this.audio.setMusicMuted?.(nextMuted);
+        if (musicBtn) musicBtn.textContent = nextMuted ? "MUSIC: OFF" : "MUSIC: ON";
+      },
+      onToggleAimAssist: () => {
+        this.aimAssistEnabled = !this.aimAssistEnabled;
+        const btn = document.getElementById("btn-aim-assist");
+        if (btn) btn.textContent = this.aimAssistEnabled ? "AIM ASSIST: ON" : "AIM ASSIST: OFF";
+      },
+      onChangeSensitivity: (val) => {
+        this.aimSensitivity = val;
+      },
+      onToggleFullscreen: () => {
+        if (!document.fullscreenElement) {
+          void document.documentElement.requestFullscreen?.();
+        } else {
+          void document.exitFullscreen?.();
+        }
       },
       onToggleTilt: () => {
         this.audio.unlock();
@@ -9481,9 +11043,12 @@ var VectorBreachGame = class {
       environmentPool: this.pool.environment,
       activeSegmentCount: this.activeTweaks.activeSegmentCount,
       poolPerType: this.activeTweaks.segmentPoolPerType,
-      speedScale: this.activeTweaks.trenchSpeedScale
+      speedScale: this.activeTweaks.trenchSpeedScale,
+      deviceType: this.deviceType
     });
     this.scene.add(this.trench.group);
+    this.initCombatLightPool();
+    this.shatter = new ShatterDebrisSystem(this.scene, this.deviceType === "mobile" ? 28 : 48);
     this.laserArraySystem = new LaserArraySystem(this.scene, this.assets, {
       environmentPool: this.pool.environment,
       poolPerPattern: this.activeTweaks.laserArrayPoolPerPattern
@@ -9506,43 +11071,74 @@ var VectorBreachGame = class {
   }
   setupViewModels() {
     this.camera.add(this.viewModelRig);
-    const blaster = this.assets.playerBlaster.clone();
-    this.blasterGroup.add(blaster);
-    this.blasterGroup.position.set(0.46, -0.34, -0.68);
-    this.viewModelRig.add(this.blasterGroup);
-    const flashGeo = new THREE19.SphereGeometry(0.11, 10, 10);
-    const flashMat = new THREE19.MeshBasicMaterial({
-      color: 6748927,
-      transparent: true,
-      opacity: 0.9,
-      blending: THREE19.AdditiveBlending
-    });
-    this.muzzleFlashMesh = new THREE19.Mesh(flashGeo, flashMat);
-    this.muzzleFlashMesh.position.set(0, 0.02, -0.5);
-    this.muzzleFlashMesh.visible = false;
-    this.blasterGroup.add(this.muzzleFlashMesh);
-    this.muzzleLight = new THREE19.PointLight(61695, 0, 8, 2);
-    this.muzzleLight.position.set(0, 0.05, -0.55);
-    this.blasterGroup.add(this.muzzleLight);
-    const shieldGauntlet = this.assets.shieldProjector.clone();
-    this.shieldGroup.add(shieldGauntlet);
-    this.shieldGroup.position.set(-0.48, -0.36, -0.62);
+    this.viewModelRig.add(this.railguns.root);
+    this.camera.add(this.cockpitHud.group);
+    this.shieldGroup.position.set(-0.64, -0.46, -0.74);
     this.viewModelRig.add(this.shieldGroup);
     this.shieldBarrierMat = createEnergyShieldMaterial();
-    const barrierGeo = new THREE19.CircleGeometry(0.68, 6);
-    this.shieldBarrierMesh = new THREE19.Mesh(barrierGeo, this.shieldBarrierMat);
-    this.shieldBarrierMesh.position.set(-0.08, -0.02, -1.12);
+    const barrierGeo = new THREE22.CircleGeometry(0.68, 6);
+    this.shieldBarrierMesh = new THREE22.Mesh(barrierGeo, this.shieldBarrierMat);
+    this.shieldBarrierMesh.position.set(-0.04, -0.02, -1.14);
     this.shieldBarrierMesh.scale.setScalar(0.01);
     this.shieldBarrierMesh.visible = false;
     this.viewModelRig.add(this.shieldBarrierMesh);
     this.parryBucklerMat = createParryBucklerMaterial();
-    const bucklerGeo = new THREE19.PlaneGeometry(2.15, 2.15);
-    this.parryBucklerMesh = new THREE19.Mesh(bucklerGeo, this.parryBucklerMat);
+    const bucklerGeo = new THREE22.PlaneGeometry(2.15, 2.15);
+    this.parryBucklerMesh = new THREE22.Mesh(bucklerGeo, this.parryBucklerMat);
     this.parryBucklerMesh.position.set(0, 0, -0.94);
     this.parryBucklerMesh.renderOrder = 999;
     this.parryBucklerMesh.visible = false;
     this.camera.add(this.parryBucklerMesh);
     this.camera.add(this.levelHologram.group);
+    const retOuter = new THREE22.Mesh(
+      new THREE22.RingGeometry(0.11, 0.125, 32),
+      new THREE22.MeshBasicMaterial({
+        color: 61695,
+        transparent: true,
+        opacity: 0.82,
+        side: THREE22.DoubleSide,
+        depthTest: false
+      })
+    );
+    this.reticle3DRing = new THREE22.Mesh(
+      new THREE22.RingGeometry(0.072, 0.084, 6),
+      new THREE22.MeshBasicMaterial({
+        color: 16719498,
+        transparent: true,
+        opacity: 0.9,
+        side: THREE22.DoubleSide,
+        depthTest: false
+      })
+    );
+    const retDot = new THREE22.Mesh(
+      new THREE22.CircleGeometry(0.015, 12),
+      new THREE22.MeshBasicMaterial({
+        color: 16777215,
+        transparent: true,
+        opacity: 0.95,
+        depthTest: false
+      })
+    );
+    const tickMat = new THREE22.MeshBasicMaterial({
+      color: 16758531,
+      transparent: true,
+      opacity: 0.98,
+      depthTest: false
+    });
+    const tickGeo = new THREE22.PlaneGeometry(0.055, 0.012);
+    for (let k = 0; k < 4; k++) {
+      const ang = k * Math.PI / 2 + Math.PI / 4;
+      const tick = new THREE22.Mesh(tickGeo, tickMat);
+      tick.position.set(Math.cos(ang) * 0.155, Math.sin(ang) * 0.155, 0);
+      tick.rotation.z = ang;
+      this.reticle3DHitGroup.add(tick);
+    }
+    this.reticle3DHitGroup.visible = false;
+    this.reticle3DGroup.add(retOuter, this.reticle3DRing, retDot, this.reticle3DHitGroup);
+    this.reticle3DGroup.renderOrder = 950;
+    this.reticle3DGroup.position.set(0, 0, -4);
+    this.reticle3DGroup.visible = false;
+    this.camera.add(this.reticle3DGroup);
   }
   bindEvents() {
     window.addEventListener("resize", this.handleResize);
@@ -9627,10 +11223,37 @@ var VectorBreachGame = class {
     this.rawAimNormY = 1 - rawPxY / m.height * 2;
     this.snapAimToGrid();
   }
-  setRawAimFromClient(clientX, clientY) {
+  setRawAimFromClient(clientX, clientY, touchOffsetPx = 0) {
     const w = Math.max(1, window.innerWidth);
     const h = Math.max(1, window.innerHeight);
-    this.setRawAimNorm(clientX / w * 2 - 1, -(clientY / h) * 2 + 1);
+    const adjY = Math.max(0, Math.min(h, clientY - touchOffsetPx));
+    this.setRawAimNorm(clientX / w * 2 - 1, -(adjY / h) * 2 + 1);
+  }
+  applyMagneticAimAssist() {
+    this.lockedTargetId = null;
+    if (!this.aimAssistEnabled || this.screen !== "playing") return;
+    this.camera.updateMatrixWorld();
+    let bestDist = this.isTouchDevice ? 0.19 : 0.11;
+    let bestNx = this.aimNormX;
+    let bestNy = this.aimNormY;
+    const proj = new THREE22.Vector3();
+    for (const e of this.enemies) {
+      if (!this.isEnemyHittable(e)) continue;
+      proj.copy(e.mesh.position).project(this.camera);
+      if (proj.z < -1 || proj.z > 1) continue;
+      const d = Math.hypot(proj.x - this.aimNormX, proj.y - this.aimNormY);
+      if (d < bestDist) {
+        bestDist = d;
+        bestNx = proj.x;
+        bestNy = proj.y;
+        this.lockedTargetId = e.id;
+      }
+    }
+    if (this.lockedTargetId !== null) {
+      const pull = this.isTouchDevice ? 0.48 : 0.28;
+      this.aimNormX = THREE22.MathUtils.lerp(this.aimNormX, bestNx, pull);
+      this.aimNormY = THREE22.MathUtils.lerp(this.aimNormY, bestNy, pull);
+    }
   }
   moveAimByCells(deltaCols, deltaRows) {
     const m = this.gridMetrics;
@@ -9802,6 +11425,20 @@ var VectorBreachGame = class {
       return;
     }
     if (this.screen === "playing") {
+      if (this.draftActive && !e.repeat) {
+        if (code === "Digit1" || code === "Numpad1") {
+          this.selectUpgradeCard(0);
+          return;
+        }
+        if (code === "Digit2" || code === "Numpad2") {
+          this.selectUpgradeCard(1);
+          return;
+        }
+        if (code === "Digit3" || code === "Numpad3") {
+          this.selectUpgradeCard(2);
+          return;
+        }
+      }
       if ((code === "KeyE" || code === "KeyQ") && !e.repeat) {
         this.triggerEmp();
       }
@@ -9890,11 +11527,11 @@ var VectorBreachGame = class {
           }
         }
         if (!this.activeMobileControls.tapOutsidePadsTriggersEmp) {
-          this.setRawAimFromClient(e.clientX, e.clientY);
+          this.setRawAimFromClient(e.clientX, e.clientY, 95);
         }
         return;
       }
-      this.setRawAimFromClient(e.clientX, e.clientY);
+      this.setRawAimFromClient(e.clientX, e.clientY, 95);
       return;
     }
     if (e.pointerType === "mouse" && this.isTouchDevice) {
@@ -9958,7 +11595,7 @@ var VectorBreachGame = class {
         this.fireTouchMaxDist = 0;
         this.fireTouchSwiped = false;
         if (!this.activeMobileControls.tapOutsidePadsTriggersEmp) {
-          this.setRawAimFromClient(e.clientX, e.clientY);
+          this.setRawAimFromClient(e.clientX, e.clientY, 95);
           this.pointerFiring = true;
         }
       }
@@ -10066,7 +11703,7 @@ var VectorBreachGame = class {
       lateral = screenAngle === 270 || screenAngle === -90 ? -rawBeta : rawBeta;
     }
     const dead = 4;
-    const normX = Math.abs(lateral) > dead ? THREE19.MathUtils.clamp((lateral - Math.sign(lateral) * dead) / 20, -1, 1) : 0;
+    const normX = Math.abs(lateral) > dead ? THREE22.MathUtils.clamp((lateral - Math.sign(lateral) * dead) / 20, -1, 1) : 0;
     this.tiltMoveX = normX;
     this.tiltMoveY = 0;
   };
@@ -10180,7 +11817,16 @@ var VectorBreachGame = class {
     this.bossPendingForLevel = false;
     this.bossActive = false;
     this.wave = 1;
+    this.currentSector = 1;
+    this.warpFovBoost = 0;
+    this.activeUpgrades.clear();
+    this.draftActive = false;
+    this.draftTimer = 0;
+    this.pendingNextWave = null;
+    this.wingTrailReady = false;
+    this.hud.hideUpgradeDraft();
     this.switchToLevelPool(1);
+    this.trench?.setSector(1, false);
     this.beginWave(1, true);
     this.syncTouchControls();
     this.hud.sync(this.buildStateSnapshot());
@@ -10212,9 +11858,9 @@ var VectorBreachGame = class {
       this.activeTweaks = { ...cfg.deviceTweaks };
       this.camera.fov = this.activeTweaks.fov + this.dashFovBoost;
       this.camera.updateProjectionMatrix();
-      this.bloomPass.strength = this.activeTweaks.bloomStrength;
-      this.bloomPass.radius = this.activeTweaks.bloomRadius;
-      this.bloomPass.threshold = this.activeTweaks.bloomThreshold;
+      this.bloomPass.strength = Math.min(this.activeTweaks.bloomStrength, 0.34);
+      this.bloomPass.radius = Math.min(this.activeTweaks.bloomRadius, 0.32);
+      this.bloomPass.threshold = Math.max(this.activeTweaks.bloomThreshold, 0.92);
     }
     this.mobileFullscreen?.applyLevelConfig(cfg?.mobileFullscreen);
     this.applyMobileControlsConfig(cfg?.mobileControls);
@@ -10269,12 +11915,75 @@ var VectorBreachGame = class {
     this.laserArrays.length = 0;
     this.trench?.setEmpWaveVisual(-100, 0, this.elapsed);
     this.trails.clear();
+    this.shatter?.clear();
     this.levelHologram.hide();
+    for (const cl of this.combatLightPool) {
+      cl.active = false;
+      cl.followBolt = null;
+      cl.life = 0;
+      cl.light.intensity = 0;
+      cl.light.position.set(0, -1e4, 0);
+    }
+  }
+  initCombatLightPool() {
+    const count = this.deviceType === "mobile" ? 4 : 8;
+    for (let i = 0; i < count; i++) {
+      const light = new THREE22.PointLight(61695, 0, 26, 1.7);
+      light.position.set(0, -1e4, 0);
+      this.scene.add(light);
+      this.combatLightPool.push({
+        light,
+        active: false,
+        life: 0,
+        maxLife: 0.35,
+        baseIntensity: 0,
+        followBolt: null
+      });
+    }
+  }
+  spawnCombatLight(pos, colorHex, intensity, distance, duration, followBolt = null) {
+    if (this.combatLightPool.length === 0) return;
+    let slot = this.combatLightPool.find((c) => !c.active);
+    if (!slot) {
+      slot = this.combatLightPool.reduce((a, b) => a.life < b.life ? a : b);
+    }
+    slot.active = true;
+    slot.life = duration;
+    slot.maxLife = Math.max(0.05, duration);
+    slot.baseIntensity = intensity;
+    slot.followBolt = followBolt;
+    slot.light.color.setHex(colorHex);
+    slot.light.distance = distance;
+    slot.light.intensity = intensity;
+    slot.light.position.copy(pos);
+  }
+  updateCombatLights(dt) {
+    for (const cl of this.combatLightPool) {
+      if (!cl.active) continue;
+      cl.life -= dt;
+      if (cl.followBolt) {
+        if (cl.followBolt.life <= 0) {
+          cl.followBolt = null;
+          cl.life = Math.min(cl.life, 0.08);
+        } else {
+          cl.light.position.copy(cl.followBolt.pos);
+        }
+      }
+      if (cl.life <= 0) {
+        cl.active = false;
+        cl.followBolt = null;
+        cl.light.intensity = 0;
+        cl.light.position.set(0, -1e4, 0);
+        continue;
+      }
+      const frac = cl.life / cl.maxLife;
+      cl.light.intensity = cl.baseIntensity * frac * frac;
+    }
   }
   applyLevelAtmosphere(levelNum) {
     const cfg = this.levelConfigs[levelNum];
     this.trench?.setLevelTheme(levelNum, cfg?.atmosphere);
-    if (this.scene.fog instanceof THREE19.FogExp2) {
+    if (this.scene.fog instanceof THREE22.FogExp2) {
       if (cfg?.atmosphere) {
         this.scene.fog.color.setHex(cfg.atmosphere.fogColor);
         this.scene.fog.density = cfg.deviceTweaks.fogDensity;
@@ -10334,20 +12043,34 @@ var VectorBreachGame = class {
       this.applyLevelAtmosphere(this.level);
       this.levelHologram.show(this.level, 5);
     }
+    const nextSector = (waveNum - 1) % 4 + 1;
+    if (nextSector !== this.currentSector) {
+      this.triggerSectorWarp(nextSector);
+    } else {
+      this.trench?.triggerWormholeSurge();
+    }
     this.spawnTimer = isNewLevel ? 0.85 : 0.35;
-    this.trench?.triggerWormholeSurge();
     this.audio.play("wave_spawn", 0.72);
     this.audio.pulseWaveSync();
     this.hud.showBanner(
-      `LEVEL ${this.level} // WAVE ${String(waveNum).padStart(2, "0")} BREACH`,
+      `SECTOR 0${this.currentSector}: ${SECTOR_META[this.currentSector].name} // WAVE ${String(waveNum).padStart(2, "0")}`,
       isNewLevel ? "cyan" : "pink",
       2.2
     );
   }
+  triggerSectorWarp(sector) {
+    this.currentSector = sector;
+    this.warpFovBoost = 22;
+    this.cameraShake = Math.max(this.cameraShake, 0.22);
+    this.trench?.setSector(sector, true);
+    this.audio.play("thruster_dash", 0.85, 0.04);
+    this.audio.pulseWaveSync();
+    this.hud.showBanner(`PORTAL WARP -> SECTOR 0${sector}: ${SECTOR_META[sector].name}`, "cyan", 2.2);
+  }
   spawnEnemy(kind) {
     const id = this.nextEntityId++;
     const spawnX = kind === "sector_boss" ? 0 : kind === "interceptor" ? (Math.random() < 0.5 ? -1 : 1) * (TRENCH_HALF_W - 2.3) : (Math.random() - 0.5) * 9.5;
-    const spawnY = kind === "sector_boss" ? 0.25 : (Math.random() - 0.5) * 6;
+    const spawnY = kind === "sector_boss" ? 0.25 : this.currentSector === 4 && Math.random() < 0.55 ? -TRENCH_HALF_H - 3.6 : (Math.random() - 0.5) * 6;
     const spawnDist = WORMHOLE_DIST - 4;
     const enemy = this.pool.acquireEnemy(kind, id, this.wave, spawnX, spawnY, spawnDist);
     this.syncEnemyCurveTransform(enemy);
@@ -10533,6 +12256,36 @@ var VectorBreachGame = class {
           setEnemyOpacity(enemy, 1);
           enemy.stunRing.visible = true;
           this.spawnEmpShatter(enemy.mesh.position, 10);
+          if (this.activeUpgrades.has("emp_chain")) {
+            enemy.hp -= 2;
+            const chained = this.enemies.find(
+              (o) => o.active && o.id !== enemy.id && o.mesh.position.distanceTo(enemy.mesh.position) < 18
+            );
+            if (chained) {
+              this.trails.emitSegment({
+                from: enemy.mesh.position,
+                to: chained.mesh.position,
+                spacing: 0.55,
+                coreColor: this.parryCoreColor,
+                tailColor: this.parryTailColor,
+                life: 0.35,
+                size: 0.9,
+                spread: 0.14,
+                drift: 0.9,
+                exhaustSpeed: 1.5,
+                sparksPerSample: 1,
+                intensity: 2.2
+              });
+              chained.hp -= 1.5;
+              chained.stunTimer = Math.max(chained.stunTimer, 3);
+              chained.stunRing.visible = true;
+            }
+            if (enemy.hp <= 0) {
+              this.registerHit(enemy.mesh.position, this.pool.getEnemyBasePoints(enemy.kind), true, "EMP CHAIN!");
+              this.pool.releaseEnemy(enemy);
+              this.kills++;
+            }
+          }
         }
       }
     }
@@ -10545,7 +12298,7 @@ var VectorBreachGame = class {
       const speed = 10 + Math.random() * 18;
       const theta = Math.random() * Math.PI * 2;
       const phi = Math.acos(2 * Math.random() - 1);
-      const vel = new THREE19.Vector3(
+      const vel = new THREE22.Vector3(
         Math.sin(phi) * Math.cos(theta) * speed,
         Math.cos(phi) * speed,
         Math.sin(phi) * Math.sin(theta) * speed
@@ -10556,16 +12309,18 @@ var VectorBreachGame = class {
   }
   firePlayerLaser() {
     this.shotsFired++;
-    this.fireCooldown = 0.118;
+    const twinLinked = this.multiplier >= 4;
+    const speedScale = 1 + Math.min(0.45, (this.multiplier - 1) * 0.065);
+    this.fireCooldown = 0.125 / speedScale;
     this.recoilOffset = 0.14;
+    this.camRecoilBump = Math.min(0.085, this.camRecoilBump + 0.036);
     this.muzzleFlashTimer = 0.05;
-    this.muzzleFlashMesh.visible = true;
-    this.muzzleLight.intensity = 4.5;
-    this.audio.play("laser_fire", 0.52, 0.06, 40);
-    const muzzleWorld = new THREE19.Vector3();
-    this.muzzleFlashMesh.getWorldPosition(muzzleWorld);
+    const { muzzles, firedSide } = this.railguns.triggerFire(twinLinked, this.camera);
+    const pitchBoost = 1 + Math.min(0.26, (this.multiplier - 1) * 0.036);
+    this.audio.play("laser_fire", 0.52, 0.05, 36, firedSide * 0.25, pitchBoost);
+    this.triggerHaptic(8);
     this.camera.updateMatrixWorld();
-    this.raycaster.setFromCamera(new THREE19.Vector2(this.aimNormX, this.aimNormY), this.camera);
+    this.raycaster.setFromCamera(new THREE22.Vector2(this.aimNormX, this.aimNormY), this.camera);
     const ray = this.raycaster.ray;
     let maxStunnedRange = 0;
     for (const enemy of this.enemies) {
@@ -10615,38 +12370,92 @@ var VectorBreachGame = class {
         snappedStunnedEnemyId = null;
       }
     }
-    const dir = targetPoint.sub(muzzleWorld).normalize();
-    const boltMesh = this.pool.acquireBoltMesh("playerBolt");
-    boltMesh.position.copy(muzzleWorld);
-    this.scratchLookTarget.copy(muzzleWorld).add(dir);
-    boltMesh.lookAt(this.scratchLookTarget);
-    const boltSpeed = 175;
-    const baseLife = hasUnbreachedCore ? 0.52 : 0.35;
+    const boltSpeed = 178;
+    const baseLife = hasUnbreachedCore ? 0.52 : 0.36;
     const stunnedLife = maxStunnedRange > 0 ? (maxStunnedRange + 24) / boltSpeed : 0;
     const boltLife = Math.max(baseLife, stunnedLife);
-    this.bolts.push({
-      mesh: boltMesh,
-      poolKind: "playerBolt",
-      pooledEnemy: null,
-      pos: muzzleWorld,
-      vel: dir.multiplyScalar(boltSpeed),
-      fromPlayer: true,
-      reflected: false,
-      isTorpedo: false,
-      parryable: false,
-      sourceEnemyId: null,
-      initialDist: 0,
-      inParryWindow: false,
-      timingRingMesh: null,
-      damage: 1,
-      radius: 0.55,
-      life: boltLife,
-      targetEnemyId: snappedStunnedEnemyId
-    });
+    for (const muzzleWorld of muzzles) {
+      const baseDir = targetPoint.clone().sub(muzzleWorld).normalize();
+      const spreadAngles = this.activeUpgrades.has("prism_split") ? [-0.075, 0, 0.075] : [0];
+      for (let s = 0; s < 3; s++) {
+        const sp = this.pool.acquireParticleMesh(s === 0 ? 16777215 : 61695);
+        sp.position.copy(muzzleWorld);
+        sp.scale.setScalar(0.55);
+        const vel = baseDir.clone().multiplyScalar(14 + Math.random() * 12).add(
+          new THREE22.Vector3(
+            (Math.random() - 0.5) * 7,
+            (Math.random() - 0.5) * 7,
+            (Math.random() - 0.5) * 4
+          )
+        );
+        this.particles.push({ mesh: sp, vel, life: 0.11 + Math.random() * 0.06, maxLife: 0.17 });
+      }
+      for (const yawOff of spreadAngles) {
+        const dir = baseDir.clone();
+        if (yawOff !== 0) {
+          dir.applyAxisAngle(new THREE22.Vector3(0, 1, 0), yawOff).normalize();
+        }
+        const boltMesh = this.pool.acquireBoltMesh("playerBolt");
+        boltMesh.position.copy(muzzleWorld);
+        this.scratchLookTarget.copy(muzzleWorld).add(dir);
+        boltMesh.lookAt(this.scratchLookTarget);
+        const boltObj = {
+          mesh: boltMesh,
+          poolKind: "playerBolt",
+          pooledEnemy: null,
+          pos: muzzleWorld.clone(),
+          vel: dir.multiplyScalar(boltSpeed),
+          fromPlayer: true,
+          reflected: false,
+          isTorpedo: false,
+          parryable: false,
+          sourceEnemyId: null,
+          initialDist: 0,
+          inParryWindow: false,
+          timingRingMesh: null,
+          damage: 1,
+          radius: 0.55,
+          life: boltLife,
+          targetEnemyId: yawOff === 0 ? snappedStunnedEnemyId : null
+        };
+        this.bolts.push(boltObj);
+        if (yawOff === 0 && (this.shotsFired % 2 === 0 || twinLinked)) {
+          this.spawnCombatLight(muzzleWorld, 61695, twinLinked ? 20 : 14, 22, boltLife, boltObj);
+        }
+      }
+      if (this.activeUpgrades.has("seeker_micro") && this.shotsFired % 3 === 0) {
+        const seekerTgt = this.findNearestEnemyInView();
+        if (seekerTgt) {
+          const sDir = seekerTgt.mesh.position.clone().sub(muzzleWorld).normalize();
+          const sMesh = this.pool.acquireBoltMesh("parryBolt");
+          sMesh.position.copy(muzzleWorld);
+          sMesh.scale.setScalar(0.68);
+          this.bolts.push({
+            mesh: sMesh,
+            poolKind: "parryBolt",
+            pooledEnemy: null,
+            pos: muzzleWorld.clone(),
+            vel: sDir.multiplyScalar(135),
+            fromPlayer: true,
+            reflected: true,
+            isTorpedo: false,
+            parryable: false,
+            sourceEnemyId: null,
+            initialDist: 0,
+            inParryWindow: false,
+            timingRingMesh: null,
+            damage: 2,
+            radius: 0.65,
+            life: 1.4,
+            targetEnemyId: seekerTgt.id
+          });
+        }
+      }
+    }
   }
   fireEnemyLaser(enemy) {
-    const start = enemy.mesh.position.clone().add(new THREE19.Vector3(0, 0, 0.9).applyQuaternion(enemy.mesh.quaternion));
-    const playerTarget = new THREE19.Vector3(this.playerX, this.playerY, 0);
+    const start = enemy.mesh.position.clone().add(new THREE22.Vector3(0, 0, 0.9).applyQuaternion(enemy.mesh.quaternion));
+    const playerTarget = new THREE22.Vector3(this.playerX, this.playerY, 0);
     playerTarget.x += (Math.random() - 0.5) * 0.9;
     playerTarget.y += (Math.random() - 0.5) * 0.65;
     const initialDist = Math.max(8, start.distanceTo(playerTarget));
@@ -10745,8 +12554,8 @@ var VectorBreachGame = class {
       spawned.prevTrailPos.copy(spawned.mesh.position);
       attacker = spawned;
     }
-    const start = new THREE19.Vector3(this.playerX, this.playerY + 0.2, -Math.max(4, dist));
-    const playerTarget = new THREE19.Vector3(this.playerX, this.playerY, 0);
+    const start = new THREE22.Vector3(this.playerX, this.playerY + 0.2, -Math.max(4, dist));
+    const playerTarget = new THREE22.Vector3(this.playerX, this.playerY, 0);
     const initialDist = Math.max(8, start.distanceTo(playerTarget));
     const dir = playerTarget.sub(start).normalize();
     const poolKind = kind === "laser_ring" ? "enemyRing" : "enemyBolt";
@@ -10783,29 +12592,32 @@ var VectorBreachGame = class {
     });
   }
   pollGamepad(dt) {
-    const res = { moveX: 0, moveY: 0, fire: false, shield: false, emp: false };
+    const res = { moveX: 0, moveY: 0, fire: false, shield: false, emp: false, dash: false };
     const pads = navigator.getGamepads?.();
     if (!pads) return res;
     for (const pad of pads) {
       if (!pad) continue;
-      if (Math.abs(pad.axes[0] || 0) > 0.16) res.moveX = pad.axes[0];
-      if (Math.abs(pad.axes[1] || 0) > 0.16) res.moveY = -pad.axes[1];
-      const rx = Math.abs(pad.axes[2] || 0) > 0.16 ? pad.axes[2] : 0;
-      const ry = Math.abs(pad.axes[3] || 0) > 0.16 ? pad.axes[3] : 0;
+      if (Math.abs(pad.axes[0] || 0) > 0.14) res.moveX = pad.axes[0];
+      if (Math.abs(pad.axes[1] || 0) > 0.14) res.moveY = -pad.axes[1];
+      const rx = Math.abs(pad.axes[2] || 0) > 0.14 ? pad.axes[2] : 0;
+      const ry = Math.abs(pad.axes[3] || 0) > 0.14 ? pad.axes[3] : 0;
       if (rx !== 0 || ry !== 0) {
         const gpMag = Math.min(1, Math.hypot(rx, ry));
-        const gpCurve = 0.45 + 0.55 * gpMag;
-        const m = this.gridMetrics;
-        const cellsPerSecX = Math.max(24, m.maxCol * 4);
-        const cellsPerSecY = Math.max(24, m.maxRow * 4);
-        this.moveAimByCells(
-          rx * gpCurve * cellsPerSecX * dt,
-          ry * gpCurve * cellsPerSecY * dt
+        const gpCurve = (0.45 + 0.55 * gpMag) * this.aimSensitivity;
+        this.setRawAimNorm(
+          this.rawAimNormX + rx * gpCurve * 1.85 * dt,
+          this.rawAimNormY - ry * gpCurve * 1.85 * dt
         );
       }
-      if (pad.buttons[0]?.pressed || pad.buttons[7]?.pressed) res.fire = true;
-      if (pad.buttons[1]?.pressed || pad.buttons[6]?.pressed) res.shield = true;
-      if (pad.buttons[2]?.pressed || pad.buttons[4]?.pressed) res.emp = true;
+      if (pad.buttons[7]?.pressed || (pad.buttons[7]?.value ?? 0) > 0.25 || pad.buttons[0]?.pressed) res.fire = true;
+      if (pad.buttons[6]?.pressed || (pad.buttons[6]?.value ?? 0) > 0.25 || pad.buttons[1]?.pressed) res.shield = true;
+      if (pad.buttons[2]?.pressed || pad.buttons[4]?.pressed || pad.buttons[5]?.pressed) res.emp = true;
+      if (pad.buttons[3]?.pressed || pad.buttons[10]?.pressed) res.dash = true;
+      if (this.draftActive) {
+        if (pad.buttons[14]?.pressed) this.selectUpgradeCard(0);
+        else if (pad.buttons[12]?.pressed || pad.buttons[0]?.pressed) this.selectUpgradeCard(1);
+        else if (pad.buttons[15]?.pressed) this.selectUpgradeCard(2);
+      }
       break;
     }
     return res;
@@ -10815,7 +12627,7 @@ var VectorBreachGame = class {
     this.hud.tickTimers(dt);
     if (this.screen === "title") {
       this.trench?.update(dt, this.elapsed, 0.45);
-      const curveBank2 = THREE19.MathUtils.clamp(-(this.trench?.getCurrentCurvature() ?? 0) * 18, -0.09, 0.09);
+      const curveBank2 = THREE22.MathUtils.clamp(-(this.trench?.getCurrentCurvature() ?? 0) * 18, -0.09, 0.09);
       this.camera.position.set(
         Math.sin(this.elapsed * 0.5) * 1.1,
         Math.cos(this.elapsed * 0.4) * 0.55,
@@ -10837,8 +12649,22 @@ var VectorBreachGame = class {
       this.glitchPass.uniforms.uIntensity.value = 0;
       return;
     }
+    const rawDt = dt;
+    if (this.draftActive) {
+      this.draftTimer -= rawDt;
+      this.hud.updateUpgradeDraftTimer(this.draftTimer / this.draftMaxDuration);
+      if (this.draftTimer <= 0) {
+        this.selectUpgradeCard(0);
+      }
+      dt = rawDt * 0.24;
+    }
+    if (this.activeUpgrades.has("aegis_repair") && !this.draftActive) {
+      this.hull = Math.min(this.maxHull, this.hull + rawDt * 2.8);
+      this.shieldEnergy = Math.min(this.maxShieldEnergy, this.shieldEnergy + rawDt * 12);
+    }
     const gp = this.pollGamepad(dt);
     if (gp.emp) this.triggerEmp();
+    if (gp.dash) this.triggerDash();
     this.updateLowerLeftMoveStick();
     let ix = gp.moveX + this.touchMoveX + (this.tiltEnabled ? this.tiltMoveX : 0);
     let iy = gp.moveY + this.touchMoveY + (this.tiltEnabled ? this.tiltMoveY : 0);
@@ -10864,13 +12690,19 @@ var VectorBreachGame = class {
       this.playerVx = (this.playerVx + ix * accel * dt) * damping;
       this.playerVy = (this.playerVy + iy * accel * dt) * damping;
     }
+    if (this.warpFovBoost > 0.05) {
+      this.warpFovBoost *= Math.exp(-1.9 * dt);
+    } else {
+      this.warpFovBoost = 0;
+    }
     if (this.dashFovBoost > 0.02) {
       this.dashFovBoost *= Math.exp(-9.5 * dt);
-      this.camera.fov = this.baseFov + this.dashFovBoost;
-      this.camera.updateProjectionMatrix();
-    } else if (this.camera.fov !== this.baseFov) {
+    } else {
       this.dashFovBoost = 0;
-      this.camera.fov = this.baseFov;
+    }
+    const targetFov = this.baseFov + this.dashFovBoost + this.warpFovBoost;
+    if (Math.abs(this.camera.fov - targetFov) > 0.02) {
+      this.camera.fov = targetFov;
       this.camera.updateProjectionMatrix();
     }
     this.playerX = Math.max(-TRENCH_HALF_W + 1.8, Math.min(TRENCH_HALF_W - 1.8, this.playerX + this.playerVx * dt));
@@ -10887,23 +12719,39 @@ var VectorBreachGame = class {
       );
     }
     this.snapAimToGrid();
+    this.applyMagneticAimAssist();
+    const retDist = 4;
+    const halfH = Math.tan(THREE22.MathUtils.degToRad(this.camera.fov * 0.5)) * retDist;
+    const halfW = halfH * this.camera.aspect;
+    this.reticle3DGroup.visible = this.screen === "playing";
+    this.reticle3DGroup.position.set(this.aimNormX * halfW, this.aimNormY * halfH, -retDist);
+    this.reticle3DRing.rotation.z = this.elapsed * (this.lockedTargetId !== null ? 4.2 : 1.4);
+    const retScale = this.lockedTargetId !== null ? 0.88 : 1;
+    this.reticle3DGroup.scale.setScalar(retScale);
+    if (this.reticle3DHitTimer > 0) {
+      this.reticle3DHitTimer -= dt;
+      this.reticle3DHitGroup.visible = this.reticle3DHitTimer > 0;
+    }
     const targetYaw = -this.aimNormX * 0.36;
     const targetPitch = this.aimNormY * 0.26;
     const aimLerp = 1 - Math.exp(-36 * dt);
     this.camYaw += (targetYaw - this.camYaw) * aimLerp;
     this.camPitch += (targetPitch - this.camPitch) * aimLerp;
-    this.cameraShake = Math.max(0, this.cameraShake - dt * 1.4);
-    const shakeX = (Math.random() - 0.5) * this.cameraShake * 0.4;
-    const shakeY = (Math.random() - 0.5) * this.cameraShake * 0.4;
+    this.cameraShake = Math.max(0, this.cameraShake - dt * 1.45);
+    this.camRecoilBump *= Math.exp(-24 * dt);
+    const shakeX = (Math.random() - 0.5) * this.cameraShake * 0.4 + this.shakeDirX * this.cameraShake * 0.35;
+    const shakeY = (Math.random() - 0.5) * this.cameraShake * 0.4 + this.shakeDirY * this.cameraShake * 0.35;
+    this.shakeDirX *= Math.exp(-10 * dt);
+    this.shakeDirY *= Math.exp(-10 * dt);
     this.camera.position.set(
       this.playerX + shakeX,
       this.playerY + Math.sin(this.elapsed * 2.1) * 0.08 + shakeY,
-      0
+      this.camRecoilBump * 0.9
     );
-    const curveBank = THREE19.MathUtils.clamp(-(this.trench?.getCurrentCurvature() ?? 0) * 14, -0.075, 0.075);
-    const dashRoll = this.dashTimer > 0 ? -this.dashDirX * 0.14 : 0;
-    const bankRoll = -this.playerVx * 0.015 + curveBank + dashRoll;
-    this.camera.rotation.set(this.camPitch, this.camYaw, bankRoll, "YXZ");
+    const curveBank = THREE22.MathUtils.clamp(-(this.trench?.getCurrentCurvature() ?? 0) * 14, -0.075, 0.075);
+    const dashRoll = this.dashTimer > 0 ? -this.dashDirX * 0.16 : 0;
+    const bankRoll = -this.playerVx * 0.022 + curveBank + dashRoll;
+    this.camera.rotation.set(this.camPitch + this.camRecoilBump * 0.18, this.camYaw, bankRoll, "YXZ");
     if (this.tapParryHoldTimer > 0) {
       this.tapParryHoldTimer = Math.max(0, this.tapParryHoldTimer - dt);
     }
@@ -10937,7 +12785,8 @@ var VectorBreachGame = class {
     this.parryWindowTimer = Math.max(0, this.parryWindowTimer - dt);
     this.fireCooldown = Math.max(0, this.fireCooldown - dt);
     const aimPadFiring = this.aimPointerId !== null;
-    const wantsFire = this.pointerFiring || aimPadFiring || this.keys.has("KeyF") || gp.fire;
+    const smartAutoFire = this.isTouchDevice && this.lockedTargetId !== null;
+    const wantsFire = this.pointerFiring || aimPadFiring || smartAutoFire || this.keys.has("KeyF") || gp.fire;
     if (this.hitStopTimer > 0) {
       this.hitStopTimer = Math.max(0, this.hitStopTimer - dt);
       this.updateViewModels(dt, wantsFire);
@@ -10963,9 +12812,16 @@ var VectorBreachGame = class {
     this.empCooldown = Math.max(0, this.empCooldown - dt);
     this.updateViewModels(dt, wantsFire);
     this.levelHologram.update(dt, this.elapsed);
-    const intensity = Math.min(1, 0.25 + this.wave * 0.1 + (this.multiplier - 1) * 0.08);
-    this.trench?.update(dt, this.elapsed, intensity);
-    this.audio.setCombatIntensity(intensity, true);
+    const intensity = Math.min(1, 0.22 + this.wave * 0.1 + (this.multiplier - 1) * 0.085);
+    const lowHull = this.hull / Math.max(1, this.maxHull) < 0.25;
+    this.audio.setCombatIntensity(intensity, true, this.bossActive, lowHull);
+    this.beatPulse = this.audio.sampleBeatEnergy(
+      this.wave,
+      this.enemies.length,
+      this.multiplier,
+      this.elapsed
+    );
+    this.trench?.update(dt, this.elapsed, intensity, this.beatPulse);
     this.updateWaveDirector(dt);
     this.updateEnemies(dt);
     this.updateBolts(dt);
@@ -10973,6 +12829,9 @@ var VectorBreachGame = class {
     this.updateLaserGrids(dt);
     this.updateEmpWaves(dt);
     this.updateParticles(dt);
+    this.shatter?.update(dt, this.trails, this.currentSector !== 4);
+    this.updateCombatLights(dt);
+    this.updateOverclockHullTrails();
     this.trails.update(dt);
     this.glitchShaderTimer = Math.max(0, this.glitchShaderTimer - dt);
     this.glitchPass.uniforms.uTime.value = this.elapsed;
@@ -11000,31 +12859,33 @@ var VectorBreachGame = class {
   }
   updateViewModels(dt, wantsFire) {
     this.recoilOffset = Math.max(0, this.recoilOffset - dt * 1.4);
-    this.blasterGroup.position.set(
-      0.46 + this.aimNormX * 0.14,
-      -0.34 + this.aimNormY * 0.1,
-      -0.68 + this.recoilOffset
+    this.railguns.update(
+      dt,
+      this.elapsed,
+      this.aimNormX,
+      this.aimNormY,
+      wantsFire,
+      this.multiplier,
+      this.beatPulse
     );
-    this.blasterGroup.rotation.set(
-      this.aimNormY * 0.24 + this.recoilOffset * 0.45,
-      -this.aimNormX * 0.28,
-      wantsFire ? Math.sin(this.elapsed * 32) * 0.02 : 0
+    this.cockpitHud.update(
+      dt,
+      this.elapsed,
+      this.screen === "playing",
+      this.camera.aspect,
+      this.hull / Math.max(1, this.maxHull),
+      this.shieldEnergy / Math.max(1, this.maxShieldEnergy),
+      this.shieldActive,
+      this.parryFlashUniform
     );
-    if (this.muzzleFlashTimer > 0) {
-      this.muzzleFlashTimer -= dt;
-      if (this.muzzleFlashTimer <= 0) {
-        this.muzzleFlashMesh.visible = false;
-        this.muzzleLight.intensity = 0;
-      }
-    }
     const targetLerp = this.shieldActive ? 1 : 0;
     this.shieldRaiseLerp += (targetLerp - this.shieldRaiseLerp) * (1 - Math.exp(-16 * dt));
     this.shieldGroup.position.set(
-      THREE19.MathUtils.lerp(-0.48, -0.22, this.shieldRaiseLerp),
-      THREE19.MathUtils.lerp(-0.36, -0.18, this.shieldRaiseLerp),
-      THREE19.MathUtils.lerp(-0.62, -0.78, this.shieldRaiseLerp)
+      THREE22.MathUtils.lerp(-0.64, -0.22, this.shieldRaiseLerp),
+      THREE22.MathUtils.lerp(-0.46, -0.18, this.shieldRaiseLerp),
+      THREE22.MathUtils.lerp(-0.74, -0.82, this.shieldRaiseLerp)
     );
-    this.shieldGroup.rotation.set(0, THREE19.MathUtils.lerp(0.12, -0.18, this.shieldRaiseLerp), 0);
+    this.shieldGroup.rotation.set(0, THREE22.MathUtils.lerp(0.12, -0.18, this.shieldRaiseLerp), 0);
     this.parryFlashUniform = Math.max(0, this.parryFlashUniform - dt * 3.5);
     this.shieldBarrierMesh.visible = this.shieldRaiseLerp > 0.03;
     this.shieldBarrierMesh.scale.setScalar(0.05 + this.shieldRaiseLerp * 0.95);
@@ -11036,7 +12897,7 @@ var VectorBreachGame = class {
       this.bucklerFlashTimer = Math.max(0, this.bucklerFlashTimer - dt);
       const progress = 1 - this.bucklerFlashTimer / this.bucklerFlashDuration;
       const easeOut = 1 - Math.pow(1 - progress, 3);
-      const fade = progress < 0.18 ? THREE19.MathUtils.lerp(0.75, 1, progress / 0.18) : Math.max(0, 1 - (progress - 0.18) / 0.82);
+      const fade = progress < 0.18 ? THREE22.MathUtils.lerp(0.75, 1, progress / 0.18) : Math.max(0, 1 - (progress - 0.18) / 0.82);
       const aspectBoost = Math.max(1, Math.min(1.45, this.camera.aspect * 0.72));
       const scale = (0.72 + easeOut * 0.58) * aspectBoost;
       this.parryBucklerMesh.visible = true;
@@ -11078,7 +12939,7 @@ var VectorBreachGame = class {
       } else {
         this.waveDelayTimer -= dt;
         if (this.waveDelayTimer <= 0) {
-          this.beginWave(this.wave + 1);
+          this.openUpgradeDraft(this.wave + 1);
         }
       }
     }
@@ -11087,6 +12948,70 @@ var VectorBreachGame = class {
       this.spawnLaserGrid();
       this.laserGridTimer = Math.max(4.6, 8.8 - this.wave * 0.45);
     }
+  }
+  openUpgradeDraft(nextWave = null) {
+    if (this.draftActive || this.screen !== "playing") return;
+    this.pendingNextWave = nextWave;
+    const shuffled = [...this.upgradeCatalog].sort(() => Math.random() - 0.5);
+    this.draftChoices = shuffled.slice(0, 3);
+    this.draftActive = true;
+    this.draftTimer = this.draftMaxDuration;
+    this.hud.showUpgradeDraft(this.draftChoices, (idx) => this.selectUpgradeCard(idx));
+    this.hud.updateUpgradeDraftTimer(1);
+    this.audio.play("glitch_tier", 0.65);
+  }
+  selectUpgradeCard(index) {
+    if (!this.draftActive) return;
+    const picked = this.draftChoices[index] ?? this.draftChoices[0];
+    this.draftActive = false;
+    this.hud.hideUpgradeDraft();
+    if (picked) {
+      this.activeUpgrades.add(picked.id);
+      if (picked.id === "aegis_repair") {
+        this.hull = Math.min(this.maxHull, this.hull + 20);
+      }
+      this.audio.play("shield_parry", 0.85, 0.04);
+      this.hud.showBanner(`AUGMENT INSTALLED // ${picked.name}`, "cyan", 2);
+    }
+    const nextW = this.pendingNextWave;
+    this.pendingNextWave = null;
+    if (nextW !== null) {
+      this.beginWave(nextW);
+    }
+  }
+  updateOverclockHullTrails() {
+    if (this.multiplier < 2) {
+      this.wingTrailReady = false;
+      return;
+    }
+    this.camera.updateMatrixWorld();
+    this.currWingLeft.set(-1.35, -0.58, -1.55).applyMatrix4(this.camera.matrixWorld);
+    this.currWingRight.set(1.35, -0.58, -1.55).applyMatrix4(this.camera.matrixWorld);
+    if (this.wingTrailReady) {
+      const tierFrac = Math.min(1, (this.multiplier - 1) / 7);
+      for (const [prev, curr] of [
+        [this.prevWingLeft, this.currWingLeft],
+        [this.prevWingRight, this.currWingRight]
+      ]) {
+        this.trails.emitSegment({
+          from: prev,
+          to: curr,
+          spacing: 0.45,
+          coreColor: this.parryCoreColor,
+          tailColor: this.multiplier >= 4 ? this.enemyBoltCoreColor : this.parryTailColor,
+          life: 0.22 + tierFrac * 0.16,
+          size: 0.36 + tierFrac * 0.42,
+          spread: 0.04,
+          drift: 0.4,
+          exhaustSpeed: 4.5,
+          sparksPerSample: 1,
+          intensity: 1.4 + tierFrac * 1.1
+        });
+      }
+    }
+    this.prevWingLeft.copy(this.currWingLeft);
+    this.prevWingRight.copy(this.currWingRight);
+    this.wingTrailReady = true;
   }
   emitTorpedoTrail(enemy) {
     enemy.mesh.updateMatrixWorld();
@@ -11158,11 +13083,14 @@ var VectorBreachGame = class {
       if (!enemy.active || !enemy.movementEnabled) continue;
       const outcome = this.pool.updateEnemy(enemy, dt, ctx);
       if (outcome === "out_of_fov") {
+        const panX = THREE22.MathUtils.clamp((enemy.mesh.position.x - this.playerX) / TRENCH_HALF_W, -1, 1);
+        this.audio.playFlybyWhoosh(panX);
         this.pool.releaseEnemy(enemy);
       } else if (outcome === "impact_shield") {
         this.deflectTorpedo(enemy);
       } else if (outcome === "impact_player") {
-        this.applyPlayerDamage(22);
+        this.applyPlayerDamage(22, enemy.mesh.position);
+        this.spawnEnemyShatter(enemy.mesh.position, enemy.kind);
         this.spawnExplosion(enemy.mesh.position, 16733184, 14);
         this.pool.releaseEnemy(enemy);
       }
@@ -11223,9 +13151,17 @@ var VectorBreachGame = class {
     this.hitStopTimer = 0.075;
     this.bucklerFlashTimer = this.bucklerFlashDuration;
     this.parryFlashUniform = 1;
+    this.spawnCombatLight(
+      new THREE22.Vector3(this.playerX, this.playerY, -2.5),
+      63743,
+      36,
+      34,
+      0.42
+    );
     this.hud.triggerParryFlash();
     this.cameraShake = Math.max(this.cameraShake, 0.24);
     this.audio.play("shield_parry", 0.95, 0.03, 15);
+    this.audio.playParryGong();
     this.triggerHaptic([18, 28, 32]);
     let attacker = null;
     if (bolt.sourceEnemyId !== null) {
@@ -11236,7 +13172,7 @@ var VectorBreachGame = class {
       attacker = this.findNearestEnemyInView();
     }
     this.camera.updateMatrixWorld();
-    const beamOrigin = new THREE19.Vector3(-0.34, -0.24, -1.25).applyMatrix4(this.camera.matrixWorld);
+    const beamOrigin = new THREE22.Vector3(-0.34, -0.24, -1.25).applyMatrix4(this.camera.matrixWorld);
     const beamTarget = attacker ? attacker.mesh.position.clone() : beamOrigin.clone().addScaledVector(this.getReticleDirection(), 38);
     const beamMesh = this.pool.acquireSuperBeamMesh();
     const beamLen = Math.max(1.5, beamOrigin.distanceTo(beamTarget));
@@ -11274,6 +13210,7 @@ var VectorBreachGame = class {
       if (attacker.hp <= 0) {
         const killPts = this.pool.getEnemyBasePoints(attacker.kind) + 40;
         this.addScore(killPts * this.multiplier);
+        this.spawnEnemyShatter(beamTarget, attacker.kind);
         this.audio.play("explosion", 0.78, 0.06, 25);
         this.pool.releaseEnemy(attacker);
         this.kills++;
@@ -11284,6 +13221,21 @@ var VectorBreachGame = class {
     this.parries++;
     this.shieldEnergy = Math.min(this.maxShieldEnergy, this.shieldEnergy + 30);
     this.hitStreak += 4;
+    if (this.activeUpgrades.has("parry_nova")) {
+      for (let i = this.enemies.length - 1; i >= 0; i--) {
+        const e = this.enemies[i];
+        if (!e.active || e.dist > 34) continue;
+        e.hp -= 3;
+        e.stunTimer = Math.max(e.stunTimer, 2.6);
+        e.stunRing.visible = true;
+        this.spawnEmpShatter(e.mesh.position, 8);
+        if (e.hp <= 0) {
+          this.addScore(this.pool.getEnemyBasePoints(e.kind) * this.multiplier);
+          this.pool.releaseEnemy(e);
+          this.kills++;
+        }
+      }
+    }
     this.registerHit(bolt.pos, 350, true, "PERFECT PARRY!");
     this.hud.showBanner(`SUPERCHARGED PARRY // ${this.multiplier}x MULTIPLIER!`, "cyan", 1.45);
     this.releaseBolt(bolt);
@@ -11332,7 +13284,7 @@ var VectorBreachGame = class {
   }
   getReticleDirection() {
     this.camera.updateMatrixWorld();
-    this.raycaster.setFromCamera(new THREE19.Vector2(this.aimNormX, this.aimNormY), this.camera);
+    this.raycaster.setFromCamera(new THREE22.Vector2(this.aimNormX, this.aimNormY), this.camera);
     return this.raycaster.ray.direction.clone().normalize();
   }
   updateBolts(dt) {
@@ -11369,22 +13321,40 @@ var VectorBreachGame = class {
       } else if (bolt.attackKind === "laser_ring") {
         bolt.mesh.quaternion.copy(this.camera.quaternion);
         bolt.mesh.rotateZ(this.elapsed * 6.5);
+      } else if (!bolt.fromPlayer) {
+        const ud = bolt.mesh.userData;
+        if (ud.coreMesh) {
+          const pulse = 0.88 + 0.24 * Math.sin(this.elapsed * 22 + bolt.initialDist);
+          ud.coreMesh.scale.setScalar(pulse);
+          ud.coreMesh.rotation.x += dt * 4.5;
+          ud.coreMesh.rotation.y += dt * 6.2;
+        }
+        if (ud.wireRings) {
+          if (ud.wireRings[0]) {
+            ud.wireRings[0].rotation.x += dt * 7.5;
+            ud.wireRings[0].rotation.y += dt * 5;
+          }
+          if (ud.wireRings[1]) {
+            ud.wireRings[1].rotation.y -= dt * 8.2;
+            ud.wireRings[1].rotation.z += dt * 6.4;
+          }
+        }
       }
       if (!bolt.fromPlayer) {
         this.trails.emitSegment({
           from: this.scratchPrevPos,
           to: bolt.pos,
-          spacing: 0.38,
+          spacing: 0.36,
           coreColor: this.enemyBoltCoreColor,
           tailColor: this.enemyBoltTailColor,
-          life: 0.44,
-          size: bolt.parryable ? 0.92 : 0.78,
-          spread: 0.08,
-          drift: 1.05,
-          exhaustSpeed: 2.6,
-          sparksPerSample: 1,
-          intensity: bolt.parryable ? 2.2 : 1.95,
-          swirlRadius: bolt.attackKind === "laser_ring" ? 0.42 : 0.16,
+          life: 0.46,
+          size: bolt.parryable ? 0.94 : 0.78,
+          spread: 0.1,
+          drift: 1.15,
+          exhaustSpeed: 2.8,
+          sparksPerSample: 2,
+          intensity: bolt.parryable ? 2.15 : 1.85,
+          swirlRadius: bolt.attackKind === "laser_ring" ? 0.42 : 0.18,
           swirlPhase: this.elapsed * 22
         });
       } else if (bolt.reflected) {
@@ -11399,10 +13369,27 @@ var VectorBreachGame = class {
           spread: bolt.isTorpedo ? 0.16 : 0.06,
           drift: bolt.isTorpedo ? 1.65 : 0.85,
           exhaustSpeed: bolt.isTorpedo ? 5.5 : 2.2,
-          sparksPerSample: bolt.isTorpedo ? 2 : 1,
+          sparksPerSample: 2,
           intensity: 2.1,
           swirlRadius: bolt.isTorpedo ? 0.3 : 0.1,
           swirlPhase: this.elapsed * 20
+        });
+      } else {
+        this.trails.emitSegment({
+          from: this.scratchPrevPos,
+          to: bolt.pos,
+          spacing: 1.15,
+          coreColor: this.parryCoreColor,
+          tailColor: this.parryTailColor,
+          life: 0.16,
+          size: 0.44,
+          spread: 0.03,
+          drift: 0.35,
+          exhaustSpeed: 1.1,
+          sparksPerSample: 1,
+          intensity: 1.55,
+          swirlRadius: 0.04,
+          swirlPhase: this.elapsed * 18
         });
       }
       if (bolt.fromPlayer) {
@@ -11425,6 +13412,7 @@ var VectorBreachGame = class {
           if (hitEnemy.hp <= 0) {
             const basePts = this.pool.getEnemyBasePoints(hitEnemy.kind);
             this.registerHit(hitEnemy.mesh.position, basePts, bolt.reflected);
+            this.spawnEnemyShatter(hitEnemy.mesh.position, hitEnemy.kind);
             this.audio.play("explosion", 0.65, 0.08, 45);
             this.pool.releaseEnemy(hitEnemy);
             this.kills++;
@@ -11447,9 +13435,9 @@ var VectorBreachGame = class {
           const crossesPlane = za >= -1.1 && zb <= 1.1 || zb >= -1.1 && za <= 1.1;
           if (!crossesPlane) continue;
           const denom = zb - za;
-          const t = Math.abs(denom) > 1e-4 ? THREE19.MathUtils.clamp(-za / denom, 0, 1) : 0.5;
-          const hitX = THREE19.MathUtils.lerp(this.scratchLocalA.x, this.scratchLocalB.x, t);
-          const hitY = THREE19.MathUtils.lerp(this.scratchLocalA.y, this.scratchLocalB.y, t);
+          const t = Math.abs(denom) > 1e-4 ? THREE22.MathUtils.clamp(-za / denom, 0, 1) : 0.5;
+          const hitX = THREE22.MathUtils.lerp(this.scratchLocalA.x, this.scratchLocalB.x, t);
+          const hitY = THREE22.MathUtils.lerp(this.scratchLocalA.y, this.scratchLocalB.y, t);
           if (Math.abs(hitX - arr.coreCenterX) <= arr.coreHalfW + bolt.radius && Math.abs(hitY - arr.coreCenterY) <= arr.coreHalfH + bolt.radius) {
             hitCoreGate = arr;
             break;
@@ -11494,7 +13482,7 @@ var VectorBreachGame = class {
         const distToPlayer = bolt.pos.distanceTo(this.scratchPlayerPos);
         if (bolt.parryable && bolt.timingRingMesh) {
           const startDist = Math.max(15, bolt.initialDist);
-          const contractProgress = THREE19.MathUtils.clamp(
+          const contractProgress = THREE22.MathUtils.clamp(
             (startDist - distToPlayer) / Math.max(2, startDist - 2.6),
             0,
             1
@@ -11502,7 +13490,7 @@ var VectorBreachGame = class {
           const baseRadius = bolt.attackKind === "laser_ring" ? 0.82 : 0.56;
           const inWindow = this.isParryableInTimingWindow(bolt);
           bolt.inParryWindow = inWindow;
-          const ringScale = THREE19.MathUtils.lerp(baseRadius * 3.1, baseRadius * 1.12, contractProgress);
+          const ringScale = THREE22.MathUtils.lerp(baseRadius * 3.1, baseRadius * 1.12, contractProgress);
           const windowPulse = inWindow ? 1 + Math.sin(this.elapsed * 34) * 0.05 : 1;
           this.scratchTowardCam.copy(this.camera.position).sub(bolt.pos).normalize();
           bolt.timingRingMesh.position.copy(bolt.pos).addScaledVector(this.scratchTowardCam, 0.35);
@@ -11510,7 +13498,7 @@ var VectorBreachGame = class {
           bolt.timingRingMesh.scale.setScalar(ringScale * windowPulse);
           const ringMat = bolt.timingRingMesh.material;
           ringMat.color.setHex(16777215);
-          ringMat.opacity = inWindow ? 1 : THREE19.MathUtils.lerp(0.62, 0.96, contractProgress);
+          ringMat.opacity = inWindow ? 1 : THREE22.MathUtils.lerp(0.62, 0.96, contractProgress);
           if (inWindow && this.parryWindowTimer > 0 && this.shieldActive) {
             this.executeTimedParry(bolt);
             continue;
@@ -11560,14 +13548,23 @@ var VectorBreachGame = class {
           );
           continue;
         }
+        if (distToPlayer < 15 && bolt.pos.z < -1) {
+          this.triggerDirectionalThreatFromPos(bolt.pos, 0.25);
+        }
         if (bolt.pos.z >= -0.4) {
           if (distToPlayer < 1.55) {
             if (this.dashInvulnTimer > 0) {
               this.hud.triggerDashFlash();
+              this.hitStreak += 2;
+              this.registerHit(bolt.pos, 180, true, "PHASE NEAR-MISS!");
             } else {
-              this.applyPlayerDamage(bolt.damage);
-              this.spawnExplosion(new THREE19.Vector3(bolt.pos.x, bolt.pos.y, -1.8), 16719498, 7);
+              this.applyPlayerDamage(bolt.damage, bolt.pos);
+              this.spawnExplosion(new THREE22.Vector3(bolt.pos.x, bolt.pos.y, -1.8), 16719498, 7);
             }
+          } else if (distToPlayer < 3.45 && !bolt.nearMissed) {
+            bolt.nearMissed = true;
+            this.hitStreak += 2;
+            this.registerHit(new THREE22.Vector3(bolt.pos.x, bolt.pos.y, -2), 150, true, "NEAR MISS!");
           }
           this.releaseBolt(bolt);
           continue;
@@ -11605,14 +13602,14 @@ var VectorBreachGame = class {
           this.hitStreak += 2;
           const pts = 300 * Math.min(8, 1 + Math.floor((this.hitStreak + 1) / 4));
           this.registerHit(
-            new THREE19.Vector3(this.playerX, this.playerY, -2.5),
+            new THREE22.Vector3(this.playerX, this.playerY, -2.5),
             300,
             true,
             "SCANNER DASH!"
           );
           this.hud.triggerDashFlash();
           this.audio.play("shield_parry", 0.78, 0.08);
-          this.spawnExplosion(new THREE19.Vector3(this.playerX, this.playerY, -2), 62975, 12);
+          this.spawnExplosion(new THREE22.Vector3(this.playerX, this.playerY, -2), 62975, 12);
           this.hud.showBanner(`SCANNER DASH +${pts}`, "cyan", 1.3);
         } else if (this.shieldActive) {
           arr.resolved = true;
@@ -11627,14 +13624,14 @@ var VectorBreachGame = class {
           const label = isPerfect ? "PERFECT SCANNER PARRY!" : "SCANNER PARRY!";
           const nextMult = Math.min(8, 1 + Math.floor((this.hitStreak + 1) / 4));
           this.registerHit(
-            new THREE19.Vector3(this.playerX, this.playerY, -2.5),
+            new THREE22.Vector3(this.playerX, this.playerY, -2.5),
             basePts,
             true,
             label
           );
           this.hud.triggerParryFlash();
           this.audio.play("shield_parry", 0.88, 0.05);
-          this.spawnExplosion(new THREE19.Vector3(this.playerX, this.playerY, -2), 16765286, 14);
+          this.spawnExplosion(new THREE22.Vector3(this.playerX, this.playerY, -2), 16765286, 14);
           this.hud.showBanner(`${label} +${basePts * nextMult}`, "amber", 1.35);
         }
       }
@@ -11692,7 +13689,7 @@ var VectorBreachGame = class {
       const cosA = Math.cos(angle);
       const sinA = Math.sin(angle);
       const zJitter = (Math.random() - 0.5) * 0.28;
-      const dir = new THREE19.Vector3().addScaledVector(this.scratchBasisRight, cosA).addScaledVector(this.scratchBasisUp, sinA).addScaledVector(this.scratchBasisFwd, zJitter).normalize();
+      const dir = new THREE22.Vector3().addScaledVector(this.scratchBasisRight, cosA).addScaledVector(this.scratchBasisUp, sinA).addScaledVector(this.scratchBasisFwd, zJitter).normalize();
       const startRadius = 0.85 + Math.random() * 0.3;
       const mesh = this.pool.acquireHexParticleMesh(colors[i % colors.length]);
       mesh.position.copy(this.scratchWorldCenter).addScaledVector(dir, startRadius);
@@ -11731,9 +13728,9 @@ var VectorBreachGame = class {
       const f = this.trench.getViewFrameAtDist(w.dist, this.scratchFrame);
       w.mesh.position.copy(f.pos);
       this.trench.curve.frameToQuaternion(f.right, f.up, f.forward, w.mesh.quaternion);
-      const scaleX = THREE19.MathUtils.lerp(2.4, TRENCH_HALF_W * 1.18, expand);
-      const scaleY = THREE19.MathUtils.lerp(1.9, TRENCH_HALF_H * 1.28, expand);
-      const scaleZ = THREE19.MathUtils.lerp(2.2, 9.2, expand);
+      const scaleX = THREE22.MathUtils.lerp(2.4, TRENCH_HALF_W * 1.18, expand);
+      const scaleY = THREE22.MathUtils.lerp(1.9, TRENCH_HALF_H * 1.28, expand);
+      const scaleZ = THREE22.MathUtils.lerp(2.2, 9.2, expand);
       w.mesh.scale.set(scaleX, scaleY, scaleZ);
       const ud = w.mesh.userData;
       if (ud.domeMat && ud.domeMat.uniforms) {
@@ -11794,10 +13791,12 @@ var VectorBreachGame = class {
     this.hexParticles = aliveHex;
   }
   spawnExplosion(pos, colorHex, count) {
+    const lightCol = count >= 14 ? 16743196 : colorHex;
+    this.spawnCombatLight(pos, lightCol, count >= 14 ? 38 : 20, count >= 14 ? 32 : 20, count >= 14 ? 0.45 : 0.24);
     for (let i = 0; i < count; i++) {
       const mesh = this.pool.acquireParticleMesh(colorHex);
       mesh.position.copy(pos);
-      const vel = new THREE19.Vector3(
+      const vel = new THREE22.Vector3(
         (Math.random() - 0.5) * 24,
         (Math.random() - 0.5) * 24,
         (Math.random() - 0.5) * 24
@@ -11806,19 +13805,29 @@ var VectorBreachGame = class {
       this.particles.push({ mesh, vel, life: maxLife, maxLife });
     }
   }
+  computeOverclockTier(streak) {
+    if (streak >= 16) return 8;
+    if (streak >= 9) return 4;
+    if (streak >= 4) return 2;
+    return 1;
+  }
   registerHit(worldPos, basePoints, isParry, customLabel) {
     const prevMult = this.multiplier;
     this.hitStreak++;
-    this.multiplier = Math.min(8, 1 + Math.floor(this.hitStreak / 4));
+    this.multiplier = this.computeOverclockTier(this.hitStreak);
     this.maxMultiplierReached = Math.max(this.maxMultiplierReached, this.multiplier);
     const pts = basePoints * this.multiplier;
     this.addScore(pts);
-    this.audio.play("hit_confirm", 0.5, 0.06, 30);
+    const panX = THREE22.MathUtils.clamp((worldPos.x - this.playerX) / TRENCH_HALF_W, -1, 1);
+    this.audio.play("hit_confirm", 0.45, 0.05, 30, panX);
+    this.audio.playStreakChime(this.hitStreak, panX);
     this.hud.triggerHitMarker();
+    this.reticle3DHitTimer = 0.14;
+    this.reticle3DHitGroup.visible = true;
     const screenPt = this.projectToScreen(worldPos);
     const label = customLabel ? `${customLabel} +${pts}` : `+${pts}`;
     this.hud.spawnPopup(screenPt.x, screenPt.y, label, isParry);
-    if (this.multiplier > prevMult && (this.multiplier === 4 || this.multiplier === 6 || this.multiplier === 8)) {
+    if (this.multiplier > prevMult && (this.multiplier === 2 || this.multiplier === 4 || this.multiplier === 8)) {
       this.triggerVisorGlitchTierUp();
     }
   }
@@ -11842,13 +13851,43 @@ var VectorBreachGame = class {
       this.highScore = this.score;
     }
   }
-  applyPlayerDamage(dmg) {
+  spawnEnemyShatter(pos, kind) {
+    const isHeavy = kind === "sector_boss" || kind === "interceptor" || kind === "stealth" || kind === "rail_striders" || kind === "aegis_weavers" || kind === "null_siphons";
+    const fragCount = kind === "sector_boss" ? 8 : isHeavy ? 6 : 5;
+    this.shatter?.burst(pos, fragCount);
+    if (isHeavy) {
+      this.hitStopTimer = Math.max(this.hitStopTimer, kind === "sector_boss" ? 0.055 : 0.034);
+      this.cameraShake = Math.max(this.cameraShake, kind === "sector_boss" ? 0.42 : 0.22);
+    } else {
+      this.cameraShake = Math.max(this.cameraShake, 0.1);
+    }
+  }
+  triggerDirectionalThreatFromPos(worldPos, duration = 0.45) {
+    const dx = worldPos.x - this.playerX;
+    const dy = worldPos.y - this.playerY;
+    if (Math.abs(dx) >= Math.abs(dy)) {
+      this.cockpitHud.triggerDirectionalThreat(dx < 0 ? "left" : "right", duration);
+    } else {
+      this.cockpitHud.triggerDirectionalThreat(dy > 0 ? "top" : "bottom", duration);
+    }
+  }
+  applyPlayerDamage(dmg, sourcePos) {
     this.hull = Math.max(0, this.hull - dmg);
     this.resetStreak();
-    this.cameraShake = Math.max(this.cameraShake, 0.38);
-    this.glitchShaderTimer = Math.max(this.glitchShaderTimer, 0.25);
+    const shakeScale = THREE22.MathUtils.clamp(dmg / 22, 0.65, 1.5);
+    this.cameraShake = Math.max(this.cameraShake, 0.36 * shakeScale);
+    if (sourcePos) {
+      const dx = sourcePos.x - this.playerX;
+      const dy = sourcePos.y - this.playerY;
+      const len = Math.hypot(dx, dy) || 1;
+      this.shakeDirX = -dx / len * shakeScale;
+      this.shakeDirY = -dy / len * shakeScale;
+      this.triggerDirectionalThreatFromPos(sourcePos, 0.55);
+    }
+    this.glitchShaderTimer = Math.max(this.glitchShaderTimer, 0.32);
     this.hud.triggerDamageFlash();
     this.audio.play("player_damage", 0.8);
+    this.triggerHaptic([30, 20, 40]);
     if (this.hull <= 0) {
       this.triggerGameOver();
     }
@@ -11974,8 +14013,8 @@ var VectorBreachGame = class {
         x: Number(e.mesh.position.x.toFixed(2)),
         y: Number(e.mesh.position.y.toFixed(2)),
         z: Number(e.mesh.position.z.toFixed(2)),
-        pitchDeg: Number(THREE19.MathUtils.radToDeg(e.pitchRad).toFixed(1)),
-        rollDeg: Number(THREE19.MathUtils.radToDeg(e.rollRad).toFixed(1)),
+        pitchDeg: Number(THREE22.MathUtils.radToDeg(e.pitchRad).toFixed(1)),
+        rollDeg: Number(THREE22.MathUtils.radToDeg(e.rollRad).toFixed(1)),
         phase: e.maneuverPhase,
         inRange: this.isEnemyInEngagementRange(e),
         stunned: this.isEnemyStunned(e),
@@ -12052,6 +14091,12 @@ var VectorBreachGame = class {
       startLevel(level) {
         self.startLevel(level);
       },
+      triggerSectorWarp(sector) {
+        self.triggerSectorWarp(sector);
+      },
+      triggerUpgradeDraft() {
+        self.openUpgradeDraft(null);
+      },
       triggerParry() {
         self.shieldJustPressed = true;
         return self.tryTimedParry();
@@ -12096,7 +14141,7 @@ var VectorBreachGame = class {
   }
 };
 
-// levels/desktop/level1.js
+// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/levels/desktop/level1.js
 var LEVEL_CONFIG = {
   "levelNumber": 1,
   "levelName": "level1",
@@ -12162,7 +14207,7 @@ var LEVEL_CONFIG = {
 };
 var level1_default = LEVEL_CONFIG;
 
-// levels/desktop/level2.js
+// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/levels/desktop/level2.js
 var LEVEL_CONFIG2 = {
   "levelNumber": 2,
   "levelName": "level2",
@@ -12226,7 +14271,7 @@ var LEVEL_CONFIG2 = {
 };
 var level2_default = LEVEL_CONFIG2;
 
-// levels/desktop/level3.js
+// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/levels/desktop/level3.js
 var LEVEL_CONFIG3 = {
   "levelNumber": 3,
   "levelName": "level3",
@@ -12290,7 +14335,7 @@ var LEVEL_CONFIG3 = {
 };
 var level3_default = LEVEL_CONFIG3;
 
-// levels/mobile/level1.js
+// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/levels/mobile/level1.js
 var LEVEL_CONFIG4 = {
   "levelNumber": 1,
   "levelName": "level1",
@@ -12369,7 +14414,7 @@ var LEVEL_CONFIG4 = {
 };
 var level1_default2 = LEVEL_CONFIG4;
 
-// levels/mobile/level2.js
+// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/levels/mobile/level2.js
 var LEVEL_CONFIG5 = {
   "levelNumber": 2,
   "levelName": "level2",
@@ -12446,7 +14491,7 @@ var LEVEL_CONFIG5 = {
 };
 var level2_default2 = LEVEL_CONFIG5;
 
-// levels/mobile/level3.js
+// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/levels/mobile/level3.js
 var LEVEL_CONFIG6 = {
   "levelNumber": 3,
   "levelName": "level3",
@@ -12523,7 +14568,7 @@ var LEVEL_CONFIG6 = {
 };
 var level3_default2 = LEVEL_CONFIG6;
 
-// levels/vr/level1.js
+// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/levels/vr/level1.js
 var LEVEL_CONFIG7 = {
   "levelNumber": 1,
   "levelName": "level1",
@@ -12589,7 +14634,7 @@ var LEVEL_CONFIG7 = {
 };
 var level1_default3 = LEVEL_CONFIG7;
 
-// levels/vr/level2.js
+// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/levels/vr/level2.js
 var LEVEL_CONFIG8 = {
   "levelNumber": 2,
   "levelName": "level2",
@@ -12653,7 +14698,7 @@ var LEVEL_CONFIG8 = {
 };
 var level2_default3 = LEVEL_CONFIG8;
 
-// levels/vr/level3.js
+// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/levels/vr/level3.js
 var LEVEL_CONFIG9 = {
   "levelNumber": 3,
   "levelName": "level3",
@@ -12717,7 +14762,7 @@ var LEVEL_CONFIG9 = {
 };
 var level3_default3 = LEVEL_CONFIG9;
 
-// levels/ar/level1.js
+// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/levels/ar/level1.js
 var LEVEL_CONFIG10 = {
   "levelNumber": 1,
   "levelName": "level1",
@@ -12783,7 +14828,7 @@ var LEVEL_CONFIG10 = {
 };
 var level1_default4 = LEVEL_CONFIG10;
 
-// levels/ar/level2.js
+// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/levels/ar/level2.js
 var LEVEL_CONFIG11 = {
   "levelNumber": 2,
   "levelName": "level2",
@@ -12847,7 +14892,7 @@ var LEVEL_CONFIG11 = {
 };
 var level2_default4 = LEVEL_CONFIG11;
 
-// levels/ar/level3.js
+// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/levels/ar/level3.js
 var LEVEL_CONFIG12 = {
   "levelNumber": 3,
   "levelName": "level3",
@@ -12911,7 +14956,7 @@ var LEVEL_CONFIG12 = {
 };
 var level3_default4 = LEVEL_CONFIG12;
 
-// pools/pool_level2_desktop.js
+// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/pools/pool_level2_desktop.js
 var pool_level2_desktop_exports = {};
 __export(pool_level2_desktop_exports, {
   POOL_CONFIG: () => POOL_CONFIG2,
@@ -12961,7 +15006,7 @@ function createLevelPool2(scene, assets, options = {}) {
 }
 var pool_level2_desktop_default = createLevelPool2;
 
-// pools/pool_level3_desktop.js
+// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/pools/pool_level3_desktop.js
 var pool_level3_desktop_exports = {};
 __export(pool_level3_desktop_exports, {
   POOL_CONFIG: () => POOL_CONFIG3,
@@ -13011,7 +15056,7 @@ function createLevelPool3(scene, assets, options = {}) {
 }
 var pool_level3_desktop_default = createLevelPool3;
 
-// pools/pool_level1_mobile.js
+// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/pools/pool_level1_mobile.js
 var pool_level1_mobile_exports = {};
 __export(pool_level1_mobile_exports, {
   POOL_CONFIG: () => POOL_CONFIG4,
@@ -13063,7 +15108,7 @@ function createLevelPool4(scene, assets, options = {}) {
 }
 var pool_level1_mobile_default = createLevelPool4;
 
-// pools/pool_level2_mobile.js
+// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/pools/pool_level2_mobile.js
 var pool_level2_mobile_exports = {};
 __export(pool_level2_mobile_exports, {
   POOL_CONFIG: () => POOL_CONFIG5,
@@ -13113,7 +15158,7 @@ function createLevelPool5(scene, assets, options = {}) {
 }
 var pool_level2_mobile_default = createLevelPool5;
 
-// pools/pool_level3_mobile.js
+// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/pools/pool_level3_mobile.js
 var pool_level3_mobile_exports = {};
 __export(pool_level3_mobile_exports, {
   POOL_CONFIG: () => POOL_CONFIG6,
@@ -13163,7 +15208,7 @@ function createLevelPool6(scene, assets, options = {}) {
 }
 var pool_level3_mobile_default = createLevelPool6;
 
-// pools/pool_level1_vr.js
+// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/pools/pool_level1_vr.js
 var pool_level1_vr_exports = {};
 __export(pool_level1_vr_exports, {
   POOL_CONFIG: () => POOL_CONFIG7,
@@ -13215,7 +15260,7 @@ function createLevelPool7(scene, assets, options = {}) {
 }
 var pool_level1_vr_default = createLevelPool7;
 
-// pools/pool_level2_vr.js
+// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/pools/pool_level2_vr.js
 var pool_level2_vr_exports = {};
 __export(pool_level2_vr_exports, {
   POOL_CONFIG: () => POOL_CONFIG8,
@@ -13265,7 +15310,7 @@ function createLevelPool8(scene, assets, options = {}) {
 }
 var pool_level2_vr_default = createLevelPool8;
 
-// pools/pool_level3_vr.js
+// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/pools/pool_level3_vr.js
 var pool_level3_vr_exports = {};
 __export(pool_level3_vr_exports, {
   POOL_CONFIG: () => POOL_CONFIG9,
@@ -13315,7 +15360,7 @@ function createLevelPool9(scene, assets, options = {}) {
 }
 var pool_level3_vr_default = createLevelPool9;
 
-// pools/pool_level1_ar.js
+// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/pools/pool_level1_ar.js
 var pool_level1_ar_exports = {};
 __export(pool_level1_ar_exports, {
   POOL_CONFIG: () => POOL_CONFIG10,
@@ -13367,7 +15412,7 @@ function createLevelPool10(scene, assets, options = {}) {
 }
 var pool_level1_ar_default = createLevelPool10;
 
-// pools/pool_level2_ar.js
+// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/pools/pool_level2_ar.js
 var pool_level2_ar_exports = {};
 __export(pool_level2_ar_exports, {
   POOL_CONFIG: () => POOL_CONFIG11,
@@ -13417,7 +15462,7 @@ function createLevelPool11(scene, assets, options = {}) {
 }
 var pool_level2_ar_default = createLevelPool11;
 
-// pools/pool_level3_ar.js
+// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/pools/pool_level3_ar.js
 var pool_level3_ar_exports = {};
 __export(pool_level3_ar_exports, {
   POOL_CONFIG: () => POOL_CONFIG12,
@@ -13467,7 +15512,7 @@ function createLevelPool12(scene, assets, options = {}) {
 }
 var pool_level3_ar_default = createLevelPool12;
 
-// src/deviceRegistry.ts
+// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/src/deviceRegistry.ts
 var VALID_DEVICES = /* @__PURE__ */ new Set(["desktop", "mobile", "vr", "ar"]);
 var LEVELS_BY_DEVICE = {
   desktop: {
@@ -13556,7 +15601,7 @@ async function detectDeviceType() {
   return "desktop";
 }
 
-// src/main.ts
+// ../../updated_html_js_0/calmchessgames_frontend/vectorbreach/src/main.ts
 var booted = false;
 async function bootstrapVectorBreach(bootConfig) {
   if (booted) return;

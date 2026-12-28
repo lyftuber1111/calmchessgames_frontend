@@ -1,21 +1,28 @@
 import * as THREE from 'three';
+import { Reflector } from 'three/addons/objects/Reflector.js';
 import { GameAssets } from './assets';
 import { MegastructureSkyline } from './megastructures';
-import { createWormholeMaterial } from './shaders';
+import {
+  createPortalHazeMaterial,
+  createVolumetricShaftMaterial,
+  createWormholeMaterial,
+} from './shaders';
 import { createCurveFrame, CurveFrame, TrenchCurve } from './trenchCurve';
 import {
   ALL_SEGMENT_TYPES,
   createSharedTrenchMaterials,
   ModularTrenchSegment,
+  SECTOR_META,
   SEG_LEN,
   SegmentType,
   SharedTrenchMaterials,
   TRENCH_HALF_H,
   TRENCH_HALF_W,
+  VisualSectorId,
 } from './trenchSegments';
 
-export { TRENCH_HALF_H, TRENCH_HALF_W, SEG_LEN };
-export type { CurveFrame, SegmentType };
+export { TRENCH_HALF_H, TRENCH_HALF_W, SEG_LEN, SECTOR_META };
+export type { CurveFrame, SegmentType, VisualSectorId };
 
 import { EnvironmentPoolLike, LevelAtmosphere } from './types';
 
@@ -42,6 +49,14 @@ export class TrenchEnvironment {
   private readonly starField: THREE.Points;
   private readonly wormholeRings: THREE.Mesh[] = [];
   private readonly wormholeLight: THREE.PointLight;
+  private readonly volumetricShafts: THREE.Mesh[] = [];
+  private readonly volumetricMat: THREE.ShaderMaterial;
+  private readonly hazePlanes: THREE.Mesh[] = [];
+  private readonly hazeMat: THREE.ShaderMaterial;
+  private readonly planarReflector: Reflector | null = null;
+  private readonly warpStreaksGroup = new THREE.Group();
+  private readonly warpStreaksMat: THREE.MeshBasicMaterial;
+  private readonly isDesktopQuality: boolean;
   private readonly mats: SharedTrenchMaterials;
 
   private envPool: EnvironmentPoolLike | null = null;
@@ -54,9 +69,11 @@ export class TrenchEnvironment {
   private travelS = 0;
   private nextSpawnS = -SEG_LEN;
   private seqIndex = 0;
-  private lastPickedType: SegmentType = 'open_canyon';
+  private lastPickedType: SegmentType = 'data_trench';
   private sameTypeRun = 0;
   private surgeIntensity = 0;
+  private currentSector: VisualSectorId = 1;
+  private warpIntensity = 0;
 
   // Curated opening showcase so players immediately see all 5 modular segment types
   private readonly openingSequence: SegmentType[] = [
@@ -85,6 +102,7 @@ export class TrenchEnvironment {
       activeSegmentCount?: number;
       poolPerType?: number;
       speedScale?: number;
+      deviceType?: string;
     }
   ) {
     this.mats = createSharedTrenchMaterials(assets);
@@ -92,16 +110,16 @@ export class TrenchEnvironment {
     this.activeSegmentCount = options?.activeSegmentCount ?? 9;
     this.poolPerType = options?.poolPerType ?? 3;
     this.speedScale = options?.speedScale ?? 1.0;
+    this.isDesktopQuality = (options?.deviceType ?? 'desktop') === 'desktop';
 
-    // Spherical synthwave starfield dome visible above canyons, bridges, ribs, and monoliths
-    const starCount = 900;
+    // Full spherical starfield dome (including deep starry abyss below the track for Sector 4)
+    const starCount = 1200;
     const starPos = new Float32Array(starCount * 3);
     const starCols = new Float32Array(starCount * 3);
     for (let i = 0; i < starCount; i++) {
-      // Distribute across upper & side sky hemisphere at radius 265..325 (behind distant megastructures)
       const theta = Math.random() * Math.PI * 2;
-      const phi = Math.acos(THREE.MathUtils.clamp(Math.random() * 1.18 - 0.18, -1, 1));
-      const r = 265 + Math.random() * 60;
+      const phi = Math.acos(THREE.MathUtils.clamp(Math.random() * 2.0 - 1.0, -1, 1));
+      const r = 255 + Math.random() * 70;
       starPos[i * 3] = r * Math.sin(phi) * Math.cos(theta);
       starPos[i * 3 + 1] = r * Math.cos(phi);
       starPos[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
@@ -162,6 +180,121 @@ export class TrenchEnvironment {
     this.wormholeLight = new THREE.PointLight(0x9d4edd, 28, 120, 1.5);
     this.wormholeLight.position.set(0, 1.0, 12);
     this.wormholeGroup.add(this.wormholeLight);
+
+    // Volumetric light shafts streaming out of the distant portal so enemies emerge as backlit silhouettes
+    this.volumetricMat = createVolumetricShaftMaterial();
+    const shaftSpecs = [
+      { rTop: 5.5, rBot: 17.5, len: 68, z: 34, rotZ: 0 },
+      { rTop: 3.4, rBot: 12.0, len: 54, z: 27, rotZ: 0.9 },
+    ];
+    for (const spec of shaftSpecs) {
+      const coneGeo = new THREE.CylinderGeometry(spec.rTop, spec.rBot, spec.len, 24, 1, true);
+      coneGeo.rotateX(Math.PI * 0.5);
+      const shaft = new THREE.Mesh(coneGeo, this.volumetricMat);
+      shaft.position.set(0, 0.3, spec.z);
+      shaft.rotation.z = spec.rotZ;
+      shaft.frustumCulled = false;
+      this.volumetricShafts.push(shaft);
+      this.wormholeGroup.add(shaft);
+    }
+
+    // Layered glowing portal haze planes (richer multi-layer depth on desktop, lightweight single layer on mobile)
+    this.hazeMat = createPortalHazeMaterial();
+    const hazeDepths = this.isDesktopQuality ? [12, 30, 52] : [18];
+    for (const hz of hazeDepths) {
+      const plane = new THREE.Mesh(new THREE.PlaneGeometry(34, 24), this.hazeMat);
+      plane.position.set(0, 0.2, hz);
+      plane.frustumCulled = false;
+      this.hazePlanes.push(plane);
+      this.wormholeGroup.add(plane);
+    }
+
+    // Real-time planar mirror floor reflection on Desktop (mobile uses fast shader glossy highlights)
+    if (this.isDesktopQuality) {
+      const reflGeo = new THREE.PlaneGeometry(TRENCH_HALF_W * 1.92, 54);
+      const customReflectorShader = {
+        name: 'VectorBreachWetFloorReflector',
+        uniforms: {
+          color: { value: null },
+          tDiffuse: { value: null },
+          textureMatrix: { value: null },
+        },
+        vertexShader: /* glsl */ `
+          uniform mat4 textureMatrix;
+          varying vec4 vUv;
+          varying vec2 vPlaneUv;
+          void main() {
+            vPlaneUv = uv;
+            vUv = textureMatrix * vec4( position, 1.0 );
+            gl_Position = projectionMatrix * modelViewMatrix * vec4( position, 1.0 );
+          }
+        `,
+        fragmentShader: /* glsl */ `
+          uniform vec3 color;
+          uniform sampler2D tDiffuse;
+          varying vec4 vUv;
+          varying vec2 vPlaneUv;
+          void main() {
+            vec4 base = texture2DProj( tDiffuse, vUv );
+            // Smooth edge feathering so the wet reflection melts invisibly into curved trench deck
+            float edgeX = smoothstep(0.0, 0.14, vPlaneUv.x) * (1.0 - smoothstep(0.86, 1.0, vPlaneUv.x));
+            float edgeZ = smoothstep(0.0, 0.18, vPlaneUv.y) * (1.0 - smoothstep(0.65, 1.0, vPlaneUv.y));
+            // Emphasize bright overhead neon ribs, magenta gates, plasma lances, and explosions
+            float luma = dot(base.rgb, vec3(0.299, 0.587, 0.114));
+            float mask = edgeX * edgeZ * (0.16 + smoothstep(0.22, 0.88, luma) * 0.28);
+            gl_FragColor = vec4( base.rgb * color * 0.92, clamp(mask, 0.0, 0.36) );
+          }
+        `,
+      };
+      this.planarReflector = new Reflector(reflGeo, {
+        clipBias: 0.003,
+        textureWidth: 512,
+        textureHeight: 512,
+        color: 0x7ba8dc,
+        shader: customReflectorShader,
+      });
+      const rMat = this.planarReflector.material as THREE.ShaderMaterial;
+      rMat.transparent = true;
+      rMat.depthWrite = false;
+      rMat.blending = THREE.AdditiveBlending;
+      this.planarReflector.rotation.x = -Math.PI * 0.5;
+      this.planarReflector.position.set(0, -TRENCH_HALF_H + 0.04, -30);
+      this.planarReflector.renderOrder = 2;
+      this.planarReflector.frustumCulled = false;
+      this.group.add(this.planarReflector);
+    }
+
+    // Hyper-warp streaking light tunnel for between-wave portal warp transitions
+    this.warpStreaksMat = new THREE.MeshBasicMaterial({
+      color: 0x80f8ff,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const streakGeo = new THREE.BoxGeometry(0.08, 0.08, 16.0);
+    for (let i = 0; i < 84; i++) {
+      const ang = (i / 84) * Math.PI * 2 + (i % 5) * 0.14;
+      const rad = 3.2 + (i % 7) * 1.35;
+      const m = new THREE.Mesh(
+        streakGeo,
+        i % 3 === 0
+          ? new THREE.MeshBasicMaterial({
+              color: 0xff2eb0,
+              transparent: true,
+              opacity: 0,
+              blending: THREE.AdditiveBlending,
+              depthWrite: false,
+            })
+          : this.warpStreaksMat
+      );
+      m.position.set(Math.cos(ang) * rad, Math.sin(ang) * (rad * 0.72), -10 - (i * 1.8) % 115);
+      m.frustumCulled = false;
+      this.warpStreaksGroup.add(m);
+    }
+    this.warpStreaksGroup.visible = false;
+    this.group.add(this.warpStreaksGroup);
+
     this.group.add(this.wormholeGroup);
 
     if (options?.environmentPool) {
@@ -221,37 +354,75 @@ export class TrenchEnvironment {
   }
 
   private pickNextSegmentType(): SegmentType {
-    if (!this.envPool) return 'open_canyon';
+    if (!this.envPool) return 'data_trench';
 
-    if (this.seqIndex < this.openingSequence.length) {
-      const chosen = this.openingSequence[this.seqIndex++];
-      if (this.envPool.hasFreeTrenchSegment(chosen)) {
-        this.lastPickedType = chosen;
-        this.sameTypeRun = 1;
-        return chosen;
-      }
-    }
+    const meta = SECTOR_META[this.currentSector];
+    const primary = meta.primaryType;
+    const secondary = meta.secondaryType;
 
-    // Procedural architectural pacing: occasionally pair 2 matching segments, then switch
-    const canRepeat = this.sameTypeRun < 2 && Math.random() < 0.25;
-    if (canRepeat && this.envPool.hasFreeTrenchSegment(this.lastPickedType)) {
+    // Strongly favor the active visual sector's signature 3D architecture
+    if (this.envPool.hasFreeTrenchSegment(primary) && (this.sameTypeRun < 3 || Math.random() < 0.75)) {
+      this.lastPickedType = primary;
       this.sameTypeRun++;
-      return this.lastPickedType;
+      return primary;
+    }
+    if (this.envPool.hasFreeTrenchSegment(secondary)) {
+      this.lastPickedType = secondary;
+      this.sameTypeRun = 0;
+      return secondary;
     }
 
-    // Pick among other types that currently have an idle pooled instance
     const candidates = ALL_SEGMENT_TYPES.filter(
       (t) => t !== this.lastPickedType && this.envPool!.hasFreeTrenchSegment(t)
     );
-
     const chosen =
       candidates.length > 0
         ? candidates[Math.floor(Math.random() * candidates.length)]
-        : ALL_SEGMENT_TYPES.find((t) => this.envPool!.hasFreeTrenchSegment(t)) ?? 'open_canyon';
+        : ALL_SEGMENT_TYPES.find((t) => this.envPool!.hasFreeTrenchSegment(t)) ?? 'data_trench';
 
     this.lastPickedType = chosen;
     this.sameTypeRun = 1;
     return chosen;
+  }
+
+  getSector(): VisualSectorId {
+    return this.currentSector;
+  }
+
+  getSectorName(): string {
+    return SECTOR_META[this.currentSector].name;
+  }
+
+  /**
+   * Switches active visual sector (1..4) and immediately re-materializes the upcoming
+   * corridor segments ahead while triggering the portal hyper-warp surge.
+   */
+  setSector(sector: VisualSectorId, triggerWarp = true): void {
+    this.currentSector = sector;
+    this.sameTypeRun = 0;
+
+    // Disable planar floor reflection over Sector 4's open starry abyss so the abyss shines underneath!
+    if (this.planarReflector) {
+      this.planarReflector.visible = sector !== 4;
+    }
+
+    // Re-materialize far/mid segments ahead into the new sector immediately so warp arrival looks dramatic
+    if (this.envPool && this.activeSegments.length > 2) {
+      while (this.activeSegments.length > 2) {
+        const tail = this.activeSegments.pop()!;
+        this.envPool.releaseTrenchSegment(tail);
+      }
+      const lastKept = this.activeSegments[this.activeSegments.length - 1];
+      this.nextSpawnS = lastKept ? lastKept.sEnd : Math.floor(this.travelS / SEG_LEN) * SEG_LEN;
+      while (this.activeSegments.length < this.activeSegmentCount) {
+        this.spawnNextSegment();
+      }
+    }
+
+    if (triggerWarp) {
+      this.warpIntensity = 1.0;
+      this.triggerWormholeSurge();
+    }
   }
 
   private spawnNextSegment(): void {
@@ -348,11 +519,23 @@ export class TrenchEnvironment {
     }
   }
 
-  update(dt: number, elapsed: number, waveIntensity: number): void {
+  update(dt: number, elapsed: number, waveIntensity: number, beatPulse = 0): void {
     this.surgeIntensity = Math.max(0, this.surgeIntensity - dt * 1.4);
     this.wormholeMat.uniforms.uTime.value = elapsed;
-    this.wormholeMat.uniforms.uSurge.value = this.surgeIntensity;
-    this.wormholeLight.intensity = 24 + this.surgeIntensity * 45 + Math.sin(elapsed * 4.5) * 6;
+    this.wormholeMat.uniforms.uSurge.value = this.surgeIntensity + beatPulse * 0.45;
+    this.wormholeLight.intensity =
+      26 + this.surgeIntensity * 48 + beatPulse * 24 + Math.sin(elapsed * 4.5) * 6;
+
+    // Update volumetric light shafts & backlit portal haze
+    this.volumetricMat.uniforms.uTime.value = elapsed;
+    this.volumetricMat.uniforms.uSurge.value = this.surgeIntensity;
+    this.volumetricMat.uniforms.uBeat.value = beatPulse;
+    this.volumetricShafts.forEach((s, idx) => {
+      s.rotation.z += dt * (idx === 0 ? 0.14 : -0.22);
+    });
+    this.hazeMat.uniforms.uTime.value = elapsed;
+    this.hazeMat.uniforms.uIntensity.value = 0.85 + this.surgeIntensity * 0.6 + beatPulse * 0.35;
+    this.mats.empUniforms.uBeatPulse.value = beatPulse;
 
     // Rotate wormhole orbital rings
     this.wormholeRings.forEach((ring, idx) => {
@@ -363,9 +546,28 @@ export class TrenchEnvironment {
       ring.scale.setScalar(s);
     });
 
-    // Advance smoothly along the endless 3D curved trench
-    const speed = (19 + waveIntensity * 8.5) * this.speedScale;
+    // Advance smoothly along the endless 3D curved trench (accelerating sharply during portal hyper-warp!)
+    this.warpIntensity = Math.max(0, this.warpIntensity - dt * 0.72);
+    const warpMult = 1.0 + this.warpIntensity * 2.8;
+    const speed = (19 + waveIntensity * 8.5) * this.speedScale * warpMult;
     this.travelS += dt * speed;
+
+    // Animate hyper-warp streaking light lines rushing past the camera
+    if (this.warpIntensity > 0.02) {
+      this.warpStreaksGroup.visible = true;
+      const op = Math.min(0.88, this.warpIntensity * 1.15);
+      this.warpStreaksMat.opacity = op;
+      for (const child of this.warpStreaksGroup.children) {
+        const m = child as THREE.Mesh;
+        m.position.z += dt * (110 + this.warpIntensity * 140);
+        if (m.position.z > 8) m.position.z -= 122;
+        if (m.material !== this.warpStreaksMat) {
+          (m.material as THREE.MeshBasicMaterial).opacity = op * 0.85;
+        }
+      }
+    } else if (this.warpStreaksGroup.visible) {
+      this.warpStreaksGroup.visible = false;
+    }
 
     // Recycle segments that have passed cleanly behind the camera (out of FOV) back to EnvironmentPool at y = -10000
     while (

@@ -407,16 +407,74 @@ export class ProjectilePool {
     this.preloaded = false;
 
     const palette = poolConfig.projectilePalette || {};
-    this.playerBoltGeo = new THREE.CylinderGeometry(0.08, 0.08, 2.2, 8);
-    this.playerBoltGeo.rotateX(Math.PI / 2);
-    this.playerBoltMat = new THREE.MeshBasicMaterial({ color: palette.playerBolt ?? 0x00f0ff });
-    this.parryBoltMat = new THREE.MeshBasicMaterial({ color: palette.parryBolt ?? 0x00f5ff });
-    this.enemyBoltGeo = new THREE.SphereGeometry(0.3, 12, 12);
-    this.enemyBoltMat = new THREE.MeshBasicMaterial({ color: palette.enemyBolt ?? 0xff1eff });
+    // Sleek 3D Player Plasma Lance geometries (tapered spearhead + glowing core + tapered wake)
+    this.playerLanceTipGeo = new THREE.ConeGeometry(0.085, 0.75, 6);
+    this.playerLanceTipGeo.rotateX(-Math.PI / 2);
+    this.playerLanceCoreGeo = new THREE.CylinderGeometry(0.055, 0.022, 1.95, 6);
+    this.playerLanceCoreGeo.rotateX(Math.PI / 2);
+    this.playerLanceWakeGeo = new THREE.ConeGeometry(0.11, 2.4, 6, 1, true);
+    this.playerLanceWakeGeo.rotateX(Math.PI / 2);
+
+    this.playerBoltMat = new THREE.MeshStandardMaterial({
+      color: 0xd8ffff,
+      emissive: palette.playerBolt ?? 0x00f0ff,
+      emissiveIntensity: 2.3,
+      roughness: 0.15,
+      metalness: 0.1,
+    });
+    this.playerWakeMat = new THREE.MeshBasicMaterial({
+      color: palette.playerBolt ?? 0x00d4ff,
+      transparent: true,
+      opacity: 0.42,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    this.parryBoltMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      emissive: palette.parryBolt ?? 0x00f8ff,
+      emissiveIntensity: 2.8,
+      roughness: 0.1,
+      metalness: 0.1,
+    });
+
+    // True 3D Enemy Unstable Energy Core + Orthogonal Spinning Magenta Wireframe Rings
+    this.enemyCoreGeo = new THREE.IcosahedronGeometry(0.26, 0);
+    this.enemyCoreMat = new THREE.MeshStandardMaterial({
+      color: 0xffd0f5,
+      emissive: palette.enemyBolt ?? 0xff1e8a,
+      emissiveIntensity: 2.4,
+      roughness: 0.2,
+      metalness: 0.25,
+    });
+    this.enemyWireRingGeo = new THREE.TorusGeometry(0.42, 0.028, 6, 14);
+    this.enemyWireRingMat = new THREE.MeshBasicMaterial({
+      color: 0xff2eb0,
+      wireframe: true,
+      transparent: true,
+      opacity: 0.95,
+    });
+    this.enemyWireOuterGeo = new THREE.TorusGeometry(0.54, 0.022, 5, 12);
+    this.enemyWireOuterMat = new THREE.MeshBasicMaterial({
+      color: 0xff70d9,
+      wireframe: true,
+      transparent: true,
+      opacity: 0.82,
+    });
+
     this.enemyRingOuterGeo = new THREE.TorusGeometry(0.62, 0.11, 10, 28);
     this.enemyRingInnerGeo = new THREE.TorusGeometry(0.62, 0.045, 8, 24);
-    this.enemyRingOuterMat = new THREE.MeshBasicMaterial({ color: palette.enemyRingOuter ?? 0xff1eff });
-    this.enemyRingInnerMat = new THREE.MeshBasicMaterial({ color: palette.enemyRingInner ?? 0xffd0ff });
+    this.enemyRingOuterMat = new THREE.MeshStandardMaterial({
+      color: 0x3b0b2e,
+      emissive: palette.enemyRingOuter ?? 0xff1e8a,
+      emissiveIntensity: 1.9,
+      roughness: 0.22,
+      metalness: 0.65,
+    });
+    this.enemyRingInnerMat = new THREE.MeshBasicMaterial({
+      color: palette.enemyRingInner ?? 0xffb8f2,
+      wireframe: true,
+    });
     this.timingRingGeo = new THREE.RingGeometry(0.935, 1.0, 48);
     this.superBeamCoreGeo = new THREE.CylinderGeometry(0.055, 0.055, 1.0, 10);
     this.superBeamCoreGeo.rotateX(Math.PI / 2);
@@ -496,19 +554,37 @@ export class ProjectilePool {
     let obj;
     if (kind === 'enemyRing') {
       const group = new THREE.Group();
-      group.add(new THREE.Mesh(this.enemyRingOuterGeo, this.enemyRingOuterMat));
-      group.add(new THREE.Mesh(this.enemyRingInnerGeo, this.enemyRingInnerMat));
+      const outer = new THREE.Mesh(this.enemyRingOuterGeo, this.enemyRingOuterMat);
+      const inner = new THREE.Mesh(this.enemyRingInnerGeo, this.enemyRingInnerMat);
+      const wire = new THREE.Mesh(this.enemyWireOuterGeo, this.enemyWireOuterMat);
+      wire.scale.setScalar(1.35);
+      group.add(outer, inner, wire);
+      group.userData.wireRings = [inner, wire];
+      obj = group;
+    } else if (kind === 'enemyBolt') {
+      // Pulsing 3D unstable energy core wrapped in orthogonal spinning magenta wireframe rings
+      const group = new THREE.Group();
+      const core = new THREE.Mesh(this.enemyCoreGeo, this.enemyCoreMat);
+      const ringA = new THREE.Mesh(this.enemyWireRingGeo, this.enemyWireRingMat);
+      const ringB = new THREE.Mesh(this.enemyWireOuterGeo, this.enemyWireOuterMat);
+      ringB.rotation.x = Math.PI * 0.5;
+      ringB.rotation.y = Math.PI * 0.25;
+      group.add(core, ringA, ringB);
+      group.userData.coreMesh = core;
+      group.userData.wireRings = [ringA, ringB];
       obj = group;
     } else {
-      let geo = this.playerBoltGeo;
-      let mat = this.playerBoltMat;
-      if (kind === 'parryBolt') {
-        mat = this.parryBoltMat;
-      } else if (kind === 'enemyBolt') {
-        geo = this.enemyBoltGeo;
-        mat = this.enemyBoltMat;
-      }
-      obj = new THREE.Mesh(geo, mat);
+      // Sleek 3D Plasma Lance with tapered spearhead & tapered wake trail
+      const group = new THREE.Group();
+      const mat = kind === 'parryBolt' ? this.parryBoltMat : this.playerBoltMat;
+      const tip = new THREE.Mesh(this.playerLanceTipGeo, mat);
+      tip.position.z = 0.85;
+      const core = new THREE.Mesh(this.playerLanceCoreGeo, mat);
+      core.position.z = -0.15;
+      const wake = new THREE.Mesh(this.playerLanceWakeGeo, this.playerWakeMat);
+      wake.position.z = -0.95;
+      group.add(tip, core, wake);
+      obj = group;
     }
     this._parkObj(obj);
     this.scene.add(obj);

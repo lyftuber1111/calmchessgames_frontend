@@ -49,6 +49,13 @@ export interface TouchZoneVisualState {
   aimFiring?: boolean;
 }
 
+export interface UpgradeCardDef {
+  id: 'prism_split' | 'parry_nova' | 'seeker_micro' | 'aegis_repair' | 'emp_chain';
+  name: string;
+  desc: string;
+  tag: string;
+}
+
 export class HudController {
   private rootEl = document.getElementById('game-root')!;
   private visorFx = document.getElementById('visor-fx')!;
@@ -71,6 +78,9 @@ export class HudController {
   private titleScreen = document.getElementById('screen-title')!;
   private pauseScreen = document.getElementById('screen-pause')!;
   private gameOverScreen = document.getElementById('screen-gameover')!;
+  private draftScreen = document.getElementById('screen-upgrade-draft');
+  private draftCardsContainer = document.getElementById('draft-cards-container');
+  private draftTimerBar = document.getElementById('draft-timer-bar');
 
   private hullVal = document.getElementById('hud-hull-val')!;
   private hullBar = document.getElementById('hud-hull-bar')!;
@@ -95,6 +105,12 @@ export class HudController {
 
   private titleBest = document.getElementById('title-best-score')!;
   private muteBtn = document.getElementById('btn-mute')!;
+  private musicToggleBtn = document.getElementById('btn-music-toggle');
+  private aimAssistBtn = document.getElementById('btn-aim-assist');
+  private sensInput = document.getElementById('input-sens') as HTMLInputElement | null;
+  private sensLabel = document.getElementById('lbl-sens');
+  private fullscreenMenuBtn = document.getElementById('btn-fullscreen-menu');
+  private hostilesBar = document.getElementById('hud-hostiles-bar');
   private tiltBtn = document.getElementById('btn-tilt')!;
   private titleMuteBtn = document.getElementById('btn-title-mute')!;
 
@@ -122,6 +138,10 @@ export class HudController {
     onPause: () => void;
     onResume: () => void;
     onToggleMute: () => void;
+    onToggleMusic?: () => void;
+    onToggleAimAssist?: () => void;
+    onChangeSensitivity?: (val: number) => void;
+    onToggleFullscreen?: () => void;
     onToggleTilt: () => void;
     onTouchParryStart?: () => void;
     onTouchParryEnd?: () => void;
@@ -158,6 +178,24 @@ export class HudController {
     this.titleMuteBtn.addEventListener('click', (e) => {
       e.stopPropagation();
       callbacks.onToggleMute();
+    });
+    this.musicToggleBtn?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      callbacks.onToggleMusic?.();
+    });
+    this.aimAssistBtn?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      callbacks.onToggleAimAssist?.();
+    });
+    this.sensInput?.addEventListener('input', (e) => {
+      e.stopPropagation();
+      const v = parseFloat(this.sensInput!.value) || 1.0;
+      if (this.sensLabel) this.sensLabel.textContent = `${v.toFixed(1)}x`;
+      callbacks.onChangeSensitivity?.(v);
+    });
+    this.fullscreenMenuBtn?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      callbacks.onToggleFullscreen?.();
     });
 
     if (this.touchParryBtn) {
@@ -360,6 +398,38 @@ export class HudController {
     }
   }
 
+  showUpgradeDraft(cards: UpgradeCardDef[], onSelect: (idx: number) => void): void {
+    if (!this.draftScreen || !this.draftCardsContainer) return;
+    this.draftCardsContainer.innerHTML = '';
+    cards.forEach((card, idx) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'upgrade-card';
+      btn.innerHTML = `
+        <span class="upgrade-key-badge">[${idx + 1}]</span>
+        <div class="upgrade-card-name">${card.name}</div>
+        <div class="upgrade-card-desc">${card.desc}</div>
+        <div class="upgrade-card-tag">${card.tag}</div>
+      `;
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        onSelect(idx);
+      });
+      this.draftCardsContainer!.appendChild(btn);
+    });
+    this.draftScreen.classList.remove('hidden');
+  }
+
+  updateUpgradeDraftTimer(fraction: number): void {
+    if (!this.draftTimerBar) return;
+    const pct = Math.max(0, Math.min(100, fraction * 100));
+    this.draftTimerBar.style.width = `${pct}%`;
+  }
+
+  hideUpgradeDraft(): void {
+    this.draftScreen?.classList.add('hidden');
+  }
+
   setTouchMode(isTouch: boolean): void {
     this.rootEl.classList.toggle('touch-mode', isTouch);
   }
@@ -399,6 +469,10 @@ export class HudController {
     this.threatLabel.textContent = state.bossActive
       ? 'SECTOR BOSS'
       : `HOSTILES: ${state.enemiesRemaining}`;
+    if (this.hostilesBar) {
+      const pct = state.bossActive ? 100 : Math.min(100, state.enemiesRemaining * 10);
+      this.hostilesBar.style.width = `${Math.max(4, pct)}%`;
+    }
 
     this.scoreEl.textContent = state.score.toLocaleString('en-US').padStart(6, '0');
     this.multEl.textContent = state.multiplier >= 8 ? '8x MAX' : `${state.multiplier}x`;

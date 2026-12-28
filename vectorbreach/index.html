@@ -1066,6 +1066,234 @@
       .best-badge { margin-bottom: 8px; }
       .controls-grid { margin-bottom: 12px; }
     }
+
+    /* Tactile semi-transparent cyan & magenta curved arc mobile thumb buttons */
+    .touch-action-btn.parry-btn {
+      border-radius: 56% 18% 52% 48% / 48% 22% 52% 56%;
+      background: radial-gradient(circle at 35% 35%, rgba(0, 240, 255, 0.34), rgba(6, 22, 46, 0.56));
+      border: 2px solid rgba(0, 240, 255, 0.78);
+      box-shadow: 0 0 20px rgba(0, 240, 255, 0.32), inset 0 0 12px rgba(0, 240, 255, 0.22);
+      backdrop-filter: blur(4px);
+    }
+    .touch-action-btn.emp-btn {
+      border-radius: 52% 48% 18% 56% / 56% 48% 22% 52%;
+      background: radial-gradient(circle at 35% 35%, rgba(255, 30, 138, 0.34), rgba(34, 8, 36, 0.56));
+      border: 2px solid rgba(255, 30, 138, 0.78);
+      box-shadow: 0 0 20px rgba(255, 30, 138, 0.32), inset 0 0 12px rgba(255, 30, 138, 0.22);
+      backdrop-filter: blur(4px);
+    }
+    @media (orientation: portrait) {
+      .touch-zone-pad.aim-pad { right: 16px; top: auto; bottom: 112px; }
+      .touch-zone-pad.move-pad { left: 16px; bottom: 26px; }
+      .touch-action-btns { right: 16px; bottom: 24px; flex-direction: row; }
+    }
+    @media (orientation: landscape) and (pointer: coarse) {
+      .touch-zone-pad.aim-pad { right: 118px; top: auto; bottom: 22px; }
+      .touch-zone-pad.move-pad { left: 22px; bottom: 22px; }
+      .touch-action-btns { right: 20px; bottom: 22px; flex-direction: column; }
+    }
+
+    /* Between-Wave Holographic Upgrade Draft */
+    #screen-upgrade-draft {
+      position: absolute;
+      inset: 0;
+      z-index: 42;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      background: radial-gradient(circle at 50% 45%, rgba(8, 22, 52, 0.56), rgba(4, 8, 22, 0.78));
+      backdrop-filter: blur(5px);
+      pointer-events: auto;
+    }
+    #screen-upgrade-draft.hidden { display: none; }
+    .draft-header {
+      text-align: center;
+      margin-bottom: 18px;
+    }
+    .draft-kicker {
+      font-family: 'ChakraPetch', sans-serif;
+      font-size: 13px;
+      letter-spacing: 3.5px;
+      color: var(--cyan);
+      text-transform: uppercase;
+    }
+    .draft-title {
+      font-family: 'Audiowide', sans-serif;
+      font-size: clamp(22px, 3vw, 34px);
+      color: #fff;
+      text-shadow: 0 0 18px rgba(0, 240, 255, 0.65);
+      margin: 4px 0 8px;
+    }
+    .draft-timer-track {
+      width: min(440px, 80vw);
+      height: 6px;
+      background: rgba(255, 255, 255, 0.14);
+      border-radius: 999px;
+      overflow: hidden;
+      margin: 0 auto;
+    }
+    .draft-timer-fill {
+      height: 100%;
+      width: 100%;
+      background: linear-gradient(90deg, var(--pink), var(--cyan));
+      box-shadow: 0 0 12px var(--cyan);
+      transition: width 0.05s linear;
+    }
+    .draft-cards {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(210px, 280px));
+      gap: 18px;
+      max-width: 920px;
+      width: 100%;
+      justify-content: center;
+    }
+    .upgrade-card {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 8px;
+      padding: 20px 18px 18px;
+      border-radius: 14px;
+      border: 1.5px solid rgba(0, 240, 255, 0.58);
+      background: linear-gradient(155deg, rgba(10, 24, 54, 0.88), rgba(24, 10, 42, 0.86));
+      box-shadow: 0 0 24px rgba(0, 240, 255, 0.22), inset 0 0 18px rgba(255, 30, 138, 0.14);
+      color: #f0f9ff;
+      text-align: left;
+      cursor: pointer;
+      transition: transform 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+    }
+    .upgrade-card:hover, .upgrade-card:focus-visible {
+      transform: translateY(-6px) scale(1.02);
+      border-color: #ff1e8a;
+      box-shadow: 0 0 32px rgba(255, 30, 138, 0.48), inset 0 0 20px rgba(0, 240, 255, 0.25);
+      outline: none;
+    }
+    .upgrade-key-badge {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 30px;
+      height: 28px;
+      padding: 0 9px;
+      border-radius: 6px;
+      background: rgba(0, 240, 255, 0.18);
+      border: 1px solid rgba(0, 240, 255, 0.72);
+      font-family: 'Audiowide', sans-serif;
+      font-size: 13px;
+      color: var(--cyan);
+    }
+    .upgrade-card-name {
+      font-family: 'Audiowide', sans-serif;
+      font-size: 17px;
+      color: #ffffff;
+      line-height: 1.25;
+    }
+    .upgrade-card-desc {
+      font-family: 'ChakraPetch', sans-serif;
+      font-size: 13.5px;
+      color: rgba(219, 238, 255, 0.88);
+      line-height: 1.38;
+    }
+    .upgrade-card-tag {
+      margin-top: auto;
+      font-family: 'ChakraPetch', sans-serif;
+      font-size: 11px;
+      letter-spacing: 1.5px;
+      color: var(--amber);
+      text-transform: uppercase;
+    }
+    @media (max-width: 760px) {
+      .draft-cards {
+        grid-template-columns: 1fr;
+        max-width: 380px;
+        gap: 12px;
+      }
+      .upgrade-card {
+        padding: 16px 16px;
+        min-height: 92px;
+      }
+      .upgrade-key-badge { display: none; }
+    }
+    /* Prompt f: Uncluttered edge-pinned HUD & single corner Menu button + safe-area padding across 16:9, 21:9, and mobile */
+    #hud-layer {
+      padding: max(12px, env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px)) max(12px, env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px));
+    }
+    .hud-top {
+      max-width: min(100%, 2400px);
+      margin: 0 auto;
+    }
+    .hud-minimal-left {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding: 8px 13px;
+      min-width: 158px;
+      background: rgba(6, 12, 28, 0.52);
+      border: 1px solid rgba(0, 240, 255, 0.34);
+      border-radius: 10px;
+      backdrop-filter: blur(4px);
+    }
+    .hud-minimal-right {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .hud-score-compact {
+      padding: 7px 13px;
+      background: rgba(16, 8, 30, 0.52);
+      border: 1px solid rgba(255, 30, 138, 0.38);
+      border-radius: 10px;
+      backdrop-filter: blur(4px);
+      text-align: right;
+    }
+    .menu-icon-btn {
+      width: 44px;
+      height: 44px;
+      border-radius: 10px;
+      border: 1.5px solid rgba(0, 240, 255, 0.55);
+      background: rgba(8, 16, 36, 0.72);
+      color: var(--cyan);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      font-size: 20px;
+      box-shadow: 0 0 14px rgba(0, 240, 255, 0.22);
+      transition: transform 0.14s ease, border-color 0.14s ease;
+    }
+    .menu-icon-btn:hover {
+      transform: scale(1.06);
+      border-color: var(--pink);
+      color: #fff;
+    }
+    .settings-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(140px, 1fr));
+      gap: 10px;
+      margin: 14px 0 18px;
+      text-align: left;
+    }
+    .setting-item {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      padding: 10px 12px;
+      border-radius: 8px;
+      background: rgba(10, 20, 44, 0.65);
+      border: 1px solid rgba(0, 240, 255, 0.26);
+      font-family: 'ChakraPetch', sans-serif;
+      font-size: 12px;
+      color: #dbeeff;
+    }
+    .setting-item input[type="range"] {
+      width: 100%;
+      accent-color: var(--cyan);
+    }
+    .hud-bottom-center { display: none !important; }
+    .exit-home-btn { display: none !important; }
   </style>
 </head>
 <body>
@@ -1110,45 +1338,32 @@
 
     <div id="hud-layer" class="hidden">
       <div class="hud-top">
-        <div class="hud-plate hud-left">
-          <div class="stat-row">
-            <div class="stat-header">
-              <span>HULL INTEGRITY</span>
-              <span class="stat-val" id="hud-hull-val">100%</span>
-            </div>
-            <div class="bar-track"><div class="bar-fill bar-hull" id="hud-hull-bar"></div></div>
-          </div>
-          <div class="stat-row">
-            <div class="stat-header">
-              <span>AEGIS SHIELD</span>
-              <span class="stat-val" id="hud-shield-val">100%</span>
-            </div>
-            <div class="bar-track"><div class="bar-fill bar-shield" id="hud-shield-bar"></div></div>
-          </div>
-          <div class="wave-pill">
-            <span id="hud-wave-label">WAVE 01</span>
+        <div class="hud-minimal-left">
+          <div class="wave-pill" style="margin-top:0;">
+            <span id="hud-wave-label">LVL 1 · W01</span>
             <span class="wave-threat" id="hud-threat-label">HOSTILES: 0</span>
           </div>
+          <div class="bar-track" style="height:5px;"><div class="bar-fill bar-hull" id="hud-hostiles-bar" style="width:100%;"></div></div>
+          <!-- Hidden legacy spans retained for state compatibility; primary gauges are diegetic in 3D cockpit -->
+          <span id="hud-hull-val" style="display:none;">100%</span>
+          <div id="hud-hull-bar" style="display:none;"></div>
+          <span id="hud-shield-val" style="display:none;">100%</span>
+          <div id="hud-shield-bar" style="display:none;"></div>
         </div>
 
         <div class="hud-center-top">
           <div class="event-banner" id="hud-banner">WAVE 01 // BREACH DETECTED</div>
         </div>
 
-        <div class="hud-right-wrap">
-          <div class="hud-plate hud-plate-pink hud-right">
-            <div class="score-label">INTERCEPT SCORE</div>
-            <div class="score-value" id="hud-score">000,000</div>
+        <div class="hud-minimal-right">
+          <div class="hud-score-compact">
+            <div class="score-value" id="hud-score" style="font-size:20px;">000,000</div>
             <div class="mult-row">
               <div class="streak-track"><div class="streak-fill" id="hud-streak-bar"></div></div>
               <div class="mult-badge" id="hud-mult">1x</div>
             </div>
           </div>
-          <div class="hud-btns">
-            <button class="icon-btn" id="btn-mute" title="Toggle Audio (M)">SFX ON</button>
-            <button class="icon-btn" id="btn-pause" title="Pause (P)">PAUSE</button>
-            <button class="icon-btn tilt-btn" id="btn-tilt" title="Toggle Tilt Dodge">TILT OFF</button>
-          </div>
+          <button class="menu-icon-btn" id="btn-pause" title="Pause &amp; Settings Menu (P / Esc)" aria-label="Pause and Menu">&#9776;</button>
         </div>
       </div>
 
@@ -1224,17 +1439,52 @@
       </div>
     </div>
 
-    <!-- Pause Screen -->
+    <!-- Unified Pause & Settings Menu (Collapsed from old top toolbar) -->
     <div id="screen-pause" class="overlay-screen hidden">
-      <div class="menu-frame" style="max-width: 440px;">
-        <div class="kicker">SYSTEMS STANDBY</div>
-        <h2 class="game-title" style="font-size: 34px;">PAUSED</h2>
-        <p class="subtitle">Zero-G thrusters locked. Ready to resume trench defense.</p>
+      <div class="menu-frame" style="max-width: 480px;">
+        <div class="kicker">COCKPIT SYSTEMS // MENU</div>
+        <h2 class="game-title" style="font-size: 32px;">PAUSED</h2>
+        <div class="settings-grid">
+          <div class="setting-item">
+            <span>MUSIC</span>
+            <button type="button" class="icon-btn" id="btn-music-toggle">MUSIC: ON</button>
+          </div>
+          <div class="setting-item">
+            <span>SOUND EFFECTS</span>
+            <button type="button" class="icon-btn" id="btn-mute">SFX: ON</button>
+          </div>
+          <div class="setting-item">
+            <span>AIM SENSITIVITY (<span id="lbl-sens">1.0x</span>)</span>
+            <input type="range" id="input-sens" min="0.5" max="2.0" step="0.1" value="1.0" />
+          </div>
+          <div class="setting-item">
+            <span>CONTROL ASSIST</span>
+            <button type="button" class="icon-btn" id="btn-aim-assist">AIM ASSIST: ON</button>
+          </div>
+          <div class="setting-item">
+            <span>GYRO TILT DODGE</span>
+            <button type="button" class="icon-btn tilt-btn" id="btn-tilt">TILT OFF</button>
+          </div>
+          <div class="setting-item">
+            <span>DISPLAY</span>
+            <button type="button" class="icon-btn" id="btn-fullscreen-menu">FULLSCREEN</button>
+          </div>
+        </div>
         <div class="cta-row">
           <button class="primary-btn" id="btn-resume">RESUME</button>
           <button class="secondary-btn" id="btn-restart-pause">RESTART</button>
         </div>
       </div>
+    </div>
+
+    <!-- Between-Wave Holographic Upgrade Draft -->
+    <div id="screen-upgrade-draft" class="hidden" role="dialog" aria-label="Wave Upgrade Draft">
+      <div class="draft-header">
+        <div class="draft-kicker">SLOW-MOTION OVERCLOCK DRAFT // PRESS 1, 2, OR 3</div>
+        <h2 class="draft-title">SELECT WEAPON AUGMENT</h2>
+        <div class="draft-timer-track"><div class="draft-timer-fill" id="draft-timer-bar"></div></div>
+      </div>
+      <div class="draft-cards" id="draft-cards-container"></div>
     </div>
 
     <!-- Game Over Screen -->

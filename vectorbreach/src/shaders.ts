@@ -548,3 +548,90 @@ export function createEmpDomeMaterial(): THREE.ShaderMaterial {
     `,
   });
 }
+
+export function createVolumetricShaftMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    uniforms: {
+      uTime: { value: 0 },
+      uSurge: { value: 0 },
+      uBeat: { value: 0 },
+      uColorA: { value: new THREE.Color(0x00e8ff) },
+      uColorB: { value: new THREE.Color(0x9d4edd) },
+    },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      varying vec3 vNormalView;
+      varying vec3 vPosView;
+      void main() {
+        vUv = uv;
+        vec4 mv = modelViewMatrix * vec4(position, 1.0);
+        vPosView = mv.xyz;
+        vNormalView = normalize(normalMatrix * normal);
+        gl_Position = projectionMatrix * mv;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      uniform float uSurge;
+      uniform float uBeat;
+      uniform vec3 uColorA;
+      uniform vec3 uColorB;
+      varying vec2 vUv;
+      varying vec3 vNormalView;
+      varying vec3 vPosView;
+
+      void main() {
+        vec3 viewDir = normalize(-vPosView);
+        float edgeSoft = pow(abs(dot(normalize(vNormalView), viewDir)), 1.35);
+        // vUv.y = 1 near portal mouth, 0 streaming forward toward player
+        float lenFade = smoothstep(0.0, 0.55, vUv.y) * (1.0 - smoothstep(0.86, 1.0, vUv.y));
+        float streaks = 0.55 + 0.45 * sin(vUv.x * 25.1327 + uTime * 0.9) * cos(vUv.x * 12.566 - uTime * 0.6);
+        vec3 col = mix(uColorB, uColorA, 0.35 + 0.65 * streaks);
+        float alpha = edgeSoft * lenFade * (0.11 + streaks * 0.1 + uSurge * 0.14 + uBeat * 0.06);
+        gl_FragColor = vec4(col * (1.1 + uSurge * 0.8 + uBeat * 0.35), clamp(alpha, 0.0, 0.38));
+      }
+    `,
+  });
+}
+
+export function createPortalHazeMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    uniforms: {
+      uTime: { value: 0 },
+      uIntensity: { value: 1.0 },
+      uColor: { value: new THREE.Color(0x4b26a8) },
+    },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      uniform float uIntensity;
+      uniform vec3 uColor;
+      varying vec2 vUv;
+
+      void main() {
+        vec2 p = (vUv - 0.5) * 2.0;
+        float r = length(p);
+        float glow = exp(-r * r * 2.2);
+        float drift = 0.85 + 0.15 * sin(p.x * 3.0 + uTime * 0.7) * cos(p.y * 2.5 - uTime * 0.5);
+        vec3 cyanTint = vec3(0.0, 0.75, 1.0);
+        vec3 col = mix(uColor, cyanTint, smoothstep(0.55, 0.0, r) * 0.45);
+        float alpha = glow * drift * 0.22 * uIntensity;
+        gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.34));
+      }
+    `,
+  });
+}

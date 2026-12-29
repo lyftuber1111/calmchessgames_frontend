@@ -2081,6 +2081,157 @@
       box-shadow: 0 0 6px #ff33aa;
     }
 
+    /* Scene Lighting Controls & Toggle Buttons */
+    .slide-panel-backdrop.lighting-preview {
+      background: transparent;
+      backdrop-filter: none;
+      -webkit-backdrop-filter: none;
+    }
+
+    .dock-tab[data-tab="lighting"].active {
+      background: linear-gradient(135deg, #f59e0b 0%, #ea580c 100%);
+      color: #fff;
+      border-color: rgba(251, 191, 36, 0.65);
+      box-shadow: 0 2px 14px rgba(245, 158, 11, 0.5);
+    }
+
+    .lighting-toggle-group {
+      display: grid;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      gap: 0.4rem;
+    }
+
+    @media (max-width: 560px) {
+      .lighting-toggle-group {
+        grid-template-columns: repeat(auto-fit, minmax(108px, 1fr));
+      }
+    }
+
+    .lighting-toggle-group .lighting-toggle-btn {
+      flex: none;
+      min-width: 0;
+      min-height: 40px;
+      padding: 0.45rem 0.45rem;
+      font-size: 0.74rem;
+      font-weight: 600;
+      line-height: 1.15;
+      text-align: center;
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid var(--border);
+      color: #cbd5e1;
+      transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
+    }
+
+    .lighting-toggle-group .lighting-toggle-btn:hover {
+      background: rgba(255, 255, 255, 0.14);
+      border-color: rgba(255, 255, 255, 0.32);
+      color: #fff;
+    }
+
+    .lighting-toggle-group .lighting-toggle-btn:focus-visible {
+      outline: 2px solid #38bdf8;
+      outline-offset: 2px;
+    }
+
+    .lighting-toggle-group .lighting-toggle-btn.active[data-lighting-mode="default"] {
+      background: rgba(255, 42, 59, 0.28);
+      border-color: #ff5967;
+      color: #fff;
+      box-shadow: 0 0 12px rgba(255, 42, 59, 0.4);
+    }
+
+    .lighting-toggle-group .lighting-toggle-btn.active[data-lighting-mode="daylight"] {
+      background: linear-gradient(135deg, rgba(250, 204, 21, 0.32) 0%, rgba(56, 189, 248, 0.34) 100%);
+      border-color: #fde047;
+      color: #fff;
+      box-shadow: 0 0 14px rgba(250, 204, 21, 0.42);
+    }
+
+    .lighting-toggle-group .lighting-toggle-btn.active[data-lighting-mode="twilight"] {
+      background: linear-gradient(135deg, rgba(249, 115, 22, 0.34) 0%, rgba(139, 92, 246, 0.36) 100%);
+      border-color: #fb923c;
+      color: #fff;
+      box-shadow: 0 0 14px rgba(249, 115, 22, 0.42);
+    }
+
+    .lighting-toggle-group .lighting-toggle-btn.active[data-lighting-mode="neon"] {
+      background: linear-gradient(135deg, rgba(0, 240, 255, 0.28) 0%, rgba(217, 70, 239, 0.34) 100%);
+      border-color: #00f0ff;
+      color: #fff;
+      box-shadow: 0 0 14px rgba(0, 240, 255, 0.46);
+    }
+
+    .lighting-toggle-group .lighting-toggle-btn.active[data-lighting-mode="none"] {
+      background: rgba(148, 163, 184, 0.34);
+      border-color: #f8fafc;
+      color: #fff;
+      box-shadow: 0 0 12px rgba(226, 232, 240, 0.38);
+    }
+
+    .lighting-mode-card-desc {
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 10px;
+      padding: 0.65rem 0.85rem;
+      font-size: 0.78rem;
+      color: #cbd5e1;
+      line-height: 1.45;
+    }
+
+    .lighting-slider-box {
+      display: flex;
+      flex-direction: column;
+      gap: 0.35rem;
+      margin-top: 0.35rem;
+      padding: 0.55rem 0.75rem;
+      background: rgba(0, 0, 0, 0.28);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 8px;
+    }
+
+    .lighting-slider-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 0.5rem;
+    }
+
+    .lighting-slider-header label {
+      font-size: 0.72rem;
+      font-weight: 600;
+      color: var(--text-muted);
+      text-transform: uppercase;
+      letter-spacing: 0.4px;
+    }
+
+    .lighting-slider-controls {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+    }
+
+    .lighting-intensity-slider {
+      flex: 1;
+      cursor: pointer;
+      accent-color: #fbbf24;
+      min-height: 28px;
+    }
+
+    .lighting-intensity-slider:focus-visible {
+      outline: 2px solid #38bdf8;
+      outline-offset: 2px;
+      border-radius: 4px;
+    }
+
+    .lighting-intensity-val {
+      font-size: 0.78rem;
+      font-weight: 700;
+      color: #fde047;
+      font-variant-numeric: tabular-nums;
+      min-width: 42px;
+      text-align: right;
+    }
+
     /* Procedural JS Graphic & Animation Runner Styles */
     .dock-tab[data-tab="procedural"].active {
       background: linear-gradient(135deg, #7c3aed 0%, #06b6d4 100%);
@@ -2568,6 +2719,10 @@
       <span class="dock-icon">🎮</span>
       <span class="dock-label">Controls</span>
     </button>
+    <button class="dock-tab" id="dock-btn-lighting" data-tab="lighting" type="button" title="Scene Lighting Presets">
+      <span class="dock-icon">💡</span>
+      <span class="dock-label">Lighting</span>
+    </button>
     <button class="dock-tab" id="dock-btn-gizmo" data-tab="gizmo" type="button">
       <span class="dock-icon">📐</span>
       <span class="dock-label">Gizmos & Align</span>
@@ -2958,6 +3113,44 @@
             </div>
           </div>
 
+          <div class="controls-subgroup" id="lighting-quick-controls-group">
+            <div style="display: flex; justify-content: space-between; align-items: center;">
+              <span class="subgroup-title">💡 Scene Lighting</span>
+              <span id="controls-lighting-status" style="font-size: 0.72rem; color: #ff8591; font-weight: 600;">Default</span>
+            </div>
+            <div class="btn-row lighting-toggle-group" role="group" aria-label="Scene Lighting Mode">
+              <button type="button" class="btn lighting-toggle-btn active" data-lighting-mode="default" aria-pressed="true" title="Original studio PBR lighting">
+                <span>🎬</span> <span>Default</span>
+              </button>
+              <button type="button" class="btn lighting-toggle-btn" data-lighting-mode="daylight" aria-pressed="false" title="Bright daylight lighting that lights the whole scene">
+                <span>☀️</span> <span>Bright Daylight</span>
+              </button>
+              <button type="button" class="btn lighting-toggle-btn" data-lighting-mode="twilight" aria-pressed="false" title="Warm golden-to-indigo twilight dusk lighting">
+                <span>🌆</span> <span>Twilight</span>
+              </button>
+              <button type="button" class="btn lighting-toggle-btn" data-lighting-mode="neon" aria-pressed="false" title="High-contrast dark stage that makes neon colors stand out">
+                <span>⚡</span> <span>Neon Pop</span>
+              </button>
+              <button type="button" class="btn lighting-toggle-btn" data-lighting-mode="none" aria-pressed="false" title="Turn off all scene lights">
+                <span>🌑</span> <span>None</span>
+              </button>
+            </div>
+            <div class="lighting-slider-box">
+              <div class="lighting-slider-header">
+                <label for="controls-lighting-slider">Lighting Intensity</label>
+                <div style="display: flex; align-items: center; gap: 0.4rem;">
+                  <span id="controls-lighting-slider-val" class="lighting-intensity-val">100%</span>
+                  <button type="button" class="btn-tiny btn-lighting-reset-intensity" title="Reset lighting intensity to 100%">100%</button>
+                </div>
+              </div>
+              <div class="lighting-slider-controls">
+                <span style="font-size: 0.7rem; opacity: 0.7;">0%</span>
+                <input type="range" id="controls-lighting-slider" class="lighting-intensity-slider" min="0" max="250" step="5" value="100" aria-valuetext="100%" />
+                <span style="font-size: 0.7rem; opacity: 0.7;">250%</span>
+              </div>
+            </div>
+          </div>
+
           <div class="controls-subgroup" id="scale-controls-group">
             <div style="display: flex; justify-content: space-between; align-items: center;">
               <span class="subgroup-title">Dynamic Scale</span>
@@ -3039,6 +3232,53 @@
           <div class="hint-item">
             <span>✌️</span> <span>Zoom: 2-finger pinch or scroll wheel</span>
           </div>
+        </div>
+      </div>
+
+      <!-- Tab 3b: Scene Lighting Presets -->
+      <div class="tab-content" id="tab-content-lighting">
+        <div class="panel-section-header">
+          <span class="section-subtitle">Switch scene lighting mood or turn lighting off</span>
+          <span class="card-badge" id="lighting-active-badge">Default</span>
+        </div>
+
+        <div class="controls-subgroup">
+          <span class="subgroup-title">Lighting Mode Toggles</span>
+          <div class="lighting-toggle-group" role="group" aria-label="Lighting Mode Presets">
+            <button type="button" class="btn lighting-toggle-btn active" id="btn-light-default" data-lighting-mode="default" aria-pressed="true">
+              <span>🎬</span> <span>Default</span>
+            </button>
+            <button type="button" class="btn lighting-toggle-btn" id="btn-light-daylight" data-lighting-mode="daylight" aria-pressed="false">
+              <span>☀️</span> <span>Bright Daylight</span>
+            </button>
+            <button type="button" class="btn lighting-toggle-btn" id="btn-light-twilight" data-lighting-mode="twilight" aria-pressed="false">
+              <span>🌆</span> <span>Twilight</span>
+            </button>
+            <button type="button" class="btn lighting-toggle-btn" id="btn-light-neon" data-lighting-mode="neon" aria-pressed="false">
+              <span>⚡</span> <span>Neon Pop</span>
+            </button>
+            <button type="button" class="btn lighting-toggle-btn" id="btn-light-none" data-lighting-mode="none" aria-pressed="false">
+              <span>🌑</span> <span>None</span>
+            </button>
+          </div>
+          <div class="lighting-slider-box">
+            <div class="lighting-slider-header">
+              <label for="lighting-intensity-slider">Adjust Lighting Brightness</label>
+              <div style="display: flex; align-items: center; gap: 0.4rem;">
+                <span id="lighting-intensity-val" class="lighting-intensity-val">100%</span>
+                <button type="button" class="btn-tiny btn-lighting-reset-intensity" title="Reset lighting intensity to 100%">Reset 100%</button>
+              </div>
+            </div>
+            <div class="lighting-slider-controls">
+              <span style="font-size: 0.72rem; opacity: 0.7;">0%</span>
+              <input type="range" id="lighting-intensity-slider" class="lighting-intensity-slider" min="0" max="250" step="5" value="100" aria-valuetext="100%" />
+              <span style="font-size: 0.72rem; opacity: 0.7;">250%</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="lighting-mode-card-desc" id="lighting-mode-desc" aria-live="polite">
+          🎬 <strong>Default:</strong> Original studio PBR lighting (white key light, cool fill, red rim, dark studio backdrop).
         </div>
       </div>
 
@@ -5135,9 +5375,13 @@ export default function createProcedural({ THREE, root, scene, camera, renderer 
       }
     }, { passive: true });
 
-    // Lighting (Studio PBR)
+    // Lighting (Studio PBR — Default preset values match original setup exactly)
     const hemiLight = new THREE.HemisphereLight(0xffffff, 0x223344, 0.7);
     scene.add(hemiLight);
+
+    const ambientLight = new THREE.AmbientLight(0xffffff, 0);
+    ambientLight.visible = false;
+    scene.add(ambientLight);
 
     const keyLight = new THREE.DirectionalLight(0xffffff, 2.5);
     keyLight.position.set(4, 5, 3);
@@ -5161,6 +5405,17 @@ export default function createProcedural({ THREE, root, scene, camera, renderer 
     rimLight.position.set(0, 2, -4);
     scene.add(rimLight);
 
+    // Extra omnidirectional fill lights (inactive in Default; enabled in Daylight / Twilight / Neon)
+    const underFillLight = new THREE.DirectionalLight(0xe2eefc, 0);
+    underFillLight.position.set(0, -6, 2);
+    underFillLight.visible = false;
+    scene.add(underFillLight);
+
+    const sideFillLight = new THREE.DirectionalLight(0xf5f9ff, 0);
+    sideFillLight.position.set(6, 3, -5);
+    sideFillLight.visible = false;
+    scene.add(sideFillLight);
+
     // Ground Environment with Grid and Shadow Receiver
     const floorGeo = new THREE.PlaneGeometry(30, 30);
     const floorMat = new THREE.ShadowMaterial({ opacity: 0.45 });
@@ -5179,6 +5434,346 @@ export default function createProcedural({ THREE, root, scene, camera, renderer 
     glowMesh.rotation.x = -Math.PI / 2;
     glowMesh.position.y = -0.001;
     scene.add(glowMesh);
+
+    // Procedural PMREM environment maps for Bright Daylight & Twilight PBR reflections
+    const pmremGenerator = new THREE.PMREMGenerator(renderer);
+    pmremGenerator.compileEquirectangularShader();
+    const lightingEnvCache = {};
+
+    function getLightingEnvTexture(envKind) {
+      if (!envKind) return null;
+      if (lightingEnvCache[envKind]) return lightingEnvCache[envKind];
+
+      const envScene = new THREE.Scene();
+      if (envKind === 'daylight') {
+        envScene.background = new THREE.Color(0xeaf4ff);
+        const skyDome = new THREE.Mesh(
+          new THREE.SphereGeometry(20, 24, 16),
+          new THREE.MeshBasicMaterial({ color: 0xf4f9ff, side: THREE.BackSide })
+        );
+        envScene.add(skyDome);
+        const sunPanel = new THREE.Mesh(
+          new THREE.PlaneGeometry(14, 14),
+          new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide })
+        );
+        sunPanel.position.set(8, 12, 8);
+        sunPanel.lookAt(0, 0, 0);
+        envScene.add(sunPanel);
+        const bouncePanel = new THREE.Mesh(
+          new THREE.PlaneGeometry(18, 18),
+          new THREE.MeshBasicMaterial({ color: 0xdbeafe, side: THREE.DoubleSide })
+        );
+        bouncePanel.position.set(-8, 4, -8);
+        bouncePanel.lookAt(0, 0, 0);
+        envScene.add(bouncePanel);
+        const groundBounce = new THREE.Mesh(
+          new THREE.PlaneGeometry(24, 24),
+          new THREE.MeshBasicMaterial({ color: 0xd8e4f2, side: THREE.DoubleSide })
+        );
+        groundBounce.rotation.x = -Math.PI / 2;
+        groundBounce.position.y = -10;
+        envScene.add(groundBounce);
+      } else if (envKind === 'twilight') {
+        envScene.background = new THREE.Color(0x1b1d3d);
+        const sunsetPanel = new THREE.Mesh(
+          new THREE.PlaneGeometry(14, 8),
+          new THREE.MeshBasicMaterial({ color: 0xff9248, side: THREE.DoubleSide })
+        );
+        sunsetPanel.position.set(12, 3, 6);
+        sunsetPanel.lookAt(0, 0, 0);
+        envScene.add(sunsetPanel);
+        const indigoPanel = new THREE.Mesh(
+          new THREE.PlaneGeometry(16, 12),
+          new THREE.MeshBasicMaterial({ color: 0x4f67c8, side: THREE.DoubleSide })
+        );
+        indigoPanel.position.set(-10, 9, -6);
+        indigoPanel.lookAt(0, 0, 0);
+        envScene.add(indigoPanel);
+        const magentaRimPanel = new THREE.Mesh(
+          new THREE.PlaneGeometry(12, 6),
+          new THREE.MeshBasicMaterial({ color: 0xd9468f, side: THREE.DoubleSide })
+        );
+        magentaRimPanel.position.set(-2, 3, -12);
+        magentaRimPanel.lookAt(0, 0, 0);
+        envScene.add(magentaRimPanel);
+      }
+
+      const rt = pmremGenerator.fromScene(envScene, 0.04);
+      lightingEnvCache[envKind] = rt.texture;
+      return rt.texture;
+    }
+
+    const LIGHTING_PRESETS = {
+      default: {
+        label: 'Default',
+        icon: '🎬',
+        badgeColor: '#ff8591',
+        description: 'Original studio PBR lighting (white key light, cool fill, red rim, dark studio backdrop).',
+        background: 0x0e1118,
+        fog: { color: 0x0e1118, density: 0.08 },
+        exposure: 1.15,
+        envKind: null,
+        hemi: { sky: 0xffffff, ground: 0x223344, intensity: 0.7, visible: true },
+        ambient: { color: 0xffffff, intensity: 0, visible: false },
+        key: { color: 0xffffff, intensity: 2.5, pos: [4, 5, 3], castShadow: true, visible: true },
+        fill: { color: 0x7799bb, intensity: 1.2, pos: [-4, 3, -2], visible: true },
+        rim: { color: 0xff3344, intensity: 1.5, pos: [0, 2, -4], visible: true },
+        underFill: { color: 0xe2eefc, intensity: 0, pos: [0, -6, 2], visible: false },
+        sideFill: { color: 0xf5f9ff, intensity: 0, pos: [6, 3, -5], visible: false },
+        floorShadowOpacity: 0.45,
+        glowColor: 0x1f2430,
+        glowVisible: true
+      },
+      daylight: {
+        label: 'Bright Daylight',
+        icon: '☀️',
+        badgeColor: '#fde047',
+        description: 'Bright full-scene daylight with 360° sky bounce, sun key, and underside fill so every angle is clearly lit.',
+        background: 0xdce9f7,
+        fog: { color: 0xdce9f7, density: 0.012 },
+        exposure: 1.3,
+        envKind: 'daylight',
+        hemi: { sky: 0xffffff, ground: 0xdbe7f5, intensity: 2.2, visible: true },
+        ambient: { color: 0xffffff, intensity: 1.05, visible: true },
+        key: { color: 0xfffaf0, intensity: 3.1, pos: [6, 10, 6], castShadow: true, visible: true },
+        fill: { color: 0xeaf4ff, intensity: 2.1, pos: [-6, 6, -5], visible: true },
+        rim: { color: 0xfffdf8, intensity: 1.8, pos: [0, 5, -7], visible: true },
+        underFill: { color: 0xe2eefc, intensity: 1.15, pos: [0, -6, 2], visible: true },
+        sideFill: { color: 0xf5f9ff, intensity: 1.45, pos: [6, 3, -5], visible: true },
+        floorShadowOpacity: 0.22,
+        glowColor: 0xc8daee,
+        glowVisible: true
+      },
+      twilight: {
+        label: 'Twilight',
+        icon: '🌆',
+        badgeColor: '#fb923c',
+        description: 'Atmospheric dusk lighting with a low golden-amber setting sun, cool indigo sky fill, and magenta horizon rim.',
+        background: 0x191a38,
+        fog: { color: 0x1e1f42, density: 0.042 },
+        exposure: 1.12,
+        envKind: 'twilight',
+        hemi: { sky: 0x6c82dc, ground: 0x4b293e, intensity: 1.0, visible: true },
+        ambient: { color: 0x35396a, intensity: 0.32, visible: true },
+        key: { color: 0xff934f, intensity: 2.5, pos: [8, 2.5, 5], castShadow: true, visible: true },
+        fill: { color: 0x5c7be8, intensity: 1.45, pos: [-6, 4.5, -3], visible: true },
+        rim: { color: 0xe85a9c, intensity: 1.7, pos: [-1, 2.2, -6], visible: true },
+        underFill: { color: 0x382852, intensity: 0.35, pos: [0, -5, 1], visible: true },
+        sideFill: { color: 0x000000, intensity: 0, pos: [6, 3, -5], visible: false },
+        floorShadowOpacity: 0.42,
+        glowColor: 0x242246,
+        glowVisible: true
+      },
+      neon: {
+        label: 'Neon Pop',
+        icon: '⚡',
+        badgeColor: '#00f0ff',
+        description: 'Ultra-dark high-contrast stage with controlled cyan & ultraviolet edge lights so neon and emissive colors stand out.',
+        background: 0x04050a,
+        fog: { color: 0x04050a, density: 0.045 },
+        exposure: 1.32,
+        envKind: null,
+        hemi: { sky: 0x304278, ground: 0x060812, intensity: 0.28, visible: true },
+        ambient: { color: 0x141a33, intensity: 0.14, visible: true },
+        key: { color: 0xc4dcff, intensity: 0.75, pos: [3.5, 6, 3.5], castShadow: true, visible: true },
+        fill: { color: 0x00c8ff, intensity: 0.95, pos: [-5, 2.5, -2], visible: true },
+        rim: { color: 0xd926ef, intensity: 1.1, pos: [2, 2.5, -5], visible: true },
+        underFill: { color: 0x00e5ff, intensity: 0.28, pos: [0, -4, 1], visible: true },
+        sideFill: { color: 0x7c3aed, intensity: 0.35, pos: [5, 1.5, -3], visible: true },
+        floorShadowOpacity: 0.62,
+        glowColor: 0x090c18,
+        glowVisible: true
+      },
+      none: {
+        label: 'None',
+        icon: '🌑',
+        badgeColor: '#94a3b8',
+        description: 'All scene lights turned off in pitch darkness — only self-illuminated emissive or unlit shaders remain visible.',
+        background: 0x000000,
+        fog: null,
+        exposure: 1.0,
+        envKind: null,
+        hemi: { sky: 0x000000, ground: 0x000000, intensity: 0, visible: false },
+        ambient: { color: 0x000000, intensity: 0, visible: false },
+        key: { color: 0x000000, intensity: 0, pos: [4, 5, 3], castShadow: false, visible: false },
+        fill: { color: 0x000000, intensity: 0, pos: [-4, 3, -2], visible: false },
+        rim: { color: 0x000000, intensity: 0, pos: [0, 2, -4], visible: false },
+        underFill: { color: 0x000000, intensity: 0, pos: [0, -6, 2], visible: false },
+        sideFill: { color: 0x000000, intensity: 0, pos: [6, 3, -5], visible: false },
+        floorShadowOpacity: 0,
+        glowColor: 0x000000,
+        glowVisible: false
+      }
+    };
+
+    let activeLightingMode = 'default';
+    let lastLitLightingMode = 'default';
+    let lightingIntensityScale = 1.0;
+    let currentXRMode = null;
+
+    function syncLightingSliderUI() {
+      const pct = Math.round(lightingIntensityScale * 100);
+      document.querySelectorAll('.lighting-intensity-slider').forEach(slider => {
+        slider.value = String(pct);
+        slider.setAttribute('aria-valuetext', `${pct}%`);
+      });
+      const valMain = document.getElementById('lighting-intensity-val');
+      if (valMain) valMain.textContent = `${pct}%`;
+      const valCtrl = document.getElementById('controls-lighting-slider-val');
+      if (valCtrl) valCtrl.textContent = `${pct}%`;
+    }
+
+    function applyCurrentLightingState() {
+      const preset = LIGHTING_PRESETS[activeLightingMode] || LIGHTING_PRESETS.default;
+      const mult = activeLightingMode === 'none' ? 0 : lightingIntensityScale;
+      const hasLight = mult > 0.001;
+
+      // Apply light rigs scaled by intensity slider
+      hemiLight.color.setHex(preset.hemi.sky);
+      hemiLight.groundColor.setHex(preset.hemi.ground);
+      hemiLight.intensity = preset.hemi.intensity * mult;
+      hemiLight.visible = preset.hemi.visible && hasLight;
+
+      ambientLight.color.setHex(preset.ambient.color);
+      ambientLight.intensity = preset.ambient.intensity * mult;
+      ambientLight.visible = preset.ambient.visible && hasLight;
+
+      keyLight.color.setHex(preset.key.color);
+      keyLight.intensity = preset.key.intensity * mult;
+      keyLight.position.set(preset.key.pos[0], preset.key.pos[1], preset.key.pos[2]);
+      keyLight.castShadow = preset.key.castShadow && hasLight;
+      keyLight.visible = preset.key.visible && hasLight;
+
+      fillLight.color.setHex(preset.fill.color);
+      fillLight.intensity = preset.fill.intensity * mult;
+      fillLight.position.set(preset.fill.pos[0], preset.fill.pos[1], preset.fill.pos[2]);
+      fillLight.visible = preset.fill.visible && hasLight;
+
+      rimLight.color.setHex(preset.rim.color);
+      rimLight.intensity = preset.rim.intensity * mult;
+      rimLight.position.set(preset.rim.pos[0], preset.rim.pos[1], preset.rim.pos[2]);
+      rimLight.visible = preset.rim.visible && hasLight;
+
+      underFillLight.color.setHex(preset.underFill.color);
+      underFillLight.intensity = preset.underFill.intensity * mult;
+      underFillLight.position.set(preset.underFill.pos[0], preset.underFill.pos[1], preset.underFill.pos[2]);
+      underFillLight.visible = preset.underFill.visible && hasLight;
+
+      sideFillLight.color.setHex(preset.sideFill.color);
+      sideFillLight.intensity = preset.sideFill.intensity * mult;
+      sideFillLight.position.set(preset.sideFill.pos[0], preset.sideFill.pos[1], preset.sideFill.pos[2]);
+      sideFillLight.visible = preset.sideFill.visible && hasLight;
+
+      // Environment IBL & Tone Mapping Exposure
+      scene.environment = hasLight ? getLightingEnvTexture(preset.envKind) : null;
+      if (activeLightingMode === 'none') {
+        renderer.toneMappingExposure = preset.exposure;
+      } else {
+        // Exact preset exposure at 1.0x; smooth scaling across 0x..2.5x
+        const exposureFactor = THREE.MathUtils.clamp(0.45 + 0.55 * mult, 0.25, 2.0);
+        renderer.toneMappingExposure = preset.exposure * exposureFactor;
+      }
+      floorMat.opacity = hasLight ? preset.floorShadowOpacity : 0;
+      glowMat.color.setHex(preset.glowColor);
+
+      // Preserve AR passthrough transparency when in immersive-ar
+      if (currentXRMode === 'immersive-ar') {
+        scene.background = null;
+        scene.fog = null;
+        glowMesh.visible = false;
+      } else {
+        scene.background = new THREE.Color(preset.background);
+        scene.fog = preset.fog ? new THREE.FogExp2(preset.fog.color, preset.fog.density) : null;
+        glowMesh.visible = preset.glowVisible;
+      }
+
+      syncLightingSliderUI();
+    }
+
+    function setLightingMode(mode, { silent = false, preserveIntensity = false } = {}) {
+      const key = Object.prototype.hasOwnProperty.call(LIGHTING_PRESETS, mode) ? mode : 'default';
+      const preset = LIGHTING_PRESETS[key];
+      activeLightingMode = key;
+
+      if (key === 'none') {
+        lightingIntensityScale = 0;
+      } else {
+        lastLitLightingMode = key;
+        if (!preserveIntensity || lightingIntensityScale <= 0) {
+          lightingIntensityScale = 1.0;
+        }
+      }
+
+      applyCurrentLightingState();
+
+      // Sync all lighting toggle buttons across Controls & Lighting tabs
+      document.querySelectorAll('.lighting-toggle-btn').forEach(btn => {
+        const isActive = btn.getAttribute('data-lighting-mode') === key;
+        btn.classList.toggle('active', isActive);
+        btn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+      });
+
+      const ctrlStatus = document.getElementById('controls-lighting-status');
+      if (ctrlStatus) {
+        ctrlStatus.textContent = preset.label;
+        ctrlStatus.style.color = preset.badgeColor;
+      }
+
+      const tabBadge = document.getElementById('lighting-active-badge');
+      if (tabBadge) {
+        tabBadge.textContent = preset.label;
+      }
+
+      const descEl = document.getElementById('lighting-mode-desc');
+      if (descEl) {
+        descEl.innerHTML = `${preset.icon} <strong>${preset.label}:</strong> ${preset.description}`;
+      }
+
+      if (!silent) {
+        showToast(`${preset.icon} Lighting: ${preset.label}`);
+      }
+      return key;
+    }
+
+    function setLightingIntensity(scale) {
+      const clamped = THREE.MathUtils.clamp(Number(scale) || 0, 0, 2.5);
+      // If user drags slider up from None mode, restore the last active lighting mode at that intensity
+      if (activeLightingMode === 'none' && clamped > 0) {
+        lightingIntensityScale = clamped;
+        setLightingMode(lastLitLightingMode || 'default', { silent: true, preserveIntensity: true });
+        return lightingIntensityScale;
+      }
+      lightingIntensityScale = clamped;
+      applyCurrentLightingState();
+      return lightingIntensityScale;
+    }
+
+    document.querySelectorAll('.lighting-toggle-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const mode = btn.getAttribute('data-lighting-mode') || 'default';
+        setLightingMode(mode);
+      });
+    });
+
+    document.querySelectorAll('.lighting-intensity-slider').forEach(slider => {
+      slider.addEventListener('input', (e) => {
+        const pct = parseFloat(e.target.value);
+        setLightingIntensity((Number.isFinite(pct) ? pct : 100) / 100);
+      });
+    });
+
+    document.querySelectorAll('.btn-lighting-reset-intensity').forEach(btn => {
+      btn.addEventListener('click', () => {
+        setLightingIntensity(1.0);
+        showToast('💡 Lighting Intensity reset to 100%');
+      });
+    });
+
+    window.LIGHTING_PRESETS = LIGHTING_PRESETS;
+    window.setLightingMode = (mode) => setLightingMode(mode);
+    window.getLightingMode = () => activeLightingMode;
+    window.setLightingIntensity = (scale) => setLightingIntensity(scale);
+    window.getLightingIntensity = () => lightingIntensityScale;
 
     // Model Root Group
     const carRoot = new THREE.Group();
@@ -5261,6 +5856,7 @@ export default function createProcedural({ THREE, root, scene, camera, renderer 
       model: { title: 'Select 3D Model', icon: '📁' },
       specs: { title: 'Model & Scene Specs', icon: '📊' },
       controls: { title: 'Viewport & WebXR Controls', icon: '🎮' },
+      lighting: { title: 'Scene Lighting', icon: '💡' },
       gizmo: { title: 'Debug & Orientation Gizmos', icon: '📐' },
       decals: { title: 'Screen Decals & Damage Settings', icon: '💥' },
       procedural: { title: 'Procedural Graphic & Animation .JS', icon: '✨' }
@@ -5294,11 +5890,13 @@ export default function createProcedural({ THREE, root, scene, camera, renderer 
 
       slidePanel.classList.add('open');
       panelBackdrop.classList.add('open');
+      panelBackdrop.classList.toggle('lighting-preview', tabName === 'lighting');
     }
 
     function closePanel() {
       slidePanel.classList.remove('open');
       panelBackdrop.classList.remove('open');
+      panelBackdrop.classList.remove('lighting-preview');
       activeTab = null;
       dockTabs.forEach(t => t.classList.remove('active'));
     }
@@ -6141,27 +6739,26 @@ export default function createProcedural({ THREE, root, scene, camera, renderer 
         renderer.xr.setSession(session);
         currentXRSession = session;
 
+        currentXRMode = mode;
         closePanel();
 
         if (mode === 'immersive-vr') {
           document.getElementById('vr-btn-label').textContent = 'Exit VR';
-          scene.background = new THREE.Color(0x0e1118);
           gridHelper.visible = true;
-          glowMesh.visible = true;
+          setLightingMode(activeLightingMode, { silent: true, preserveIntensity: true });
         } else {
           document.getElementById('ar-btn-label').textContent = 'Exit AR';
-          scene.background = null;
           gridHelper.visible = false;
-          glowMesh.visible = false;
+          setLightingMode(activeLightingMode, { silent: true, preserveIntensity: true });
         }
 
         session.addEventListener('end', () => {
           currentXRSession = null;
+          currentXRMode = null;
           document.getElementById('vr-btn-label').textContent = 'Enter VR';
           document.getElementById('ar-btn-label').textContent = 'Enter AR';
-          scene.background = new THREE.Color(0x0e1118);
           gridHelper.visible = true;
-          glowMesh.visible = true;
+          setLightingMode(activeLightingMode, { silent: true, preserveIntensity: true });
         });
       } catch (err) {
         console.error('Error starting WebXR session:', err);

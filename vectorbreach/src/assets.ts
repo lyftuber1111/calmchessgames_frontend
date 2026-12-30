@@ -19,7 +19,8 @@ function configureTexture(
   tex: THREE.Texture,
   repeatX: number,
   repeatY: number,
-  isColor: boolean
+  isColor: boolean,
+  anisotropy = 4
 ): THREE.Texture {
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
@@ -27,12 +28,12 @@ function configureTexture(
   if (isColor) {
     tex.colorSpace = THREE.SRGBColorSpace;
   }
-  tex.anisotropy = 4;
+  tex.anisotropy = anisotropy;
   tex.needsUpdate = true;
   return tex;
 }
 
-function normalizeModel(root: THREE.Group, targetMaxDim: number): THREE.Group {
+function normalizeModel(root: THREE.Group, targetMaxDim: number, enableShadows = true): THREE.Group {
   const box = new THREE.Box3().setFromObject(root);
   const size = new THREE.Vector3();
   const center = new THREE.Vector3();
@@ -48,8 +49,8 @@ function normalizeModel(root: THREE.Group, targetMaxDim: number): THREE.Group {
   root.traverse((obj) => {
     if ((obj as THREE.Mesh).isMesh) {
       const m = obj as THREE.Mesh;
-      m.castShadow = true;
-      m.receiveShadow = true;
+      m.castShadow = enableShadows;
+      m.receiveShadow = enableShadows;
     }
   });
   wrapper.add(root);
@@ -64,6 +65,9 @@ export async function loadGameAssets(levelConfig?: LevelConfig): Promise<GameAss
 
   const models = levelConfig?.assets?.models;
   const textures = levelConfig?.assets?.textures;
+  const isMobileLike = levelConfig?.deviceType === 'mobile' || levelConfig?.deviceType === 'ar';
+  const aniso = isMobileLike ? 1 : 4;
+  const shadows = !isMobileLike;
 
   const [
     blasterGltf,
@@ -92,16 +96,16 @@ export async function loadGameAssets(levelConfig?: LevelConfig): Promise<GameAss
   ]);
 
   return {
-    playerBlaster: normalizeModel(blasterGltf.scene, 0.85),
-    shieldProjector: normalizeModel(shieldGltf.scene, 0.56),
-    hullMetalMap: configureTexture(hullMap, 2, 2, true),
-    hullMetalNormal: configureTexture(hullNormal, 2, 2, false),
-    hullMetalRoughness: configureTexture(hullRough, 2, 2, false),
-    trenchWallMap: configureTexture(wallMap, 1, 1, true),
-    trenchWallNormal: configureTexture(wallNormal, 1, 1, false),
-    trenchWallRoughness: configureTexture(wallRough, 1, 1, false),
-    trenchFloorMap: configureTexture(floorMap, 1, 1, true),
-    trenchFloorNormal: configureTexture(floorNormal, 1, 1, false),
-    trenchFloorRoughness: configureTexture(floorRough, 1, 1, false),
+    playerBlaster: normalizeModel(blasterGltf.scene, 0.85, shadows),
+    shieldProjector: normalizeModel(shieldGltf.scene, 0.56, shadows),
+    hullMetalMap: configureTexture(hullMap, 2, 2, true, aniso),
+    hullMetalNormal: configureTexture(hullNormal, 2, 2, false, aniso),
+    hullMetalRoughness: configureTexture(hullRough, 2, 2, false, aniso),
+    trenchWallMap: configureTexture(wallMap, 1, 1, true, aniso),
+    trenchWallNormal: configureTexture(wallNormal, 1, 1, false, aniso),
+    trenchWallRoughness: configureTexture(wallRough, 1, 1, false, aniso),
+    trenchFloorMap: configureTexture(floorMap, 1, 1, true, aniso),
+    trenchFloorNormal: configureTexture(floorNormal, 1, 1, false, aniso),
+    trenchFloorRoughness: configureTexture(floorRough, 1, 1, false, aniso),
   };
 }

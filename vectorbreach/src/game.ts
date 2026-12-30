@@ -180,18 +180,30 @@ export class VectorBreachGame {
   private aimSensitivity = 1.0;
   private lockedTargetId: number | null = null;
 
-  // Game Entities (enemies, bolts, particles, and EMP waves managed by js/pool_0.js)
+  // Game Entities (enemies, bolts, particles, and EMP waves managed by dedicated separate pools)
   private nextEntityId = 1;
   private bolts: ActiveBolt[] = [];
+  private freeBoltRecords: ActiveBolt[] = [];
   private superBeams: ActiveSuperBeam[] = [];
   private laserArrays: ActiveLaserArray[] = [];
   private lastLaserPattern: LaserGridPattern | null = null;
   private particles: ActiveParticle[] = [];
+  private freeParticleRecords: ActiveParticle[] = [];
   private hexParticles: ActiveHexParticle[] = [];
   private empWaves: ActiveEmpWave[] = [];
   private combatLightPool: PooledCombatLight[] = [];
   private shatter!: ShatterDebrisSystem;
-  private trails = new NeonTrailSystem();
+  private trails!: NeonTrailSystem;
+  private useDirectMobileRender = false;
+  private hudSyncAccum = 0;
+  private hudDirty = true;
+  private readonly cameraFrustum = new THREE.Frustum();
+  private readonly projScreenMatrix = new THREE.Matrix4();
+  private readonly boltBounds = {
+    wormholeDist: WORMHOLE_DIST,
+    trenchHalfW: TRENCH_HALF_W,
+    trenchHalfH: TRENCH_HALF_H,
+  };
   private readonly tempTailWorld = new THREE.Vector3();
   private readonly scratchFrame = createCurveFrame();
   private readonly scratchQuat = new THREE.Quaternion();
@@ -212,6 +224,19 @@ export class VectorBreachGame {
   private readonly scratchBasisFwd = new THREE.Vector3();
   private readonly scratchTowardCam = new THREE.Vector3();
   private readonly scratchMidpoint = new THREE.Vector3();
+  private readonly scratchAimNdc = new THREE.Vector2();
+  private readonly scratchTargetPoint = new THREE.Vector3();
+  private readonly scratchToEnemy = new THREE.Vector3();
+  private readonly scratchClosestOnRay = new THREE.Vector3();
+  private readonly scratchBaseDir = new THREE.Vector3();
+  private readonly scratchFireDir = new THREE.Vector3();
+  private readonly scratchUpAxis = new THREE.Vector3(0, 1, 0);
+  private readonly scratchStartPos = new THREE.Vector3();
+  private readonly scratchPlayerTarget = new THREE.Vector3();
+  private readonly scratchProjVec = new THREE.Vector3();
+  private readonly scratchDesiredVel = new THREE.Vector3();
+  private readonly scratchReticleDir = new THREE.Vector3();
+  private readonly scratchOffsetVec = new THREE.Vector3();
   private readonly torpedoCoreColor = new THREE.Color(0xff9e1b);
   private readonly torpedoTailColor = new THREE.Color(0xff1478);
   private readonly enemyBoltCoreColor = new THREE.Color(0xff5ce6);
@@ -425,20 +450,29 @@ export class VectorBreachGame {
       }
     }
 
+    const isMobileLike = this.deviceType === 'mobile' || this.deviceType === 'ar';
+    this.useDirectMobileRender = this.deviceType === 'mobile';
+    this.audio.setDeviceProfile(this.deviceType);
+    this.trails = new NeonTrailSystem(isMobileLike ? 560 : 1400);
+
     this.renderer = new THREE.WebGLRenderer({
       canvas,
-      antialias: true,
+      antialias: !isMobileLike,
       alpha: this.activeTweaks.passthroughAlpha,
       powerPreference: 'high-performance',
     });
+    this.renderer.xr.enabled = this.deviceType === 'vr' || this.deviceType === 'ar';
     this.renderer.setPixelRatio(
       Math.min(window.devicePixelRatio || 1, this.activeTweaks.maxPixelRatio)
     );
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.08;
-    this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.toneMappingExposure = this.useDirectMobileRender ? 1.16 : 1.08;
+    const enableShadows = !isMobileLike && this.activeTweaks.shadowMapSize > 0;
+    this.renderer.shadowMap.enabled = enableShadows;
+    if (enableShadows) {
+      this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    }
 
     this.scene = new THREE.Scene();
     this.scene.background = this.activeTweaks.passthroughAlpha ? null : new THREE.Color(0x050817);
@@ -451,15 +485,17 @@ export class VectorBreachGame {
     this.scene.add(this.camera);
     this.scene.add(this.trails.points);
 
-    // Post-processing pipeline
+    // Post-processing pipeline (bypassed on mobile for 60 FPS unless visor glitch is active; half-res bloom on VR/AR)
     this.composer = new EffectComposer(this.renderer);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
+    const bloomResScale = this.deviceType === 'desktop' ? 1.0 : 0.5;
     this.bloomPass = new UnrealBloomPass(
-      new THREE.Vector2(w, h),
+      new THREE.Vector2(Math.max(1, Math.floor(w * bloomResScale)), Math.max(1, Math.floor(h * bloomResScale))),
       Math.min(this.activeTweaks.bloomStrength, 0.34),
       Math.min(this.activeTweaks.bloomRadius, 0.32),
-      Math.max(this.activeTweaks.bloomThreshold, 0.92)
+      Math.max(this.activeTweaks.bloomThreshold, 0.90)
     );
+    this.bloomPass.enabled = this.activeTweaks.bloomStrength > 0.01;
     this.composer.addPass(this.bloomPass);
     this.glitchPass = new ShaderPass(VisorGlitchShader);
     this.composer.addPass(this.glitchPass);
@@ -471,17 +507,19 @@ export class VectorBreachGame {
 
     const dirLight = new THREE.DirectionalLight(0xdff6ff, 2.1);
     dirLight.position.set(6, 18, 12);
-    dirLight.castShadow = true;
-    dirLight.shadow.mapSize.set(
-      this.activeTweaks.shadowMapSize,
-      this.activeTweaks.shadowMapSize
-    );
-    dirLight.shadow.camera.near = 1;
-    dirLight.shadow.camera.far = 120;
-    dirLight.shadow.camera.left = -16;
-    dirLight.shadow.camera.right = 16;
-    dirLight.shadow.camera.top = 16;
-    dirLight.shadow.camera.bottom = -16;
+    dirLight.castShadow = enableShadows;
+    if (enableShadows) {
+      dirLight.shadow.mapSize.set(
+        this.activeTweaks.shadowMapSize,
+        this.activeTweaks.shadowMapSize
+      );
+      dirLight.shadow.camera.near = 1;
+      dirLight.shadow.camera.far = 120;
+      dirLight.shadow.camera.left = -16;
+      dirLight.shadow.camera.right = 16;
+      dirLight.shadow.camera.top = 16;
+      dirLight.shadow.camera.bottom = -16;
+    }
     this.scene.add(dirLight);
 
     const rigLight = new THREE.PointLight(0x66eeff, 1.8, 10, 1.8);
@@ -576,14 +614,19 @@ export class VectorBreachGame {
   async init(): Promise<void> {
     this.assets = await loadGameAssets(this.levelConfigs[1]);
 
-    // Pre-allocate dedicated per-level pools (characters, projectiles, environment) for levels 1, 2, 3
+    // Pre-allocate reusable bolt & particle record objects so rapid fire creates zero GC pressure
+    this.preallocateRecordPools();
+
+    // Pre-allocate dedicated per-level pools (separate characters, large projectiles, and environment pools) for levels 1, 2, 3
     for (const lvl of [1, 2, 3]) {
       const mod = this.poolModules[lvl];
       if (mod && typeof mod.createLevelPool === 'function') {
         const lvlPool = mod.createLevelPool(this.scene, this.assets, {
           createEmpDomeMaterial,
+          sfxController: this.audio,
         });
         lvlPool.preload();
+        lvlPool.setLevelActive?.(lvl === 1);
         this.levelPools[lvl] = lvlPool;
       }
     }
@@ -592,14 +635,17 @@ export class VectorBreachGame {
     if (!this.levelPools[1]) {
       const fallbackPool = createFallbackPool(this.scene, this.assets, {
         createEmpDomeMaterial,
+        sfxController: this.audio,
       }) as unknown as LevelPoolLike;
       fallbackPool.preload();
+      fallbackPool.setLevelActive?.(true);
       this.levelPools[1] = fallbackPool;
       this.levelPools[2] = fallbackPool;
       this.levelPools[3] = fallbackPool;
     }
 
     this.pool = this.levelPools[1];
+    this.pool.setSfxController?.(this.audio);
     if (typeof window !== 'undefined') {
       window.Pool0 = this.pool;
     }
@@ -613,7 +659,7 @@ export class VectorBreachGame {
     });
     this.scene.add(this.trench.group);
     this.initCombatLightPool();
-    this.shatter = new ShatterDebrisSystem(this.scene, this.deviceType === 'mobile' ? 28 : 48);
+    this.shatter = new ShatterDebrisSystem(this.scene, this.deviceType === 'mobile' ? 24 : 48);
     this.laserArraySystem = new LaserArraySystem(this.scene, this.assets, {
       environmentPool: this.pool.environment,
       poolPerPattern: this.activeTweaks.laserArrayPoolPerPattern,
@@ -627,15 +673,124 @@ export class VectorBreachGame {
     this.hud.sync(this.buildStateSnapshot());
 
     this.timer.update();
-    const tick = (now: number) => {
+    // Use WebXR-compatible setAnimationLoop across Desktop, Mobile, VR, and AR
+    this.renderer.setAnimationLoop((now: number) => {
       if (this.disposed) return;
       this.timer.update(now);
       const dt = Math.min(this.timer.getDelta(), 0.05);
       this.step(dt);
       this.render();
-      this.rafId = requestAnimationFrame(tick);
+    });
+  }
+
+  private preallocateRecordPools(): void {
+    const isMobileLike = this.deviceType === 'mobile' || this.deviceType === 'ar';
+    const boltRecordCap = isMobileLike ? 180 : 240;
+    for (let i = 0; i < boltRecordCap; i++) {
+      this.freeBoltRecords.push({
+        mesh: null as unknown as THREE.Object3D,
+        poolKind: 'playerBolt',
+        pooledEnemy: null,
+        pos: new THREE.Vector3(),
+        vel: new THREE.Vector3(),
+        fromPlayer: true,
+        reflected: false,
+        isTorpedo: false,
+        parryable: false,
+        attackKind: undefined,
+        sourceEnemyId: null,
+        initialDist: 0,
+        inParryWindow: false,
+        timingRingMesh: null,
+        damage: 1,
+        radius: 0.55,
+        life: 0,
+        targetEnemyId: null,
+        nearMissed: false,
+      });
+    }
+    const particleRecordCap = isMobileLike ? 240 : 300;
+    for (let i = 0; i < particleRecordCap; i++) {
+      this.freeParticleRecords.push({
+        mesh: null as unknown as THREE.Mesh,
+        vel: new THREE.Vector3(),
+        life: 0,
+        maxLife: 0.3,
+      });
+    }
+  }
+
+  private acquireBoltRecord(
+    mesh: THREE.Object3D,
+    poolKind: BoltPoolKind | 'deflectedTorpedo'
+  ): ActiveBolt {
+    const rec = this.freeBoltRecords.pop();
+    if (rec) {
+      rec.mesh = mesh;
+      rec.poolKind = poolKind;
+      rec.pooledEnemy = null;
+      rec.fromPlayer = true;
+      rec.reflected = false;
+      rec.isTorpedo = false;
+      rec.parryable = false;
+      rec.attackKind = undefined;
+      rec.sourceEnemyId = null;
+      rec.initialDist = 0;
+      rec.inParryWindow = false;
+      rec.timingRingMesh = null;
+      rec.damage = 1;
+      rec.radius = 0.55;
+      rec.life = 0;
+      rec.targetEnemyId = null;
+      rec.nearMissed = false;
+      return rec;
+    }
+    return {
+      mesh,
+      poolKind,
+      pooledEnemy: null,
+      pos: new THREE.Vector3(),
+      vel: new THREE.Vector3(),
+      fromPlayer: true,
+      reflected: false,
+      isTorpedo: false,
+      parryable: false,
+      attackKind: undefined,
+      sourceEnemyId: null,
+      initialDist: 0,
+      inParryWindow: false,
+      timingRingMesh: null,
+      damage: 1,
+      radius: 0.55,
+      life: 0,
+      targetEnemyId: null,
+      nearMissed: false,
     };
-    this.rafId = requestAnimationFrame(tick);
+  }
+
+  private acquireParticleRecord(mesh: THREE.Mesh, maxLife: number): ActiveParticle {
+    const rec = this.freeParticleRecords.pop();
+    if (rec) {
+      rec.mesh = mesh;
+      rec.life = maxLife;
+      rec.maxLife = maxLife;
+      return rec;
+    }
+    return {
+      mesh,
+      vel: new THREE.Vector3(),
+      life: maxLife,
+      maxLife,
+    };
+  }
+
+  private updateCameraFrustum(): void {
+    this.camera.updateMatrixWorld();
+    this.projScreenMatrix.multiplyMatrices(
+      this.camera.projectionMatrix,
+      this.camera.matrixWorldInverse
+    );
+    this.cameraFrustum.setFromProjectionMatrix(this.projScreenMatrix);
   }
 
   private setupViewModels(): void {
@@ -743,8 +898,12 @@ export class VectorBreachGame {
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h, false);
     this.composer.setSize(w, h);
-    this.bloomPass.resolution.set(w, h);
-    this.trails.setPixelRatio(window.devicePixelRatio || 1);
+    const bloomResScale = this.deviceType === 'desktop' ? 1.0 : 0.5;
+    this.bloomPass.resolution.set(
+      Math.max(1, Math.floor(w * bloomResScale)),
+      Math.max(1, Math.floor(h * bloomResScale))
+    );
+    this.trails.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.activeTweaks.maxPixelRatio));
     this.snapAimToGrid();
   };
 
@@ -829,7 +988,7 @@ export class VectorBreachGame {
     let bestDist = this.isTouchDevice ? 0.19 : 0.11;
     let bestNx = this.aimNormX;
     let bestNy = this.aimNormY;
-    const proj = new THREE.Vector3();
+    const proj = this.scratchProjVec;
 
     for (const e of this.enemies) {
       if (!this.isEnemyHittable(e)) continue;
@@ -1648,16 +1807,20 @@ export class VectorBreachGame {
       this.camera.updateProjectionMatrix();
       this.bloomPass.strength = Math.min(this.activeTweaks.bloomStrength, 0.34);
       this.bloomPass.radius = Math.min(this.activeTweaks.bloomRadius, 0.32);
-      this.bloomPass.threshold = Math.max(this.activeTweaks.bloomThreshold, 0.92);
+      this.bloomPass.threshold = Math.max(this.activeTweaks.bloomThreshold, 0.90);
+      this.bloomPass.enabled = this.activeTweaks.bloomStrength > 0.01;
     }
     this.mobileFullscreen?.applyLevelConfig(cfg?.mobileFullscreen);
     this.applyMobileControlsConfig(cfg?.mobileControls);
 
     if (nextPool && nextPool !== this.pool) {
-      // Park any remaining active objects in the outgoing level's pool at y = -10000
+      // Park any remaining active objects in the outgoing level's pool at y = -10000 and shut off their SFX
       this.clearEntities();
       this.pool?.releaseAll();
+      this.pool?.setLevelActive?.(false);
       this.pool = nextPool;
+      this.pool.setSfxController?.(this.audio);
+      this.pool.setLevelActive?.(true);
       if (typeof window !== 'undefined') {
         window.Pool0 = this.pool;
       }
@@ -1686,6 +1849,14 @@ export class VectorBreachGame {
     } else if (bolt.poolKind !== 'deflectedTorpedo') {
       this.pool.releaseBoltMesh(bolt.poolKind, bolt.mesh as THREE.Object3D);
     }
+    bolt.mesh = null as unknown as THREE.Object3D;
+    this.freeBoltRecords.push(bolt);
+  }
+
+  private releaseParticle(p: ActiveParticle): void {
+    this.pool.releaseParticleMesh(p.mesh);
+    p.mesh = null as unknown as THREE.Mesh;
+    this.freeParticleRecords.push(p);
   }
 
   private clearEntities(): void {
@@ -1698,7 +1869,7 @@ export class VectorBreachGame {
 
       this.pool.releaseAllEnemies();
 
-      for (const p of this.particles) this.pool.releaseParticleMesh(p.mesh);
+      for (const p of this.particles) this.releaseParticle(p);
       this.particles.length = 0;
 
       for (const hp of this.hexParticles) this.pool.releaseHexParticleMesh(hp.mesh);
@@ -1713,10 +1884,10 @@ export class VectorBreachGame {
     }
     this.laserArrays.length = 0;
 
+    this.audio.stopAllPooledSfx();
     this.trench?.setEmpWaveVisual(-100, 0, this.elapsed);
     this.trails.clear();
     this.shatter?.clear();
-    this.levelHologram.hide();
     for (const cl of this.combatLightPool) {
       cl.active = false;
       cl.followBolt = null;
@@ -1724,10 +1895,13 @@ export class VectorBreachGame {
       cl.light.intensity = 0;
       cl.light.position.set(0, -10000, 0);
     }
+    this.levelHologram.hide();
+    this.hudDirty = true;
   }
 
   private initCombatLightPool(): void {
-    const count = this.deviceType === 'mobile' ? 4 : 8;
+    // Avoid dynamic per-shot PointLights on mobile/AR where fragment shader light loops are costly
+    const count = this.deviceType === 'mobile' || this.deviceType === 'ar' ? 0 : 6;
     for (let i = 0; i < count; i++) {
       const light = new THREE.PointLight(0x00f0ff, 0, 26, 1.7);
       light.position.set(0, -10000, 0);
@@ -1877,8 +2051,9 @@ export class VectorBreachGame {
     }
 
     this.spawnTimer = isNewLevel ? 0.85 : 0.35;
-    this.audio.play('wave_spawn', 0.72);
+    this.audio.play('wave_spawn', 0.72, 0.04, 25, 0, 1.0, this.trench?.getWormholeSfxOwnerId());
     this.audio.pulseWaveSync();
+    this.hudDirty = true;
     this.hud.showBanner(
       `SECTOR 0${this.currentSector}: ${SECTOR_META[this.currentSector].name} // WAVE ${String(waveNum).padStart(2, '0')}`,
       isNewLevel ? 'cyan' : 'pink',
@@ -1891,7 +2066,7 @@ export class VectorBreachGame {
     this.warpFovBoost = 22.0;
     this.cameraShake = Math.max(this.cameraShake, 0.22);
     this.trench?.setSector(sector, true);
-    this.audio.play('thruster_dash', 0.85, 0.04);
+    this.audio.play('thruster_dash', 0.85, 0.04, 25, 0, 1.0, this.trench?.getWarpSfxOwnerId());
     this.audio.pulseWaveSync();
     this.hud.showBanner(`PORTAL WARP -> SECTOR 0${sector}: ${SECTOR_META[sector].name}`, 'cyan', 2.2);
   }
@@ -2066,13 +2241,15 @@ export class VectorBreachGame {
   triggerEmp(): void {
     if (this.screen !== 'playing' || this.empCooldown > 0.01) return;
     this.empCooldown = this.empMaxCooldown;
-    this.audio.play('emp_shockwave', 0.9);
+    this.hudDirty = true;
     this.cameraShake = Math.max(this.cameraShake, 0.28);
     this.hud.triggerEmpFlash();
     this.triggerHaptic([35, 25, 20]);
     this.hud.showBanner('EMP SHOCKWAVE DISCHARGED', 'cyan', 1.45);
 
     const mesh = this.pool.acquireEmpWaveMesh() as THREE.Group;
+    const empSfxOwner = (mesh.userData?.poolState as { sfxOwnerId?: string } | undefined)?.sfxOwnerId;
+    this.audio.play('emp_shockwave', 0.9, 0.03, 25, 0, 1.0, empSfxOwner);
     const f = this.trench.getViewFrameAtDist(1.5, this.scratchFrame);
     mesh.position.copy(f.pos);
     this.trench.curve.frameToQuaternion(f.right, f.up, f.forward, mesh.quaternion);
@@ -2164,44 +2341,48 @@ export class VectorBreachGame {
 
   private spawnEmpShatter(pos: THREE.Vector3, count: number): void {
     const colors = [0x00f5ff, 0x88ffff, 0xffffff, 0x26e8ff];
-    for (let i = 0; i < count; i++) {
+    const scaledCount = Math.max(3, Math.round(count * this.activeTweaks.particleScale));
+    for (let i = 0; i < scaledCount; i++) {
       const mesh = this.pool.acquireParticleMesh(colors[i % colors.length]);
       mesh.position.copy(pos);
       const speed = 10 + Math.random() * 18;
       const theta = Math.random() * Math.PI * 2;
       const phi = Math.acos(2 * Math.random() - 1);
-      const vel = new THREE.Vector3(
+      const maxLife = 0.28 + Math.random() * 0.28;
+      const rec = this.acquireParticleRecord(mesh, maxLife);
+      rec.vel.set(
         Math.sin(phi) * Math.cos(theta) * speed,
         Math.cos(phi) * speed,
         Math.sin(phi) * Math.sin(theta) * speed
       );
-      const maxLife = 0.28 + Math.random() * 0.28;
-      this.particles.push({ mesh, vel, life: maxLife, maxLife });
+      this.particles.push(rec);
     }
   }
 
   private firePlayerLaser(): void {
     this.shotsFired++;
     const twinLinked = this.multiplier >= 4;
-    const speedScale = 1 + Math.min(0.45, (this.multiplier - 1) * 0.065);
-    this.fireCooldown = 0.125 / speedScale;
+    const speedScale = 1 + Math.min(0.55, (this.multiplier - 1) * 0.075);
+    // Responsive zero-lag rapid-fire cadence across Mobile, Desktop, VR, and AR
+    this.fireCooldown = 0.095 / speedScale;
     this.recoilOffset = 0.14;
-    this.camRecoilBump = Math.min(0.085, this.camRecoilBump + 0.036);
-    this.muzzleFlashTimer = 0.05;
-    // Fire alternating (or twin-linked at 4x+ Overclock) sculpted titanium railguns
+    this.camRecoilBump = Math.min(0.085, this.camRecoilBump + 0.032);
+    this.muzzleFlashTimer = 0.045;
+
+    // Fire alternating (or twin-linked at 4x+ Overclock) sculpted titanium railguns (zero allocations)
     const { muzzles, firedSide } = this.railguns.triggerFire(twinLinked, this.camera);
     const pitchBoost = 1.0 + Math.min(0.26, (this.multiplier - 1) * 0.036);
-    this.audio.play('laser_fire', 0.52, 0.05, 36, firedSide * 0.25, pitchBoost);
-    this.triggerHaptic(8);
+    this.audio.play('laser_fire', 0.48, 0.05, 48, firedSide * 0.25, pitchBoost);
 
-    // Compute aim ray through reticle
-    this.camera.updateMatrixWorld();
-    this.raycaster.setFromCamera(new THREE.Vector2(this.aimNormX, this.aimNormY), this.camera);
+    // Compute aim ray through reticle using pre-allocated scratch vectors (zero GC)
+    this.scratchAimNdc.set(this.aimNormX, this.aimNormY);
+    this.raycaster.setFromCamera(this.scratchAimNdc, this.camera);
     const ray = this.raycaster.ray;
 
     // Extend ray convergence and bolt lifetime when EMP-stunned enemies exist downrange
     let maxStunnedRange = 0;
-    for (const enemy of this.enemies) {
+    for (let i = 0; i < this.enemies.length; i++) {
+      const enemy = this.enemies[i];
       if (!this.isEnemyStunned(enemy)) continue;
       const d = Math.max(enemy.dist, enemy.mesh.position.distanceTo(ray.origin));
       if (d > maxStunnedRange) {
@@ -2210,29 +2391,31 @@ export class VectorBreachGame {
     }
 
     const defaultRayDist = Math.max(Math.abs(this.engagementZ) + 4, maxStunnedRange);
-    let targetPoint = ray.origin.clone().addScaledVector(ray.direction, defaultRayDist);
+    this.scratchTargetPoint.copy(ray.origin).addScaledVector(ray.direction, defaultRayDist);
     let bestDist = Infinity;
     let snappedStunnedEnemyId: number | null = null;
-    for (const enemy of this.enemies) {
+    for (let i = 0; i < this.enemies.length; i++) {
+      const enemy = this.enemies[i];
       if (!this.isEnemyHittable(enemy)) continue;
       const stunned = this.isEnemyStunned(enemy);
       const maxProj = stunned ? WORMHOLE_DIST + 20 : Math.abs(this.engagementZ) + 8;
-      const toEnemy = enemy.mesh.position.clone().sub(ray.origin);
-      const proj = toEnemy.dot(ray.direction);
+      this.scratchToEnemy.subVectors(enemy.mesh.position, ray.origin);
+      const proj = this.scratchToEnemy.dot(ray.direction);
       if (proj < 2 || proj > maxProj) continue;
-      const closestOnRay = ray.origin.clone().addScaledVector(ray.direction, proj);
-      const perp = closestOnRay.distanceTo(enemy.mesh.position);
+      this.scratchClosestOnRay.copy(ray.origin).addScaledVector(ray.direction, proj);
+      const perp = this.scratchClosestOnRay.distanceTo(enemy.mesh.position);
       const snapRadius =
         stunned && proj > Math.abs(this.engagementZ) ? enemy.radius * 1.75 : enemy.radius * 1.35;
       if (perp <= snapRadius && proj < bestDist) {
         bestDist = proj;
-        targetPoint = enemy.mesh.position.clone();
+        this.scratchTargetPoint.copy(enemy.mesh.position);
         snappedStunnedEnemyId = stunned && proj > Math.abs(this.engagementZ) ? enemy.id : null;
       }
     }
 
     let hasUnbreachedCore = false;
-    for (const arr of this.laserArrays) {
+    for (let i = 0; i < this.laserArrays.length; i++) {
+      const arr = this.laserArrays[i];
       if (arr.gateType !== 'cracked_core' || arr.breached || arr.dist <= 1.0 || arr.dist > 82) {
         continue;
       }
@@ -2240,76 +2423,68 @@ export class VectorBreachGame {
       arr.group.updateMatrixWorld();
       this.scratchWorldCenter.set(arr.coreCenterX, arr.coreCenterY, 0.12);
       arr.group.localToWorld(this.scratchWorldCenter);
-      const toCore = this.scratchWorldCenter.clone().sub(ray.origin);
-      const proj = toCore.dot(ray.direction);
+      this.scratchToEnemy.subVectors(this.scratchWorldCenter, ray.origin);
+      const proj = this.scratchToEnemy.dot(ray.direction);
       if (proj < 2 || proj > 84) continue;
-      const closestOnRay = ray.origin.clone().addScaledVector(ray.direction, proj);
-      const perp = closestOnRay.distanceTo(this.scratchWorldCenter);
+      this.scratchClosestOnRay.copy(ray.origin).addScaledVector(ray.direction, proj);
+      const perp = this.scratchClosestOnRay.distanceTo(this.scratchWorldCenter);
       if (perp <= arr.coreHalfW * 1.25 && proj < bestDist) {
         bestDist = proj;
-        targetPoint = this.scratchWorldCenter.clone();
+        this.scratchTargetPoint.copy(this.scratchWorldCenter);
         snappedStunnedEnemyId = null;
       }
     }
 
-    const boltSpeed = 178;
-    const baseLife = hasUnbreachedCore ? 0.52 : 0.36;
+    const boltSpeed = 186;
+    const baseLife = hasUnbreachedCore ? 0.52 : 0.35;
     const stunnedLife = maxStunnedRange > 0 ? (maxStunnedRange + 24) / boltSpeed : 0;
     const boltLife = Math.max(baseLife, stunnedLife);
+    const hasPrismSplit = this.activeUpgrades.has('prism_split');
+    const sparkCount = this.useDirectMobileRender ? 1 : 2;
 
-    for (const muzzleWorld of muzzles) {
-      const baseDir = targetPoint.clone().sub(muzzleWorld).normalize();
-      const spreadAngles = this.activeUpgrades.has('prism_split') ? [-0.075, 0, 0.075] : [0];
+    for (let mIdx = 0; mIdx < muzzles.length; mIdx++) {
+      const muzzleWorld = muzzles[mIdx];
+      this.scratchBaseDir.subVectors(this.scratchTargetPoint, muzzleWorld).normalize();
 
-      // Crisp muzzle sparks burst at railgun barrel tip
-      for (let s = 0; s < 3; s++) {
+      // Lightweight pooled muzzle sparks (zero heap allocations)
+      for (let s = 0; s < sparkCount; s++) {
         const sp = this.pool.acquireParticleMesh(s === 0 ? 0xffffff : 0x00f0ff);
         sp.position.copy(muzzleWorld);
         sp.scale.setScalar(0.55);
-        const vel = baseDir
-          .clone()
-          .multiplyScalar(14 + Math.random() * 12)
-          .add(
-            new THREE.Vector3(
-              (Math.random() - 0.5) * 7,
-              (Math.random() - 0.5) * 7,
-              (Math.random() - 0.5) * 4
-            )
-          );
-        this.particles.push({ mesh: sp, vel, life: 0.11 + Math.random() * 0.06, maxLife: 0.17 });
+        const rec = this.acquireParticleRecord(sp, 0.11 + Math.random() * 0.05);
+        const spd = 14 + Math.random() * 12;
+        rec.vel.set(
+          this.scratchBaseDir.x * spd + (Math.random() - 0.5) * 7,
+          this.scratchBaseDir.y * spd + (Math.random() - 0.5) * 7,
+          this.scratchBaseDir.z * spd + (Math.random() - 0.5) * 4
+        );
+        this.particles.push(rec);
       }
 
-      for (const yawOff of spreadAngles) {
-        const dir = baseDir.clone();
+      const spreadCount = hasPrismSplit ? 3 : 1;
+      for (let k = 0; k < spreadCount; k++) {
+        const yawOff = hasPrismSplit ? (k - 1) * 0.075 : 0;
+        this.scratchFireDir.copy(this.scratchBaseDir);
         if (yawOff !== 0) {
-          dir.applyAxisAngle(new THREE.Vector3(0, 1, 0), yawOff).normalize();
+          this.scratchFireDir.applyAxisAngle(this.scratchUpAxis, yawOff).normalize();
         }
         const boltMesh = this.pool.acquireBoltMesh('playerBolt');
         boltMesh.position.copy(muzzleWorld);
-        this.scratchLookTarget.copy(muzzleWorld).add(dir);
+        this.scratchLookTarget.copy(muzzleWorld).add(this.scratchFireDir);
         boltMesh.lookAt(this.scratchLookTarget);
 
-        const boltObj: ActiveBolt = {
-          mesh: boltMesh,
-          poolKind: 'playerBolt',
-          pooledEnemy: null,
-          pos: muzzleWorld.clone(),
-          vel: dir.multiplyScalar(boltSpeed),
-          fromPlayer: true,
-          reflected: false,
-          isTorpedo: false,
-          parryable: false,
-          sourceEnemyId: null,
-          initialDist: 0,
-          inParryWindow: false,
-          timingRingMesh: null,
-          damage: 1,
-          radius: 0.55,
-          life: boltLife,
-          targetEnemyId: yawOff === 0 ? snappedStunnedEnemyId : null,
-        };
+        const boltObj = this.acquireBoltRecord(boltMesh, 'playerBolt');
+        boltObj.pos.copy(muzzleWorld);
+        boltObj.vel.copy(this.scratchFireDir).multiplyScalar(boltSpeed);
+        boltObj.fromPlayer = true;
+        boltObj.reflected = false;
+        boltObj.damage = 1;
+        boltObj.radius = 0.55;
+        boltObj.life = boltLife;
+        boltObj.targetEnemyId = yawOff === 0 ? snappedStunnedEnemyId : null;
         this.bolts.push(boltObj);
-        if (yawOff === 0 && (this.shotsFired % 2 === 0 || twinLinked)) {
+
+        if (yawOff === 0 && this.combatLightPool.length > 0 && (this.shotsFired % 2 === 0 || twinLinked)) {
           this.spawnCombatLight(muzzleWorld, 0x00f0ff, twinLinked ? 20 : 14, 22, boltLife, boltObj);
         }
       }
@@ -2318,44 +2493,36 @@ export class VectorBreachGame {
       if (this.activeUpgrades.has('seeker_micro') && this.shotsFired % 3 === 0) {
         const seekerTgt = this.findNearestEnemyInView();
         if (seekerTgt) {
-          const sDir = seekerTgt.mesh.position.clone().sub(muzzleWorld).normalize();
+          this.scratchFireDir.subVectors(seekerTgt.mesh.position, muzzleWorld).normalize();
           const sMesh = this.pool.acquireBoltMesh('parryBolt');
           sMesh.position.copy(muzzleWorld);
           sMesh.scale.setScalar(0.68);
-          this.bolts.push({
-            mesh: sMesh,
-            poolKind: 'parryBolt',
-            pooledEnemy: null,
-            pos: muzzleWorld.clone(),
-            vel: sDir.multiplyScalar(135),
-            fromPlayer: true,
-            reflected: true,
-            isTorpedo: false,
-            parryable: false,
-            sourceEnemyId: null,
-            initialDist: 0,
-            inParryWindow: false,
-            timingRingMesh: null,
-            damage: 2,
-            radius: 0.65,
-            life: 1.4,
-            targetEnemyId: seekerTgt.id,
-          });
+          const sBolt = this.acquireBoltRecord(sMesh, 'parryBolt');
+          sBolt.pos.copy(muzzleWorld);
+          sBolt.vel.copy(this.scratchFireDir).multiplyScalar(135);
+          sBolt.fromPlayer = true;
+          sBolt.reflected = true;
+          sBolt.damage = 2;
+          sBolt.radius = 0.65;
+          sBolt.life = 1.4;
+          sBolt.targetEnemyId = seekerTgt.id;
+          this.bolts.push(sBolt);
         }
       }
     }
   }
 
   private fireEnemyLaser(enemy: PooledEnemy): void {
-    const start = enemy.mesh.position
-      .clone()
-      .add(new THREE.Vector3(0, 0, 0.9).applyQuaternion(enemy.mesh.quaternion));
-    const playerTarget = new THREE.Vector3(this.playerX, this.playerY, 0);
-    // Lead/jitter slightly so strafing dodges naturally
-    playerTarget.x += (Math.random() - 0.5) * 0.9;
-    playerTarget.y += (Math.random() - 0.5) * 0.65;
-    const initialDist = Math.max(8, start.distanceTo(playerTarget));
-    const dir = playerTarget.sub(start).normalize();
+    if (!enemy.active || enemy.inPool || !enemy.movementEnabled) return;
+    this.scratchOffsetVec.set(0, 0, 0.9).applyQuaternion(enemy.mesh.quaternion);
+    this.scratchStartPos.copy(enemy.mesh.position).add(this.scratchOffsetVec);
+    this.scratchPlayerTarget.set(
+      this.playerX + (Math.random() - 0.5) * 0.9,
+      this.playerY + (Math.random() - 0.5) * 0.65,
+      0
+    );
+    const initialDist = Math.max(8, this.scratchStartPos.distanceTo(this.scratchPlayerTarget));
+    this.scratchFireDir.subVectors(this.scratchPlayerTarget, this.scratchStartPos).normalize();
 
     // Alternate parryable bright magenta plasma orbs and laser rings (~67% of shots)
     this.enemyShotCounter++;
@@ -2369,43 +2536,41 @@ export class VectorBreachGame {
 
     const poolKind: BoltPoolKind = attackKind === 'laser_ring' ? 'enemyRing' : 'enemyBolt';
     const mesh = this.pool.acquireBoltMesh(poolKind);
-    mesh.position.copy(start);
+    mesh.position.copy(this.scratchStartPos);
     if (attackKind === 'plasma_orb') {
       mesh.scale.setScalar(1.42);
     } else if (attackKind === 'laser_ring') {
-      this.scratchLookTarget.copy(start).add(dir);
+      this.scratchLookTarget.copy(this.scratchStartPos).add(this.scratchFireDir);
       mesh.lookAt(this.scratchLookTarget);
     }
 
     const timingRingMesh = parryable ? this.pool.acquireTimingRingMesh() : null;
     if (timingRingMesh) {
-      timingRingMesh.position.copy(start);
+      timingRingMesh.position.copy(this.scratchStartPos);
       timingRingMesh.quaternion.copy(this.camera.quaternion);
     }
 
     const baseSpeed = enemy.kind === 'stealth' ? 24 : 20 + Math.min(6, this.wave * 1.0);
     const speed = parryable ? baseSpeed * 0.88 : baseSpeed;
-    this.bolts.push({
-      mesh,
-      poolKind,
-      pooledEnemy: null,
-      pos: start,
-      vel: dir.multiplyScalar(speed),
-      fromPlayer: false,
-      reflected: false,
-      isTorpedo: false,
-      parryable,
-      attackKind,
-      sourceEnemyId: enemy.id,
-      initialDist,
-      inParryWindow: false,
-      timingRingMesh,
-      damage: parryable ? 18 : 14,
-      radius: attackKind === 'laser_ring' ? 0.92 : 0.78,
-      life: 4.5,
-      targetEnemyId: null,
-    });
-    this.audio.play('enemy_fire', 0.42, 0.08, 90);
+    const boltObj = this.acquireBoltRecord(mesh, poolKind);
+    boltObj.pos.copy(this.scratchStartPos);
+    boltObj.vel.copy(this.scratchFireDir).multiplyScalar(speed);
+    boltObj.fromPlayer = false;
+    boltObj.parryable = parryable;
+    boltObj.attackKind = attackKind;
+    boltObj.sourceEnemyId = enemy.id;
+    boltObj.initialDist = initialDist;
+    boltObj.timingRingMesh = timingRingMesh;
+    boltObj.damage = parryable ? 18 : 14;
+    boltObj.radius = attackKind === 'laser_ring' ? 0.92 : 0.78;
+    boltObj.life = 4.5;
+    this.bolts.push(boltObj);
+
+    // Only play enemy firing SFX when enemy is active with sfxEnabled (shut off automatically when parked!)
+    if (enemy.sfxEnabled !== false) {
+      const panX = THREE.MathUtils.clamp((enemy.mesh.position.x - this.playerX) / TRENCH_HALF_W, -1, 1);
+      this.audio.play('enemy_fire', 0.42, 0.08, 90, panX, 1.0, enemy.sfxOwnerId);
+    }
   }
 
   private fireInterceptorBurstRound(
@@ -2414,48 +2579,44 @@ export class VectorBreachGame {
     targetWorld: THREE.Vector3,
     parryable: boolean
   ): void {
-    const start = muzzleWorld.clone();
-    const initialDist = Math.max(8, start.distanceTo(targetWorld));
-    const dir = targetWorld.clone().sub(start).normalize();
+    if (!enemy.active || enemy.inPool || !enemy.movementEnabled) return;
+    const initialDist = Math.max(8, muzzleWorld.distanceTo(targetWorld));
+    this.scratchFireDir.subVectors(targetWorld, muzzleWorld).normalize();
 
     const mesh = this.pool.acquireBoltMesh('enemyBolt');
-    mesh.position.copy(start);
+    mesh.position.copy(muzzleWorld);
     mesh.scale.setScalar(parryable ? 1.38 : 1.08);
 
     const timingRingMesh = parryable ? this.pool.acquireTimingRingMesh() : null;
     if (timingRingMesh) {
-      timingRingMesh.position.copy(start);
+      timingRingMesh.position.copy(muzzleWorld);
       timingRingMesh.quaternion.copy(this.camera.quaternion);
     }
 
     const baseSpeed = 26 + Math.min(6, this.wave * 1.1);
     const speed = parryable ? baseSpeed * 0.9 : baseSpeed;
-    this.bolts.push({
-      mesh,
-      poolKind: 'enemyBolt',
-      pooledEnemy: null,
-      pos: start,
-      vel: dir.multiplyScalar(speed),
-      fromPlayer: false,
-      reflected: false,
-      isTorpedo: false,
-      parryable,
-      attackKind: parryable ? 'plasma_orb' : undefined,
-      sourceEnemyId: enemy.id,
-      initialDist,
-      inParryWindow: false,
-      timingRingMesh,
-      damage: parryable ? 16 : 12,
-      radius: parryable ? 0.78 : 0.65,
-      life: 4.2,
-      targetEnemyId: null,
-    });
-    this.audio.play('enemy_fire', 0.46, 0.12, 45);
+    const boltObj = this.acquireBoltRecord(mesh, 'enemyBolt');
+    boltObj.pos.copy(muzzleWorld);
+    boltObj.vel.copy(this.scratchFireDir).multiplyScalar(speed);
+    boltObj.fromPlayer = false;
+    boltObj.parryable = parryable;
+    boltObj.attackKind = parryable ? 'plasma_orb' : undefined;
+    boltObj.sourceEnemyId = enemy.id;
+    boltObj.initialDist = initialDist;
+    boltObj.timingRingMesh = timingRingMesh;
+    boltObj.damage = parryable ? 16 : 12;
+    boltObj.radius = parryable ? 0.78 : 0.65;
+    boltObj.life = 4.2;
+    this.bolts.push(boltObj);
+
+    if (enemy.sfxEnabled !== false) {
+      const panX = THREE.MathUtils.clamp((enemy.mesh.position.x - this.playerX) / TRENCH_HALF_W, -1, 1);
+      this.audio.play('enemy_fire', 0.46, 0.12, 45, panX, 1.0, enemy.sfxOwnerId);
+    }
   }
 
   spawnParryableAttack(kind: ParryableAttackKind = 'plasma_orb', dist = 16): void {
     if (this.screen !== 'playing' || !this.pool) return;
-    // Ensure there is a targetable attacker downrange so reflected supercharged cyan beam hits cleanly
     let attacker = this.findNearestEnemyInView();
     if (!attacker) {
       const spawned = this.pool.acquireEnemy(
@@ -2471,45 +2632,39 @@ export class VectorBreachGame {
       attacker = spawned;
     }
 
-    const start = new THREE.Vector3(this.playerX, this.playerY + 0.2, -Math.max(4, dist));
-    const playerTarget = new THREE.Vector3(this.playerX, this.playerY, 0);
-    const initialDist = Math.max(8, start.distanceTo(playerTarget));
-    const dir = playerTarget.sub(start).normalize();
+    this.scratchStartPos.set(this.playerX, this.playerY + 0.2, -Math.max(4, dist));
+    this.scratchPlayerTarget.set(this.playerX, this.playerY, 0);
+    const initialDist = Math.max(8, this.scratchStartPos.distanceTo(this.scratchPlayerTarget));
+    this.scratchFireDir.subVectors(this.scratchPlayerTarget, this.scratchStartPos).normalize();
 
     const poolKind: BoltPoolKind = kind === 'laser_ring' ? 'enemyRing' : 'enemyBolt';
     const mesh = this.pool.acquireBoltMesh(poolKind);
-    mesh.position.copy(start);
+    mesh.position.copy(this.scratchStartPos);
     if (kind === 'plasma_orb') {
       mesh.scale.setScalar(1.42);
     } else {
-      this.scratchLookTarget.copy(start).add(dir);
+      this.scratchLookTarget.copy(this.scratchStartPos).add(this.scratchFireDir);
       mesh.lookAt(this.scratchLookTarget);
     }
 
     const timingRingMesh = this.pool.acquireTimingRingMesh();
-    timingRingMesh.position.copy(start);
+    timingRingMesh.position.copy(this.scratchStartPos);
     timingRingMesh.quaternion.copy(this.camera.quaternion);
 
-    this.bolts.push({
-      mesh,
-      poolKind,
-      pooledEnemy: null,
-      pos: start,
-      vel: dir.multiplyScalar(18),
-      fromPlayer: false,
-      reflected: false,
-      isTorpedo: false,
-      parryable: true,
-      attackKind: kind,
-      sourceEnemyId: attacker.id,
-      initialDist,
-      inParryWindow: dist <= 10.5,
-      timingRingMesh,
-      damage: 18,
-      radius: kind === 'laser_ring' ? 0.92 : 0.78,
-      life: 4.5,
-      targetEnemyId: null,
-    });
+    const boltObj = this.acquireBoltRecord(mesh, poolKind);
+    boltObj.pos.copy(this.scratchStartPos);
+    boltObj.vel.copy(this.scratchFireDir).multiplyScalar(18);
+    boltObj.fromPlayer = false;
+    boltObj.parryable = true;
+    boltObj.attackKind = kind;
+    boltObj.sourceEnemyId = attacker.id;
+    boltObj.initialDist = initialDist;
+    boltObj.inParryWindow = dist <= 10.5;
+    boltObj.timingRingMesh = timingRingMesh;
+    boltObj.damage = 18;
+    boltObj.radius = kind === 'laser_ring' ? 0.92 : 0.78;
+    boltObj.life = 4.5;
+    this.bolts.push(boltObj);
   }
 
   private pollGamepad(dt: number): { moveX: number; moveY: number; fire: boolean; shield: boolean; emp: boolean; dash: boolean } {
@@ -2551,7 +2706,6 @@ export class VectorBreachGame {
 
     if (this.screen === 'title') {
       // Live animated curved trench flyby on title screen
-      this.trench?.update(dt, this.elapsed, 0.45);
       const curveBank = THREE.MathUtils.clamp(-(this.trench?.getCurrentCurvature() ?? 0) * 18, -0.09, 0.09);
       this.camera.position.set(
         Math.sin(this.elapsed * 0.5) * 1.1,
@@ -2564,6 +2718,8 @@ export class VectorBreachGame {
         curveBank + Math.sin(this.elapsed * 0.5) * -0.02,
         'YXZ'
       );
+      this.updateCameraFrustum();
+      this.trench?.update(dt, this.elapsed, 0.45, 0, this.cameraFrustum);
       this.glitchPass.uniforms.uTime.value = this.elapsed;
       this.glitchPass.uniforms.uIntensity.value = 0;
       this.audio.setCombatIntensity(0.25, false);
@@ -2723,6 +2879,8 @@ export class VectorBreachGame {
     const dashRoll = this.dashTimer > 0 ? -this.dashDirX * 0.16 : 0;
     const bankRoll = -this.playerVx * 0.022 + curveBank + dashRoll;
     this.camera.rotation.set(this.camPitch + this.camRecoilBump * 0.18, this.camYaw, bankRoll, 'YXZ');
+    // Update shared camera frustum once per frame (zero allocations) for FOV pooling across Environment, Characters, and Projectiles
+    this.updateCameraFrustum();
 
     // Shield deploy & energy
     if (this.tapParryHoldTimer > 0) {
@@ -2812,7 +2970,7 @@ export class VectorBreachGame {
       this.multiplier,
       this.elapsed
     );
-    this.trench?.update(dt, this.elapsed, intensity, this.beatPulse);
+    this.trench?.update(dt, this.elapsed, intensity, this.beatPulse, this.cameraFrustum);
 
     // Wave spawning
     this.updateWaveDirector(dt);
@@ -2854,7 +3012,14 @@ export class VectorBreachGame {
       moveX: this.moveTouchCurrX,
       moveY: this.moveTouchCurrY,
     });
-    this.hud.sync(this.buildStateSnapshot());
+    // Throttle HUD DOM & snapshot sync (~16 Hz on mobile/AR, ~25 Hz on desktop/VR, immediate on dirty state)
+    this.hudSyncAccum += dt;
+    const hudInterval = this.useDirectMobileRender ? 0.065 : 0.04;
+    if (this.hudDirty || this.hudSyncAccum >= hudInterval) {
+      this.hudSyncAccum = 0;
+      this.hudDirty = false;
+      this.hud.sync(this.buildStateSnapshot());
+    }
   }
 
   private updateViewModels(dt: number, wantsFire: boolean): void {
@@ -3107,12 +3272,15 @@ export class VectorBreachGame {
     // Iterate backwards so returning enemies to the pool is safe & allocation-free
     for (let i = this.enemies.length - 1; i >= 0; i--) {
       const enemy = this.enemies[i];
-      if (!enemy.active || !enemy.movementEnabled) continue;
+      if (!enemy.active || enemy.inPool || !enemy.movementEnabled) continue;
 
-      const outcome = this.pool.updateEnemy(enemy, dt, ctx);
+      const outcome = this.pool.updateEnemy(enemy, dt, ctx, this.cameraFrustum);
       if (outcome === 'out_of_fov') {
-        const panX = THREE.MathUtils.clamp((enemy.mesh.position.x - this.playerX) / TRENCH_HALF_W, -1, 1);
-        this.audio.playFlybyWhoosh(panX);
+        if (enemy.sfxEnabled !== false) {
+          const panX = THREE.MathUtils.clamp((enemy.mesh.position.x - this.playerX) / TRENCH_HALF_W, -1, 1);
+          this.audio.playFlybyWhoosh(panX, enemy.sfxOwnerId);
+        }
+        // Returns enemy to CharacterPool: parks at y = -10000 and immediately shuts off movement & SFX
         this.pool.releaseEnemy(enemy);
       } else if (outcome === 'impact_shield') {
         this.deflectTorpedo(enemy);
@@ -3127,6 +3295,7 @@ export class VectorBreachGame {
 
   private deflectTorpedo(enemy: PooledEnemy): void {
     this.parries++;
+    this.hudDirty = true;
     this.parryFlashUniform = 1.0;
     this.audio.play('shield_parry', 0.85);
     this.hud.triggerParryFlash();
@@ -3134,32 +3303,27 @@ export class VectorBreachGame {
     this.triggerHaptic([18, 26, 28]);
 
     const targetEnemy = this.findNearestEnemyInView(enemy.id);
-    const dir = targetEnemy
-      ? targetEnemy.mesh.position.clone().sub(enemy.mesh.position).normalize()
-      : this.getReticleDirection();
+    if (targetEnemy) {
+      this.scratchFireDir.subVectors(targetEnemy.mesh.position, enemy.mesh.position).normalize();
+    } else {
+      this.scratchFireDir.copy(this.getReticleDirection());
+    }
 
     // Detach torpedo from active enemy AI/physics; its mesh returns to the pool when the deflected bolt finishes
     this.pool.detachEnemyForDeflection(enemy);
 
-    this.bolts.push({
-      mesh: enemy.mesh,
-      poolKind: 'deflectedTorpedo',
-      pooledEnemy: enemy,
-      pos: enemy.mesh.position.clone(),
-      vel: dir.multiplyScalar(115),
-      fromPlayer: true,
-      reflected: true,
-      isTorpedo: true,
-      parryable: false,
-      sourceEnemyId: null,
-      initialDist: 0,
-      inParryWindow: false,
-      timingRingMesh: null,
-      damage: 4,
-      radius: 1.4,
-      life: 2.2,
-      targetEnemyId: targetEnemy ? targetEnemy.id : null,
-    });
+    const boltObj = this.acquireBoltRecord(enemy.mesh, 'deflectedTorpedo');
+    boltObj.pooledEnemy = enemy;
+    boltObj.pos.copy(enemy.mesh.position);
+    boltObj.vel.copy(this.scratchFireDir).multiplyScalar(115);
+    boltObj.fromPlayer = true;
+    boltObj.reflected = true;
+    boltObj.isTorpedo = true;
+    boltObj.damage = 4;
+    boltObj.radius = 1.4;
+    boltObj.life = 2.2;
+    boltObj.targetEnemyId = targetEnemy ? targetEnemy.id : null;
+    this.bolts.push(boltObj);
 
     this.registerHit(enemy.mesh.position, 300, true, 'TORPEDO PARRY!');
   }
@@ -3328,12 +3492,13 @@ export class VectorBreachGame {
     let best: PooledEnemy | null = null;
     let bestDist = Infinity;
     const aimDir = this.getReticleDirection();
-    for (const e of this.enemies) {
+    for (let i = 0; i < this.enemies.length; i++) {
+      const e = this.enemies[i];
       if (e.id === excludeId) continue;
       if (!this.isEnemyHittable(e)) continue;
-      const toE = e.mesh.position.clone().sub(this.camera.position);
-      const len = toE.length();
-      const align = toE.clone().normalize().dot(aimDir);
+      this.scratchToEnemy.subVectors(e.mesh.position, this.camera.position);
+      const len = this.scratchToEnemy.length();
+      const align = len > 1e-4 ? this.scratchToEnemy.dot(aimDir) / len : 0;
       const score = len * (1.6 - align);
       if (score < bestDist) {
         bestDist = score;
@@ -3344,24 +3509,30 @@ export class VectorBreachGame {
   }
 
   private getReticleDirection(): THREE.Vector3 {
-    this.camera.updateMatrixWorld();
-    this.raycaster.setFromCamera(new THREE.Vector2(this.aimNormX, this.aimNormY), this.camera);
-    return this.raycaster.ray.direction.clone().normalize();
+    this.scratchAimNdc.set(this.aimNormX, this.aimNormY);
+    this.raycaster.setFromCamera(this.scratchAimNdc, this.camera);
+    return this.scratchReticleDir.copy(this.raycaster.ray.direction).normalize();
   }
 
   private updateBolts(dt: number): void {
-    const remaining: ActiveBolt[] = [];
+    let writeIdx = 0;
+    const count = this.bolts.length;
     this.scratchPlayerPos.set(this.playerX, this.playerY, 0);
 
-    for (const bolt of this.bolts) {
+    for (let idx = 0; idx < count; idx++) {
+      const bolt = this.bolts[idx];
+      const poolState = bolt.mesh?.userData?.poolState as
+        | { active?: boolean; movementEnabled?: boolean; vfxEnabled?: boolean }
+        | undefined;
+      if (poolState && (!poolState.active || !poolState.movementEnabled)) {
+        this.releaseBolt(bolt);
+        continue;
+      }
+
       bolt.life -= dt;
       if (
         bolt.life <= 0 ||
-        this.pool.isProjectileOutOfView(bolt.pos, {
-          wormholeDist: WORMHOLE_DIST,
-          trenchHalfW: TRENCH_HALF_W,
-          trenchHalfH: TRENCH_HALF_H,
-        })
+        this.pool.isProjectileOutOfView(bolt.pos, this.boltBounds, this.cameraFrustum, bolt.radius)
       ) {
         if (bolt.fromPlayer && !bolt.reflected) {
           this.resetStreak();
@@ -3372,26 +3543,39 @@ export class VectorBreachGame {
 
       // Reflected torpedoes and EMP-locked long-range pulse lasers track their target through trench curves
       if (bolt.fromPlayer && bolt.targetEnemyId !== null) {
-        const tgt = this.enemies.find((e) => e.id === bolt.targetEnemyId);
+        let tgt: PooledEnemy | undefined;
+        for (let eIdx = 0; eIdx < this.enemies.length; eIdx++) {
+          if (this.enemies[eIdx].id === bolt.targetEnemyId) {
+            tgt = this.enemies[eIdx];
+            break;
+          }
+        }
         if (tgt && (bolt.reflected ? this.isEnemyHittable(tgt) : this.isEnemyStunned(tgt))) {
           const speed = bolt.reflected ? 120 : 175;
           const turnRate = bolt.reflected ? 8 : 16;
-          const desired = tgt.mesh.position.clone().sub(bolt.pos).normalize().multiplyScalar(speed);
-          bolt.vel.lerp(desired, Math.min(1, dt * turnRate));
+          this.scratchDesiredVel
+            .subVectors(tgt.mesh.position, bolt.pos)
+            .normalize()
+            .multiplyScalar(speed);
+          bolt.vel.lerp(this.scratchDesiredVel, Math.min(1, dt * turnRate));
         }
       }
 
       this.scratchPrevPos.copy(bolt.pos);
       bolt.pos.addScaledVector(bolt.vel, dt);
       bolt.mesh.position.copy(bolt.pos);
+
+      const vfxEnabled = poolState ? poolState.vfxEnabled !== false : true;
       if (bolt.isTorpedo || (bolt.fromPlayer && bolt.targetEnemyId !== null)) {
         this.scratchLookTarget.copy(bolt.pos).add(bolt.vel);
         bolt.mesh.lookAt(this.scratchLookTarget);
       } else if (bolt.attackKind === 'laser_ring') {
         bolt.mesh.quaternion.copy(this.camera.quaternion);
-        bolt.mesh.rotateZ(this.elapsed * 6.5);
-      } else if (!bolt.fromPlayer) {
-        // Animate 3D unstable enemy energy core & orthogonal spinning wireframe rings
+        if (vfxEnabled) {
+          bolt.mesh.rotateZ(this.elapsed * 6.5);
+        }
+      } else if (!bolt.fromPlayer && vfxEnabled) {
+        // Animate 3D unstable enemy energy core & orthogonal spinning wireframe rings only when active VFX enabled
         const ud = bolt.mesh.userData as { coreMesh?: THREE.Mesh; wireRings?: THREE.Mesh[] };
         if (ud.coreMesh) {
           const pulse = 0.88 + 0.24 * Math.sin(this.elapsed * 22 + bolt.initialDist);
@@ -3411,66 +3595,69 @@ export class VectorBreachGame {
         }
       }
 
-      if (!bolt.fromPlayer) {
-        // Vibrant hot-pink/magenta neon trail behind incoming 3D enemy energy cores
-        this.trails.emitSegment({
-          from: this.scratchPrevPos,
-          to: bolt.pos,
-          spacing: 0.36,
-          coreColor: this.enemyBoltCoreColor,
-          tailColor: this.enemyBoltTailColor,
-          life: 0.46,
-          size: bolt.parryable ? 0.94 : 0.78,
-          spread: 0.1,
-          drift: 1.15,
-          exhaustSpeed: 2.8,
-          sparksPerSample: 2,
-          intensity: bolt.parryable ? 2.15 : 1.85,
-          swirlRadius: bolt.attackKind === 'laser_ring' ? 0.42 : 0.18,
-          swirlPhase: this.elapsed * 22.0,
-        });
-      } else if (bolt.reflected) {
-        // Electric cyan neon trail behind parried torpedoes and reflected bolts
-        this.trails.emitSegment({
-          from: this.scratchPrevPos,
-          to: bolt.pos,
-          spacing: bolt.isTorpedo ? 0.5 : 0.7,
-          coreColor: this.parryCoreColor,
-          tailColor: this.parryTailColor,
-          life: bolt.isTorpedo ? 0.54 : 0.34,
-          size: bolt.isTorpedo ? 1.15 : 0.68,
-          spread: bolt.isTorpedo ? 0.16 : 0.06,
-          drift: bolt.isTorpedo ? 1.65 : 0.85,
-          exhaustSpeed: bolt.isTorpedo ? 5.5 : 2.2,
-          sparksPerSample: 2,
-          intensity: 2.1,
-          swirlRadius: bolt.isTorpedo ? 0.3 : 0.1,
-          swirlPhase: this.elapsed * 20.0,
-        });
-      } else {
-        // Sleek tapered cyan plasma-lance motion trail
-        this.trails.emitSegment({
-          from: this.scratchPrevPos,
-          to: bolt.pos,
-          spacing: 1.15,
-          coreColor: this.parryCoreColor,
-          tailColor: this.parryTailColor,
-          life: 0.16,
-          size: 0.44,
-          spread: 0.03,
-          drift: 0.35,
-          exhaustSpeed: 1.1,
-          sparksPerSample: 1,
-          intensity: 1.55,
-          swirlRadius: 0.04,
-          swirlPhase: this.elapsed * 18.0,
-        });
+      if (vfxEnabled) {
+        if (!bolt.fromPlayer) {
+          // Vibrant hot-pink/magenta neon trail behind incoming 3D enemy energy cores
+          this.trails.emitSegment({
+            from: this.scratchPrevPos,
+            to: bolt.pos,
+            spacing: this.useDirectMobileRender ? 0.68 : 0.36,
+            coreColor: this.enemyBoltCoreColor,
+            tailColor: this.enemyBoltTailColor,
+            life: 0.44,
+            size: bolt.parryable ? 0.94 : 0.78,
+            spread: 0.1,
+            drift: 1.15,
+            exhaustSpeed: 2.8,
+            sparksPerSample: this.useDirectMobileRender ? 1 : 2,
+            intensity: bolt.parryable ? 2.15 : 1.85,
+            swirlRadius: bolt.attackKind === 'laser_ring' ? 0.42 : 0.18,
+            swirlPhase: this.elapsed * 22.0,
+          });
+        } else if (bolt.reflected) {
+          // Electric cyan neon trail behind parried torpedoes and reflected bolts
+          this.trails.emitSegment({
+            from: this.scratchPrevPos,
+            to: bolt.pos,
+            spacing: bolt.isTorpedo ? 0.55 : 0.85,
+            coreColor: this.parryCoreColor,
+            tailColor: this.parryTailColor,
+            life: bolt.isTorpedo ? 0.52 : 0.32,
+            size: bolt.isTorpedo ? 1.15 : 0.68,
+            spread: bolt.isTorpedo ? 0.16 : 0.06,
+            drift: bolt.isTorpedo ? 1.65 : 0.85,
+            exhaustSpeed: bolt.isTorpedo ? 5.5 : 2.2,
+            sparksPerSample: this.useDirectMobileRender ? 1 : 2,
+            intensity: 2.1,
+            swirlRadius: bolt.isTorpedo ? 0.3 : 0.1,
+            swirlPhase: this.elapsed * 20.0,
+          });
+        } else {
+          // Sleek tapered cyan plasma-lance motion trail (lighter spacing on mobile rapid-fire)
+          this.trails.emitSegment({
+            from: this.scratchPrevPos,
+            to: bolt.pos,
+            spacing: this.useDirectMobileRender ? 2.2 : 1.25,
+            coreColor: this.parryCoreColor,
+            tailColor: this.parryTailColor,
+            life: 0.15,
+            size: 0.44,
+            spread: 0.03,
+            drift: 0.35,
+            exhaustSpeed: 1.1,
+            sparksPerSample: this.useDirectMobileRender ? 0 : 1,
+            intensity: 1.55,
+            swirlRadius: 0.04,
+            swirlPhase: this.elapsed * 18.0,
+          });
+        }
       }
 
       if (bolt.fromPlayer) {
         // Active enemies inside close engagement range, or stunned by EMP at any distance, can be hit or destroyed
         let hitEnemy: PooledEnemy | null = null;
-        for (const enemy of this.enemies) {
+        for (let eIdx = 0; eIdx < this.enemies.length; eIdx++) {
+          const enemy = this.enemies[eIdx];
           if (!this.isEnemyHittable(enemy)) continue;
           const hitR = enemy.radius + bolt.radius;
           if (this.segmentSphereDistSq(this.scratchPrevPos, bolt.pos, enemy.mesh.position) <= hitR * hitR) {
@@ -3484,7 +3671,7 @@ export class VectorBreachGame {
           this.spawnExplosion(
             bolt.pos,
             bolt.reflected ? 0x00f5ff : 0x00f0ff,
-            hitEnemy.hp <= 0 ? 16 : 6
+            hitEnemy.hp <= 0 ? 16 : 5
           );
           if (hitEnemy.hp <= 0) {
             const basePts = this.pool.getEnemyBasePoints(hitEnemy.kind);
@@ -3503,7 +3690,8 @@ export class VectorBreachGame {
         // Check pulse laser intersection with approaching unbreached Cracked Cyan-Core Gates
         let hitCoreGate: ActiveLaserArray | null = null;
         let hasUnbreachedCore = false;
-        for (const arr of this.laserArrays) {
+        for (let aIdx = 0; aIdx < this.laserArrays.length; aIdx++) {
+          const arr = this.laserArrays[aIdx];
           if (arr.gateType !== 'cracked_core' || arr.breached || arr.dist <= 0.2) continue;
           hasUnbreachedCore = true;
 
@@ -3519,7 +3707,6 @@ export class VectorBreachGame {
 
           const za = this.scratchLocalA.z;
           const zb = this.scratchLocalB.z;
-          // Bolt crosses the gate plane (local z = 0) or passes within 1.1m of it
           const crossesPlane = (za >= -1.1 && zb <= 1.1) || (zb >= -1.1 && za <= 1.1);
           if (!crossesPlane) continue;
 
@@ -3539,7 +3726,7 @@ export class VectorBreachGame {
 
         if (hitCoreGate) {
           const outcome = this.laserArraySystem.damageCore(hitCoreGate, bolt.damage);
-          this.spawnExplosion(bolt.pos, 0x00f5ff, outcome === 'breached' ? 12 : 6);
+          this.spawnExplosion(bolt.pos, 0x00f5ff, outcome === 'breached' ? 12 : 5);
           if (outcome === 'breached') {
             hitCoreGate.group.updateMatrixWorld();
             this.scratchWorldCenter.set(hitCoreGate.coreCenterX, hitCoreGate.coreCenterY, 0.12);
@@ -3556,9 +3743,9 @@ export class VectorBreachGame {
         }
 
         // Dissipate player shots beyond close engagement range
-        // (extended when shooting cracked-core gates or EMP-stunned enemies downrange)
         let maxStunnedRangeZ = this.engagementZ - 6;
-        for (const enemy of this.enemies) {
+        for (let eIdx = 0; eIdx < this.enemies.length; eIdx++) {
+          const enemy = this.enemies[eIdx];
           if (this.isEnemyStunned(enemy)) {
             const enemyMinZ = Math.min(enemy.mesh.position.z, -enemy.dist) - 12;
             if (enemyMinZ < maxStunnedRangeZ) {
@@ -3594,7 +3781,6 @@ export class VectorBreachGame {
           const ringScale = THREE.MathUtils.lerp(baseRadius * 3.1, baseRadius * 1.12, contractProgress);
           const windowPulse = inWindow ? 1.0 + Math.sin(this.elapsed * 34) * 0.05 : 1.0;
 
-          // Position slightly toward camera so the crisp white ring never clips into the orb/torus
           this.scratchTowardCam.copy(this.camera.position).sub(bolt.pos).normalize();
           bolt.timingRingMesh.position
             .copy(bolt.pos)
@@ -3606,7 +3792,6 @@ export class VectorBreachGame {
           ringMat.color.setHex(0xffffff);
           ringMat.opacity = inWindow ? 1.0 : THREE.MathUtils.lerp(0.62, 0.96, contractProgress);
 
-          // If the player triggered shield parry within the active timing window, execute full timed parry!
           if (inWindow && this.parryWindowTimer > 0 && this.shieldActive) {
             this.executeTimedParry(bolt);
             continue;
@@ -3626,41 +3811,33 @@ export class VectorBreachGame {
           }
 
           this.parries++;
+          this.hudDirty = true;
           this.parryFlashUniform = 1.0;
           this.hud.triggerParryFlash();
           this.audio.play('shield_parry', 0.8, 0.05);
 
           const isPerfect = this.parryWindowTimer > 0;
           this.triggerHaptic(isPerfect ? [18, 28, 32] : 18);
-          const reflectDir = this.getReticleDirection();
+          this.scratchFireDir.copy(this.getReticleDirection());
+          this.scratchStartPos.copy(bolt.pos);
           const newMesh = this.pool.acquireBoltMesh('parryBolt');
-          newMesh.position.copy(bolt.pos);
-          this.scratchLookTarget.copy(bolt.pos).add(reflectDir);
+          newMesh.position.copy(this.scratchStartPos);
+          this.scratchLookTarget.copy(this.scratchStartPos).add(this.scratchFireDir);
           newMesh.lookAt(this.scratchLookTarget);
           this.releaseBolt(bolt);
 
-          remaining.push({
-            mesh: newMesh,
-            poolKind: 'parryBolt',
-            pooledEnemy: null,
-            pos: bolt.pos.clone(),
-            vel: reflectDir.multiplyScalar(160),
-            fromPlayer: true,
-            reflected: true,
-            isTorpedo: false,
-            parryable: false,
-            sourceEnemyId: null,
-            initialDist: 0,
-            inParryWindow: false,
-            timingRingMesh: null,
-            damage: isPerfect ? 3 : 2,
-            radius: 0.75,
-            life: 1.5,
-            targetEnemyId: null,
-          });
+          const reflectedBolt = this.acquireBoltRecord(newMesh, 'parryBolt');
+          reflectedBolt.pos.copy(this.scratchStartPos);
+          reflectedBolt.vel.copy(this.scratchFireDir).multiplyScalar(160);
+          reflectedBolt.fromPlayer = true;
+          reflectedBolt.reflected = true;
+          reflectedBolt.damage = isPerfect ? 3 : 2;
+          reflectedBolt.radius = 0.75;
+          reflectedBolt.life = 1.5;
+          this.bolts[writeIdx++] = reflectedBolt;
 
           this.registerHit(
-            bolt.pos,
+            this.scratchStartPos,
             isPerfect ? 250 : 180,
             true,
             isPerfect ? 'PERFECT PARRY!' : 'PARRY!'
@@ -3668,7 +3845,6 @@ export class VectorBreachGame {
           continue;
         }
 
-        // Trigger sleek directional magenta edge arcs when off-center threats approach
         if (distToPlayer < 15.0 && bolt.pos.z < -1.0) {
           this.triggerDirectionalThreatFromPos(bolt.pos, 0.25);
         }
@@ -3681,39 +3857,47 @@ export class VectorBreachGame {
               this.registerHit(bolt.pos, 180, true, 'PHASE NEAR-MISS!');
             } else {
               this.applyPlayerDamage(bolt.damage, bolt.pos);
-              this.spawnExplosion(new THREE.Vector3(bolt.pos.x, bolt.pos.y, -1.8), 0xff1e8a, 7);
+              this.scratchStartPos.set(bolt.pos.x, bolt.pos.y, -1.8);
+              this.spawnExplosion(this.scratchStartPos, 0xff1e8a, 7);
             }
           } else if (distToPlayer < 3.45 && !bolt.nearMissed) {
-            // Risk-reward close-range near-miss dodge boosts Overclock Multiplier!
             bolt.nearMissed = true;
             this.hitStreak += 2;
-            this.registerHit(new THREE.Vector3(bolt.pos.x, bolt.pos.y, -2.0), 150, true, 'NEAR MISS!');
+            this.scratchStartPos.set(bolt.pos.x, bolt.pos.y, -2.0);
+            this.registerHit(this.scratchStartPos, 150, true, 'NEAR MISS!');
           }
           this.releaseBolt(bolt);
           continue;
         }
       }
 
-      remaining.push(bolt);
+      this.bolts[writeIdx++] = bolt;
     }
 
-    this.bolts = remaining;
+    this.bolts.length = writeIdx;
   }
 
   private updateLaserGrids(dt: number): void {
     if (!this.laserArraySystem) return;
-    const alive: ActiveLaserArray[] = [];
+    let writeIdx = 0;
 
-    for (const arr of this.laserArrays) {
+    for (let i = 0; i < this.laserArrays.length; i++) {
+      const arr = this.laserArrays[i];
+      if (!arr.active || arr.inPool || !arr.movementEnabled) {
+        this.laserArraySystem.release(arr);
+        continue;
+      }
+
       arr.dist -= arr.speed * dt;
 
       const f = this.trench.getViewFrameAtDist(arr.dist, this.scratchFrame);
       arr.group.position.copy(f.pos);
       this.trench.curve.frameToQuaternion(f.right, f.up, f.forward, arr.group.quaternion);
 
-      if (!arr.humPlayed && arr.dist < 54) {
+      if (!arr.humPlayed && arr.dist < 54 && arr.sfxEnabled !== false) {
         arr.humPlayed = true;
-        this.audio.play('laser_grid_hum', 0.55);
+        // Tag hum SFX with the laser array's EnvironmentPool sfxOwnerId so parking shuts it off cleanly
+        this.audio.play('laser_grid_hum', 0.55, 0.04, 25, 0, 1.0, arr.sfxOwnerId);
       }
 
       if (!arr.warned && arr.dist < 62) {
@@ -3733,15 +3917,12 @@ export class VectorBreachGame {
           this.shieldEnergy = Math.min(this.maxShieldEnergy, this.shieldEnergy + 20);
           this.hitStreak += 2;
           const pts = 300 * Math.min(8, 1 + Math.floor((this.hitStreak + 1) / 4));
-          this.registerHit(
-            new THREE.Vector3(this.playerX, this.playerY, -2.5),
-            300,
-            true,
-            'SCANNER DASH!'
-          );
+          this.scratchStartPos.set(this.playerX, this.playerY, -2.5);
+          this.registerHit(this.scratchStartPos, 300, true, 'SCANNER DASH!');
           this.hud.triggerDashFlash();
           this.audio.play('shield_parry', 0.78, 0.08);
-          this.spawnExplosion(new THREE.Vector3(this.playerX, this.playerY, -2.0), 0x00f5ff, 12);
+          this.scratchStartPos.set(this.playerX, this.playerY, -2.0);
+          this.spawnExplosion(this.scratchStartPos, 0x00f5ff, 12);
           this.hud.showBanner(`SCANNER DASH +${pts}`, 'cyan', 1.3);
         } else if (this.shieldActive) {
           arr.resolved = true;
@@ -3755,15 +3936,12 @@ export class VectorBreachGame {
           const basePts = isPerfect ? 400 : 280;
           const label = isPerfect ? 'PERFECT SCANNER PARRY!' : 'SCANNER PARRY!';
           const nextMult = Math.min(8, 1 + Math.floor((this.hitStreak + 1) / 4));
-          this.registerHit(
-            new THREE.Vector3(this.playerX, this.playerY, -2.5),
-            basePts,
-            true,
-            label
-          );
+          this.scratchStartPos.set(this.playerX, this.playerY, -2.5);
+          this.registerHit(this.scratchStartPos, basePts, true, label);
           this.hud.triggerParryFlash();
           this.audio.play('shield_parry', 0.88, 0.05);
-          this.spawnExplosion(new THREE.Vector3(this.playerX, this.playerY, -2.0), 0xffd166, 14);
+          this.scratchStartPos.set(this.playerX, this.playerY, -2.0);
+          this.spawnExplosion(this.scratchStartPos, 0xffd166, 14);
           this.hud.showBanner(`${label} +${basePts * nextMult}`, 'amber', 1.35);
         }
       }
@@ -3793,16 +3971,17 @@ export class VectorBreachGame {
         }
       }
 
-      if (arr.dist < -8) {
+      // Return to EnvironmentPool (parks at y = -10000 and immediately shuts off laser_grid_hum SFX) when exited FOV
+      if (this.laserArraySystem.isOutOfView(arr, this.cameraFrustum)) {
         this.laserArraySystem.release(arr);
         continue;
       }
-      alive.push(arr);
+      this.laserArrays[writeIdx++] = arr;
     }
 
-    this.laserArrays = alive;
-    if (alive.length > 0) {
-      this.laserArraySystem.animate(alive, this.elapsed, dt, (breachedArr) => {
+    this.laserArrays.length = writeIdx;
+    if (writeIdx > 0) {
+      this.laserArraySystem.animate(this.laserArrays, this.elapsed, dt, (breachedArr) => {
         this.spawnHexBreachShatter(breachedArr);
       });
     }
@@ -3923,11 +4102,12 @@ export class VectorBreachGame {
   }
 
   private updateParticles(dt: number): void {
-    const alive: ActiveParticle[] = [];
-    for (const p of this.particles) {
+    let writeP = 0;
+    for (let i = 0; i < this.particles.length; i++) {
+      const p = this.particles[i];
       p.life -= dt;
       if (p.life <= 0) {
-        this.pool.releaseParticleMesh(p.mesh);
+        this.releaseParticle(p);
         continue;
       }
       p.mesh.position.addScaledVector(p.vel, dt);
@@ -3935,13 +4115,14 @@ export class VectorBreachGame {
       p.mesh.rotation.y += dt * 5;
       const t = p.life / p.maxLife;
       p.mesh.scale.setScalar(Math.max(0.05, t));
-      alive.push(p);
+      this.particles[writeP++] = p;
     }
-    this.particles = alive;
+    this.particles.length = writeP;
 
     // Update pooled 3D hexagon breach shatter particles (1 radial meter inward decimation)
-    const aliveHex: ActiveHexParticle[] = [];
-    for (const hp of this.hexParticles) {
+    let writeHex = 0;
+    for (let i = 0; i < this.hexParticles.length; i++) {
+      const hp = this.hexParticles[i];
       hp.life -= dt;
       if (hp.life <= 0) {
         this.pool.releaseHexParticleMesh(hp.mesh);
@@ -3958,25 +4139,35 @@ export class VectorBreachGame {
       const fade = Math.max(0.05, 1 - progress);
       hp.mesh.scale.setScalar(0.15 + fade * 1.05);
       (hp.mesh.material as THREE.MeshBasicMaterial).opacity = fade * 0.95;
-      aliveHex.push(hp);
+      this.hexParticles[writeHex++] = hp;
     }
-    this.hexParticles = aliveHex;
+    this.hexParticles.length = writeHex;
   }
 
   private spawnExplosion(pos: THREE.Vector3, colorHex: number, count: number): void {
-    // Dynamic recycled combat point light illuminates nearby tunnel ribs, side walls, and glossy floor
-    const lightCol = count >= 14 ? 0xff7b1c : colorHex;
-    this.spawnCombatLight(pos, lightCol, count >= 14 ? 38 : 20, count >= 14 ? 32 : 20, count >= 14 ? 0.45 : 0.24);
-    for (let i = 0; i < count; i++) {
+    // Dynamic recycled combat point light illuminates nearby tunnel ribs, side walls, and glossy floor (desktop/VR)
+    if (this.combatLightPool.length > 0) {
+      const lightCol = count >= 14 ? 0xff7b1c : colorHex;
+      this.spawnCombatLight(
+        pos,
+        lightCol,
+        count >= 14 ? 38 : 20,
+        count >= 14 ? 32 : 20,
+        count >= 14 ? 0.45 : 0.24
+      );
+    }
+    const scaledCount = Math.max(2, Math.round(count * this.activeTweaks.particleScale));
+    for (let i = 0; i < scaledCount; i++) {
       const mesh = this.pool.acquireParticleMesh(colorHex);
       mesh.position.copy(pos);
-      const vel = new THREE.Vector3(
+      const maxLife = 0.28 + Math.random() * 0.32;
+      const rec = this.acquireParticleRecord(mesh, maxLife);
+      rec.vel.set(
         (Math.random() - 0.5) * 24,
         (Math.random() - 0.5) * 24,
         (Math.random() - 0.5) * 24
       );
-      const maxLife = 0.28 + Math.random() * 0.32;
-      this.particles.push({ mesh, vel, life: maxLife, maxLife });
+      this.particles.push(rec);
     }
   }
 
@@ -3998,6 +4189,7 @@ export class VectorBreachGame {
     this.multiplier = this.computeOverclockTier(this.hitStreak);
     this.maxMultiplierReached = Math.max(this.maxMultiplierReached, this.multiplier);
 
+    this.hudDirty = true;
     const pts = basePoints * this.multiplier;
     this.addScore(pts);
 
@@ -4072,6 +4264,7 @@ export class VectorBreachGame {
 
   private applyPlayerDamage(dmg: number, sourcePos?: THREE.Vector3): void {
     this.hull = Math.max(0, this.hull - dmg);
+    this.hudDirty = true;
     this.resetStreak();
     const shakeScale = THREE.MathUtils.clamp(dmg / 22, 0.65, 1.5);
     this.cameraShake = Math.max(this.cameraShake, 0.36 * shakeScale);
@@ -4335,11 +4528,21 @@ export class VectorBreachGame {
   }
 
   private render(): void {
-    this.composer.render();
+    const glitchActive = (this.glitchPass.uniforms.uIntensity.value as number) > 0.001;
+    // Direct render when in WebXR session OR on mobile without active bloom/glitch (eliminates 10+ full-screen bloom passes!)
+    if (
+      this.renderer.xr.isPresenting ||
+      (!this.bloomPass.enabled && !glitchActive)
+    ) {
+      this.renderer.render(this.scene, this.camera);
+    } else {
+      this.composer.render();
+    }
   }
 
   dispose(): void {
     this.disposed = true;
+    this.renderer.setAnimationLoop(null);
     cancelAnimationFrame(this.rafId);
     this.unsubscribeAutoSave();
     this.mobileFullscreen?.dispose();

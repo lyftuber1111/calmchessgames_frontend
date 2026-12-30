@@ -26,9 +26,9 @@ export const LEVEL_CONFIG = {
   "deviceTweaks": {
     "fov": 68,
     "maxPixelRatio": 2.0,
-    "bloomStrength": 0.38,
-    "bloomRadius": 0.35,
-    "bloomThreshold": 0.85,
+    "bloomStrength": 0.34,
+    "bloomRadius": 0.32,
+    "bloomThreshold": 0.9,
     "trenchSpeedScale": 1.0,
     "enemySpeedScale": 1.0,
     "aimAssistScale": 1.0,

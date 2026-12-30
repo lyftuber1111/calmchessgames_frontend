@@ -21,6 +21,9 @@ export interface ActiveLaserArray {
   inPool: boolean;
   physicsEnabled: boolean;
   movementEnabled: boolean;
+  vfxEnabled?: boolean;
+  sfxEnabled?: boolean;
+  sfxOwnerId?: string;
   sweepCarriage: THREE.Group | null;
   sweepX: number;
   beamPulseGroups: THREE.Mesh[];
@@ -887,6 +890,8 @@ export class LaserArraySystem {
       inPool: true,
       physicsEnabled: false,
       movementEnabled: false,
+      vfxEnabled: false,
+      sfxEnabled: false,
       sweepCarriage,
       sweepX: 0,
       beamPulseGroups,
@@ -1040,6 +1045,15 @@ export class LaserArraySystem {
     }
   }
 
+  isOutOfView(arr: ActiveLaserArray, frustum?: THREE.Frustum | null): boolean {
+    if (arr.dist < -6.0) return true;
+    if (arr.dist > 165) return true;
+    if (frustum && arr.dist < 6.0 && this.envPool?.isPositionInFov) {
+      return !this.envPool.isPositionInFov(arr.group.position, 10.5, frustum, 165);
+    }
+    return false;
+  }
+
   /**
    * Animates shared emitter beacons, laser shimmer, sweeping carriages,
    * cracked cyan-core pulses, hex-grid implosions, and sweeping scanner beams.
@@ -1063,6 +1077,7 @@ export class LaserArraySystem {
     this.coreCrystalMat.emissiveIntensity = 2.6 + 0.9 * Math.sin(elapsed * 9.0);
 
     for (const arr of arrays) {
+      if (!arr.active || arr.inPool || !arr.movementEnabled) continue;
       if (arr.pattern === 'sweep' && arr.sweepCarriage) {
         const oscX = Math.sin(elapsed * 1.9 + arr.phase) * 3.8;
         arr.sweepX = oscX;

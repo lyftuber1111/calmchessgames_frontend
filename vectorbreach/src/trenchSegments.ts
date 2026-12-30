@@ -48,7 +48,7 @@ export interface EmpWaveUniforms {
 }
 
 export interface SharedTrenchMaterials {
-  floorMat: THREE.MeshPhysicalMaterial;
+  floorMat: THREE.MeshStandardMaterial;
   wallMat: THREE.MeshStandardMaterial;
   wallDoubleMat: THREE.MeshStandardMaterial;
   darkArmorMat: THREE.MeshStandardMaterial;
@@ -57,6 +57,7 @@ export interface SharedTrenchMaterials {
   magentaNeonMat: THREE.MeshStandardMaterial;
   amberNeonMat: THREE.MeshStandardMaterial;
   empUniforms: EmpWaveUniforms;
+  mobileFastMode: boolean;
 }
 
 function injectEmpTunnelShader(
@@ -175,7 +176,10 @@ ${fragLogic}`
   };
 }
 
-export function createSharedTrenchMaterials(assets: GameAssets): SharedTrenchMaterials {
+export function createSharedTrenchMaterials(
+  assets: GameAssets,
+  mobileFastMode = false
+): SharedTrenchMaterials {
   const empUniforms: EmpWaveUniforms = {
     uEmpWaveDist: { value: -100 },
     uEmpWaveStrength: { value: 0 },
@@ -184,25 +188,34 @@ export function createSharedTrenchMaterials(assets: GameAssets): SharedTrenchMat
     uBeatPulse: { value: 0 },
   };
 
-  // Matte dark carbon panels separated by glossy wet-looking glass & chrome circuit channels
-  const floorMat = new THREE.MeshPhysicalMaterial({
-    map: assets.trenchFloorMap,
-    normalMap: assets.trenchFloorNormal,
-    roughnessMap: assets.trenchFloorRoughness,
-    metalness: 0.62,
-    roughness: 0.36,
-    clearcoat: 0.92,
-    clearcoatRoughness: 0.08,
-    reflectivity: 0.95,
-    color: new THREE.Color(0x6d8eb8),
-    emissive: new THREE.Color(0x0a1832),
-    emissiveIntensity: 0.34,
-  });
+  // On mobile/AR use lightweight MeshStandardMaterial (no clearcoat multi-lobe PBR pass!)
+  const floorMat: THREE.MeshStandardMaterial = mobileFastMode
+    ? new THREE.MeshStandardMaterial({
+        map: assets.trenchFloorMap,
+        metalness: 0.52,
+        roughness: 0.34,
+        color: new THREE.Color(0x6d8eb8),
+        emissive: new THREE.Color(0x0c1d3d),
+        emissiveIntensity: 0.42,
+      })
+    : new THREE.MeshPhysicalMaterial({
+        map: assets.trenchFloorMap,
+        normalMap: assets.trenchFloorNormal,
+        roughnessMap: assets.trenchFloorRoughness,
+        metalness: 0.62,
+        roughness: 0.36,
+        clearcoat: 0.92,
+        clearcoatRoughness: 0.08,
+        reflectivity: 0.95,
+        color: new THREE.Color(0x6d8eb8),
+        emissive: new THREE.Color(0x0a1832),
+        emissiveIntensity: 0.34,
+      });
 
   const wallMat = new THREE.MeshStandardMaterial({
     map: assets.trenchWallMap,
-    normalMap: assets.trenchWallNormal,
-    roughnessMap: assets.trenchWallRoughness,
+    normalMap: mobileFastMode ? null : assets.trenchWallNormal,
+    roughnessMap: mobileFastMode ? null : assets.trenchWallRoughness,
     metalness: 0.48,
     roughness: 0.42,
     color: new THREE.Color(0xa8c4e8),
@@ -212,8 +225,8 @@ export function createSharedTrenchMaterials(assets: GameAssets): SharedTrenchMat
 
   const wallDoubleMat = new THREE.MeshStandardMaterial({
     map: assets.trenchWallMap,
-    normalMap: assets.trenchWallNormal,
-    roughnessMap: assets.trenchWallRoughness,
+    normalMap: mobileFastMode ? null : assets.trenchWallNormal,
+    roughnessMap: mobileFastMode ? null : assets.trenchWallRoughness,
     metalness: 0.48,
     roughness: 0.42,
     color: new THREE.Color(0x9db9de),
@@ -224,8 +237,8 @@ export function createSharedTrenchMaterials(assets: GameAssets): SharedTrenchMat
 
   const darkArmorMat = new THREE.MeshStandardMaterial({
     map: assets.hullMetalMap,
-    normalMap: assets.hullMetalNormal,
-    roughnessMap: assets.hullMetalRoughness,
+    normalMap: mobileFastMode ? null : assets.hullMetalNormal,
+    roughnessMap: mobileFastMode ? null : assets.hullMetalRoughness,
     color: new THREE.Color(0x526894),
     metalness: 0.45,
     roughness: 0.36,
@@ -235,8 +248,8 @@ export function createSharedTrenchMaterials(assets: GameAssets): SharedTrenchMat
 
   const monolithMat = new THREE.MeshStandardMaterial({
     map: assets.hullMetalMap,
-    normalMap: assets.hullMetalNormal,
-    roughnessMap: assets.hullMetalRoughness,
+    normalMap: mobileFastMode ? null : assets.hullMetalNormal,
+    roughnessMap: mobileFastMode ? null : assets.hullMetalRoughness,
     color: new THREE.Color(0x3f527c),
     metalness: 0.48,
     roughness: 0.34,
@@ -290,6 +303,7 @@ export function createSharedTrenchMaterials(assets: GameAssets): SharedTrenchMat
     magentaNeonMat,
     amberNeonMat,
     empUniforms,
+    mobileFastMode,
   };
 }
 
@@ -349,8 +363,11 @@ export class ModularTrenchSegment {
   private readonly tmpFwd = new THREE.Vector3();
   private readonly tmpQuat = new THREE.Quaternion();
 
+  private readonly mobileFastMode: boolean;
+
   constructor(type: SegmentType, mats: SharedTrenchMaterials) {
     this.type = type;
+    this.mobileFastMode = Boolean(mats.mobileFastMode);
     for (let i = 0; i <= SEG_SLICES; i++) {
       this.sliceSamples.push({
         relPos: new THREE.Vector3(),
@@ -448,7 +465,7 @@ export class ModularTrenchSegment {
     geo.setIndex(indices);
 
     const mesh = new THREE.Mesh(geo, material);
-    mesh.receiveShadow = receiveShadow;
+    mesh.receiveShadow = receiveShadow && !this.mobileFastMode;
     mesh.frustumCulled = false;
     this.group.add(mesh);
 

@@ -35,6 +35,22 @@ const ARP_PATTERN = [293.66, 349.23, 440.0, 523.25, 587.33, 523.25, 440.0, 349.2
 const LEAD_NOTES = [587.33, 659.25, 698.46, 880.0, 783.99, 698.46, 659.25, 523.25];
 const CHIME_SEMITONES = [0, 2, 3, 5, 7, 10, 12, 14, 15, 17, 19];
 
+export interface SfxPlayOptions {
+  volume?: number;
+  pitchJitter?: number;
+  minIntervalMs?: number;
+  panX?: number;
+  pitchBias?: number;
+  ownerId?: string;
+  loop?: boolean;
+}
+
+interface TrackedSfxVoice {
+  src: AudioBufferSourceNode;
+  gain: GainNode;
+  ownerId: string | null;
+}
+
 export class AudioEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
@@ -55,6 +71,12 @@ export class AudioEngine {
   private bgmStarted = false;
   private lastPlayedAt = new Map<SfxName, number>();
 
+  // Pool-aware SFX owner tracking: parked pool items have their owners disabled & active voices stopped immediately
+  private activeVoices = new Set<TrackedSfxVoice>();
+  private voicesByOwner = new Map<string, Set<TrackedSfxVoice>>();
+  private disabledOwners = new Set<string>();
+  private maxConcurrentVoices = 20;
+
   // Adaptive synthwave layer sequencer state
   private seqTimer: number | null = null;
   private seqStep = 0;
@@ -64,6 +86,71 @@ export class AudioEngine {
   private lowHullTension = false;
   private smoothBeat = 0;
   private lastFlybyAt = 0;
+
+  setDeviceProfile(deviceType: string): void {
+    // Keep Web Audio voice concurrency tight on mobile/AR to eliminate audio-thread jank during rapid fire
+    this.maxConcurrentVoices = deviceType === 'mobile' || deviceType === 'ar' ? 12 : 24;
+  }
+
+  /**
+   * Enables or disables SFX for a pooled entity/environment/projectile owner.
+   * When disabled (parked in pool / exited FOV), any playing or looping SFX owned by it is immediately shut off.
+   */
+  setOwnerSfxEnabled(ownerId: string | null | undefined, enabled: boolean): void {
+    if (!ownerId) return;
+    if (enabled) {
+      this.disabledOwners.delete(ownerId);
+    } else {
+      this.disabledOwners.add(ownerId);
+      this.stopOwnerSfx(ownerId);
+    }
+  }
+
+  isOwnerSfxEnabled(ownerId: string | null | undefined): boolean {
+    if (!ownerId) return true;
+    return !this.disabledOwners.has(ownerId);
+  }
+
+  stopOwnerSfx(ownerId: string | null | undefined): void {
+    if (!ownerId) return;
+    const set = this.voicesByOwner.get(ownerId);
+    if (!set || set.size === 0) return;
+    const now = this.ctx ? this.ctx.currentTime : 0;
+    for (const voice of [...set]) {
+      try {
+        voice.gain.gain.cancelScheduledValues(now);
+        voice.gain.gain.setValueAtTime(0, now);
+        voice.src.stop(now);
+      } catch {
+        // already stopped
+      }
+      this.cleanupVoice(voice);
+    }
+    this.voicesByOwner.delete(ownerId);
+  }
+
+  stopAllPooledSfx(): void {
+    for (const ownerId of [...this.voicesByOwner.keys()]) {
+      this.stopOwnerSfx(ownerId);
+    }
+  }
+
+  getActiveVoiceCount(): number {
+    return this.activeVoices.size;
+  }
+
+  private cleanupVoice(voice: TrackedSfxVoice): void {
+    this.activeVoices.delete(voice);
+    if (voice.ownerId) {
+      const set = this.voicesByOwner.get(voice.ownerId);
+      if (set) {
+        set.delete(voice);
+        if (set.size === 0) {
+          this.voicesByOwner.delete(voice.ownerId);
+        }
+      }
+    }
+  }
 
   get muted(): boolean {
     return this._muted;
@@ -383,19 +470,36 @@ export class AudioEngine {
     pitchJitter = 0.04,
     minIntervalMs = 25,
     panX = 0,
-    pitchBias = 1.0
+    pitchBias = 1.0,
+    ownerId?: string,
+    loop = false
   ): void {
     if (this._muted || !this.unlocked || !this.ctx || !this.masterGain) return;
+    if (ownerId && this.disabledOwners.has(ownerId)) return;
     const buf = this.buffers.get(name);
     if (!buf) return;
 
     const nowMs = performance.now();
     const last = this.lastPlayedAt.get(name) ?? 0;
-    if (nowMs - last < minIntervalMs) return;
+    if (!loop && nowMs - last < minIntervalMs) return;
     this.lastPlayedAt.set(name, nowMs);
+
+    // Enforce voice budget by evicting oldest active voice if saturated (prevents mobile audio jank on rapid fire)
+    if (this.activeVoices.size >= this.maxConcurrentVoices) {
+      const oldest = this.activeVoices.values().next().value as TrackedSfxVoice | undefined;
+      if (oldest) {
+        try {
+          oldest.src.stop();
+        } catch {
+          // ignore
+        }
+        this.cleanupVoice(oldest);
+      }
+    }
 
     const src = this.ctx.createBufferSource();
     src.buffer = buf;
+    src.loop = loop;
     const rate = Math.max(0.5, pitchBias * (1.0 + (Math.random() * 2 - 1) * pitchJitter));
     src.playbackRate.value = rate;
 
@@ -409,7 +513,35 @@ export class AudioEngine {
     } else {
       src.connect(gain).connect(this.masterGain);
     }
+
+    const voice: TrackedSfxVoice = { src, gain, ownerId: ownerId ?? null };
+    this.activeVoices.add(voice);
+    if (ownerId) {
+      let ownerSet = this.voicesByOwner.get(ownerId);
+      if (!ownerSet) {
+        ownerSet = new Set<TrackedSfxVoice>();
+        this.voicesByOwner.set(ownerId, ownerSet);
+      }
+      ownerSet.add(voice);
+    }
+    src.onended = () => {
+      this.cleanupVoice(voice);
+    };
     src.start(0);
+  }
+
+  playForOwner(ownerId: string, name: SfxName, opts: SfxPlayOptions = {}): void {
+    if (this.disabledOwners.has(ownerId)) return;
+    this.play(
+      name,
+      opts.volume ?? 0.7,
+      opts.pitchJitter ?? 0.04,
+      opts.minIntervalMs ?? 25,
+      opts.panX ?? 0,
+      opts.pitchBias ?? 1.0,
+      ownerId,
+      opts.loop ?? false
+    );
   }
 
   /**
@@ -464,8 +596,9 @@ export class AudioEngine {
   /**
    * Left-to-right 3D stereo enemy flyby whoosh as hostiles rush past the cockpit.
    */
-  playFlybyWhoosh(panX: number): void {
+  playFlybyWhoosh(panX: number, ownerId?: string): void {
     if (this._muted || !this.unlocked || !this.ctx || !this.masterGain || !this.noiseBuffer) return;
+    if (ownerId && this.disabledOwners.has(ownerId)) return;
     const nowMs = performance.now();
     if (nowMs - this.lastFlybyAt < 420) return;
     this.lastFlybyAt = nowMs;
@@ -495,6 +628,20 @@ export class AudioEngine {
     } else {
       src.connect(bp).connect(g).connect(this.masterGain);
     }
+
+    const voice: TrackedSfxVoice = { src, gain: g, ownerId: ownerId ?? null };
+    this.activeVoices.add(voice);
+    if (ownerId) {
+      let ownerSet = this.voicesByOwner.get(ownerId);
+      if (!ownerSet) {
+        ownerSet = new Set<TrackedSfxVoice>();
+        this.voicesByOwner.set(ownerId, ownerSet);
+      }
+      ownerSet.add(voice);
+    }
+    src.onended = () => {
+      this.cleanupVoice(voice);
+    };
     src.start(now);
     src.stop(now + 0.4);
   }

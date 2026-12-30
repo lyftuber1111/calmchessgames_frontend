@@ -119,34 +119,121 @@ export const ENEMY_REGISTRY = {
   },
 };
 
-function setObjectPoolState(obj, active) {
+// Module-level scratch objects for zero-GC frustum / FOV checks
+const SCRATCH_SPHERE = new THREE.Sphere();
+const SCRATCH_VEC = new THREE.Vector3();
+
+function setObjectPoolState(obj, active, poolCategory, sfxOwnerId = null) {
   if (!obj) return;
   if (!obj.userData) obj.userData = {};
-  obj.userData.poolState = {
-    active,
-    inPool: !active,
-    physicsEnabled: active,
-    movementEnabled: active,
-    parkY: POOL_PARK_Y,
-  };
+  let state = obj.userData.poolState;
+  if (!state) {
+    state = {
+      poolCategory,
+      active: false,
+      inPool: true,
+      physicsEnabled: false,
+      movementEnabled: false,
+      vfxEnabled: false,
+      sfxEnabled: false,
+      sfxOwnerId,
+      parkY: POOL_PARK_Y,
+    };
+    obj.userData.poolState = state;
+  }
+  state.poolCategory = poolCategory;
+  state.active = active;
+  state.inPool = !active;
+  state.physicsEnabled = active;
+  state.movementEnabled = active;
+  state.vfxEnabled = active;
+  state.sfxEnabled = active;
+  if (sfxOwnerId !== null) {
+    state.sfxOwnerId = sfxOwnerId;
+  }
+  state.parkY = POOL_PARK_Y;
 }
 
 /**
- * Dedicated Character Pool for a specific level + device type.
- * Parks inactive/destroyed/out-of-FOV characters at y = -10000 with physics & movement suspended.
+ * Merges two simple indexed BufferGeometries into one static BufferGeometry
+ * so rapid-fire player bolts render in a single draw call instead of 3 PBR draw calls.
+ */
+function mergeSimpleGeometries(geometries) {
+  let totalVerts = 0;
+  let totalIndices = 0;
+  for (const g of geometries) {
+    totalVerts += g.attributes.position.count;
+    totalIndices += g.index ? g.index.count : g.attributes.position.count;
+  }
+
+  const positions = new Float32Array(totalVerts * 3);
+  const indices = new Uint16Array(totalIndices);
+  let vertOffset = 0;
+  let idxOffset = 0;
+
+  for (const g of geometries) {
+    const pos = g.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      const dst = (vertOffset + i) * 3;
+      positions[dst] = pos.getX(i);
+      positions[dst + 1] = pos.getY(i);
+      positions[dst + 2] = pos.getZ(i);
+    }
+    if (g.index) {
+      const srcIdx = g.index;
+      for (let i = 0; i < srcIdx.count; i++) {
+        indices[idxOffset++] = srcIdx.getX(i) + vertOffset;
+      }
+    } else {
+      for (let i = 0; i < pos.count; i++) {
+        indices[idxOffset++] = vertOffset + i;
+      }
+    }
+    vertOffset += pos.count;
+  }
+
+  const merged = new THREE.BufferGeometry();
+  merged.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  merged.setIndex(new THREE.BufferAttribute(indices, 1));
+  merged.computeBoundingSphere();
+  return merged;
+}
+
+/**
+ * Dedicated Character / Enemy Pool for a specific level + device type.
+ * Strictly isolated from EnvironmentPool and ProjectilePool.
+ * Parks inactive/destroyed/out-of-FOV enemies at y = -10000 with physics, movement, VFX, and SFX shut OFF,
+ * and cycles them back ON when acquired into the player's Field of View.
  */
 export class CharacterPool {
-  constructor(scene, assets, poolConfig) {
-    this.scene = scene;
+  constructor(sceneRoot, assets, poolConfig, options = {}) {
+    this.sceneRoot = sceneRoot;
+    this.scene = sceneRoot;
     this.assets = assets;
     this.poolConfig = poolConfig;
+    this.sfxController = options.sfxController || null;
+    this.disableShadows =
+      poolConfig.deviceType === 'mobile' || poolConfig.deviceType === 'ar';
     this.freeByKind = {};
+    this.totalByKind = {};
     this.all = [];
     this.active = [];
     this.preloaded = false;
+    this._allocCounter = 0;
 
     for (const kind of Object.keys(ENEMY_REGISTRY)) {
       this.freeByKind[kind] = [];
+      this.totalByKind[kind] = 0;
+    }
+  }
+
+  setSfxController(sfxController) {
+    this.sfxController = sfxController || null;
+    if (this.sfxController) {
+      for (let i = 0; i < this.all.length; i++) {
+        const enemy = this.all[i];
+        this.sfxController.setOwnerSfxEnabled(enemy.sfxOwnerId, Boolean(enemy.active && enemy.sfxEnabled));
+      }
     }
   }
 
@@ -168,10 +255,22 @@ export class CharacterPool {
     const def = ENEMY_REGISTRY[kind];
     const rig = def.createRig(this.assets);
     const mesh = rig.root;
+    if (this.disableShadows) {
+      mesh.traverse((child) => {
+        if (child.isMesh) {
+          child.castShadow = false;
+          child.receiveShadow = false;
+        }
+      });
+    }
+
+    const slot = this._allocCounter++;
+    const sfxOwnerId = `enemy_L${this.poolConfig.levelNumber}_${this.poolConfig.deviceType}_${kind}_${slot}`;
 
     const enemy = {
       id: 0,
       kind,
+      sfxOwnerId,
       mesh,
       rig,
       stunRing: rig.stunRing,
@@ -216,15 +315,19 @@ export class CharacterPool {
       burstRemaining: 0,
       burstCooldown: 0,
       burstShotIndex: 0,
+      spawnGraceTimer: 0,
       active: false,
       inPool: true,
       physicsEnabled: false,
       movementEnabled: false,
+      sfxEnabled: false,
+      vfxEnabled: false,
     };
 
     this._park(enemy);
-    this.scene.add(mesh);
+    this.sceneRoot.add(mesh);
     this.all.push(enemy);
+    this.totalByKind[kind] = (this.totalByKind[kind] || 0) + 1;
     return enemy;
   }
 
@@ -233,6 +336,9 @@ export class CharacterPool {
     enemy.inPool = true;
     enemy.physicsEnabled = false;
     enemy.movementEnabled = false;
+    enemy.sfxEnabled = false;
+    enemy.vfxEnabled = false;
+    enemy.spawnGraceTimer = 0;
     enemy.hp = 0;
     enemy.stunTimer = 0;
     enemy.cloaked = false;
@@ -255,7 +361,12 @@ export class CharacterPool {
     enemy.stunRing.visible = false;
     enemy.prevTrailPos.set(0, POOL_PARK_Y, 0);
     setEnemyOpacity(enemy, 1.0);
-    setObjectPoolState(enemy.mesh, false);
+    setObjectPoolState(enemy.mesh, false, 'character', enemy.sfxOwnerId);
+
+    // Shut off any enemy SFX immediately when parked in the pool
+    if (this.sfxController) {
+      this.sfxController.setOwnerSfxEnabled(enemy.sfxOwnerId, false);
+    }
   }
 
   acquire(kind, id, wave, spawnX, spawnY, spawnDist, speedScale = 1.0) {
@@ -278,8 +389,17 @@ export class CharacterPool {
     enemy.inPool = false;
     enemy.physicsEnabled = true;
     enemy.movementEnabled = true;
+    enemy.sfxEnabled = true;
+    enemy.vfxEnabled = true;
+    enemy.spawnGraceTimer = 0.65;
     enemy.mesh.visible = true;
-    setObjectPoolState(enemy.mesh, true);
+    setObjectPoolState(enemy.mesh, true, 'character', enemy.sfxOwnerId);
+
+    // Re-enable enemy SFX channel when cycled out of the pool into active play
+    if (this.sfxController) {
+      this.sfxController.setOwnerSfxEnabled(enemy.sfxOwnerId, true);
+    }
+
     this.active.push(enemy);
     return enemy;
   }
@@ -303,7 +423,11 @@ export class CharacterPool {
     enemy.active = false;
     enemy.physicsEnabled = false;
     enemy.movementEnabled = false;
+    enemy.sfxEnabled = false;
     enemy.stunRing.visible = false;
+    if (this.sfxController) {
+      this.sfxController.setOwnerSfxEnabled(enemy.sfxOwnerId, false);
+    }
   }
 
   releaseAll() {
@@ -312,7 +436,7 @@ export class CharacterPool {
     }
   }
 
-  isOutOfView(enemy, ctx) {
+  isOutOfView(enemy, ctx, frustum = null) {
     if (enemy.dist < -2.0) return true;
     if (enemy.dist > ctx.wormholeDist + 10) return true;
     if (
@@ -321,12 +445,23 @@ export class CharacterPool {
     ) {
       return true;
     }
+    // Frustum check for close-range enemies that have passed outside the player's camera FOV
+    if (frustum && enemy.spawnGraceTimer <= 0 && enemy.dist < 10.0) {
+      SCRATCH_SPHERE.center.copy(enemy.mesh.position);
+      SCRATCH_SPHERE.radius = Math.max(2.6, enemy.radius * 2.2);
+      if (!frustum.intersectsSphere(SCRATCH_SPHERE)) {
+        return true;
+      }
+    }
     return false;
   }
 
-  update(enemy, dt, ctx) {
+  update(enemy, dt, ctx, frustum = null) {
     if (!enemy.active || enemy.inPool || !enemy.movementEnabled) {
       return 'pooled';
+    }
+    if (enemy.spawnGraceTimer > 0) {
+      enemy.spawnGraceTimer = Math.max(0, enemy.spawnGraceTimer - dt);
     }
 
     if (enemy.stunTimer > 0) {
@@ -357,7 +492,7 @@ export class CharacterPool {
         enemy.rig.bodyPivot.rotation.z = 0;
       }
       ctx.syncCurveTransform(enemy);
-      return this.isOutOfView(enemy, ctx) ? 'out_of_fov' : 'alive';
+      return this.isOutOfView(enemy, ctx, frustum) ? 'out_of_fov' : 'alive';
     }
 
     const def = ENEMY_REGISTRY[enemy.kind];
@@ -366,7 +501,7 @@ export class CharacterPool {
       return result;
     }
 
-    if (this.isOutOfView(enemy, ctx)) {
+    if (this.isOutOfView(enemy, ctx, frustum)) {
       return 'out_of_fov';
     }
     return 'alive';
@@ -375,9 +510,9 @@ export class CharacterPool {
   getStats() {
     const byKind = {};
     for (const kind of Object.keys(this.freeByKind)) {
-      const pooled = this.freeByKind[kind].length;
-      const total = this.all.filter((e) => e.kind === kind).length;
+      const total = this.totalByKind[kind] || 0;
       if (total > 0) {
+        const pooled = this.freeByKind[kind].length;
         byKind[kind] = {
           active: total - pooled,
           pooled,
@@ -385,10 +520,14 @@ export class CharacterPool {
         };
       }
     }
+    const active = this.active.length;
+    const total = this.all.length;
     return {
-      active: this.active.length,
-      pooled: this.all.length - this.active.length,
-      total: this.all.length,
+      active,
+      pooled: total - active,
+      total,
+      sfxActive: active,
+      sfxMuted: total - active,
       parkY: POOL_PARK_Y,
       byKind,
     };
@@ -396,65 +535,81 @@ export class CharacterPool {
 }
 
 /**
- * Dedicated Projectile & Combat VFX Pool for a specific level + device type.
- * Parks destroyed or out-of-FOV projectiles at y = -10000 with physics & movement suspended.
+ * Large Dedicated Projectile & Combat Special Effects Pool for a specific level + device type.
+ * Strictly isolated from CharacterPool and EnvironmentPool.
+ * Pre-allocates large capacities for zero-lag rapid fire and explicitly cycles
+ * movement, physics, special effects (VFX), and SFX ON when used and OFF when parked at y = -10000.
  */
 export class ProjectilePool {
-  constructor(scene, poolConfig, options = {}) {
-    this.scene = scene;
+  constructor(sceneRoot, poolConfig, options = {}) {
+    this.sceneRoot = sceneRoot;
+    this.scene = sceneRoot;
     this.poolConfig = poolConfig;
     this.createEmpDomeMaterial = options.createEmpDomeMaterial || null;
+    this.sfxController = options.sfxController || null;
+    this.isMobileProfile =
+      poolConfig.deviceType === 'mobile' || poolConfig.deviceType === 'ar';
     this.preloaded = false;
+    this._allocCounter = 0;
 
     const palette = poolConfig.projectilePalette || {};
-    // Sleek 3D Player Plasma Lance geometries (tapered spearhead + glowing core + tapered wake)
-    this.playerLanceTipGeo = new THREE.ConeGeometry(0.085, 0.75, 6);
-    this.playerLanceTipGeo.rotateX(-Math.PI / 2);
-    this.playerLanceCoreGeo = new THREE.CylinderGeometry(0.055, 0.022, 1.95, 6);
-    this.playerLanceCoreGeo.rotateX(Math.PI / 2);
-    this.playerLanceWakeGeo = new THREE.ConeGeometry(0.11, 2.4, 6, 1, true);
-    this.playerLanceWakeGeo.rotateX(Math.PI / 2);
 
-    this.playerBoltMat = new THREE.MeshStandardMaterial({
-      color: 0xd8ffff,
-      emissive: palette.playerBolt ?? 0x00f0ff,
-      emissiveIntensity: 2.3,
-      roughness: 0.15,
-      metalness: 0.1,
+    // Single-draw-call merged 3D Player Plasma Lance (spearhead + tapered core) using fast unlit emissive MeshBasicMaterial
+    // Cuts draw calls & PBR shader cost dramatically during rapid fire across Mobile, Desktop, VR, and AR!
+    const tipGeo = new THREE.ConeGeometry(0.09, 0.78, 6);
+    tipGeo.rotateX(-Math.PI / 2);
+    tipGeo.translate(0, 0, 0.85);
+    const coreGeo = new THREE.CylinderGeometry(0.058, 0.022, 2.0, 6);
+    coreGeo.rotateX(Math.PI / 2);
+    coreGeo.translate(0, 0, -0.16);
+    this.playerLanceMergedGeo = mergeSimpleGeometries([tipGeo, coreGeo]);
+    tipGeo.dispose();
+    coreGeo.dispose();
+
+    this.playerLanceWakeGeo = new THREE.ConeGeometry(0.115, 2.35, 6, 1, true);
+    this.playerLanceWakeGeo.rotateX(Math.PI / 2);
+    this.playerLanceWakeGeo.translate(0, 0, -0.95);
+
+    this.playerBoltMat = new THREE.MeshBasicMaterial({
+      color: palette.playerBolt ?? 0x00f0ff,
+      fog: false,
     });
     this.playerWakeMat = new THREE.MeshBasicMaterial({
       color: palette.playerBolt ?? 0x00d4ff,
       transparent: true,
-      opacity: 0.42,
+      opacity: 0.44,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       side: THREE.DoubleSide,
+      fog: false,
     });
-    this.parryBoltMat = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      emissive: palette.parryBolt ?? 0x00f8ff,
-      emissiveIntensity: 2.8,
-      roughness: 0.1,
-      metalness: 0.1,
+    this.parryBoltMat = new THREE.MeshBasicMaterial({
+      color: palette.parryBolt ?? 0x70ffff,
+      fog: false,
     });
 
     // True 3D Enemy Unstable Energy Core + Orthogonal Spinning Magenta Wireframe Rings
     this.enemyCoreGeo = new THREE.IcosahedronGeometry(0.26, 0);
-    this.enemyCoreMat = new THREE.MeshStandardMaterial({
-      color: 0xffd0f5,
-      emissive: palette.enemyBolt ?? 0xff1e8a,
-      emissiveIntensity: 2.4,
-      roughness: 0.2,
-      metalness: 0.25,
-    });
-    this.enemyWireRingGeo = new THREE.TorusGeometry(0.42, 0.028, 6, 14);
+    this.enemyCoreMat = this.isMobileProfile
+      ? new THREE.MeshBasicMaterial({
+          color: palette.enemyBolt ?? 0xff48b0,
+          fog: false,
+        })
+      : new THREE.MeshStandardMaterial({
+          color: 0xffd0f5,
+          emissive: palette.enemyBolt ?? 0xff1e8a,
+          emissiveIntensity: 2.4,
+          roughness: 0.2,
+          metalness: 0.25,
+        });
+    this.enemyWireRingGeo = new THREE.TorusGeometry(0.42, 0.028, 5, 12);
     this.enemyWireRingMat = new THREE.MeshBasicMaterial({
       color: 0xff2eb0,
       wireframe: true,
       transparent: true,
       opacity: 0.95,
     });
-    this.enemyWireOuterGeo = new THREE.TorusGeometry(0.54, 0.022, 5, 12);
+    this.enemyWireOuterGeo = new THREE.TorusGeometry(0.54, 0.022, 5, 10);
     this.enemyWireOuterMat = new THREE.MeshBasicMaterial({
       color: 0xff70d9,
       wireframe: true,
@@ -462,33 +617,73 @@ export class ProjectilePool {
       opacity: 0.82,
     });
 
-    this.enemyRingOuterGeo = new THREE.TorusGeometry(0.62, 0.11, 10, 28);
-    this.enemyRingInnerGeo = new THREE.TorusGeometry(0.62, 0.045, 8, 24);
-    this.enemyRingOuterMat = new THREE.MeshStandardMaterial({
-      color: 0x3b0b2e,
-      emissive: palette.enemyRingOuter ?? 0xff1e8a,
-      emissiveIntensity: 1.9,
-      roughness: 0.22,
-      metalness: 0.65,
-    });
+    this.enemyRingOuterGeo = new THREE.TorusGeometry(
+      0.62,
+      0.11,
+      this.isMobileProfile ? 7 : 10,
+      this.isMobileProfile ? 20 : 28
+    );
+    this.enemyRingInnerGeo = new THREE.TorusGeometry(
+      0.62,
+      0.045,
+      6,
+      this.isMobileProfile ? 16 : 24
+    );
+    this.enemyRingOuterMat = this.isMobileProfile
+      ? new THREE.MeshBasicMaterial({
+          color: palette.enemyRingOuter ?? 0xff1e8a,
+          fog: false,
+        })
+      : new THREE.MeshStandardMaterial({
+          color: 0x3b0b2e,
+          emissive: palette.enemyRingOuter ?? 0xff1e8a,
+          emissiveIntensity: 1.9,
+          roughness: 0.22,
+          metalness: 0.65,
+        });
     this.enemyRingInnerMat = new THREE.MeshBasicMaterial({
       color: palette.enemyRingInner ?? 0xffb8f2,
       wireframe: true,
     });
-    this.timingRingGeo = new THREE.RingGeometry(0.935, 1.0, 48);
-    this.superBeamCoreGeo = new THREE.CylinderGeometry(0.055, 0.055, 1.0, 10);
+    this.timingRingGeo = new THREE.RingGeometry(0.935, 1.0, this.isMobileProfile ? 32 : 48);
+    this.superBeamCoreGeo = new THREE.CylinderGeometry(0.055, 0.055, 1.0, 8);
     this.superBeamCoreGeo.rotateX(Math.PI / 2);
-    this.superBeamMidGeo = new THREE.CylinderGeometry(0.16, 0.16, 1.0, 12);
+    this.superBeamMidGeo = new THREE.CylinderGeometry(0.16, 0.16, 1.0, 10);
     this.superBeamMidGeo.rotateX(Math.PI / 2);
-    this.superBeamHaloGeo = new THREE.CylinderGeometry(0.32, 0.32, 1.0, 12);
+    this.superBeamHaloGeo = new THREE.CylinderGeometry(0.32, 0.32, 1.0, 10);
     this.superBeamHaloGeo.rotateX(Math.PI / 2);
     this.particleGeo = new THREE.BoxGeometry(0.1, 0.1, 0.1);
     this.hexParticleGeo = new THREE.CylinderGeometry(0.18, 0.18, 0.045, 6);
     this.hexParticleGeo.rotateX(Math.PI / 2);
-    this.empDomeGeo = new THREE.SphereGeometry(1.0, 32, 18, 0, Math.PI * 2, 0, Math.PI * 0.58);
+    this.empDomeGeo = new THREE.SphereGeometry(
+      1.0,
+      this.isMobileProfile ? 20 : 32,
+      this.isMobileProfile ? 12 : 18,
+      0,
+      Math.PI * 2,
+      0,
+      Math.PI * 0.58
+    );
     this.empDomeGeo.rotateX(-Math.PI / 2);
-    this.empRimTorusGeo = new THREE.TorusGeometry(0.98, 0.046, 10, 48);
-    this.empTrailTorusGeo = new THREE.TorusGeometry(0.92, 0.026, 8, 40);
+    this.empRimTorusGeo = new THREE.TorusGeometry(0.98, 0.046, 8, this.isMobileProfile ? 32 : 48);
+    this.empTrailTorusGeo = new THREE.TorusGeometry(0.92, 0.026, 6, this.isMobileProfile ? 24 : 40);
+
+    // Shared material cache for spark particles (eliminates 200+ duplicate WebGL materials)
+    this.particleMatCache = new Map();
+    const defaultParticleColors = [
+      0x00f0ff,
+      0x00f5ff,
+      0x88ffff,
+      0xffffff,
+      0x26e8ff,
+      0xff1e8a,
+      0xff5400,
+      0xffd166,
+      0xffb703,
+    ];
+    for (const hex of defaultParticleColors) {
+      this._getSharedParticleMaterial(hex);
+    }
 
     this.freeBolts = {
       playerBolt: [],
@@ -514,19 +709,32 @@ export class ProjectilePool {
     this.allEmpWaves = [];
   }
 
+  setSfxController(sfxController) {
+    this.sfxController = sfxController || null;
+  }
+
+  _getSharedParticleMaterial(colorHex) {
+    let mat = this.particleMatCache.get(colorHex);
+    if (!mat) {
+      mat = new THREE.MeshBasicMaterial({ color: colorHex, fog: false });
+      this.particleMatCache.set(colorHex, mat);
+    }
+    return mat;
+  }
+
   preload() {
     if (this.preloaded) return;
     const c = this.poolConfig.projectileCounts || {};
     const counts = {
-      playerBolt: c.playerBolt ?? 24,
-      parryBolt: c.parryBolt ?? 10,
-      enemyBolt: c.enemyBolt ?? 30,
-      enemyRing: c.enemyRing ?? 14,
-      parryTimingRing: c.parryTimingRing ?? 20,
-      superCyanBeam: c.superCyanBeam ?? 6,
-      particle: c.particle ?? 120,
-      hexParticle: c.hexParticle ?? 56,
-      empWave: c.empWave ?? 3,
+      playerBolt: c.playerBolt ?? (this.isMobileProfile ? 96 : 128),
+      parryBolt: c.parryBolt ?? (this.isMobileProfile ? 32 : 40),
+      enemyBolt: c.enemyBolt ?? (this.isMobileProfile ? 64 : 80),
+      enemyRing: c.enemyRing ?? (this.isMobileProfile ? 28 : 36),
+      parryTimingRing: c.parryTimingRing ?? (this.isMobileProfile ? 36 : 48),
+      superCyanBeam: c.superCyanBeam ?? (this.isMobileProfile ? 12 : 16),
+      particle: c.particle ?? (this.isMobileProfile ? 220 : 280),
+      hexParticle: c.hexParticle ?? (this.isMobileProfile ? 72 : 96),
+      empWave: c.empWave ?? 6,
     };
 
     for (let i = 0; i < counts.playerBolt; i++) this.freeBolts.playerBolt.push(this._allocateBolt('playerBolt'));
@@ -542,12 +750,73 @@ export class ProjectilePool {
     this.preloaded = true;
   }
 
+  _nextSfxOwnerId(kind) {
+    return `proj_L${this.poolConfig.levelNumber}_${this.poolConfig.deviceType}_${kind}_${this._allocCounter++}`;
+  }
+
   _parkObj(obj) {
     obj.visible = false;
     obj.position.set(0, POOL_PARK_Y, 0);
     obj.quaternion.identity();
     obj.scale.set(1, 1, 1);
-    setObjectPoolState(obj, false);
+
+    // Explicitly shut off special effects & sub-mesh VFX states when parked
+    const ud = obj.userData;
+    if (ud) {
+      if (ud.wakeMesh) ud.wakeMesh.visible = false;
+      if (ud.coreMesh) {
+        ud.coreMesh.scale.setScalar(1);
+        ud.coreMesh.rotation.set(0, 0, 0);
+      }
+      if (ud.wireRings) {
+        for (let i = 0; i < ud.wireRings.length; i++) {
+          ud.wireRings[i].visible = false;
+          ud.wireRings[i].rotation.set(0, 0, 0);
+        }
+      }
+      if (ud.waveLight) {
+        ud.waveLight.intensity = 0;
+        ud.waveLight.visible = false;
+      }
+      if (ud.domeMat && ud.domeMat.uniforms) {
+        ud.domeMat.uniforms.uOpacity.value = 0;
+      }
+      if (ud.materials) {
+        for (let i = 0; i < ud.materials.length; i++) {
+          ud.materials[i].opacity = 0;
+        }
+      }
+    }
+
+    const ownerId = ud?.poolState?.sfxOwnerId || null;
+    setObjectPoolState(obj, false, 'projectile', ownerId);
+    if (ownerId && this.sfxController) {
+      this.sfxController.setOwnerSfxEnabled(ownerId, false);
+    }
+  }
+
+  _activateObj(obj) {
+    obj.visible = true;
+    const ud = obj.userData;
+    if (ud) {
+      if (ud.wakeMesh) ud.wakeMesh.visible = true;
+      if (ud.wireRings) {
+        for (let i = 0; i < ud.wireRings.length; i++) {
+          ud.wireRings[i].visible = true;
+        }
+        if (ud.wireRings.length >= 2) {
+          ud.wireRings[1].rotation.set(Math.PI * 0.5, Math.PI * 0.25, 0);
+        }
+      }
+      if (ud.waveLight) {
+        ud.waveLight.visible = !this.isMobileProfile;
+      }
+    }
+    const ownerId = ud?.poolState?.sfxOwnerId || null;
+    setObjectPoolState(obj, true, 'projectile', ownerId);
+    if (ownerId && this.sfxController) {
+      this.sfxController.setOwnerSfxEnabled(ownerId, true);
+    }
   }
 
   _allocateBolt(kind) {
@@ -562,7 +831,6 @@ export class ProjectilePool {
       group.userData.wireRings = [inner, wire];
       obj = group;
     } else if (kind === 'enemyBolt') {
-      // Pulsing 3D unstable energy core wrapped in orthogonal spinning magenta wireframe rings
       const group = new THREE.Group();
       const core = new THREE.Mesh(this.enemyCoreGeo, this.enemyCoreMat);
       const ringA = new THREE.Mesh(this.enemyWireRingGeo, this.enemyWireRingMat);
@@ -573,21 +841,25 @@ export class ProjectilePool {
       group.userData.coreMesh = core;
       group.userData.wireRings = [ringA, ringB];
       obj = group;
+    } else if (this.isMobileProfile) {
+      // Single ultra-fast draw call per rapid-fire plasma lance on mobile & AR
+      const mat = kind === 'parryBolt' ? this.parryBoltMat : this.playerBoltMat;
+      obj = new THREE.Mesh(this.playerLanceMergedGeo, mat);
     } else {
-      // Sleek 3D Plasma Lance with tapered spearhead & tapered wake trail
+      // Desktop & VR: merged plasma lance + additive wake shell (2 cheap unlit draw calls)
       const group = new THREE.Group();
       const mat = kind === 'parryBolt' ? this.parryBoltMat : this.playerBoltMat;
-      const tip = new THREE.Mesh(this.playerLanceTipGeo, mat);
-      tip.position.z = 0.85;
-      const core = new THREE.Mesh(this.playerLanceCoreGeo, mat);
-      core.position.z = -0.15;
+      const lance = new THREE.Mesh(this.playerLanceMergedGeo, mat);
       const wake = new THREE.Mesh(this.playerLanceWakeGeo, this.playerWakeMat);
-      wake.position.z = -0.95;
-      group.add(tip, core, wake);
+      group.add(lance, wake);
+      group.userData.wakeMesh = wake;
       obj = group;
     }
+
+    const ownerId = this._nextSfxOwnerId(kind);
+    setObjectPoolState(obj, false, 'projectile', ownerId);
     this._parkObj(obj);
-    this.scene.add(obj);
+    this.sceneRoot.add(obj);
     this.allBolts[kind].push(obj);
     return obj;
   }
@@ -595,15 +867,15 @@ export class ProjectilePool {
   acquireBoltMesh(kind) {
     let mesh = this.freeBolts[kind].pop();
     if (!mesh) mesh = this._allocateBolt(kind);
-    mesh.visible = true;
     mesh.scale.setScalar(1);
     mesh.rotation.set(0, 0, 0);
-    setObjectPoolState(mesh, true);
+    this._activateObj(mesh);
     return mesh;
   }
 
   releaseBoltMesh(kind, mesh) {
     if (!mesh) return;
+    if (mesh.userData?.poolState?.inPool) return;
     this._parkObj(mesh);
     if (this.freeBolts[kind]) {
       this.freeBolts[kind].push(mesh);
@@ -620,8 +892,10 @@ export class ProjectilePool {
     });
     const mesh = new THREE.Mesh(this.timingRingGeo, mat);
     mesh.renderOrder = 22;
+    const ownerId = this._nextSfxOwnerId('timingRing');
+    setObjectPoolState(mesh, false, 'projectile', ownerId);
     this._parkObj(mesh);
-    this.scene.add(mesh);
+    this.sceneRoot.add(mesh);
     this.allTimingRings.push(mesh);
     return mesh;
   }
@@ -629,16 +903,16 @@ export class ProjectilePool {
   acquireTimingRingMesh() {
     let mesh = this.freeTimingRings.pop();
     if (!mesh) mesh = this._allocateTimingRing();
-    mesh.visible = true;
     mesh.scale.setScalar(2.4);
     mesh.material.color.setHex(0xffffff);
     mesh.material.opacity = 0.92;
-    setObjectPoolState(mesh, true);
+    this._activateObj(mesh);
     return mesh;
   }
 
   releaseTimingRingMesh(mesh) {
     if (!mesh) return;
+    if (mesh.userData?.poolState?.inPool) return;
     this._parkObj(mesh);
     this.freeTimingRings.push(mesh);
   }
@@ -671,8 +945,10 @@ export class ProjectilePool {
     group.add(new THREE.Mesh(this.superBeamCoreGeo, coreMat));
     group.userData.materials = [coreMat, midMat, haloMat];
     group.renderOrder = 18;
+    const ownerId = this._nextSfxOwnerId('superBeam');
+    setObjectPoolState(group, false, 'projectile', ownerId);
     this._parkObj(group);
-    this.scene.add(group);
+    this.sceneRoot.add(group);
     this.allSuperBeams.push(group);
     return group;
   }
@@ -680,7 +956,6 @@ export class ProjectilePool {
   acquireSuperBeamMesh() {
     let group = this.freeSuperBeams.pop();
     if (!group) group = this._allocateSuperBeam();
-    group.visible = true;
     group.scale.set(1, 1, 1);
     const mats = group.userData.materials;
     if (mats) {
@@ -688,21 +963,23 @@ export class ProjectilePool {
       mats[1].opacity = 0.88;
       mats[2].opacity = 0.42;
     }
-    setObjectPoolState(group, true);
+    this._activateObj(group);
     return group;
   }
 
   releaseSuperBeamMesh(group) {
     if (!group) return;
+    if (group.userData?.poolState?.inPool) return;
     this._parkObj(group);
     this.freeSuperBeams.push(group);
   }
 
   _allocateParticle() {
-    const mat = new THREE.MeshBasicMaterial({ color: 0x00f0ff });
-    const mesh = new THREE.Mesh(this.particleGeo, mat);
+    const mesh = new THREE.Mesh(this.particleGeo, this._getSharedParticleMaterial(0x00f0ff));
+    const ownerId = this._nextSfxOwnerId('particle');
+    setObjectPoolState(mesh, false, 'projectile', ownerId);
     this._parkObj(mesh);
-    this.scene.add(mesh);
+    this.sceneRoot.add(mesh);
     this.allParticles.push(mesh);
     return mesh;
   }
@@ -710,16 +987,16 @@ export class ProjectilePool {
   acquireParticleMesh(colorHex) {
     let mesh = this.freeParticles.pop();
     if (!mesh) mesh = this._allocateParticle();
-    mesh.material.color.setHex(colorHex);
+    mesh.material = this._getSharedParticleMaterial(colorHex);
     mesh.scale.setScalar(1);
     mesh.rotation.set(0, 0, 0);
-    mesh.visible = true;
-    setObjectPoolState(mesh, true);
+    this._activateObj(mesh);
     return mesh;
   }
 
   releaseParticleMesh(mesh) {
     if (!mesh) return;
+    if (mesh.userData?.poolState?.inPool) return;
     this._parkObj(mesh);
     this.freeParticles.push(mesh);
   }
@@ -733,8 +1010,10 @@ export class ProjectilePool {
       depthWrite: false,
     });
     const mesh = new THREE.Mesh(this.hexParticleGeo, mat);
+    const ownerId = this._nextSfxOwnerId('hexParticle');
+    setObjectPoolState(mesh, false, 'projectile', ownerId);
     this._parkObj(mesh);
-    this.scene.add(mesh);
+    this.sceneRoot.add(mesh);
     this.allHexParticles.push(mesh);
     return mesh;
   }
@@ -746,13 +1025,13 @@ export class ProjectilePool {
     mesh.material.opacity = 0.95;
     mesh.scale.setScalar(1);
     mesh.rotation.set(0, 0, 0);
-    mesh.visible = true;
-    setObjectPoolState(mesh, true);
+    this._activateObj(mesh);
     return mesh;
   }
 
   releaseHexParticleMesh(mesh) {
     if (!mesh) return;
+    if (mesh.userData?.poolState?.inPool) return;
     this._parkObj(mesh);
     this.freeHexParticles.push(mesh);
   }
@@ -797,10 +1076,15 @@ export class ProjectilePool {
     trailTorus.renderOrder = 24;
     group.add(trailTorus);
 
-    const waveLight = new THREE.PointLight(0x00f5ff, 0, 56, 1.25);
-    waveLight.position.set(0, 0, -0.3);
-    group.add(waveLight);
+    const waveLight = this.isMobileProfile
+      ? null
+      : new THREE.PointLight(0x00f5ff, 0, 56, 1.25);
+    if (waveLight) {
+      waveLight.position.set(0, 0, -0.3);
+      group.add(waveLight);
+    }
 
+    const ownerId = this._nextSfxOwnerId('empWave');
     group.userData = {
       domeMesh,
       domeMat,
@@ -810,8 +1094,9 @@ export class ProjectilePool {
       trailMat,
       waveLight,
     };
+    setObjectPoolState(group, false, 'projectile', ownerId);
     this._parkObj(group);
-    this.scene.add(group);
+    this.sceneRoot.add(group);
     this.allEmpWaves.push(group);
     return group;
   }
@@ -819,7 +1104,6 @@ export class ProjectilePool {
   acquireEmpWaveMesh() {
     let group = this.freeEmpWaves.pop();
     if (!group) group = this._allocateEmpWave();
-    group.visible = true;
     group.scale.set(1, 1, 1);
     const ud = group.userData;
     if (ud) {
@@ -831,32 +1115,37 @@ export class ProjectilePool {
       if (ud.trailMat) ud.trailMat.opacity = 0.7;
       if (ud.waveLight) ud.waveLight.intensity = 95;
     }
-    setObjectPoolState(group, true);
+    this._activateObj(group);
     return group;
   }
 
   releaseEmpWaveMesh(group) {
     if (!group) return;
-    if (group.userData && group.userData.waveLight) {
-      group.userData.waveLight.intensity = 0;
-    }
+    if (group.userData?.poolState?.inPool) return;
     this._parkObj(group);
     this.freeEmpWaves.push(group);
   }
 
-  isOutOfView(pos, bounds) {
+  isOutOfView(pos, bounds, frustum = null, radius = 2.0) {
     const wormholeDist = bounds?.wormholeDist ?? 152;
     const halfW = bounds?.trenchHalfW ?? 8.2;
     const halfH = bounds?.trenchHalfH ?? 5.4;
     if (pos.z > 2.5 || pos.z < -(wormholeDist + 14)) return true;
     if (Math.abs(pos.x) > halfW + 8 || Math.abs(pos.y) > halfH + 8) return true;
+    // Frustum check for mid/far projectiles that stray completely outside camera FOV
+    if (frustum && pos.z < -6.0) {
+      SCRATCH_SPHERE.center.copy(pos);
+      SCRATCH_SPHERE.radius = Math.max(2.5, radius);
+      if (!frustum.intersectsSphere(SCRATCH_SPHERE)) {
+        return true;
+      }
+    }
     return false;
   }
 
   getStats() {
     const bolts = {};
     let boltActive = 0;
-    let boltPooled = 0;
     let boltTotal = 0;
     for (const kind of Object.keys(this.allBolts)) {
       const total = this.allBolts[kind].length;
@@ -864,7 +1153,6 @@ export class ProjectilePool {
       const active = total - pooled;
       bolts[kind] = { active, pooled, total };
       boltActive += active;
-      boltPooled += pooled;
       boltTotal += total;
     }
 
@@ -913,6 +1201,10 @@ export class ProjectilePool {
       active,
       pooled: total - active,
       total,
+      vfxActive: active,
+      vfxDisabled: total - active,
+      sfxActive: active,
+      sfxMuted: total - active,
       parkY: POOL_PARK_Y,
       bolts,
       timingRings,
@@ -925,13 +1217,18 @@ export class ProjectilePool {
 }
 
 /**
- * Dedicated Environment Pool for a specific level + device type.
- * Manages modular trench segments and laser array gates, parking inactive/out-of-FOV
- * environment objects at y = -10000 with physics & movement suspended.
+ * Dedicated Scene / Environment Graphics Pool for a specific level + device type.
+ * Strictly separate from CharacterPool (enemies) and ProjectilePool (projectiles).
+ * Manages modular trench segments, laser array gates, and scene/environment props (megastructures,
+ * portal/wormhole props, warp streaks), loading/unloading as they enter/exit the player's Field of View
+ * and shutting OFF their SFX, movement, and VFX when parked at y = -10000 and turning them back ON when cycled out.
  */
 export class EnvironmentPool {
-  constructor(poolConfig) {
+  constructor(poolConfig, options = {}) {
     this.poolConfig = poolConfig;
+    this.sfxController = options.sfxController || null;
+    this._allocCounter = 0;
+
     this.freeTrenchSegments = new Map();
     this.allTrenchSegments = [];
     this.activeTrenchSegments = new Set();
@@ -939,37 +1236,98 @@ export class EnvironmentPool {
     this.freeLaserArrays = new Map();
     this.allLaserArrays = [];
     this.activeLaserArrays = new Set();
+
+    // General scene/environment graphics & ambient props (megastructures, warp streaks, portal props, etc.)
+    this.freeEnvironmentProps = new Map();
+    this.allEnvironmentProps = [];
+    this.activeEnvironmentProps = new Set();
   }
 
-  _parkEnvironmentItem(item) {
+  setSfxController(sfxController) {
+    this.sfxController = sfxController || null;
+    if (!this.sfxController) return;
+    const syncList = (items) => {
+      for (let i = 0; i < items.length; i++) {
+        const it = items[i];
+        if (it.sfxOwnerId) {
+          this.sfxController.setOwnerSfxEnabled(it.sfxOwnerId, Boolean(it.active && it.sfxEnabled));
+        }
+      }
+    };
+    syncList(this.allTrenchSegments);
+    syncList(this.allLaserArrays);
+    syncList(this.allEnvironmentProps);
+  }
+
+  _ensureOwnerId(item, prefix) {
+    if (!item.sfxOwnerId) {
+      item.sfxOwnerId = `env_L${this.poolConfig.levelNumber}_${this.poolConfig.deviceType}_${prefix}_${this._allocCounter++}`;
+    }
+    return item.sfxOwnerId;
+  }
+
+  _parkEnvironmentItem(item, prefix = 'env') {
+    const ownerId = this._ensureOwnerId(item, prefix);
     item.active = false;
     item.inPool = true;
     item.physicsEnabled = false;
     item.movementEnabled = false;
-    if (item.group) {
-      item.group.visible = false;
-      item.group.position.set(0, POOL_PARK_Y, 0);
-      item.group.quaternion.identity();
-      setObjectPoolState(item.group, false);
+    item.vfxEnabled = false;
+    item.sfxEnabled = false;
+    const obj = item.group || item.object3d || null;
+    if (obj) {
+      obj.visible = false;
+      obj.position.set(0, POOL_PARK_Y, 0);
+      obj.quaternion.identity();
+      setObjectPoolState(obj, false, 'environment', ownerId);
+    }
+    if (typeof item.onPark === 'function') {
+      item.onPark(item);
+    }
+    // Shut off environment asset SFX immediately when parked in the pool
+    if (this.sfxController) {
+      this.sfxController.setOwnerSfxEnabled(ownerId, false);
     }
   }
 
-  _activateEnvironmentItem(item) {
+  _activateEnvironmentItem(item, prefix = 'env') {
+    const ownerId = this._ensureOwnerId(item, prefix);
     item.active = true;
     item.inPool = false;
     item.physicsEnabled = true;
     item.movementEnabled = true;
-    if (item.group) {
-      item.group.visible = true;
-      setObjectPoolState(item.group, true);
+    item.vfxEnabled = true;
+    item.sfxEnabled = true;
+    const obj = item.group || item.object3d || null;
+    if (obj) {
+      obj.visible = true;
+      setObjectPoolState(obj, true, 'environment', ownerId);
     }
+    // Turn environment asset SFX back ON when cycled out of the pool into player FOV
+    if (this.sfxController) {
+      this.sfxController.setOwnerSfxEnabled(ownerId, true);
+    }
+    if (typeof item.onActivate === 'function') {
+      item.onActivate(item);
+    }
+  }
+
+  isPositionInFov(worldPos, radius, frustum = null, maxDist = 240) {
+    if (!worldPos) return false;
+    if (worldPos.z > radius + 12 || worldPos.z < -(maxDist + radius)) return false;
+    if (frustum) {
+      SCRATCH_SPHERE.center.copy(worldPos);
+      SCRATCH_SPHERE.radius = Math.max(2.0, radius);
+      return frustum.intersectsSphere(SCRATCH_SPHERE);
+    }
+    return true;
   }
 
   registerTrenchSegment(type, seg) {
     if (!this.freeTrenchSegments.has(type)) {
       this.freeTrenchSegments.set(type, []);
     }
-    this._parkEnvironmentItem(seg);
+    this._parkEnvironmentItem(seg, `seg_${type}`);
     this.allTrenchSegments.push(seg);
     this.freeTrenchSegments.get(type).push(seg);
   }
@@ -983,7 +1341,7 @@ export class EnvironmentPool {
     const list = this.freeTrenchSegments.get(type);
     if (!list || list.length === 0) return null;
     const seg = list.pop();
-    this._activateEnvironmentItem(seg);
+    this._activateEnvironmentItem(seg, `seg_${type}`);
     this.activeTrenchSegments.add(seg);
     return seg;
   }
@@ -991,7 +1349,7 @@ export class EnvironmentPool {
   releaseTrenchSegment(seg) {
     if (!seg || seg.inPool) return;
     this.activeTrenchSegments.delete(seg);
-    this._parkEnvironmentItem(seg);
+    this._parkEnvironmentItem(seg, `seg_${seg.type || 'trench'}`);
     if (!this.freeTrenchSegments.has(seg.type)) {
       this.freeTrenchSegments.set(seg.type, []);
     }
@@ -1002,7 +1360,7 @@ export class EnvironmentPool {
     if (!this.freeLaserArrays.has(pattern)) {
       this.freeLaserArrays.set(pattern, []);
     }
-    this._parkEnvironmentItem(arr);
+    this._parkEnvironmentItem(arr, `laser_${pattern}`);
     this.allLaserArrays.push(arr);
     this.freeLaserArrays.get(pattern).push(arr);
   }
@@ -1011,7 +1369,7 @@ export class EnvironmentPool {
     const list = this.freeLaserArrays.get(pattern);
     if (!list || list.length === 0) return null;
     const arr = list.pop();
-    this._activateEnvironmentItem(arr);
+    this._activateEnvironmentItem(arr, `laser_${pattern}`);
     this.activeLaserArrays.add(arr);
     return arr;
   }
@@ -1019,11 +1377,91 @@ export class EnvironmentPool {
   releaseLaserArray(arr) {
     if (!arr || arr.inPool) return;
     this.activeLaserArrays.delete(arr);
-    this._parkEnvironmentItem(arr);
+    this._parkEnvironmentItem(arr, `laser_${arr.pattern || 'gate'}`);
     if (!this.freeLaserArrays.has(arr.pattern)) {
       this.freeLaserArrays.set(arr.pattern, []);
     }
     this.freeLaserArrays.get(arr.pattern).push(arr);
+  }
+
+  registerEnvironmentProp(kind, prop) {
+    if (!this.freeEnvironmentProps.has(kind)) {
+      this.freeEnvironmentProps.set(kind, []);
+    }
+    prop.propKind = kind;
+    this._parkEnvironmentItem(prop, `prop_${kind}`);
+    this.allEnvironmentProps.push(prop);
+    this.freeEnvironmentProps.get(kind).push(prop);
+  }
+
+  acquireEnvironmentProp(kind) {
+    const list = this.freeEnvironmentProps.get(kind);
+    if (!list || list.length === 0) return null;
+    const prop = list.pop();
+    this._activateEnvironmentItem(prop, `prop_${kind}`);
+    this.activeEnvironmentProps.add(prop);
+    return prop;
+  }
+
+  releaseEnvironmentProp(prop) {
+    if (!prop || prop.inPool) return;
+    const kind = prop.propKind || 'generic';
+    this.activeEnvironmentProps.delete(prop);
+    this._parkEnvironmentItem(prop, `prop_${kind}`);
+    if (!this.freeEnvironmentProps.has(kind)) {
+      this.freeEnvironmentProps.set(kind, []);
+    }
+    this.freeEnvironmentProps.get(kind).push(prop);
+  }
+
+  /**
+   * Cycles registered scene/environment props into or out of the pool based on
+   * whether their world anchor enters or exits the player's camera Field of View.
+   */
+  syncPropVisibilityWithFov(prop, worldPos, radius, frustum, maxDist = 250) {
+    if (!prop) return false;
+    const inFov = this.isPositionInFov(worldPos, radius, frustum, maxDist);
+    if (inFov && prop.inPool) {
+      const list = this.freeEnvironmentProps.get(prop.propKind || 'generic');
+      if (list) {
+        const idx = list.indexOf(prop);
+        if (idx !== -1) list.splice(idx, 1);
+      }
+      this._activateEnvironmentItem(prop, `prop_${prop.propKind || 'generic'}`);
+      this.activeEnvironmentProps.add(prop);
+      return true;
+    } else if (!inFov && !prop.inPool) {
+      this.releaseEnvironmentProp(prop);
+      return false;
+    }
+    return inFov;
+  }
+
+  /**
+   * Synchronizes an instanced environment asset (e.g., megastructure tower) with the player's FOV,
+   * toggling its active/inPool/sfxEnabled/movementEnabled flags cleanly.
+   */
+  syncInstancedEnvState(entry, x, y, z, radius, frustum, maxDist = 255) {
+    SCRATCH_VEC.set(x, y, z);
+    const inFov = this.isPositionInFov(SCRATCH_VEC, radius, frustum, maxDist);
+    if (inFov && entry.inPool) {
+      entry.active = true;
+      entry.inPool = false;
+      entry.movementEnabled = true;
+      entry.sfxEnabled = true;
+      if (entry.sfxOwnerId && this.sfxController) {
+        this.sfxController.setOwnerSfxEnabled(entry.sfxOwnerId, true);
+      }
+    } else if (!inFov && !entry.inPool) {
+      entry.active = false;
+      entry.inPool = true;
+      entry.movementEnabled = false;
+      entry.sfxEnabled = false;
+      if (entry.sfxOwnerId && this.sfxController) {
+        this.sfxController.setOwnerSfxEnabled(entry.sfxOwnerId, false);
+      }
+    }
+    return inFov;
   }
 
   releaseAll() {
@@ -1033,6 +1471,9 @@ export class EnvironmentPool {
     for (const arr of [...this.activeLaserArrays]) {
       this.releaseLaserArray(arr);
     }
+    for (const prop of [...this.activeEnvironmentProps]) {
+      this.releaseEnvironmentProp(prop);
+    }
   }
 
   getStats() {
@@ -1040,12 +1481,16 @@ export class EnvironmentPool {
     const segActive = this.activeTrenchSegments.size;
     const arrTotal = this.allLaserArrays.length;
     const arrActive = this.activeLaserArrays.size;
-    const total = segTotal + arrTotal;
-    const active = segActive + arrActive;
+    const propTotal = this.allEnvironmentProps.length;
+    const propActive = this.activeEnvironmentProps.size;
+    const total = segTotal + arrTotal + propTotal;
+    const active = segActive + arrActive + propActive;
     return {
       active,
       pooled: total - active,
       total,
+      sfxActive: active,
+      sfxMuted: total - active,
       parkY: POOL_PARK_Y,
       trenchSegments: {
         active: segActive,
@@ -1057,15 +1502,20 @@ export class EnvironmentPool {
         pooled: arrTotal - arrActive,
         total: arrTotal,
       },
+      environmentProps: {
+        active: propActive,
+        pooled: propTotal - propActive,
+        total: propTotal,
+      },
     };
   }
 }
 
 /**
- * Per-level, per-device Pool Manager uniting separate pools for:
- * - characters (enemies)
- * - projectiles (bolts, rings, beams, particles, EMP waves)
- * - environment (modular trench segments, laser arrays)
+ * Per-level, per-device Pool Manager uniting 3 strictly separate pools:
+ * - characters (enemies) -> dedicated characterRoot, movement & SFX toggled on/off on pool cycle
+ * - projectiles (large pool of bolts, rings, beams, particles, EMP waves) -> dedicated projectileRoot, VFX/SFX/movement toggled on/off
+ * - environment (modular trench segments, laser arrays, scene props) -> dedicated environmentRoot, FOV load/unload + SFX toggled on/off
  */
 export class LevelPoolManager {
   constructor(scene, assets, poolConfig, options = {}) {
@@ -1079,14 +1529,49 @@ export class LevelPoolManager {
     this.imagesDir = poolConfig.imagesDir;
     this.enemySpeedScale = poolConfig.enemySpeedScale ?? 1.0;
     this.preloaded = false;
+    this.sfxController = options.sfxController || null;
 
-    this.characters = new CharacterPool(scene, assets, poolConfig);
-    this.projectiles = new ProjectilePool(scene, poolConfig, options);
-    this.environment = new EnvironmentPool(poolConfig);
+    // Isolated scene-graph roots so inactive levels are skipped in O(1) by Three.js traversal
+    this.levelRoot = new THREE.Group();
+    this.levelRoot.name = `PoolRoot_L${this.levelNumber}_${this.deviceType}`;
+    this.characterRoot = new THREE.Group();
+    this.characterRoot.name = `CharacterPoolRoot_L${this.levelNumber}_${this.deviceType}`;
+    this.projectileRoot = new THREE.Group();
+    this.projectileRoot.name = `ProjectilePoolRoot_L${this.levelNumber}_${this.deviceType}`;
+    this.environmentRoot = new THREE.Group();
+    this.environmentRoot.name = `EnvironmentPoolRoot_L${this.levelNumber}_${this.deviceType}`;
+
+    this.levelRoot.add(this.characterRoot, this.projectileRoot, this.environmentRoot);
+    this.scene.add(this.levelRoot);
+
+    this.characters = new CharacterPool(this.characterRoot, assets, poolConfig, {
+      sfxController: this.sfxController,
+    });
+    this.projectiles = new ProjectilePool(this.projectileRoot, poolConfig, {
+      ...options,
+      sfxController: this.sfxController,
+    });
+    this.environment = new EnvironmentPool(poolConfig, {
+      sfxController: this.sfxController,
+    });
   }
 
   get activeEnemies() {
     return this.characters.active;
+  }
+
+  setSfxController(sfxController) {
+    this.sfxController = sfxController || null;
+    this.characters.setSfxController(this.sfxController);
+    this.projectiles.setSfxController(this.sfxController);
+    this.environment.setSfxController(this.sfxController);
+  }
+
+  setLevelActive(isActive) {
+    this.levelRoot.visible = Boolean(isActive);
+    if (!isActive) {
+      this.releaseAll();
+    }
   }
 
   preload() {
@@ -1117,8 +1602,8 @@ export class LevelPoolManager {
     this.characters.detachForDeflection(enemy);
   }
 
-  updateEnemy(enemy, dt, ctx) {
-    return this.characters.update(enemy, dt, ctx);
+  updateEnemy(enemy, dt, ctx, frustum = null) {
+    return this.characters.update(enemy, dt, ctx, frustum);
   }
 
   releaseAllEnemies() {
@@ -1179,8 +1664,8 @@ export class LevelPoolManager {
     this.projectiles.releaseEmpWaveMesh(group);
   }
 
-  isProjectileOutOfView(pos, bounds) {
-    return this.projectiles.isOutOfView(pos, bounds);
+  isProjectileOutOfView(pos, bounds, frustum = null, radius = 2.0) {
+    return this.projectiles.isOutOfView(pos, bounds, frustum, radius);
   }
 
   // Release everything in this level's pools (characters + environment)
@@ -1202,6 +1687,7 @@ export class LevelPoolManager {
       deviceType: this.deviceType,
       poolFile: this.poolFile,
       imagesDir: this.imagesDir,
+      separatePools: true,
       characters,
       projectiles,
       environment,
@@ -1210,6 +1696,8 @@ export class LevelPoolManager {
         active: characters.active,
         pooled: characters.pooled,
         total: characters.total,
+        sfxActive: characters.sfxActive,
+        sfxMuted: characters.sfxMuted,
         byKind: characters.byKind,
       },
       particles: projectiles.particles,

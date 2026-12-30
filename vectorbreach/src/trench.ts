@@ -36,6 +36,21 @@ interface PooledTrenchSegment extends ModularTrenchSegment {
   inPool?: boolean;
   physicsEnabled?: boolean;
   movementEnabled?: boolean;
+  vfxEnabled?: boolean;
+  sfxEnabled?: boolean;
+  sfxOwnerId?: string;
+}
+
+interface PooledEnvironmentProp {
+  propKind: string;
+  group: THREE.Object3D;
+  active: boolean;
+  inPool: boolean;
+  physicsEnabled: boolean;
+  movementEnabled: boolean;
+  vfxEnabled: boolean;
+  sfxEnabled: boolean;
+  sfxOwnerId?: string;
 }
 
 export class TrenchEnvironment {
@@ -54,10 +69,21 @@ export class TrenchEnvironment {
   private readonly hazePlanes: THREE.Mesh[] = [];
   private readonly hazeMat: THREE.ShaderMaterial;
   private readonly planarReflector: Reflector | null = null;
-  private readonly warpStreaksGroup = new THREE.Group();
+  private readonly warpStreaksMesh: THREE.InstancedMesh;
   private readonly warpStreaksMat: THREE.MeshBasicMaterial;
+  private readonly warpStreakPositions: Float32Array;
+  private readonly warpStreakCount: number;
+  private readonly warpStreakDummy = new THREE.Object3D();
   private readonly isDesktopQuality: boolean;
+  private readonly isMobileFastMode: boolean;
+  private readonly deviceType: string;
   private readonly mats: SharedTrenchMaterials;
+
+  // Pooled scene/environment asset wrappers registered in EnvironmentPool (separate from enemies & projectiles)
+  private readonly wormholeProp: PooledEnvironmentProp;
+  private readonly warpStreaksProp: PooledEnvironmentProp;
+  private readonly megastructuresProp: PooledEnvironmentProp;
+  private readonly starFieldProp: PooledEnvironmentProp;
 
   private envPool: EnvironmentPoolLike | null = null;
   private readonly registeredPools = new WeakSet<EnvironmentPoolLike>();
@@ -105,15 +131,17 @@ export class TrenchEnvironment {
       deviceType?: string;
     }
   ) {
-    this.mats = createSharedTrenchMaterials(assets);
+    this.deviceType = options?.deviceType ?? 'desktop';
+    this.isDesktopQuality = this.deviceType === 'desktop';
+    this.isMobileFastMode = this.deviceType === 'mobile' || this.deviceType === 'ar';
+    this.mats = createSharedTrenchMaterials(assets, this.isMobileFastMode);
     this.group.add(this.worldGroup);
-    this.activeSegmentCount = options?.activeSegmentCount ?? 9;
+    this.activeSegmentCount = options?.activeSegmentCount ?? (this.isMobileFastMode ? 6 : 9);
     this.poolPerType = options?.poolPerType ?? 3;
     this.speedScale = options?.speedScale ?? 1.0;
-    this.isDesktopQuality = (options?.deviceType ?? 'desktop') === 'desktop';
 
     // Full spherical starfield dome (including deep starry abyss below the track for Sector 4)
-    const starCount = 1200;
+    const starCount = this.isMobileFastMode ? 550 : 1200;
     const starPos = new Float32Array(starCount * 3);
     const starCols = new Float32Array(starCount * 3);
     for (let i = 0; i < starCount; i++) {
@@ -154,7 +182,7 @@ export class TrenchEnvironment {
     this.group.add(this.starField);
 
     // Distant parallax obsidian megastructure skyline under the starfield
-    this.megastructures = new MegastructureSkyline();
+    this.megastructures = new MegastructureSkyline(this.deviceType);
     this.group.add(this.megastructures.group);
 
     // Distant Swirling Wormhole Portal positioned at the far end of the visible 3D curve
@@ -183,10 +211,12 @@ export class TrenchEnvironment {
 
     // Volumetric light shafts streaming out of the distant portal so enemies emerge as backlit silhouettes
     this.volumetricMat = createVolumetricShaftMaterial();
-    const shaftSpecs = [
-      { rTop: 5.5, rBot: 17.5, len: 68, z: 34, rotZ: 0 },
-      { rTop: 3.4, rBot: 12.0, len: 54, z: 27, rotZ: 0.9 },
-    ];
+    const shaftSpecs = this.isMobileFastMode
+      ? [{ rTop: 5.5, rBot: 17.5, len: 68, z: 34, rotZ: 0 }]
+      : [
+          { rTop: 5.5, rBot: 17.5, len: 68, z: 34, rotZ: 0 },
+          { rTop: 3.4, rBot: 12.0, len: 54, z: 27, rotZ: 0.9 },
+        ];
     for (const spec of shaftSpecs) {
       const coneGeo = new THREE.CylinderGeometry(spec.rTop, spec.rBot, spec.len, 24, 1, true);
       coneGeo.rotateX(Math.PI * 0.5);
@@ -264,44 +294,98 @@ export class TrenchEnvironment {
       this.group.add(this.planarReflector);
     }
 
-    // Hyper-warp streaking light tunnel for between-wave portal warp transitions
+    // Hyper-warp streaking light tunnel (single InstancedMesh draw call instead of 84 separate meshes!)
+    this.warpStreakCount = this.isMobileFastMode ? 44 : 84;
     this.warpStreaksMat = new THREE.MeshBasicMaterial({
-      color: 0x80f8ff,
+      color: 0xffffff,
       transparent: true,
       opacity: 0,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
+      fog: false,
     });
     const streakGeo = new THREE.BoxGeometry(0.08, 0.08, 16.0);
-    for (let i = 0; i < 84; i++) {
-      const ang = (i / 84) * Math.PI * 2 + (i % 5) * 0.14;
+    this.warpStreaksMesh = new THREE.InstancedMesh(
+      streakGeo,
+      this.warpStreaksMat,
+      this.warpStreakCount
+    );
+    this.warpStreaksMesh.frustumCulled = false;
+    this.warpStreakPositions = new Float32Array(this.warpStreakCount * 3);
+    const cyanCol = new THREE.Color(0x80f8ff);
+    const pinkCol = new THREE.Color(0xff2eb0);
+    for (let i = 0; i < this.warpStreakCount; i++) {
+      const ang = (i / this.warpStreakCount) * Math.PI * 2 + (i % 5) * 0.14;
       const rad = 3.2 + (i % 7) * 1.35;
-      const m = new THREE.Mesh(
-        streakGeo,
-        i % 3 === 0
-          ? new THREE.MeshBasicMaterial({
-              color: 0xff2eb0,
-              transparent: true,
-              opacity: 0,
-              blending: THREE.AdditiveBlending,
-              depthWrite: false,
-            })
-          : this.warpStreaksMat
-      );
-      m.position.set(Math.cos(ang) * rad, Math.sin(ang) * (rad * 0.72), -10 - (i * 1.8) % 115);
-      m.frustumCulled = false;
-      this.warpStreaksGroup.add(m);
+      const sx = Math.cos(ang) * rad;
+      const sy = Math.sin(ang) * (rad * 0.72);
+      const sz = -10 - ((i * 1.8) % 115);
+      this.warpStreakPositions[i * 3] = sx;
+      this.warpStreakPositions[i * 3 + 1] = sy;
+      this.warpStreakPositions[i * 3 + 2] = sz;
+      this.warpStreakDummy.position.set(sx, sy, sz);
+      this.warpStreakDummy.rotation.set(0, 0, 0);
+      this.warpStreakDummy.scale.set(1, 1, 1);
+      this.warpStreakDummy.updateMatrix();
+      this.warpStreaksMesh.setMatrixAt(i, this.warpStreakDummy.matrix);
+      this.warpStreaksMesh.setColorAt(i, i % 3 === 0 ? pinkCol : cyanCol);
     }
-    this.warpStreaksGroup.visible = false;
-    this.group.add(this.warpStreaksGroup);
+    this.warpStreaksMesh.instanceMatrix.needsUpdate = true;
+    if (this.warpStreaksMesh.instanceColor) {
+      this.warpStreaksMesh.instanceColor.needsUpdate = true;
+    }
+    this.warpStreaksMesh.visible = false;
+    this.group.add(this.warpStreaksMesh);
 
     this.group.add(this.wormholeGroup);
+
+    // Create dedicated pooled environment prop descriptors (strictly inside EnvironmentPool)
+    this.wormholeProp = {
+      propKind: 'wormhole_portal',
+      group: this.wormholeGroup,
+      active: false,
+      inPool: true,
+      physicsEnabled: false,
+      movementEnabled: false,
+      vfxEnabled: false,
+      sfxEnabled: false,
+    };
+    this.warpStreaksProp = {
+      propKind: 'warp_streaks',
+      group: this.warpStreaksMesh,
+      active: false,
+      inPool: true,
+      physicsEnabled: false,
+      movementEnabled: false,
+      vfxEnabled: false,
+      sfxEnabled: false,
+    };
+    this.megastructuresProp = {
+      propKind: 'megastructures_skyline',
+      group: this.megastructures.group,
+      active: false,
+      inPool: true,
+      physicsEnabled: false,
+      movementEnabled: false,
+      vfxEnabled: false,
+      sfxEnabled: false,
+    };
+    this.starFieldProp = {
+      propKind: 'starfield_dome',
+      group: this.starField,
+      active: false,
+      inPool: true,
+      physicsEnabled: false,
+      movementEnabled: false,
+      vfxEnabled: false,
+      sfxEnabled: false,
+    };
 
     if (options?.environmentPool) {
       this.setEnvironmentPool(options.environmentPool);
     }
     this.syncWorldTransforms(0);
-    this.megastructures.update(0, 0, this.travelS, 0, 0, this.curve);
+    this.megastructures.update(0, 0, this.travelS, 0, 0, this.curve, null, this.envPool);
   }
 
   /**
@@ -321,17 +405,21 @@ export class TrenchEnvironment {
       return;
     }
 
-    // Release active segments back to previous level's pool (parked at y = -10000)
+    // Release active segments & environment props back to previous level's pool (parked at y = -10000 with SFX shut off)
     if (this.envPool) {
       while (this.activeSegments.length > 0) {
         const old = this.activeSegments.pop()!;
         this.envPool.releaseTrenchSegment(old);
       }
+      this.envPool.releaseEnvironmentProp?.(this.wormholeProp);
+      this.envPool.releaseEnvironmentProp?.(this.warpStreaksProp);
+      this.envPool.releaseEnvironmentProp?.(this.megastructuresProp);
+      this.envPool.releaseEnvironmentProp?.(this.starFieldProp);
     }
 
     this.envPool = envPool;
 
-    // Pre-allocate modular segment pool for this level if not yet populated
+    // Pre-allocate modular segment pool & register scene environment props for this level if not yet populated
     if (!this.registeredPools.has(envPool)) {
       for (const type of ALL_SEGMENT_TYPES) {
         for (let i = 0; i < this.poolPerType; i++) {
@@ -342,8 +430,22 @@ export class TrenchEnvironment {
           envPool.registerTrenchSegment(type, seg);
         }
       }
+      envPool.registerEnvironmentProp?.('wormhole_portal', this.wormholeProp);
+      envPool.registerEnvironmentProp?.('warp_streaks', this.warpStreaksProp);
+      envPool.registerEnvironmentProp?.('megastructures_skyline', this.megastructuresProp);
+      envPool.registerEnvironmentProp?.('starfield_dome', this.starFieldProp);
       this.registeredPools.add(envPool);
     }
+
+    // Cycle active environment props back out from this level's EnvironmentPool
+    envPool.acquireEnvironmentProp?.('wormhole_portal');
+    envPool.acquireEnvironmentProp?.('megastructures_skyline');
+    envPool.acquireEnvironmentProp?.('starfield_dome');
+    // Reset prop root positions after unparking from y = -10000
+    this.megastructures.group.position.set(0, 0, 0);
+    this.starField.position.set(0, 0, 0);
+    this.warpStreaksMesh.position.set(0, POOL_PARK_Y, 0);
+    this.warpStreaksMesh.visible = false;
 
     // Seed visible segments seamlessly starting from current travelS
     const startS = Math.floor(this.travelS / SEG_LEN) * SEG_LEN - SEG_LEN;
@@ -519,32 +621,64 @@ export class TrenchEnvironment {
     }
   }
 
-  update(dt: number, elapsed: number, waveIntensity: number, beatPulse = 0): void {
+  getWormholeSfxOwnerId(): string | undefined {
+    return this.wormholeProp.sfxOwnerId;
+  }
+
+  getWarpSfxOwnerId(): string | undefined {
+    return this.warpStreaksProp.sfxOwnerId;
+  }
+
+  update(
+    dt: number,
+    elapsed: number,
+    waveIntensity: number,
+    beatPulse = 0,
+    frustum?: THREE.Frustum | null
+  ): void {
     this.surgeIntensity = Math.max(0, this.surgeIntensity - dt * 1.4);
-    this.wormholeMat.uniforms.uTime.value = elapsed;
-    this.wormholeMat.uniforms.uSurge.value = this.surgeIntensity + beatPulse * 0.45;
-    this.wormholeLight.intensity =
-      26 + this.surgeIntensity * 48 + beatPulse * 24 + Math.sin(elapsed * 4.5) * 6;
 
-    // Update volumetric light shafts & backlit portal haze
-    this.volumetricMat.uniforms.uTime.value = elapsed;
-    this.volumetricMat.uniforms.uSurge.value = this.surgeIntensity;
-    this.volumetricMat.uniforms.uBeat.value = beatPulse;
-    this.volumetricShafts.forEach((s, idx) => {
-      s.rotation.z += dt * (idx === 0 ? 0.14 : -0.22);
-    });
-    this.hazeMat.uniforms.uTime.value = elapsed;
-    this.hazeMat.uniforms.uIntensity.value = 0.85 + this.surgeIntensity * 0.6 + beatPulse * 0.35;
+    // Sync wormhole portal with EnvironmentPool FOV (unloads & shuts off portal VFX/SFX if completely out of FOV)
+    this.curve.evalViewFrame(this.travelS, WORMHOLE_DIST, this.wormholeFrame);
+    const wormholeInFov = this.envPool?.syncPropVisibilityWithFov
+      ? this.envPool.syncPropVisibilityWithFov(
+          this.wormholeProp,
+          this.wormholeFrame.pos,
+          36,
+          frustum ?? null,
+          WORMHOLE_DIST + 80
+        )
+      : true;
+
+    if (wormholeInFov) {
+      this.wormholeMat.uniforms.uTime.value = elapsed;
+      this.wormholeMat.uniforms.uSurge.value = this.surgeIntensity + beatPulse * 0.45;
+      this.wormholeLight.intensity =
+        26 + this.surgeIntensity * 48 + beatPulse * 24 + Math.sin(elapsed * 4.5) * 6;
+
+      // Update volumetric light shafts & backlit portal haze
+      this.volumetricMat.uniforms.uTime.value = elapsed;
+      this.volumetricMat.uniforms.uSurge.value = this.surgeIntensity;
+      this.volumetricMat.uniforms.uBeat.value = beatPulse;
+      this.volumetricShafts.forEach((s, idx) => {
+        s.rotation.z += dt * (idx === 0 ? 0.14 : -0.22);
+      });
+      this.hazeMat.uniforms.uTime.value = elapsed;
+      this.hazeMat.uniforms.uIntensity.value = 0.85 + this.surgeIntensity * 0.6 + beatPulse * 0.35;
+
+      // Rotate wormhole orbital rings
+      this.wormholeRings.forEach((ring, idx) => {
+        const dir = idx % 2 === 0 ? 1 : -1;
+        ring.rotation.z += dt * (0.45 + idx * 0.25) * dir;
+        ring.rotation.x = Math.sin(elapsed * 0.9 + idx) * 0.18;
+        const s = 1 + this.surgeIntensity * 0.12;
+        ring.scale.setScalar(s);
+      });
+    } else {
+      this.wormholeLight.intensity = 0;
+    }
+
     this.mats.empUniforms.uBeatPulse.value = beatPulse;
-
-    // Rotate wormhole orbital rings
-    this.wormholeRings.forEach((ring, idx) => {
-      const dir = idx % 2 === 0 ? 1 : -1;
-      ring.rotation.z += dt * (0.45 + idx * 0.25) * dir;
-      ring.rotation.x = Math.sin(elapsed * 0.9 + idx) * 0.18;
-      const s = 1 + this.surgeIntensity * 0.12;
-      ring.scale.setScalar(s);
-    });
 
     // Advance smoothly along the endless 3D curved trench (accelerating sharply during portal hyper-warp!)
     this.warpIntensity = Math.max(0, this.warpIntensity - dt * 0.72);
@@ -552,21 +686,35 @@ export class TrenchEnvironment {
     const speed = (19 + waveIntensity * 8.5) * this.speedScale * warpMult;
     this.travelS += dt * speed;
 
-    // Animate hyper-warp streaking light lines rushing past the camera
+    // Cycle hyper-warp streaking light tunnel out of / back into EnvironmentPool cleanly
     if (this.warpIntensity > 0.02) {
-      this.warpStreaksGroup.visible = true;
+      if (this.warpStreaksProp.inPool) {
+        this.envPool?.acquireEnvironmentProp?.('warp_streaks');
+        this.warpStreaksMesh.position.set(0, 0, 0);
+      }
+      this.warpStreaksMesh.visible = true;
       const op = Math.min(0.88, this.warpIntensity * 1.15);
       this.warpStreaksMat.opacity = op;
-      for (const child of this.warpStreaksGroup.children) {
-        const m = child as THREE.Mesh;
-        m.position.z += dt * (110 + this.warpIntensity * 140);
-        if (m.position.z > 8) m.position.z -= 122;
-        if (m.material !== this.warpStreaksMat) {
-          (m.material as THREE.MeshBasicMaterial).opacity = op * 0.85;
-        }
+      const dz = dt * (110 + this.warpIntensity * 140);
+      for (let i = 0; i < this.warpStreakCount; i++) {
+        const i3 = i * 3;
+        let sz = this.warpStreakPositions[i3 + 2] + dz;
+        if (sz > 8) sz -= 122;
+        this.warpStreakPositions[i3 + 2] = sz;
+        this.warpStreakDummy.position.set(
+          this.warpStreakPositions[i3],
+          this.warpStreakPositions[i3 + 1],
+          sz
+        );
+        this.warpStreakDummy.scale.set(1, 1, 1);
+        this.warpStreakDummy.updateMatrix();
+        this.warpStreaksMesh.setMatrixAt(i, this.warpStreakDummy.matrix);
       }
-    } else if (this.warpStreaksGroup.visible) {
-      this.warpStreaksGroup.visible = false;
+      this.warpStreaksMesh.instanceMatrix.needsUpdate = true;
+    } else if (!this.warpStreaksProp.inPool || this.warpStreaksMesh.visible) {
+      this.warpStreaksMat.opacity = 0;
+      this.envPool?.releaseEnvironmentProp?.(this.warpStreaksProp);
+      this.warpStreaksMesh.visible = false;
     }
 
     // Recycle segments that have passed cleanly behind the camera (out of FOV) back to EnvironmentPool at y = -10000
@@ -580,7 +728,16 @@ export class TrenchEnvironment {
     }
 
     this.syncWorldTransforms(elapsed);
-    this.megastructures.update(dt, elapsed, this.travelS, speed, this.surgeIntensity, this.curve);
+    this.megastructures.update(
+      dt,
+      elapsed,
+      this.travelS,
+      speed,
+      this.surgeIntensity,
+      this.curve,
+      frustum ?? null,
+      this.envPool
+    );
 
     // Pulse synthwave neon strip glow to ~138 BPM (2.3 Hz)
     const beat = 0.5 + 0.5 * Math.sin(elapsed * Math.PI * 2 * 2.3);

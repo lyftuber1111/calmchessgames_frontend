@@ -105,6 +105,10 @@ export interface PooledEnemy {
   inPool: boolean;
   physicsEnabled: boolean;
   movementEnabled: boolean;
+  sfxEnabled?: boolean;
+  vfxEnabled?: boolean;
+  sfxOwnerId?: string;
+  spawnGraceTimer?: number;
 }
 
 export interface EnemyUpdateContext {
@@ -278,7 +282,20 @@ export interface LevelConfig {
   };
 }
 
+export interface SfxControllerLike {
+  setOwnerSfxEnabled(ownerId: string | null | undefined, enabled: boolean): void;
+  stopOwnerSfx(ownerId: string | null | undefined): void;
+  isOwnerSfxEnabled?(ownerId: string | null | undefined): boolean;
+}
+
 export interface EnvironmentPoolLike {
+  setSfxController?(sfxController: SfxControllerLike | null): void;
+  isPositionInFov?(
+    worldPos: THREE.Vector3,
+    radius: number,
+    frustum?: THREE.Frustum | null,
+    maxDist?: number
+  ): boolean;
   registerTrenchSegment(type: string, seg: unknown): void;
   hasFreeTrenchSegment(type: string): boolean;
   acquireTrenchSegment<T = unknown>(type: string): T | null;
@@ -286,14 +303,36 @@ export interface EnvironmentPoolLike {
   registerLaserArray(pattern: string, arr: unknown): void;
   acquireLaserArray<T = unknown>(pattern: string): T | null;
   releaseLaserArray(arr: unknown): void;
+  registerEnvironmentProp?(kind: string, prop: unknown): void;
+  acquireEnvironmentProp?<T = unknown>(kind: string): T | null;
+  releaseEnvironmentProp?(prop: unknown): void;
+  syncPropVisibilityWithFov?(
+    prop: unknown,
+    worldPos: THREE.Vector3,
+    radius: number,
+    frustum?: THREE.Frustum | null,
+    maxDist?: number
+  ): boolean;
+  syncInstancedEnvState?(
+    entry: unknown,
+    x: number,
+    y: number,
+    z: number,
+    radius: number,
+    frustum?: THREE.Frustum | null,
+    maxDist?: number
+  ): boolean;
   releaseAll(): void;
   getStats(): {
     active: number;
     pooled: number;
     total: number;
+    sfxActive?: number;
+    sfxMuted?: number;
     parkY: number;
     trenchSegments: { active: number; pooled: number; total: number };
     laserArrays: { active: number; pooled: number; total: number };
+    environmentProps?: { active: number; pooled: number; total: number };
   };
 }
 
@@ -306,6 +345,11 @@ export interface LevelPoolLike {
   preloaded: boolean;
   activeEnemies: PooledEnemy[];
   environment: EnvironmentPoolLike;
+  environmentRoot?: THREE.Group;
+  characterRoot?: THREE.Group;
+  projectileRoot?: THREE.Group;
+  setSfxController?(sfxController: SfxControllerLike | null): void;
+  setLevelActive?(isActive: boolean): void;
   preload(): void;
   acquireEnemy(
     kind: EnemyKind,
@@ -317,7 +361,12 @@ export interface LevelPoolLike {
   ): PooledEnemy;
   releaseEnemy(enemy: PooledEnemy): void;
   detachEnemyForDeflection(enemy: PooledEnemy): void;
-  updateEnemy(enemy: PooledEnemy, dt: number, ctx: EnemyUpdateContext): string;
+  updateEnemy(
+    enemy: PooledEnemy,
+    dt: number,
+    ctx: EnemyUpdateContext,
+    frustum?: THREE.Frustum | null
+  ): string;
   releaseAllEnemies(): void;
   getEnemyBasePoints(kind: EnemyKind): number;
   acquireBoltMesh(kind: BoltPoolKind): THREE.Object3D;
@@ -334,7 +383,9 @@ export interface LevelPoolLike {
   releaseEmpWaveMesh(group: THREE.Group): void;
   isProjectileOutOfView(
     pos: THREE.Vector3,
-    bounds?: { wormholeDist?: number; trenchHalfW?: number; trenchHalfH?: number }
+    bounds?: { wormholeDist?: number; trenchHalfW?: number; trenchHalfH?: number },
+    frustum?: THREE.Frustum | null,
+    radius?: number
   ): boolean;
   releaseAll(): void;
   getStats(): PoolStatsSnapshot;
@@ -346,7 +397,10 @@ export interface PoolModuleLike {
   createLevelPool: (
     scene: THREE.Scene,
     assets: unknown,
-    options?: { createEmpDomeMaterial?: () => THREE.ShaderMaterial }
+    options?: {
+      createEmpDomeMaterial?: () => THREE.ShaderMaterial;
+      sfxController?: SfxControllerLike;
+    }
   ) => LevelPoolLike;
 }
 
@@ -359,6 +413,7 @@ export interface BootConfig {
 export interface PoolStatsSnapshot {
   preloaded: boolean;
   parkY: number;
+  separatePools?: boolean;
   levelNumber?: number;
   levelName?: string;
   deviceType?: DeviceType;
@@ -368,6 +423,8 @@ export interface PoolStatsSnapshot {
     active: number;
     pooled: number;
     total: number;
+    sfxActive?: number;
+    sfxMuted?: number;
     parkY: number;
     byKind: Record<string, { active: number; pooled: number; total: number }>;
   };
@@ -375,6 +432,10 @@ export interface PoolStatsSnapshot {
     active: number;
     pooled: number;
     total: number;
+    vfxActive?: number;
+    vfxDisabled?: number;
+    sfxActive?: number;
+    sfxMuted?: number;
     parkY: number;
     bolts: Record<string, { active: number; pooled: number; total: number }>;
     timingRings: { active: number; pooled: number; total: number };
@@ -387,14 +448,19 @@ export interface PoolStatsSnapshot {
     active: number;
     pooled: number;
     total: number;
+    sfxActive?: number;
+    sfxMuted?: number;
     parkY: number;
     trenchSegments: { active: number; pooled: number; total: number };
     laserArrays: { active: number; pooled: number; total: number };
+    environmentProps?: { active: number; pooled: number; total: number };
   };
   enemies: {
     active: number;
     pooled: number;
     total: number;
+    sfxActive?: number;
+    sfxMuted?: number;
     byKind: Record<string, { active: number; pooled: number; total: number }>;
   };
   particles: {

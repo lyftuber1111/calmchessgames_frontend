@@ -8,6 +8,10 @@ export const POOL_CONFIG = {
   "deviceType": "vr",
   "poolFile": "pools/pool_level3_vr.js",
   "imagesDir": "images_level3_vr",
+  "separatePools": true,
+  "fovCullingEnabled": true,
+  "sfxCycleOnPool": true,
+  "vfxCycleOnPool": true,
   "enemySpeedScale": 0.9,
   "characterCounts": {
     "splitter_swarms": 12,
@@ -15,20 +19,21 @@ export const POOL_CONFIG = {
     "sector_boss": 2
   },
   "projectileCounts": {
-    "playerBolt": 28,
-    "parryBolt": 12,
-    "enemyBolt": 36,
-    "enemyRing": 16,
-    "parryTimingRing": 24,
-    "superCyanBeam": 8,
-    "particle": 136,
-    "hexParticle": 61,
-    "empWave": 3
+    "playerBolt": 128,
+    "parryBolt": 40,
+    "enemyBolt": 80,
+    "enemyRing": 36,
+    "parryTimingRing": 48,
+    "superCyanBeam": 16,
+    "particle": 280,
+    "hexParticle": 96,
+    "empWave": 6
   },
   "environmentCounts": {
-    "activeSegmentCount": 9,
+    "activeSegmentCount": 8,
     "segmentPoolPerType": 3,
-    "laserArrayPoolPerPattern": 2
+    "laserArrayPoolPerPattern": 2,
+    "environmentProps": 6
   },
   "projectilePalette": {
     "playerBolt": 65493,

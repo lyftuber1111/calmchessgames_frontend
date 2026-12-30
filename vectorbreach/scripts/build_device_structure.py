@@ -12,7 +12,7 @@ import shutil
 from pathlib import Path
 from PIL import Image
 
-ROOT = Path("/workspace")
+ROOT = Path(__file__).resolve().parent.parent
 SRC_MODELS = ROOT / "assets" / "models"
 SRC_TEXTURES = ROOT / "assets" / "textures"
 
@@ -23,9 +23,9 @@ DEVICE_TWEAKS = {
     "desktop": {
         "fov": 68,
         "maxPixelRatio": 2.0,
-        "bloomStrength": 0.38,
-        "bloomRadius": 0.35,
-        "bloomThreshold": 0.85,
+        "bloomStrength": 0.34,
+        "bloomRadius": 0.32,
+        "bloomThreshold": 0.90,
         "trenchSpeedScale": 1.0,
         "enemySpeedScale": 1.0,
         "aimAssistScale": 1.0,
@@ -42,19 +42,19 @@ DEVICE_TWEAKS = {
     },
     "mobile": {
         "fov": 72,
-        "maxPixelRatio": 1.5,
-        "bloomStrength": 0.28,
-        "bloomRadius": 0.30,
-        "bloomThreshold": 0.90,
+        "maxPixelRatio": 1.0,
+        "bloomStrength": 0.0,
+        "bloomRadius": 0.0,
+        "bloomThreshold": 1.0,
         "trenchSpeedScale": 0.94,
         "enemySpeedScale": 0.92,
         "aimAssistScale": 1.25,
-        "particleScale": 0.72,
-        "activeSegmentCount": 8,
+        "particleScale": 0.65,
+        "activeSegmentCount": 6,
         "segmentPoolPerType": 3,
         "laserArrayPoolPerPattern": 2,
-        "fogDensity": 0.0058,
-        "shadowMapSize": 512,
+        "fogDensity": 0.0064,
+        "shadowMapSize": 0,
         "textureSize": 512,
         "textureQuality": 84,
         "xrMode": "none",
@@ -62,19 +62,19 @@ DEVICE_TWEAKS = {
     },
     "vr": {
         "fov": 90,
-        "maxPixelRatio": 1.75,
-        "bloomStrength": 0.30,
-        "bloomRadius": 0.32,
-        "bloomThreshold": 0.88,
+        "maxPixelRatio": 1.5,
+        "bloomStrength": 0.24,
+        "bloomRadius": 0.30,
+        "bloomThreshold": 0.90,
         "trenchSpeedScale": 0.88,
         "enemySpeedScale": 0.90,
         "aimAssistScale": 1.15,
         "particleScale": 0.85,
-        "activeSegmentCount": 9,
+        "activeSegmentCount": 8,
         "segmentPoolPerType": 3,
         "laserArrayPoolPerPattern": 2,
         "fogDensity": 0.0048,
-        "shadowMapSize": 1024,
+        "shadowMapSize": 512,
         "textureSize": 1024,
         "textureQuality": 86,
         "xrMode": "immersive-vr",
@@ -82,19 +82,19 @@ DEVICE_TWEAKS = {
     },
     "ar": {
         "fov": 76,
-        "maxPixelRatio": 1.5,
-        "bloomStrength": 0.24,
-        "bloomRadius": 0.28,
+        "maxPixelRatio": 1.25,
+        "bloomStrength": 0.18,
+        "bloomRadius": 0.26,
         "bloomThreshold": 0.92,
         "trenchSpeedScale": 0.86,
         "enemySpeedScale": 0.88,
         "aimAssistScale": 1.20,
-        "particleScale": 0.75,
-        "activeSegmentCount": 7,
+        "particleScale": 0.72,
+        "activeSegmentCount": 6,
         "segmentPoolPerType": 3,
         "laserArrayPoolPerPattern": 2,
-        "fogDensity": 0.0042,
-        "shadowMapSize": 512,
+        "fogDensity": 0.0046,
+        "shadowMapSize": 0,
         "textureSize": 512,
         "textureQuality": 84,
         "xrMode": "immersive-ar",
@@ -217,17 +217,17 @@ TEXTURE_NAMES = [
 
 
 def scale_pool_counts(base_counts, particle_scale, device):
-    factor = 0.8 if device in ("mobile", "ar") else 1.0
+    is_mobile_like = device in ("mobile", "ar")
     return {
-        "playerBolt": max(16, int(round(28 * factor))),
-        "parryBolt": max(8, int(round(12 * factor))),
-        "enemyBolt": max(20, int(round(36 * factor))),
-        "enemyRing": max(10, int(round(16 * factor))),
-        "parryTimingRing": max(14, int(round(24 * factor))),
-        "superCyanBeam": max(4, int(round(8 * factor))),
-        "particle": max(72, int(round(160 * particle_scale))),
-        "hexParticle": max(40, int(round(72 * particle_scale))),
-        "empWave": 3,
+        "playerBolt": 96 if is_mobile_like else 128,
+        "parryBolt": 32 if is_mobile_like else 40,
+        "enemyBolt": 64 if is_mobile_like else 80,
+        "enemyRing": 28 if is_mobile_like else 36,
+        "parryTimingRing": 36 if is_mobile_like else 48,
+        "superCyanBeam": 12 if is_mobile_like else 16,
+        "particle": 220 if is_mobile_like else 280,
+        "hexParticle": 72 if is_mobile_like else 96,
+        "empWave": 6,
     }
 
 
@@ -359,6 +359,10 @@ def write_pool_file(level_num, device):
         "deviceType": device,
         "poolFile": pool_rel_path,
         "imagesDir": images_dir,
+        "separatePools": True,
+        "fovCullingEnabled": True,
+        "sfxCycleOnPool": True,
+        "vfxCycleOnPool": True,
         "enemySpeedScale": tweaks["enemySpeedScale"],
         "characterCounts": spec["characterCounts"],
         "projectileCounts": proj_counts,
@@ -366,6 +370,7 @@ def write_pool_file(level_num, device):
             "activeSegmentCount": tweaks["activeSegmentCount"],
             "segmentPoolPerType": tweaks["segmentPoolPerType"],
             "laserArrayPoolPerPattern": tweaks["laserArrayPoolPerPattern"],
+            "environmentProps": 4 if device in ("mobile", "ar") else 6,
         },
         "projectilePalette": spec["projectilePalette"],
     }
@@ -466,13 +471,16 @@ export default LEVEL_CONFIG;
 
 
 def main():
-    tex_cache = prepare_textures_cache()
+    import sys
+    configs_only = "--configs-only" in sys.argv
+    tex_cache = None if configs_only else prepare_textures_cache()
     for device in DEVICES:
         for level_num in LEVELS:
-            write_images_folder(level_num, device, tex_cache)
+            if not configs_only:
+                write_images_folder(level_num, device, tex_cache)
             write_pool_file(level_num, device)
             write_level_file(level_num, device)
-    print("Generated levels/, pools/, and images_level<1-3>_<device>/ folders successfully.")
+    print("Generated levels/ and pools/ configs successfully.")
 
 
 if __name__ == "__main__":

@@ -31,7 +31,7 @@ export interface TrailEmitOptions {
   swirlPhase?: number;
 }
 
-const MAX_TRAIL_PARTICLES = 1400;
+const DEFAULT_MAX_TRAIL_PARTICLES = 1400;
 
 /**
  * High-performance pooled additive neon particle trail renderer.
@@ -41,30 +41,31 @@ const MAX_TRAIL_PARTICLES = 1400;
  */
 export class NeonTrailSystem {
   readonly points: THREE.Points;
+  private readonly maxParticles: number;
 
   private readonly geometry: THREE.BufferGeometry;
   private readonly material: THREE.ShaderMaterial;
 
   // GPU attribute buffers
-  private readonly positions = new Float32Array(MAX_TRAIL_PARTICLES * 3);
-  private readonly colors = new Float32Array(MAX_TRAIL_PARTICLES * 3);
-  private readonly sizes = new Float32Array(MAX_TRAIL_PARTICLES);
-  private readonly alphas = new Float32Array(MAX_TRAIL_PARTICLES);
+  private readonly positions: Float32Array;
+  private readonly colors: Float32Array;
+  private readonly sizes: Float32Array;
+  private readonly alphas: Float32Array;
 
   // CPU simulation ring buffer
-  private readonly velX = new Float32Array(MAX_TRAIL_PARTICLES);
-  private readonly velY = new Float32Array(MAX_TRAIL_PARTICLES);
-  private readonly velZ = new Float32Array(MAX_TRAIL_PARTICLES);
-  private readonly age = new Float32Array(MAX_TRAIL_PARTICLES);
-  private readonly maxLife = new Float32Array(MAX_TRAIL_PARTICLES);
-  private readonly startSize = new Float32Array(MAX_TRAIL_PARTICLES);
-  private readonly startR = new Float32Array(MAX_TRAIL_PARTICLES);
-  private readonly startG = new Float32Array(MAX_TRAIL_PARTICLES);
-  private readonly startB = new Float32Array(MAX_TRAIL_PARTICLES);
-  private readonly endR = new Float32Array(MAX_TRAIL_PARTICLES);
-  private readonly endG = new Float32Array(MAX_TRAIL_PARTICLES);
-  private readonly endB = new Float32Array(MAX_TRAIL_PARTICLES);
-  private readonly alive = new Uint8Array(MAX_TRAIL_PARTICLES);
+  private readonly velX: Float32Array;
+  private readonly velY: Float32Array;
+  private readonly velZ: Float32Array;
+  private readonly age: Float32Array;
+  private readonly maxLife: Float32Array;
+  private readonly startSize: Float32Array;
+  private readonly startR: Float32Array;
+  private readonly startG: Float32Array;
+  private readonly startB: Float32Array;
+  private readonly endR: Float32Array;
+  private readonly endG: Float32Array;
+  private readonly endB: Float32Array;
+  private readonly alive: Uint8Array;
 
   private writeCursor = 0;
   private _activeCount = 0;
@@ -75,7 +76,29 @@ export class NeonTrailSystem {
   private readonly sizeAttr: THREE.BufferAttribute;
   private readonly alphaAttr: THREE.BufferAttribute;
 
-  constructor() {
+  constructor(maxParticles = DEFAULT_MAX_TRAIL_PARTICLES) {
+    this.maxParticles = Math.max(128, Math.floor(maxParticles));
+    const n = this.maxParticles;
+
+    this.positions = new Float32Array(n * 3);
+    this.colors = new Float32Array(n * 3);
+    this.sizes = new Float32Array(n);
+    this.alphas = new Float32Array(n);
+
+    this.velX = new Float32Array(n);
+    this.velY = new Float32Array(n);
+    this.velZ = new Float32Array(n);
+    this.age = new Float32Array(n);
+    this.maxLife = new Float32Array(n);
+    this.startSize = new Float32Array(n);
+    this.startR = new Float32Array(n);
+    this.startG = new Float32Array(n);
+    this.startB = new Float32Array(n);
+    this.endR = new Float32Array(n);
+    this.endG = new Float32Array(n);
+    this.endB = new Float32Array(n);
+    this.alive = new Uint8Array(n);
+
     this.geometry = new THREE.BufferGeometry();
 
     this.posAttr = new THREE.BufferAttribute(this.positions, 3);
@@ -271,7 +294,7 @@ export class NeonTrailSystem {
     eb: number
   ): void {
     const idx = this.writeCursor;
-    this.writeCursor = (this.writeCursor + 1) % MAX_TRAIL_PARTICLES;
+    this.writeCursor = (this.writeCursor + 1) % this.maxParticles;
 
     if (this.alive[idx] === 0) {
       this._activeCount++;
@@ -310,7 +333,7 @@ export class NeonTrailSystem {
     const drag = Math.exp(-3.2 * dt);
     let active = 0;
 
-    for (let i = 0; i < MAX_TRAIL_PARTICLES; i++) {
+    for (let i = 0; i < this.maxParticles; i++) {
       if (this.alive[i] === 0) continue;
 
       const nextAge = this.age[i] + dt;

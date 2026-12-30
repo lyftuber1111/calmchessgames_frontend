@@ -8,6 +8,10 @@ export const POOL_CONFIG = {
   "deviceType": "mobile",
   "poolFile": "pools/pool_level1_mobile.js",
   "imagesDir": "images_level1_mobile",
+  "separatePools": true,
+  "fovCullingEnabled": true,
+  "sfxCycleOnPool": true,
+  "vfxCycleOnPool": true,
   "enemySpeedScale": 0.92,
   "characterCounts": {
     "sentinel": 12,
@@ -17,20 +21,21 @@ export const POOL_CONFIG = {
     "sector_boss": 2
   },
   "projectileCounts": {
-    "playerBolt": 22,
-    "parryBolt": 10,
-    "enemyBolt": 29,
-    "enemyRing": 13,
-    "parryTimingRing": 19,
-    "superCyanBeam": 6,
-    "particle": 115,
-    "hexParticle": 52,
-    "empWave": 3
+    "playerBolt": 96,
+    "parryBolt": 32,
+    "enemyBolt": 64,
+    "enemyRing": 28,
+    "parryTimingRing": 36,
+    "superCyanBeam": 12,
+    "particle": 220,
+    "hexParticle": 72,
+    "empWave": 6
   },
   "environmentCounts": {
-    "activeSegmentCount": 8,
+    "activeSegmentCount": 6,
     "segmentPoolPerType": 3,
-    "laserArrayPoolPerPattern": 2
+    "laserArrayPoolPerPattern": 2,
+    "environmentProps": 4
   },
   "projectilePalette": {
     "playerBolt": 61695,

@@ -15,18 +15,18 @@ import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
 // src/assets.ts
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
-function configureTexture(tex, repeatX, repeatY, isColor) {
+function configureTexture(tex, repeatX, repeatY, isColor, anisotropy = 4) {
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(repeatX, repeatY);
   if (isColor) {
     tex.colorSpace = THREE.SRGBColorSpace;
   }
-  tex.anisotropy = 4;
+  tex.anisotropy = anisotropy;
   tex.needsUpdate = true;
   return tex;
 }
-function normalizeModel(root, targetMaxDim) {
+function normalizeModel(root, targetMaxDim, enableShadows2 = true) {
   const box = new THREE.Box3().setFromObject(root);
   const size = new THREE.Vector3();
   const center = new THREE.Vector3();
@@ -40,8 +40,8 @@ function normalizeModel(root, targetMaxDim) {
   root.traverse((obj) => {
     if (obj.isMesh) {
       const m = obj;
-      m.castShadow = true;
-      m.receiveShadow = true;
+      m.castShadow = enableShadows2;
+      m.receiveShadow = enableShadows2;
     }
   });
   wrapper.add(root);
@@ -52,6 +52,9 @@ async function loadGameAssets(levelConfig) {
   const texLoader = new THREE.TextureLoader();
   const models = levelConfig?.assets?.models;
   const textures = levelConfig?.assets?.textures;
+  const isMobileLike = levelConfig?.deviceType === "mobile" || levelConfig?.deviceType === "ar";
+  const aniso = isMobileLike ? 1 : 4;
+  const shadows = !isMobileLike;
   const [
     blasterGltf,
     shieldGltf,
@@ -78,17 +81,17 @@ async function loadGameAssets(levelConfig) {
     texLoader.loadAsync(textures?.trenchFloorRoughness ?? "images_level1_desktop/textures/trench_floor_roughness.webp")
   ]);
   return {
-    playerBlaster: normalizeModel(blasterGltf.scene, 0.85),
-    shieldProjector: normalizeModel(shieldGltf.scene, 0.56),
-    hullMetalMap: configureTexture(hullMap, 2, 2, true),
-    hullMetalNormal: configureTexture(hullNormal, 2, 2, false),
-    hullMetalRoughness: configureTexture(hullRough, 2, 2, false),
-    trenchWallMap: configureTexture(wallMap, 1, 1, true),
-    trenchWallNormal: configureTexture(wallNormal, 1, 1, false),
-    trenchWallRoughness: configureTexture(wallRough, 1, 1, false),
-    trenchFloorMap: configureTexture(floorMap, 1, 1, true),
-    trenchFloorNormal: configureTexture(floorNormal, 1, 1, false),
-    trenchFloorRoughness: configureTexture(floorRough, 1, 1, false)
+    playerBlaster: normalizeModel(blasterGltf.scene, 0.85, shadows),
+    shieldProjector: normalizeModel(shieldGltf.scene, 0.56, shadows),
+    hullMetalMap: configureTexture(hullMap, 2, 2, true, aniso),
+    hullMetalNormal: configureTexture(hullNormal, 2, 2, false, aniso),
+    hullMetalRoughness: configureTexture(hullRough, 2, 2, false, aniso),
+    trenchWallMap: configureTexture(wallMap, 1, 1, true, aniso),
+    trenchWallNormal: configureTexture(wallNormal, 1, 1, false, aniso),
+    trenchWallRoughness: configureTexture(wallRough, 1, 1, false, aniso),
+    trenchFloorMap: configureTexture(floorMap, 1, 1, true, aniso),
+    trenchFloorNormal: configureTexture(floorNormal, 1, 1, false, aniso),
+    trenchFloorRoughness: configureTexture(floorRough, 1, 1, false, aniso)
   };
 }
 
@@ -130,6 +133,11 @@ var AudioEngine = class {
   _musicMuted = false;
   bgmStarted = false;
   lastPlayedAt = /* @__PURE__ */ new Map();
+  // Pool-aware SFX owner tracking: parked pool items have their owners disabled & active voices stopped immediately
+  activeVoices = /* @__PURE__ */ new Set();
+  voicesByOwner = /* @__PURE__ */ new Map();
+  disabledOwners = /* @__PURE__ */ new Set();
+  maxConcurrentVoices = 20;
   // Adaptive synthwave layer sequencer state
   seqTimer = null;
   seqStep = 0;
@@ -139,6 +147,62 @@ var AudioEngine = class {
   lowHullTension = false;
   smoothBeat = 0;
   lastFlybyAt = 0;
+  setDeviceProfile(deviceType) {
+    this.maxConcurrentVoices = deviceType === "mobile" || deviceType === "ar" ? 12 : 24;
+  }
+  /**
+   * Enables or disables SFX for a pooled entity/environment/projectile owner.
+   * When disabled (parked in pool / exited FOV), any playing or looping SFX owned by it is immediately shut off.
+   */
+  setOwnerSfxEnabled(ownerId, enabled) {
+    if (!ownerId) return;
+    if (enabled) {
+      this.disabledOwners.delete(ownerId);
+    } else {
+      this.disabledOwners.add(ownerId);
+      this.stopOwnerSfx(ownerId);
+    }
+  }
+  isOwnerSfxEnabled(ownerId) {
+    if (!ownerId) return true;
+    return !this.disabledOwners.has(ownerId);
+  }
+  stopOwnerSfx(ownerId) {
+    if (!ownerId) return;
+    const set = this.voicesByOwner.get(ownerId);
+    if (!set || set.size === 0) return;
+    const now = this.ctx ? this.ctx.currentTime : 0;
+    for (const voice of [...set]) {
+      try {
+        voice.gain.gain.cancelScheduledValues(now);
+        voice.gain.gain.setValueAtTime(0, now);
+        voice.src.stop(now);
+      } catch {
+      }
+      this.cleanupVoice(voice);
+    }
+    this.voicesByOwner.delete(ownerId);
+  }
+  stopAllPooledSfx() {
+    for (const ownerId of [...this.voicesByOwner.keys()]) {
+      this.stopOwnerSfx(ownerId);
+    }
+  }
+  getActiveVoiceCount() {
+    return this.activeVoices.size;
+  }
+  cleanupVoice(voice) {
+    this.activeVoices.delete(voice);
+    if (voice.ownerId) {
+      const set = this.voicesByOwner.get(voice.ownerId);
+      if (set) {
+        set.delete(voice);
+        if (set.size === 0) {
+          this.voicesByOwner.delete(voice.ownerId);
+        }
+      }
+    }
+  }
   get muted() {
     return this._muted;
   }
@@ -400,16 +464,28 @@ var AudioEngine = class {
     this.bgmFilter.frequency.setValueAtTime(16e3, now);
     this.bgmFilter.frequency.exponentialRampToValueAtTime(4200, now + 0.55);
   }
-  play(name, volume = 0.7, pitchJitter = 0.04, minIntervalMs = 25, panX = 0, pitchBias = 1) {
+  play(name, volume = 0.7, pitchJitter = 0.04, minIntervalMs = 25, panX = 0, pitchBias = 1, ownerId, loop = false) {
     if (this._muted || !this.unlocked || !this.ctx || !this.masterGain) return;
+    if (ownerId && this.disabledOwners.has(ownerId)) return;
     const buf = this.buffers.get(name);
     if (!buf) return;
     const nowMs = performance.now();
     const last = this.lastPlayedAt.get(name) ?? 0;
-    if (nowMs - last < minIntervalMs) return;
+    if (!loop && nowMs - last < minIntervalMs) return;
     this.lastPlayedAt.set(name, nowMs);
+    if (this.activeVoices.size >= this.maxConcurrentVoices) {
+      const oldest = this.activeVoices.values().next().value;
+      if (oldest) {
+        try {
+          oldest.src.stop();
+        } catch {
+        }
+        this.cleanupVoice(oldest);
+      }
+    }
     const src = this.ctx.createBufferSource();
     src.buffer = buf;
+    src.loop = loop;
     const rate = Math.max(0.5, pitchBias * (1 + (Math.random() * 2 - 1) * pitchJitter));
     src.playbackRate.value = rate;
     const gain = this.ctx.createGain();
@@ -421,7 +497,33 @@ var AudioEngine = class {
     } else {
       src.connect(gain).connect(this.masterGain);
     }
+    const voice = { src, gain, ownerId: ownerId ?? null };
+    this.activeVoices.add(voice);
+    if (ownerId) {
+      let ownerSet = this.voicesByOwner.get(ownerId);
+      if (!ownerSet) {
+        ownerSet = /* @__PURE__ */ new Set();
+        this.voicesByOwner.set(ownerId, ownerSet);
+      }
+      ownerSet.add(voice);
+    }
+    src.onended = () => {
+      this.cleanupVoice(voice);
+    };
     src.start(0);
+  }
+  playForOwner(ownerId, name, opts = {}) {
+    if (this.disabledOwners.has(ownerId)) return;
+    this.play(
+      name,
+      opts.volume ?? 0.7,
+      opts.pitchJitter ?? 0.04,
+      opts.minIntervalMs ?? 25,
+      opts.panX ?? 0,
+      opts.pitchBias ?? 1,
+      ownerId,
+      opts.loop ?? false
+    );
   }
   /**
    * Musical hit chime that steps upward in pitch along a minor pentatonic scale during kill streaks.
@@ -471,8 +573,9 @@ var AudioEngine = class {
   /**
    * Left-to-right 3D stereo enemy flyby whoosh as hostiles rush past the cockpit.
    */
-  playFlybyWhoosh(panX) {
+  playFlybyWhoosh(panX, ownerId) {
     if (this._muted || !this.unlocked || !this.ctx || !this.masterGain || !this.noiseBuffer) return;
+    if (ownerId && this.disabledOwners.has(ownerId)) return;
     const nowMs = performance.now();
     if (nowMs - this.lastFlybyAt < 420) return;
     this.lastFlybyAt = nowMs;
@@ -498,6 +601,19 @@ var AudioEngine = class {
     } else {
       src.connect(bp).connect(g).connect(this.masterGain);
     }
+    const voice = { src, gain: g, ownerId: ownerId ?? null };
+    this.activeVoices.add(voice);
+    if (ownerId) {
+      let ownerSet = this.voicesByOwner.get(ownerId);
+      if (!ownerSet) {
+        ownerSet = /* @__PURE__ */ new Set();
+        this.voicesByOwner.set(ownerId, ownerSet);
+      }
+      ownerSet.add(voice);
+    }
+    src.onended = () => {
+      this.cleanupVoice(voice);
+    };
     src.start(now);
     src.stop(now + 0.4);
   }
@@ -3522,28 +3638,101 @@ var ENEMY_REGISTRY = {
     update: updateSectorBoss
   }
 };
-function setObjectPoolState(obj, active) {
+var SCRATCH_SPHERE = new THREE10.Sphere();
+var SCRATCH_VEC = new THREE10.Vector3();
+function setObjectPoolState(obj, active, poolCategory, sfxOwnerId = null) {
   if (!obj) return;
   if (!obj.userData) obj.userData = {};
-  obj.userData.poolState = {
-    active,
-    inPool: !active,
-    physicsEnabled: active,
-    movementEnabled: active,
-    parkY: POOL_PARK_Y
-  };
+  let state = obj.userData.poolState;
+  if (!state) {
+    state = {
+      poolCategory,
+      active: false,
+      inPool: true,
+      physicsEnabled: false,
+      movementEnabled: false,
+      vfxEnabled: false,
+      sfxEnabled: false,
+      sfxOwnerId,
+      parkY: POOL_PARK_Y
+    };
+    obj.userData.poolState = state;
+  }
+  state.poolCategory = poolCategory;
+  state.active = active;
+  state.inPool = !active;
+  state.physicsEnabled = active;
+  state.movementEnabled = active;
+  state.vfxEnabled = active;
+  state.sfxEnabled = active;
+  if (sfxOwnerId !== null) {
+    state.sfxOwnerId = sfxOwnerId;
+  }
+  state.parkY = POOL_PARK_Y;
+}
+function mergeSimpleGeometries(geometries) {
+  let totalVerts = 0;
+  let totalIndices = 0;
+  for (const g of geometries) {
+    totalVerts += g.attributes.position.count;
+    totalIndices += g.index ? g.index.count : g.attributes.position.count;
+  }
+  const positions = new Float32Array(totalVerts * 3);
+  const indices = new Uint16Array(totalIndices);
+  let vertOffset = 0;
+  let idxOffset = 0;
+  for (const g of geometries) {
+    const pos = g.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      const dst = (vertOffset + i) * 3;
+      positions[dst] = pos.getX(i);
+      positions[dst + 1] = pos.getY(i);
+      positions[dst + 2] = pos.getZ(i);
+    }
+    if (g.index) {
+      const srcIdx = g.index;
+      for (let i = 0; i < srcIdx.count; i++) {
+        indices[idxOffset++] = srcIdx.getX(i) + vertOffset;
+      }
+    } else {
+      for (let i = 0; i < pos.count; i++) {
+        indices[idxOffset++] = vertOffset + i;
+      }
+    }
+    vertOffset += pos.count;
+  }
+  const merged = new THREE10.BufferGeometry();
+  merged.setAttribute("position", new THREE10.BufferAttribute(positions, 3));
+  merged.setIndex(new THREE10.BufferAttribute(indices, 1));
+  merged.computeBoundingSphere();
+  return merged;
 }
 var CharacterPool = class {
-  constructor(scene, assets, poolConfig) {
-    this.scene = scene;
+  constructor(sceneRoot, assets, poolConfig, options = {}) {
+    this.sceneRoot = sceneRoot;
+    this.scene = sceneRoot;
     this.assets = assets;
     this.poolConfig = poolConfig;
+    this.sfxController = options.sfxController || null;
+    this.disableShadows = poolConfig.deviceType === "mobile" || poolConfig.deviceType === "ar";
     this.freeByKind = {};
+    this.totalByKind = {};
     this.all = [];
     this.active = [];
     this.preloaded = false;
+    this._allocCounter = 0;
     for (const kind of Object.keys(ENEMY_REGISTRY)) {
       this.freeByKind[kind] = [];
+      this.totalByKind[kind] = 0;
+    }
+  }
+  setSfxController(sfxController) {
+    this.sfxController = sfxController || null;
+    if (this.sfxController) {
+      for (let i = 0; i < this.all.length; i++) {
+        const enemy = this.all[i];
+        this.sfxController.setOwnerSfxEnabled(enemy.sfxOwnerId, Boolean(enemy.active && enemy.sfxEnabled));
+      }
     }
   }
   preload() {
@@ -3563,9 +3752,20 @@ var CharacterPool = class {
     const def = ENEMY_REGISTRY[kind];
     const rig = def.createRig(this.assets);
     const mesh = rig.root;
+    if (this.disableShadows) {
+      mesh.traverse((child) => {
+        if (child.isMesh) {
+          child.castShadow = false;
+          child.receiveShadow = false;
+        }
+      });
+    }
+    const slot = this._allocCounter++;
+    const sfxOwnerId = `enemy_L${this.poolConfig.levelNumber}_${this.poolConfig.deviceType}_${kind}_${slot}`;
     const enemy = {
       id: 0,
       kind,
+      sfxOwnerId,
       mesh,
       rig,
       stunRing: rig.stunRing,
@@ -3610,14 +3810,18 @@ var CharacterPool = class {
       burstRemaining: 0,
       burstCooldown: 0,
       burstShotIndex: 0,
+      spawnGraceTimer: 0,
       active: false,
       inPool: true,
       physicsEnabled: false,
-      movementEnabled: false
+      movementEnabled: false,
+      sfxEnabled: false,
+      vfxEnabled: false
     };
     this._park(enemy);
-    this.scene.add(mesh);
+    this.sceneRoot.add(mesh);
     this.all.push(enemy);
+    this.totalByKind[kind] = (this.totalByKind[kind] || 0) + 1;
     return enemy;
   }
   _park(enemy) {
@@ -3625,6 +3829,9 @@ var CharacterPool = class {
     enemy.inPool = true;
     enemy.physicsEnabled = false;
     enemy.movementEnabled = false;
+    enemy.sfxEnabled = false;
+    enemy.vfxEnabled = false;
+    enemy.spawnGraceTimer = 0;
     enemy.hp = 0;
     enemy.stunTimer = 0;
     enemy.cloaked = false;
@@ -3647,7 +3854,10 @@ var CharacterPool = class {
     enemy.stunRing.visible = false;
     enemy.prevTrailPos.set(0, POOL_PARK_Y, 0);
     setEnemyOpacity(enemy, 1);
-    setObjectPoolState(enemy.mesh, false);
+    setObjectPoolState(enemy.mesh, false, "character", enemy.sfxOwnerId);
+    if (this.sfxController) {
+      this.sfxController.setOwnerSfxEnabled(enemy.sfxOwnerId, false);
+    }
   }
   acquire(kind, id, wave, spawnX, spawnY, spawnDist, speedScale = 1) {
     const def = ENEMY_REGISTRY[kind];
@@ -3667,8 +3877,14 @@ var CharacterPool = class {
     enemy.inPool = false;
     enemy.physicsEnabled = true;
     enemy.movementEnabled = true;
+    enemy.sfxEnabled = true;
+    enemy.vfxEnabled = true;
+    enemy.spawnGraceTimer = 0.65;
     enemy.mesh.visible = true;
-    setObjectPoolState(enemy.mesh, true);
+    setObjectPoolState(enemy.mesh, true, "character", enemy.sfxOwnerId);
+    if (this.sfxController) {
+      this.sfxController.setOwnerSfxEnabled(enemy.sfxOwnerId, true);
+    }
     this.active.push(enemy);
     return enemy;
   }
@@ -3690,24 +3906,38 @@ var CharacterPool = class {
     enemy.active = false;
     enemy.physicsEnabled = false;
     enemy.movementEnabled = false;
+    enemy.sfxEnabled = false;
     enemy.stunRing.visible = false;
+    if (this.sfxController) {
+      this.sfxController.setOwnerSfxEnabled(enemy.sfxOwnerId, false);
+    }
   }
   releaseAll() {
     while (this.active.length > 0) {
       this.release(this.active[this.active.length - 1]);
     }
   }
-  isOutOfView(enemy, ctx) {
+  isOutOfView(enemy, ctx, frustum = null) {
     if (enemy.dist < -2) return true;
     if (enemy.dist > ctx.wormholeDist + 10) return true;
     if (Math.abs(enemy.localX) > ctx.trenchHalfW + 6 || Math.abs(enemy.localY) > ctx.trenchHalfH + 6) {
       return true;
     }
+    if (frustum && enemy.spawnGraceTimer <= 0 && enemy.dist < 10) {
+      SCRATCH_SPHERE.center.copy(enemy.mesh.position);
+      SCRATCH_SPHERE.radius = Math.max(2.6, enemy.radius * 2.2);
+      if (!frustum.intersectsSphere(SCRATCH_SPHERE)) {
+        return true;
+      }
+    }
     return false;
   }
-  update(enemy, dt, ctx) {
+  update(enemy, dt, ctx, frustum = null) {
     if (!enemy.active || enemy.inPool || !enemy.movementEnabled) {
       return "pooled";
+    }
+    if (enemy.spawnGraceTimer > 0) {
+      enemy.spawnGraceTimer = Math.max(0, enemy.spawnGraceTimer - dt);
     }
     if (enemy.stunTimer > 0) {
       enemy.stunTimer -= dt;
@@ -3735,14 +3965,14 @@ var CharacterPool = class {
         enemy.rig.bodyPivot.rotation.z = 0;
       }
       ctx.syncCurveTransform(enemy);
-      return this.isOutOfView(enemy, ctx) ? "out_of_fov" : "alive";
+      return this.isOutOfView(enemy, ctx, frustum) ? "out_of_fov" : "alive";
     }
     const def = ENEMY_REGISTRY[enemy.kind];
     const result = def.update(enemy, dt, ctx);
     if (result !== "alive") {
       return result;
     }
-    if (this.isOutOfView(enemy, ctx)) {
+    if (this.isOutOfView(enemy, ctx, frustum)) {
       return "out_of_fov";
     }
     return "alive";
@@ -3750,85 +3980,110 @@ var CharacterPool = class {
   getStats() {
     const byKind = {};
     for (const kind of Object.keys(this.freeByKind)) {
-      const pooled = this.freeByKind[kind].length;
-      const total = this.all.filter((e) => e.kind === kind).length;
-      if (total > 0) {
+      const total2 = this.totalByKind[kind] || 0;
+      if (total2 > 0) {
+        const pooled = this.freeByKind[kind].length;
         byKind[kind] = {
-          active: total - pooled,
+          active: total2 - pooled,
           pooled,
-          total
+          total: total2
         };
       }
     }
+    const active = this.active.length;
+    const total = this.all.length;
     return {
-      active: this.active.length,
-      pooled: this.all.length - this.active.length,
-      total: this.all.length,
+      active,
+      pooled: total - active,
+      total,
+      sfxActive: active,
+      sfxMuted: total - active,
       parkY: POOL_PARK_Y,
       byKind
     };
   }
 };
 var ProjectilePool = class {
-  constructor(scene, poolConfig, options = {}) {
-    this.scene = scene;
+  constructor(sceneRoot, poolConfig, options = {}) {
+    this.sceneRoot = sceneRoot;
+    this.scene = sceneRoot;
     this.poolConfig = poolConfig;
     this.createEmpDomeMaterial = options.createEmpDomeMaterial || null;
+    this.sfxController = options.sfxController || null;
+    this.isMobileProfile = poolConfig.deviceType === "mobile" || poolConfig.deviceType === "ar";
     this.preloaded = false;
+    this._allocCounter = 0;
     const palette = poolConfig.projectilePalette || {};
-    this.playerLanceTipGeo = new THREE10.ConeGeometry(0.085, 0.75, 6);
-    this.playerLanceTipGeo.rotateX(-Math.PI / 2);
-    this.playerLanceCoreGeo = new THREE10.CylinderGeometry(0.055, 0.022, 1.95, 6);
-    this.playerLanceCoreGeo.rotateX(Math.PI / 2);
-    this.playerLanceWakeGeo = new THREE10.ConeGeometry(0.11, 2.4, 6, 1, true);
+    const tipGeo = new THREE10.ConeGeometry(0.09, 0.78, 6);
+    tipGeo.rotateX(-Math.PI / 2);
+    tipGeo.translate(0, 0, 0.85);
+    const coreGeo = new THREE10.CylinderGeometry(0.058, 0.022, 2, 6);
+    coreGeo.rotateX(Math.PI / 2);
+    coreGeo.translate(0, 0, -0.16);
+    this.playerLanceMergedGeo = mergeSimpleGeometries([tipGeo, coreGeo]);
+    tipGeo.dispose();
+    coreGeo.dispose();
+    this.playerLanceWakeGeo = new THREE10.ConeGeometry(0.115, 2.35, 6, 1, true);
     this.playerLanceWakeGeo.rotateX(Math.PI / 2);
-    this.playerBoltMat = new THREE10.MeshStandardMaterial({
-      color: 14221311,
-      emissive: palette.playerBolt ?? 61695,
-      emissiveIntensity: 2.3,
-      roughness: 0.15,
-      metalness: 0.1
+    this.playerLanceWakeGeo.translate(0, 0, -0.95);
+    this.playerBoltMat = new THREE10.MeshBasicMaterial({
+      color: palette.playerBolt ?? 61695,
+      fog: false
     });
     this.playerWakeMat = new THREE10.MeshBasicMaterial({
       color: palette.playerBolt ?? 54527,
       transparent: true,
-      opacity: 0.42,
+      opacity: 0.44,
       blending: THREE10.AdditiveBlending,
       depthWrite: false,
-      side: THREE10.DoubleSide
+      side: THREE10.DoubleSide,
+      fog: false
     });
-    this.parryBoltMat = new THREE10.MeshStandardMaterial({
-      color: 16777215,
-      emissive: palette.parryBolt ?? 63743,
-      emissiveIntensity: 2.8,
-      roughness: 0.1,
-      metalness: 0.1
+    this.parryBoltMat = new THREE10.MeshBasicMaterial({
+      color: palette.parryBolt ?? 7405567,
+      fog: false
     });
     this.enemyCoreGeo = new THREE10.IcosahedronGeometry(0.26, 0);
-    this.enemyCoreMat = new THREE10.MeshStandardMaterial({
+    this.enemyCoreMat = this.isMobileProfile ? new THREE10.MeshBasicMaterial({
+      color: palette.enemyBolt ?? 16730288,
+      fog: false
+    }) : new THREE10.MeshStandardMaterial({
       color: 16765173,
       emissive: palette.enemyBolt ?? 16719498,
       emissiveIntensity: 2.4,
       roughness: 0.2,
       metalness: 0.25
     });
-    this.enemyWireRingGeo = new THREE10.TorusGeometry(0.42, 0.028, 6, 14);
+    this.enemyWireRingGeo = new THREE10.TorusGeometry(0.42, 0.028, 5, 12);
     this.enemyWireRingMat = new THREE10.MeshBasicMaterial({
       color: 16723632,
       wireframe: true,
       transparent: true,
       opacity: 0.95
     });
-    this.enemyWireOuterGeo = new THREE10.TorusGeometry(0.54, 0.022, 5, 12);
+    this.enemyWireOuterGeo = new THREE10.TorusGeometry(0.54, 0.022, 5, 10);
     this.enemyWireOuterMat = new THREE10.MeshBasicMaterial({
       color: 16740569,
       wireframe: true,
       transparent: true,
       opacity: 0.82
     });
-    this.enemyRingOuterGeo = new THREE10.TorusGeometry(0.62, 0.11, 10, 28);
-    this.enemyRingInnerGeo = new THREE10.TorusGeometry(0.62, 0.045, 8, 24);
-    this.enemyRingOuterMat = new THREE10.MeshStandardMaterial({
+    this.enemyRingOuterGeo = new THREE10.TorusGeometry(
+      0.62,
+      0.11,
+      this.isMobileProfile ? 7 : 10,
+      this.isMobileProfile ? 20 : 28
+    );
+    this.enemyRingInnerGeo = new THREE10.TorusGeometry(
+      0.62,
+      0.045,
+      6,
+      this.isMobileProfile ? 16 : 24
+    );
+    this.enemyRingOuterMat = this.isMobileProfile ? new THREE10.MeshBasicMaterial({
+      color: palette.enemyRingOuter ?? 16719498,
+      fog: false
+    }) : new THREE10.MeshStandardMaterial({
       color: 3869486,
       emissive: palette.enemyRingOuter ?? 16719498,
       emissiveIntensity: 1.9,
@@ -3839,20 +4094,43 @@ var ProjectilePool = class {
       color: palette.enemyRingInner ?? 16759026,
       wireframe: true
     });
-    this.timingRingGeo = new THREE10.RingGeometry(0.935, 1, 48);
-    this.superBeamCoreGeo = new THREE10.CylinderGeometry(0.055, 0.055, 1, 10);
+    this.timingRingGeo = new THREE10.RingGeometry(0.935, 1, this.isMobileProfile ? 32 : 48);
+    this.superBeamCoreGeo = new THREE10.CylinderGeometry(0.055, 0.055, 1, 8);
     this.superBeamCoreGeo.rotateX(Math.PI / 2);
-    this.superBeamMidGeo = new THREE10.CylinderGeometry(0.16, 0.16, 1, 12);
+    this.superBeamMidGeo = new THREE10.CylinderGeometry(0.16, 0.16, 1, 10);
     this.superBeamMidGeo.rotateX(Math.PI / 2);
-    this.superBeamHaloGeo = new THREE10.CylinderGeometry(0.32, 0.32, 1, 12);
+    this.superBeamHaloGeo = new THREE10.CylinderGeometry(0.32, 0.32, 1, 10);
     this.superBeamHaloGeo.rotateX(Math.PI / 2);
     this.particleGeo = new THREE10.BoxGeometry(0.1, 0.1, 0.1);
     this.hexParticleGeo = new THREE10.CylinderGeometry(0.18, 0.18, 0.045, 6);
     this.hexParticleGeo.rotateX(Math.PI / 2);
-    this.empDomeGeo = new THREE10.SphereGeometry(1, 32, 18, 0, Math.PI * 2, 0, Math.PI * 0.58);
+    this.empDomeGeo = new THREE10.SphereGeometry(
+      1,
+      this.isMobileProfile ? 20 : 32,
+      this.isMobileProfile ? 12 : 18,
+      0,
+      Math.PI * 2,
+      0,
+      Math.PI * 0.58
+    );
     this.empDomeGeo.rotateX(-Math.PI / 2);
-    this.empRimTorusGeo = new THREE10.TorusGeometry(0.98, 0.046, 10, 48);
-    this.empTrailTorusGeo = new THREE10.TorusGeometry(0.92, 0.026, 8, 40);
+    this.empRimTorusGeo = new THREE10.TorusGeometry(0.98, 0.046, 8, this.isMobileProfile ? 32 : 48);
+    this.empTrailTorusGeo = new THREE10.TorusGeometry(0.92, 0.026, 6, this.isMobileProfile ? 24 : 40);
+    this.particleMatCache = /* @__PURE__ */ new Map();
+    const defaultParticleColors = [
+      61695,
+      62975,
+      8978431,
+      16777215,
+      2550015,
+      16719498,
+      16733184,
+      16765286,
+      16758531
+    ];
+    for (const hex of defaultParticleColors) {
+      this._getSharedParticleMaterial(hex);
+    }
     this.freeBolts = {
       playerBolt: [],
       parryBolt: [],
@@ -3876,19 +4154,30 @@ var ProjectilePool = class {
     this.freeEmpWaves = [];
     this.allEmpWaves = [];
   }
+  setSfxController(sfxController) {
+    this.sfxController = sfxController || null;
+  }
+  _getSharedParticleMaterial(colorHex) {
+    let mat = this.particleMatCache.get(colorHex);
+    if (!mat) {
+      mat = new THREE10.MeshBasicMaterial({ color: colorHex, fog: false });
+      this.particleMatCache.set(colorHex, mat);
+    }
+    return mat;
+  }
   preload() {
     if (this.preloaded) return;
     const c = this.poolConfig.projectileCounts || {};
     const counts = {
-      playerBolt: c.playerBolt ?? 24,
-      parryBolt: c.parryBolt ?? 10,
-      enemyBolt: c.enemyBolt ?? 30,
-      enemyRing: c.enemyRing ?? 14,
-      parryTimingRing: c.parryTimingRing ?? 20,
-      superCyanBeam: c.superCyanBeam ?? 6,
-      particle: c.particle ?? 120,
-      hexParticle: c.hexParticle ?? 56,
-      empWave: c.empWave ?? 3
+      playerBolt: c.playerBolt ?? (this.isMobileProfile ? 96 : 128),
+      parryBolt: c.parryBolt ?? (this.isMobileProfile ? 32 : 40),
+      enemyBolt: c.enemyBolt ?? (this.isMobileProfile ? 64 : 80),
+      enemyRing: c.enemyRing ?? (this.isMobileProfile ? 28 : 36),
+      parryTimingRing: c.parryTimingRing ?? (this.isMobileProfile ? 36 : 48),
+      superCyanBeam: c.superCyanBeam ?? (this.isMobileProfile ? 12 : 16),
+      particle: c.particle ?? (this.isMobileProfile ? 220 : 280),
+      hexParticle: c.hexParticle ?? (this.isMobileProfile ? 72 : 96),
+      empWave: c.empWave ?? 6
     };
     for (let i = 0; i < counts.playerBolt; i++) this.freeBolts.playerBolt.push(this._allocateBolt("playerBolt"));
     for (let i = 0; i < counts.parryBolt; i++) this.freeBolts.parryBolt.push(this._allocateBolt("parryBolt"));
@@ -3901,12 +4190,68 @@ var ProjectilePool = class {
     for (let i = 0; i < counts.empWave; i++) this.freeEmpWaves.push(this._allocateEmpWave());
     this.preloaded = true;
   }
+  _nextSfxOwnerId(kind) {
+    return `proj_L${this.poolConfig.levelNumber}_${this.poolConfig.deviceType}_${kind}_${this._allocCounter++}`;
+  }
   _parkObj(obj) {
     obj.visible = false;
     obj.position.set(0, POOL_PARK_Y, 0);
     obj.quaternion.identity();
     obj.scale.set(1, 1, 1);
-    setObjectPoolState(obj, false);
+    const ud = obj.userData;
+    if (ud) {
+      if (ud.wakeMesh) ud.wakeMesh.visible = false;
+      if (ud.coreMesh) {
+        ud.coreMesh.scale.setScalar(1);
+        ud.coreMesh.rotation.set(0, 0, 0);
+      }
+      if (ud.wireRings) {
+        for (let i = 0; i < ud.wireRings.length; i++) {
+          ud.wireRings[i].visible = false;
+          ud.wireRings[i].rotation.set(0, 0, 0);
+        }
+      }
+      if (ud.waveLight) {
+        ud.waveLight.intensity = 0;
+        ud.waveLight.visible = false;
+      }
+      if (ud.domeMat && ud.domeMat.uniforms) {
+        ud.domeMat.uniforms.uOpacity.value = 0;
+      }
+      if (ud.materials) {
+        for (let i = 0; i < ud.materials.length; i++) {
+          ud.materials[i].opacity = 0;
+        }
+      }
+    }
+    const ownerId = ud?.poolState?.sfxOwnerId || null;
+    setObjectPoolState(obj, false, "projectile", ownerId);
+    if (ownerId && this.sfxController) {
+      this.sfxController.setOwnerSfxEnabled(ownerId, false);
+    }
+  }
+  _activateObj(obj) {
+    obj.visible = true;
+    const ud = obj.userData;
+    if (ud) {
+      if (ud.wakeMesh) ud.wakeMesh.visible = true;
+      if (ud.wireRings) {
+        for (let i = 0; i < ud.wireRings.length; i++) {
+          ud.wireRings[i].visible = true;
+        }
+        if (ud.wireRings.length >= 2) {
+          ud.wireRings[1].rotation.set(Math.PI * 0.5, Math.PI * 0.25, 0);
+        }
+      }
+      if (ud.waveLight) {
+        ud.waveLight.visible = !this.isMobileProfile;
+      }
+    }
+    const ownerId = ud?.poolState?.sfxOwnerId || null;
+    setObjectPoolState(obj, true, "projectile", ownerId);
+    if (ownerId && this.sfxController) {
+      this.sfxController.setOwnerSfxEnabled(ownerId, true);
+    }
   }
   _allocateBolt(kind) {
     let obj;
@@ -3930,34 +4275,36 @@ var ProjectilePool = class {
       group.userData.coreMesh = core;
       group.userData.wireRings = [ringA, ringB];
       obj = group;
+    } else if (this.isMobileProfile) {
+      const mat = kind === "parryBolt" ? this.parryBoltMat : this.playerBoltMat;
+      obj = new THREE10.Mesh(this.playerLanceMergedGeo, mat);
     } else {
       const group = new THREE10.Group();
       const mat = kind === "parryBolt" ? this.parryBoltMat : this.playerBoltMat;
-      const tip = new THREE10.Mesh(this.playerLanceTipGeo, mat);
-      tip.position.z = 0.85;
-      const core = new THREE10.Mesh(this.playerLanceCoreGeo, mat);
-      core.position.z = -0.15;
+      const lance = new THREE10.Mesh(this.playerLanceMergedGeo, mat);
       const wake = new THREE10.Mesh(this.playerLanceWakeGeo, this.playerWakeMat);
-      wake.position.z = -0.95;
-      group.add(tip, core, wake);
+      group.add(lance, wake);
+      group.userData.wakeMesh = wake;
       obj = group;
     }
+    const ownerId = this._nextSfxOwnerId(kind);
+    setObjectPoolState(obj, false, "projectile", ownerId);
     this._parkObj(obj);
-    this.scene.add(obj);
+    this.sceneRoot.add(obj);
     this.allBolts[kind].push(obj);
     return obj;
   }
   acquireBoltMesh(kind) {
     let mesh = this.freeBolts[kind].pop();
     if (!mesh) mesh = this._allocateBolt(kind);
-    mesh.visible = true;
     mesh.scale.setScalar(1);
     mesh.rotation.set(0, 0, 0);
-    setObjectPoolState(mesh, true);
+    this._activateObj(mesh);
     return mesh;
   }
   releaseBoltMesh(kind, mesh) {
     if (!mesh) return;
+    if (mesh.userData?.poolState?.inPool) return;
     this._parkObj(mesh);
     if (this.freeBolts[kind]) {
       this.freeBolts[kind].push(mesh);
@@ -3973,23 +4320,25 @@ var ProjectilePool = class {
     });
     const mesh = new THREE10.Mesh(this.timingRingGeo, mat);
     mesh.renderOrder = 22;
+    const ownerId = this._nextSfxOwnerId("timingRing");
+    setObjectPoolState(mesh, false, "projectile", ownerId);
     this._parkObj(mesh);
-    this.scene.add(mesh);
+    this.sceneRoot.add(mesh);
     this.allTimingRings.push(mesh);
     return mesh;
   }
   acquireTimingRingMesh() {
     let mesh = this.freeTimingRings.pop();
     if (!mesh) mesh = this._allocateTimingRing();
-    mesh.visible = true;
     mesh.scale.setScalar(2.4);
     mesh.material.color.setHex(16777215);
     mesh.material.opacity = 0.92;
-    setObjectPoolState(mesh, true);
+    this._activateObj(mesh);
     return mesh;
   }
   releaseTimingRingMesh(mesh) {
     if (!mesh) return;
+    if (mesh.userData?.poolState?.inPool) return;
     this._parkObj(mesh);
     this.freeTimingRings.push(mesh);
   }
@@ -4021,15 +4370,16 @@ var ProjectilePool = class {
     group.add(new THREE10.Mesh(this.superBeamCoreGeo, coreMat));
     group.userData.materials = [coreMat, midMat, haloMat];
     group.renderOrder = 18;
+    const ownerId = this._nextSfxOwnerId("superBeam");
+    setObjectPoolState(group, false, "projectile", ownerId);
     this._parkObj(group);
-    this.scene.add(group);
+    this.sceneRoot.add(group);
     this.allSuperBeams.push(group);
     return group;
   }
   acquireSuperBeamMesh() {
     let group = this.freeSuperBeams.pop();
     if (!group) group = this._allocateSuperBeam();
-    group.visible = true;
     group.scale.set(1, 1, 1);
     const mats = group.userData.materials;
     if (mats) {
@@ -4037,34 +4387,36 @@ var ProjectilePool = class {
       mats[1].opacity = 0.88;
       mats[2].opacity = 0.42;
     }
-    setObjectPoolState(group, true);
+    this._activateObj(group);
     return group;
   }
   releaseSuperBeamMesh(group) {
     if (!group) return;
+    if (group.userData?.poolState?.inPool) return;
     this._parkObj(group);
     this.freeSuperBeams.push(group);
   }
   _allocateParticle() {
-    const mat = new THREE10.MeshBasicMaterial({ color: 61695 });
-    const mesh = new THREE10.Mesh(this.particleGeo, mat);
+    const mesh = new THREE10.Mesh(this.particleGeo, this._getSharedParticleMaterial(61695));
+    const ownerId = this._nextSfxOwnerId("particle");
+    setObjectPoolState(mesh, false, "projectile", ownerId);
     this._parkObj(mesh);
-    this.scene.add(mesh);
+    this.sceneRoot.add(mesh);
     this.allParticles.push(mesh);
     return mesh;
   }
   acquireParticleMesh(colorHex) {
     let mesh = this.freeParticles.pop();
     if (!mesh) mesh = this._allocateParticle();
-    mesh.material.color.setHex(colorHex);
+    mesh.material = this._getSharedParticleMaterial(colorHex);
     mesh.scale.setScalar(1);
     mesh.rotation.set(0, 0, 0);
-    mesh.visible = true;
-    setObjectPoolState(mesh, true);
+    this._activateObj(mesh);
     return mesh;
   }
   releaseParticleMesh(mesh) {
     if (!mesh) return;
+    if (mesh.userData?.poolState?.inPool) return;
     this._parkObj(mesh);
     this.freeParticles.push(mesh);
   }
@@ -4077,8 +4429,10 @@ var ProjectilePool = class {
       depthWrite: false
     });
     const mesh = new THREE10.Mesh(this.hexParticleGeo, mat);
+    const ownerId = this._nextSfxOwnerId("hexParticle");
+    setObjectPoolState(mesh, false, "projectile", ownerId);
     this._parkObj(mesh);
-    this.scene.add(mesh);
+    this.sceneRoot.add(mesh);
     this.allHexParticles.push(mesh);
     return mesh;
   }
@@ -4089,12 +4443,12 @@ var ProjectilePool = class {
     mesh.material.opacity = 0.95;
     mesh.scale.setScalar(1);
     mesh.rotation.set(0, 0, 0);
-    mesh.visible = true;
-    setObjectPoolState(mesh, true);
+    this._activateObj(mesh);
     return mesh;
   }
   releaseHexParticleMesh(mesh) {
     if (!mesh) return;
+    if (mesh.userData?.poolState?.inPool) return;
     this._parkObj(mesh);
     this.freeHexParticles.push(mesh);
   }
@@ -4133,9 +4487,12 @@ var ProjectilePool = class {
     trailTorus.position.z = 0.62;
     trailTorus.renderOrder = 24;
     group.add(trailTorus);
-    const waveLight = new THREE10.PointLight(62975, 0, 56, 1.25);
-    waveLight.position.set(0, 0, -0.3);
-    group.add(waveLight);
+    const waveLight = this.isMobileProfile ? null : new THREE10.PointLight(62975, 0, 56, 1.25);
+    if (waveLight) {
+      waveLight.position.set(0, 0, -0.3);
+      group.add(waveLight);
+    }
+    const ownerId = this._nextSfxOwnerId("empWave");
     group.userData = {
       domeMesh,
       domeMat,
@@ -4145,15 +4502,15 @@ var ProjectilePool = class {
       trailMat,
       waveLight
     };
+    setObjectPoolState(group, false, "projectile", ownerId);
     this._parkObj(group);
-    this.scene.add(group);
+    this.sceneRoot.add(group);
     this.allEmpWaves.push(group);
     return group;
   }
   acquireEmpWaveMesh() {
     let group = this.freeEmpWaves.pop();
     if (!group) group = this._allocateEmpWave();
-    group.visible = true;
     group.scale.set(1, 1, 1);
     const ud = group.userData;
     if (ud) {
@@ -4165,29 +4522,33 @@ var ProjectilePool = class {
       if (ud.trailMat) ud.trailMat.opacity = 0.7;
       if (ud.waveLight) ud.waveLight.intensity = 95;
     }
-    setObjectPoolState(group, true);
+    this._activateObj(group);
     return group;
   }
   releaseEmpWaveMesh(group) {
     if (!group) return;
-    if (group.userData && group.userData.waveLight) {
-      group.userData.waveLight.intensity = 0;
-    }
+    if (group.userData?.poolState?.inPool) return;
     this._parkObj(group);
     this.freeEmpWaves.push(group);
   }
-  isOutOfView(pos, bounds) {
+  isOutOfView(pos, bounds, frustum = null, radius = 2) {
     const wormholeDist = bounds?.wormholeDist ?? 152;
     const halfW = bounds?.trenchHalfW ?? 8.2;
     const halfH = bounds?.trenchHalfH ?? 5.4;
     if (pos.z > 2.5 || pos.z < -(wormholeDist + 14)) return true;
     if (Math.abs(pos.x) > halfW + 8 || Math.abs(pos.y) > halfH + 8) return true;
+    if (frustum && pos.z < -6) {
+      SCRATCH_SPHERE.center.copy(pos);
+      SCRATCH_SPHERE.radius = Math.max(2.5, radius);
+      if (!frustum.intersectsSphere(SCRATCH_SPHERE)) {
+        return true;
+      }
+    }
     return false;
   }
   getStats() {
     const bolts = {};
     let boltActive = 0;
-    let boltPooled = 0;
     let boltTotal = 0;
     for (const kind of Object.keys(this.allBolts)) {
       const total2 = this.allBolts[kind].length;
@@ -4195,7 +4556,6 @@ var ProjectilePool = class {
       const active2 = total2 - pooled;
       bolts[kind] = { active: active2, pooled, total: total2 };
       boltActive += active2;
-      boltPooled += pooled;
       boltTotal += total2;
     }
     const timingRings = {
@@ -4229,6 +4589,10 @@ var ProjectilePool = class {
       active,
       pooled: total - active,
       total,
+      vfxActive: active,
+      vfxDisabled: total - active,
+      sfxActive: active,
+      sfxMuted: total - active,
       parkY: POOL_PARK_Y,
       bolts,
       timingRings,
@@ -4240,42 +4604,98 @@ var ProjectilePool = class {
   }
 };
 var EnvironmentPool = class {
-  constructor(poolConfig) {
+  constructor(poolConfig, options = {}) {
     this.poolConfig = poolConfig;
+    this.sfxController = options.sfxController || null;
+    this._allocCounter = 0;
     this.freeTrenchSegments = /* @__PURE__ */ new Map();
     this.allTrenchSegments = [];
     this.activeTrenchSegments = /* @__PURE__ */ new Set();
     this.freeLaserArrays = /* @__PURE__ */ new Map();
     this.allLaserArrays = [];
     this.activeLaserArrays = /* @__PURE__ */ new Set();
+    this.freeEnvironmentProps = /* @__PURE__ */ new Map();
+    this.allEnvironmentProps = [];
+    this.activeEnvironmentProps = /* @__PURE__ */ new Set();
   }
-  _parkEnvironmentItem(item) {
+  setSfxController(sfxController) {
+    this.sfxController = sfxController || null;
+    if (!this.sfxController) return;
+    const syncList = (items) => {
+      for (let i = 0; i < items.length; i++) {
+        const it = items[i];
+        if (it.sfxOwnerId) {
+          this.sfxController.setOwnerSfxEnabled(it.sfxOwnerId, Boolean(it.active && it.sfxEnabled));
+        }
+      }
+    };
+    syncList(this.allTrenchSegments);
+    syncList(this.allLaserArrays);
+    syncList(this.allEnvironmentProps);
+  }
+  _ensureOwnerId(item, prefix) {
+    if (!item.sfxOwnerId) {
+      item.sfxOwnerId = `env_L${this.poolConfig.levelNumber}_${this.poolConfig.deviceType}_${prefix}_${this._allocCounter++}`;
+    }
+    return item.sfxOwnerId;
+  }
+  _parkEnvironmentItem(item, prefix = "env") {
+    const ownerId = this._ensureOwnerId(item, prefix);
     item.active = false;
     item.inPool = true;
     item.physicsEnabled = false;
     item.movementEnabled = false;
-    if (item.group) {
-      item.group.visible = false;
-      item.group.position.set(0, POOL_PARK_Y, 0);
-      item.group.quaternion.identity();
-      setObjectPoolState(item.group, false);
+    item.vfxEnabled = false;
+    item.sfxEnabled = false;
+    const obj = item.group || item.object3d || null;
+    if (obj) {
+      obj.visible = false;
+      obj.position.set(0, POOL_PARK_Y, 0);
+      obj.quaternion.identity();
+      setObjectPoolState(obj, false, "environment", ownerId);
+    }
+    if (typeof item.onPark === "function") {
+      item.onPark(item);
+    }
+    if (this.sfxController) {
+      this.sfxController.setOwnerSfxEnabled(ownerId, false);
     }
   }
-  _activateEnvironmentItem(item) {
+  _activateEnvironmentItem(item, prefix = "env") {
+    const ownerId = this._ensureOwnerId(item, prefix);
     item.active = true;
     item.inPool = false;
     item.physicsEnabled = true;
     item.movementEnabled = true;
-    if (item.group) {
-      item.group.visible = true;
-      setObjectPoolState(item.group, true);
+    item.vfxEnabled = true;
+    item.sfxEnabled = true;
+    const obj = item.group || item.object3d || null;
+    if (obj) {
+      obj.visible = true;
+      setObjectPoolState(obj, true, "environment", ownerId);
     }
+    if (this.sfxController) {
+      this.sfxController.setOwnerSfxEnabled(ownerId, true);
+    }
+    if (typeof item.onActivate === "function") {
+      item.onActivate(item);
+    }
+  }
+  isPositionInFov(worldPos, radius, frustum = null, maxDist = 240) {
+    if (!worldPos) return false;
+    if (worldPos.z > radius + 12 || worldPos.z < -(maxDist + radius)) return false;
+    if (frustum) {
+      SCRATCH_SPHERE.center.copy(worldPos);
+      SCRATCH_SPHERE.radius = Math.max(2, radius);
+      return frustum.intersectsSphere(SCRATCH_SPHERE);
+    }
+    return true;
   }
   registerTrenchSegment(type, seg) {
     if (!this.freeTrenchSegments.has(type)) {
       this.freeTrenchSegments.set(type, []);
     }
-    this._parkEnvironmentItem(seg);
+    this._parkEnvironmentItem(seg, `seg_${type}`);
     this.allTrenchSegments.push(seg);
     this.freeTrenchSegments.get(type).push(seg);
   }
@@ -4287,14 +4707,14 @@ var EnvironmentPool = class {
     const list = this.freeTrenchSegments.get(type);
     if (!list || list.length === 0) return null;
     const seg = list.pop();
-    this._activateEnvironmentItem(seg);
+    this._activateEnvironmentItem(seg, `seg_${type}`);
     this.activeTrenchSegments.add(seg);
     return seg;
   }
   releaseTrenchSegment(seg) {
     if (!seg || seg.inPool) return;
     this.activeTrenchSegments.delete(seg);
-    this._parkEnvironmentItem(seg);
+    this._parkEnvironmentItem(seg, `seg_${seg.type || "trench"}`);
     if (!this.freeTrenchSegments.has(seg.type)) {
       this.freeTrenchSegments.set(seg.type, []);
     }
@@ -4304,7 +4724,7 @@ var EnvironmentPool = class {
     if (!this.freeLaserArrays.has(pattern)) {
       this.freeLaserArrays.set(pattern, []);
     }
-    this._parkEnvironmentItem(arr);
+    this._parkEnvironmentItem(arr, `laser_${pattern}`);
     this.allLaserArrays.push(arr);
     this.freeLaserArrays.get(pattern).push(arr);
   }
@@ -4312,18 +4732,93 @@ var EnvironmentPool = class {
     const list = this.freeLaserArrays.get(pattern);
     if (!list || list.length === 0) return null;
     const arr = list.pop();
-    this._activateEnvironmentItem(arr);
+    this._activateEnvironmentItem(arr, `laser_${pattern}`);
     this.activeLaserArrays.add(arr);
     return arr;
   }
   releaseLaserArray(arr) {
     if (!arr || arr.inPool) return;
     this.activeLaserArrays.delete(arr);
-    this._parkEnvironmentItem(arr);
+    this._parkEnvironmentItem(arr, `laser_${arr.pattern || "gate"}`);
     if (!this.freeLaserArrays.has(arr.pattern)) {
       this.freeLaserArrays.set(arr.pattern, []);
     }
     this.freeLaserArrays.get(arr.pattern).push(arr);
+  }
+  registerEnvironmentProp(kind, prop) {
+    if (!this.freeEnvironmentProps.has(kind)) {
+      this.freeEnvironmentProps.set(kind, []);
+    }
+    prop.propKind = kind;
+    this._parkEnvironmentItem(prop, `prop_${kind}`);
+    this.allEnvironmentProps.push(prop);
+    this.freeEnvironmentProps.get(kind).push(prop);
+  }
+  acquireEnvironmentProp(kind) {
+    const list = this.freeEnvironmentProps.get(kind);
+    if (!list || list.length === 0) return null;
+    const prop = list.pop();
+    this._activateEnvironmentItem(prop, `prop_${kind}`);
+    this.activeEnvironmentProps.add(prop);
+    return prop;
+  }
+  releaseEnvironmentProp(prop) {
+    if (!prop || prop.inPool) return;
+    const kind = prop.propKind || "generic";
+    this.activeEnvironmentProps.delete(prop);
+    this._parkEnvironmentItem(prop, `prop_${kind}`);
+    if (!this.freeEnvironmentProps.has(kind)) {
+      this.freeEnvironmentProps.set(kind, []);
+    }
+    this.freeEnvironmentProps.get(kind).push(prop);
+  }
+  /**
+   * Cycles registered scene/environment props into or out of the pool based on
+   * whether their world anchor enters or exits the player's camera Field of View.
+   */
+  syncPropVisibilityWithFov(prop, worldPos, radius, frustum, maxDist = 250) {
+    if (!prop) return false;
+    const inFov = this.isPositionInFov(worldPos, radius, frustum, maxDist);
+    if (inFov && prop.inPool) {
+      const list = this.freeEnvironmentProps.get(prop.propKind || "generic");
+      if (list) {
+        const idx = list.indexOf(prop);
+        if (idx !== -1) list.splice(idx, 1);
+      }
+      this._activateEnvironmentItem(prop, `prop_${prop.propKind || "generic"}`);
+      this.activeEnvironmentProps.add(prop);
+      return true;
+    } else if (!inFov && !prop.inPool) {
+      this.releaseEnvironmentProp(prop);
+      return false;
+    }
+    return inFov;
+  }
+  /**
+   * Synchronizes an instanced environment asset (e.g., megastructure tower) with the player's FOV,
+   * toggling its active/inPool/sfxEnabled/movementEnabled flags cleanly.
+   */
+  syncInstancedEnvState(entry, x, y, z, radius, frustum, maxDist = 255) {
+    SCRATCH_VEC.set(x, y, z);
+    const inFov = this.isPositionInFov(SCRATCH_VEC, radius, frustum, maxDist);
+    if (inFov && entry.inPool) {
+      entry.active = true;
+      entry.inPool = false;
+      entry.movementEnabled = true;
+      entry.sfxEnabled = true;
+      if (entry.sfxOwnerId && this.sfxController) {
+        this.sfxController.setOwnerSfxEnabled(entry.sfxOwnerId, true);
+      }
+    } else if (!inFov && !entry.inPool) {
+      entry.active = false;
+      entry.inPool = true;
+      entry.movementEnabled = false;
+      entry.sfxEnabled = false;
+      if (entry.sfxOwnerId && this.sfxController) {
+        this.sfxController.setOwnerSfxEnabled(entry.sfxOwnerId, false);
+      }
+    }
+    return inFov;
   }
   releaseAll() {
     for (const seg of [...this.activeTrenchSegments]) {
@@ -4332,18 +4827,25 @@ var EnvironmentPool = class {
     for (const arr of [...this.activeLaserArrays]) {
       this.releaseLaserArray(arr);
     }
+    for (const prop of [...this.activeEnvironmentProps]) {
+      this.releaseEnvironmentProp(prop);
+    }
   }
   getStats() {
     const segTotal = this.allTrenchSegments.length;
     const segActive = this.activeTrenchSegments.size;
     const arrTotal = this.allLaserArrays.length;
     const arrActive = this.activeLaserArrays.size;
-    const total = segTotal + arrTotal;
-    const active = segActive + arrActive;
+    const propTotal = this.allEnvironmentProps.length;
+    const propActive = this.activeEnvironmentProps.size;
+    const total = segTotal + arrTotal + propTotal;
+    const active = segActive + arrActive + propActive;
     return {
       active,
       pooled: total - active,
       total,
+      sfxActive: active,
+      sfxMuted: total - active,
       parkY: POOL_PARK_Y,
       trenchSegments: {
         active: segActive,
@@ -4354,6 +4856,11 @@ var EnvironmentPool = class {
         active: arrActive,
         pooled: arrTotal - arrActive,
         total: arrTotal
+      },
+      environmentProps: {
+        active: propActive,
+        pooled: propTotal - propActive,
+        total: propTotal
       }
     };
   }
@@ -4370,12 +4877,42 @@ var LevelPoolManager = class {
     this.imagesDir = poolConfig.imagesDir;
     this.enemySpeedScale = poolConfig.enemySpeedScale ?? 1;
     this.preloaded = false;
-    this.characters = new CharacterPool(scene, assets, poolConfig);
-    this.projectiles = new ProjectilePool(scene, poolConfig, options);
-    this.environment = new EnvironmentPool(poolConfig);
+    this.sfxController = options.sfxController || null;
+    this.levelRoot = new THREE10.Group();
+    this.levelRoot.name = `PoolRoot_L${this.levelNumber}_${this.deviceType}`;
+    this.characterRoot = new THREE10.Group();
+    this.characterRoot.name = `CharacterPoolRoot_L${this.levelNumber}_${this.deviceType}`;
+    this.projectileRoot = new THREE10.Group();
+    this.projectileRoot.name = `ProjectilePoolRoot_L${this.levelNumber}_${this.deviceType}`;
+    this.environmentRoot = new THREE10.Group();
+    this.environmentRoot.name = `EnvironmentPoolRoot_L${this.levelNumber}_${this.deviceType}`;
+    this.levelRoot.add(this.characterRoot, this.projectileRoot, this.environmentRoot);
+    this.scene.add(this.levelRoot);
+    this.characters = new CharacterPool(this.characterRoot, assets, poolConfig, {
+      sfxController: this.sfxController
+    });
+    this.projectiles = new ProjectilePool(this.projectileRoot, poolConfig, {
+      ...options,
+      sfxController: this.sfxController
+    });
+    this.environment = new EnvironmentPool(poolConfig, {
+      sfxController: this.sfxController
+    });
   }
   get activeEnemies() {
     return this.characters.active;
+  }
+  setSfxController(sfxController) {
+    this.sfxController = sfxController || null;
+    this.characters.setSfxController(this.sfxController);
+    this.projectiles.setSfxController(this.sfxController);
+    this.environment.setSfxController(this.sfxController);
+  }
+  setLevelActive(isActive) {
+    this.levelRoot.visible = Boolean(isActive);
+    if (!isActive) {
+      this.releaseAll();
+    }
   }
   preload() {
     if (this.preloaded) return;
@@ -4401,8 +4938,8 @@ var LevelPoolManager = class {
   detachEnemyForDeflection(enemy) {
     this.characters.detachForDeflection(enemy);
   }
-  updateEnemy(enemy, dt, ctx) {
-    return this.characters.update(enemy, dt, ctx);
+  updateEnemy(enemy, dt, ctx, frustum = null) {
+    return this.characters.update(enemy, dt, ctx, frustum);
   }
   releaseAllEnemies() {
     this.characters.releaseAll();
@@ -4448,8 +4985,8 @@ var LevelPoolManager = class {
   releaseEmpWaveMesh(group) {
     this.projectiles.releaseEmpWaveMesh(group);
   }
-  isProjectileOutOfView(pos, bounds) {
-    return this.projectiles.isOutOfView(pos, bounds);
+  isProjectileOutOfView(pos, bounds, frustum = null, radius = 2) {
+    return this.projectiles.isOutOfView(pos, bounds, frustum, radius);
   }
   // Release everything in this level's pools (characters + environment)
   releaseAll() {
@@ -4468,6 +5005,7 @@ var LevelPoolManager = class {
       deviceType: this.deviceType,
       poolFile: this.poolFile,
       imagesDir: this.imagesDir,
+      separatePools: true,
       characters,
       projectiles,
       environment,
@@ -4476,6 +5014,8 @@ var LevelPoolManager = class {
         active: characters.active,
         pooled: characters.pooled,
         total: characters.total,
+        sfxActive: characters.sfxActive,
+        sfxMuted: characters.sfxMuted,
         byKind: characters.byKind
       },
       particles: projectiles.particles,
@@ -4499,6 +5039,10 @@ var POOL_CONFIG = {
   "deviceType": "desktop",
   "poolFile": "pools/pool_level1_desktop.js",
   "imagesDir": "images_level1_desktop",
+  "separatePools": true,
+  "fovCullingEnabled": true,
+  "sfxCycleOnPool": true,
+  "vfxCycleOnPool": true,
   "enemySpeedScale": 1,
   "characterCounts": {
     "sentinel": 12,
@@ -4508,20 +5052,21 @@ var POOL_CONFIG = {
     "sector_boss": 2
   },
   "projectileCounts": {
-    "playerBolt": 28,
-    "parryBolt": 12,
-    "enemyBolt": 36,
-    "enemyRing": 16,
-    "parryTimingRing": 24,
-    "superCyanBeam": 8,
-    "particle": 160,
-    "hexParticle": 72,
-    "empWave": 3
+    "playerBolt": 128,
+    "parryBolt": 40,
+    "enemyBolt": 80,
+    "enemyRing": 36,
+    "parryTimingRing": 48,
+    "superCyanBeam": 16,
+    "particle": 280,
+    "hexParticle": 96,
+    "empWave": 6
   },
   "environmentCounts": {
     "activeSegmentCount": 9,
     "segmentPoolPerType": 3,
-    "laserArrayPoolPerPattern": 2
+    "laserArrayPoolPerPattern": 2,
+    "environmentProps": 6
   },
   "projectilePalette": {
     "playerBolt": 61695,
@@ -5622,8 +6167,9 @@ var MegastructureSkyline = class {
   knotY = new Float32Array(CURVE_KNOTS);
   scratchFrame = createCurveFrame();
   dummy = new THREE13.Object3D();
-  constructor() {
+  constructor(deviceType = "desktop") {
     const rand = createSeededRandom(1447185735);
+    const isMobileLike = deviceType === "mobile" || deviceType === "ar";
     const countA = [];
     const countB = [];
     const addTowerBand = (perSide, layer, parallax, minLat, maxLat, minW, maxW, minH, maxH, minBaseY, maxBaseY) => {
@@ -5654,7 +6200,12 @@ var MegastructureSkyline = class {
             width,
             height,
             depth,
-            rotY
+            rotY,
+            active: true,
+            inPool: false,
+            movementEnabled: true,
+            sfxEnabled: true,
+            sfxOwnerId: `env_megastructure_${deviceType}_${towerIdx}`
           });
           const primaryMagenta = rand() < 0.44 ? 1 : 0;
           const secondaryMagenta = primaryMagenta > 0.5 ? 0 : 1;
@@ -5732,8 +6283,8 @@ var MegastructureSkyline = class {
         }
       }
     };
-    addTowerBand(20, 0, 0.4, 27, 56, 7.5, 15.5, 58, 112, -46, -28);
-    addTowerBand(16, 1, 0.18, 62, 126, 16, 32, 108, 182, -74, -48);
+    addTowerBand(isMobileLike ? 10 : 20, 0, 0.4, 27, 56, 7.5, 15.5, 58, 112, -46, -28);
+    addTowerBand(isMobileLike ? 8 : 16, 1, 0.18, 62, 126, 16, 32, 108, 182, -74, -48);
     const geoA = createSteppedSpireGeometry();
     const geoB = createTwinFinArcologyGeometry();
     this.spireMat = createObsidianSpireMaterial();
@@ -5780,9 +6331,10 @@ var MegastructureSkyline = class {
     return this.knotY[idx] + (this.knotY[idx + 1] - this.knotY[idx]) * t;
   }
   /**
-   * Advances parallax depth recycling and updates all instanced megastructure & beacon matrices.
+   * Advances parallax depth recycling, culls out-of-FOV towers/beacons into the parked state (y = -10000),
+   * toggles their EnvironmentPool active/SFX state, and updates all instanced matrices.
    */
-  update(dt, elapsed, travelS, trenchSpeed, surgeIntensity, curve) {
+  update(dt, elapsed, travelS, trenchSpeed, surgeIntensity, curve, frustum, envPool) {
     this.beaconMat.uniforms.uTime.value = elapsed;
     this.beaconMat.uniforms.uSurge.value = surgeIntensity;
     this.sampleCurveCenterline(travelS, curve);
@@ -5797,9 +6349,19 @@ var MegastructureSkyline = class {
       const distAhead = Math.max(0, -t.z);
       const cx = this.evalCenterX(distAhead);
       const cy = this.evalCenterY(distAhead);
-      this.dummy.position.set(cx + t.side * t.lateralOffset, cy + t.baseY, t.z);
-      this.dummy.rotation.set(0, t.rotY, 0);
-      this.dummy.scale.set(t.width, t.height, t.depth);
+      const worldX = cx + t.side * t.lateralOffset;
+      const worldY = cy + t.baseY + t.height * 0.5;
+      const boundRadius = Math.max(t.width, t.height * 0.65, t.depth);
+      const inFov = envPool?.syncInstancedEnvState ? envPool.syncInstancedEnvState(t, worldX, worldY, t.z, boundRadius, frustum, 260) : t.z < 18 && t.z > -255;
+      if (!inFov) {
+        this.dummy.position.set(0, -1e4, 0);
+        this.dummy.rotation.set(0, 0, 0);
+        this.dummy.scale.set(0, 0, 0);
+      } else {
+        this.dummy.position.set(worldX, cy + t.baseY, t.z);
+        this.dummy.rotation.set(0, t.rotY, 0);
+        this.dummy.scale.set(t.width, t.height, t.depth);
+      }
       this.dummy.updateMatrix();
       if (t.archetype === 0) {
         this.spireMeshA.setMatrixAt(t.instanceIndex, this.dummy.matrix);
@@ -5810,6 +6372,14 @@ var MegastructureSkyline = class {
     for (let i = 0; i < this.beacons.length; i++) {
       const b = this.beacons[i];
       const t = this.towers[b.towerIndex];
+      if (!t.active || t.inPool) {
+        this.dummy.position.set(0, -1e4, 0);
+        this.dummy.rotation.set(0, 0, 0);
+        this.dummy.scale.set(0, 0, 0);
+        this.dummy.updateMatrix();
+        this.beaconMesh.setMatrixAt(i, this.dummy.matrix);
+        continue;
+      }
       const distAhead = Math.max(0, -t.z);
       const cx = this.evalCenterX(distAhead);
       const cy = this.evalCenterY(distAhead);
@@ -5947,7 +6517,7 @@ ${fragLogic}`
     );
   };
 }
-function createSharedTrenchMaterials(assets) {
+function createSharedTrenchMaterials(assets, mobileFastMode = false) {
   const empUniforms = {
     uEmpWaveDist: { value: -100 },
     uEmpWaveStrength: { value: 0 },
@@ -5955,7 +6525,14 @@ function createSharedTrenchMaterials(assets) {
     uEmpTime: { value: 0 },
     uBeatPulse: { value: 0 }
   };
-  const floorMat = new THREE14.MeshPhysicalMaterial({
+  const floorMat = mobileFastMode ? new THREE14.MeshStandardMaterial({
+    map: assets.trenchFloorMap,
+    metalness: 0.52,
+    roughness: 0.34,
+    color: new THREE14.Color(7179960),
+    emissive: new THREE14.Color(793917),
+    emissiveIntensity: 0.42
+  }) : new THREE14.MeshPhysicalMaterial({
     map: assets.trenchFloorMap,
     normalMap: assets.trenchFloorNormal,
     roughnessMap: assets.trenchFloorRoughness,
@@ -5970,8 +6547,8 @@ function createSharedTrenchMaterials(assets) {
   });
   const wallMat = new THREE14.MeshStandardMaterial({
     map: assets.trenchWallMap,
-    normalMap: assets.trenchWallNormal,
-    roughnessMap: assets.trenchWallRoughness,
+    normalMap: mobileFastMode ? null : assets.trenchWallNormal,
+    roughnessMap: mobileFastMode ? null : assets.trenchWallRoughness,
     metalness: 0.48,
     roughness: 0.42,
     color: new THREE14.Color(11060456),
@@ -5980,8 +6557,8 @@ function createSharedTrenchMaterials(assets) {
   });
   const wallDoubleMat = new THREE14.MeshStandardMaterial({
     map: assets.trenchWallMap,
-    normalMap: assets.trenchWallNormal,
-    roughnessMap: assets.trenchWallRoughness,
+    normalMap: mobileFastMode ? null : assets.trenchWallNormal,
+    roughnessMap: mobileFastMode ? null : assets.trenchWallRoughness,
     metalness: 0.48,
     roughness: 0.42,
     color: new THREE14.Color(10336734),
@@ -5991,8 +6568,8 @@ function createSharedTrenchMaterials(assets) {
   });
   const darkArmorMat = new THREE14.MeshStandardMaterial({
     map: assets.hullMetalMap,
-    normalMap: assets.hullMetalNormal,
-    roughnessMap: assets.hullMetalRoughness,
+    normalMap: mobileFastMode ? null : assets.hullMetalNormal,
+    roughnessMap: mobileFastMode ? null : assets.hullMetalRoughness,
     color: new THREE14.Color(5400724),
     metalness: 0.45,
     roughness: 0.36,
@@ -6001,8 +6578,8 @@ function createSharedTrenchMaterials(assets) {
   });
   const monolithMat = new THREE14.MeshStandardMaterial({
     map: assets.hullMetalMap,
-    normalMap: assets.hullMetalNormal,
-    roughnessMap: assets.hullMetalRoughness,
+    normalMap: mobileFastMode ? null : assets.hullMetalNormal,
+    roughnessMap: mobileFastMode ? null : assets.hullMetalRoughness,
     color: new THREE14.Color(4149884),
     metalness: 0.48,
     roughness: 0.34,
@@ -6050,7 +6627,8 @@ function createSharedTrenchMaterials(assets) {
     cyanNeonMat,
     magentaNeonMat,
     amberNeonMat,
-    empUniforms
+    empUniforms,
+    mobileFastMode
   };
 }
 var IDENTITY_QUAT = new THREE14.Quaternion();
@@ -6070,8 +6648,10 @@ var ModularTrenchSegment = class {
   tmpUp = new THREE14.Vector3();
   tmpFwd = new THREE14.Vector3();
   tmpQuat = new THREE14.Quaternion();
+  mobileFastMode;
   constructor(type, mats) {
     this.type = type;
+    this.mobileFastMode = Boolean(mats.mobileFastMode);
     for (let i = 0; i <= SEG_SLICES; i++) {
       this.sliceSamples.push({
         relPos: new THREE14.Vector3(),
@@ -6152,7 +6732,7 @@ var ModularTrenchSegment = class {
     geo.setAttribute("uv", new THREE14.BufferAttribute(uvs, 2));
     geo.setIndex(indices);
     const mesh = new THREE14.Mesh(geo, material);
-    mesh.receiveShadow = receiveShadow;
+    mesh.receiveShadow = receiveShadow && !this.mobileFastMode;
     mesh.frustumCulled = false;
     this.group.add(mesh);
     this.lofted.push({ mesh, geo, profilePts, slices });
@@ -7004,10 +7584,20 @@ var TrenchEnvironment = class {
   hazePlanes = [];
   hazeMat;
   planarReflector = null;
-  warpStreaksGroup = new THREE15.Group();
+  warpStreaksMesh;
   warpStreaksMat;
+  warpStreakPositions;
+  warpStreakCount;
+  warpStreakDummy = new THREE15.Object3D();
   isDesktopQuality;
+  isMobileFastMode;
+  deviceType;
   mats;
+  // Pooled scene/environment asset wrappers registered in EnvironmentPool (separate from enemies & projectiles)
+  wormholeProp;
+  warpStreaksProp;
+  megastructuresProp;
+  starFieldProp;
   envPool = null;
   registeredPools = /* @__PURE__ */ new WeakSet();
   activeSegments = [];
@@ -7041,13 +7631,15 @@ var TrenchEnvironment = class {
   wormholeFrame = createCurveFrame();
   wormholeQuat = new THREE15.Quaternion();
   constructor(assets, options) {
-    this.mats = createSharedTrenchMaterials(assets);
+    this.deviceType = options?.deviceType ?? "desktop";
+    this.isDesktopQuality = this.deviceType === "desktop";
+    this.isMobileFastMode = this.deviceType === "mobile" || this.deviceType === "ar";
+    this.mats = createSharedTrenchMaterials(assets, this.isMobileFastMode);
     this.group.add(this.worldGroup);
-    this.activeSegmentCount = options?.activeSegmentCount ?? 9;
+    this.activeSegmentCount = options?.activeSegmentCount ?? (this.isMobileFastMode ? 6 : 9);
     this.poolPerType = options?.poolPerType ?? 3;
     this.speedScale = options?.speedScale ?? 1;
-    this.isDesktopQuality = (options?.deviceType ?? "desktop") === "desktop";
-    const starCount = 1200;
+    const starCount = this.isMobileFastMode ? 550 : 1200;
     const starPos = new Float32Array(starCount * 3);
     const starCols = new Float32Array(starCount * 3);
     for (let i = 0; i < starCount; i++) {
@@ -7085,7 +7677,7 @@ var TrenchEnvironment = class {
     this.starField = new THREE15.Points(starGeo, starMat);
     this.starField.frustumCulled = false;
     this.group.add(this.starField);
-    this.megastructures = new MegastructureSkyline();
+    this.megastructures = new MegastructureSkyline(this.deviceType);
     this.group.add(this.megastructures.group);
     this.wormholeMat = createWormholeMaterial();
     const portalGeo = new THREE15.PlaneGeometry(26, 26);
@@ -7108,7 +7700,7 @@ var TrenchEnvironment = class {
     this.wormholeLight.position.set(0, 1, 12);
     this.wormholeGroup.add(this.wormholeLight);
     this.volumetricMat = createVolumetricShaftMaterial();
-    const shaftSpecs = [
+    const shaftSpecs = this.isMobileFastMode ? [{ rTop: 5.5, rBot: 17.5, len: 68, z: 34, rotZ: 0 }] : [
       { rTop: 5.5, rBot: 17.5, len: 68, z: 34, rotZ: 0 },
       { rTop: 3.4, rBot: 12, len: 54, z: 27, rotZ: 0.9 }
     ];
@@ -7190,39 +7782,93 @@ var TrenchEnvironment = class {
       this.planarReflector.frustumCulled = false;
       this.group.add(this.planarReflector);
     }
+    this.warpStreakCount = this.isMobileFastMode ? 44 : 84;
     this.warpStreaksMat = new THREE15.MeshBasicMaterial({
-      color: 8452351,
+      color: 16777215,
       transparent: true,
       opacity: 0,
       blending: THREE15.AdditiveBlending,
-      depthWrite: false
+      depthWrite: false,
+      fog: false
     });
     const streakGeo = new THREE15.BoxGeometry(0.08, 0.08, 16);
-    for (let i = 0; i < 84; i++) {
-      const ang = i / 84 * Math.PI * 2 + i % 5 * 0.14;
+    this.warpStreaksMesh = new THREE15.InstancedMesh(
+      streakGeo,
+      this.warpStreaksMat,
+      this.warpStreakCount
+    );
+    this.warpStreaksMesh.frustumCulled = false;
+    this.warpStreakPositions = new Float32Array(this.warpStreakCount * 3);
+    const cyanCol = new THREE15.Color(8452351);
+    const pinkCol = new THREE15.Color(16723632);
+    for (let i = 0; i < this.warpStreakCount; i++) {
+      const ang = i / this.warpStreakCount * Math.PI * 2 + i % 5 * 0.14;
       const rad = 3.2 + i % 7 * 1.35;
-      const m = new THREE15.Mesh(
-        streakGeo,
-        i % 3 === 0 ? new THREE15.MeshBasicMaterial({
-          color: 16723632,
-          transparent: true,
-          opacity: 0,
-          blending: THREE15.AdditiveBlending,
-          depthWrite: false
-        }) : this.warpStreaksMat
-      );
-      m.position.set(Math.cos(ang) * rad, Math.sin(ang) * (rad * 0.72), -10 - i * 1.8 % 115);
-      m.frustumCulled = false;
-      this.warpStreaksGroup.add(m);
+      const sx = Math.cos(ang) * rad;
+      const sy = Math.sin(ang) * (rad * 0.72);
+      const sz = -10 - i * 1.8 % 115;
+      this.warpStreakPositions[i * 3] = sx;
+      this.warpStreakPositions[i * 3 + 1] = sy;
+      this.warpStreakPositions[i * 3 + 2] = sz;
+      this.warpStreakDummy.position.set(sx, sy, sz);
+      this.warpStreakDummy.rotation.set(0, 0, 0);
+      this.warpStreakDummy.scale.set(1, 1, 1);
+      this.warpStreakDummy.updateMatrix();
+      this.warpStreaksMesh.setMatrixAt(i, this.warpStreakDummy.matrix);
+      this.warpStreaksMesh.setColorAt(i, i % 3 === 0 ? pinkCol : cyanCol);
     }
-    this.warpStreaksGroup.visible = false;
-    this.group.add(this.warpStreaksGroup);
+    this.warpStreaksMesh.instanceMatrix.needsUpdate = true;
+    if (this.warpStreaksMesh.instanceColor) {
+      this.warpStreaksMesh.instanceColor.needsUpdate = true;
+    }
+    this.warpStreaksMesh.visible = false;
+    this.group.add(this.warpStreaksMesh);
     this.group.add(this.wormholeGroup);
+    this.wormholeProp = {
+      propKind: "wormhole_portal",
+      group: this.wormholeGroup,
+      active: false,
+      inPool: true,
+      physicsEnabled: false,
+      movementEnabled: false,
+      vfxEnabled: false,
+      sfxEnabled: false
+    };
+    this.warpStreaksProp = {
+      propKind: "warp_streaks",
+      group: this.warpStreaksMesh,
+      active: false,
+      inPool: true,
+      physicsEnabled: false,
+      movementEnabled: false,
+      vfxEnabled: false,
+      sfxEnabled: false
+    };
+    this.megastructuresProp = {
+      propKind: "megastructures_skyline",
+      group: this.megastructures.group,
+      active: false,
+      inPool: true,
+      physicsEnabled: false,
+      movementEnabled: false,
+      vfxEnabled: false,
+      sfxEnabled: false
+    };
+    this.starFieldProp = {
+      propKind: "starfield_dome",
+      group: this.starField,
+      active: false,
+      inPool: true,
+      physicsEnabled: false,
+      movementEnabled: false,
+      vfxEnabled: false,
+      sfxEnabled: false
+    };
     if (options?.environmentPool) {
       this.setEnvironmentPool(options.environmentPool);
     }
     this.syncWorldTransforms(0);
-    this.megastructures.update(0, 0, this.travelS, 0, 0, this.curve);
+    this.megastructures.update(0, 0, this.travelS, 0, 0, this.curve, null, this.envPool);
   }
   /**
    * Binds a level-specific EnvironmentPool to this trench, pre-allocating its modular
@@ -7241,6 +7887,10 @@ var TrenchEnvironment = class {
         const old = this.activeSegments.pop();
         this.envPool.releaseTrenchSegment(old);
       }
+      this.envPool.releaseEnvironmentProp?.(this.wormholeProp);
+      this.envPool.releaseEnvironmentProp?.(this.warpStreaksProp);
+      this.envPool.releaseEnvironmentProp?.(this.megastructuresProp);
+      this.envPool.releaseEnvironmentProp?.(this.starFieldProp);
     }
     this.envPool = envPool;
     if (!this.registeredPools.has(envPool)) {
@@ -7253,8 +7903,19 @@ var TrenchEnvironment = class {
           envPool.registerTrenchSegment(type, seg);
         }
       }
+      envPool.registerEnvironmentProp?.("wormhole_portal", this.wormholeProp);
+      envPool.registerEnvironmentProp?.("warp_streaks", this.warpStreaksProp);
+      envPool.registerEnvironmentProp?.("megastructures_skyline", this.megastructuresProp);
+      envPool.registerEnvironmentProp?.("starfield_dome", this.starFieldProp);
       this.registeredPools.add(envPool);
     }
+    envPool.acquireEnvironmentProp?.("wormhole_portal");
+    envPool.acquireEnvironmentProp?.("megastructures_skyline");
+    envPool.acquireEnvironmentProp?.("starfield_dome");
+    this.megastructures.group.position.set(0, 0, 0);
+    this.starField.position.set(0, 0, 0);
+    this.warpStreaksMesh.position.set(0, POOL_PARK_Y2, 0);
+    this.warpStreaksMesh.visible = false;
     const startS = Math.floor(this.travelS / SEG_LEN) * SEG_LEN - SEG_LEN;
     this.nextSpawnS = startS;
     for (let i = 0; i < this.activeSegmentCount; i++) {
@@ -7392,45 +8053,77 @@ var TrenchEnvironment = class {
       seg.updateAnimatedProps(elapsed);
     }
   }
-  update(dt, elapsed, waveIntensity, beatPulse = 0) {
+  getWormholeSfxOwnerId() {
+    return this.wormholeProp.sfxOwnerId;
+  }
+  getWarpSfxOwnerId() {
+    return this.warpStreaksProp.sfxOwnerId;
+  }
+  update(dt, elapsed, waveIntensity, beatPulse = 0, frustum) {
     this.surgeIntensity = Math.max(0, this.surgeIntensity - dt * 1.4);
-    this.wormholeMat.uniforms.uTime.value = elapsed;
-    this.wormholeMat.uniforms.uSurge.value = this.surgeIntensity + beatPulse * 0.45;
-    this.wormholeLight.intensity = 26 + this.surgeIntensity * 48 + beatPulse * 24 + Math.sin(elapsed * 4.5) * 6;
-    this.volumetricMat.uniforms.uTime.value = elapsed;
-    this.volumetricMat.uniforms.uSurge.value = this.surgeIntensity;
-    this.volumetricMat.uniforms.uBeat.value = beatPulse;
-    this.volumetricShafts.forEach((s, idx) => {
-      s.rotation.z += dt * (idx === 0 ? 0.14 : -0.22);
-    });
-    this.hazeMat.uniforms.uTime.value = elapsed;
-    this.hazeMat.uniforms.uIntensity.value = 0.85 + this.surgeIntensity * 0.6 + beatPulse * 0.35;
+    this.curve.evalViewFrame(this.travelS, WORMHOLE_DIST, this.wormholeFrame);
+    const wormholeInFov = this.envPool?.syncPropVisibilityWithFov ? this.envPool.syncPropVisibilityWithFov(
+      this.wormholeProp,
+      this.wormholeFrame.pos,
+      36,
+      frustum ?? null,
+      WORMHOLE_DIST + 80
+    ) : true;
+    if (wormholeInFov) {
+      this.wormholeMat.uniforms.uTime.value = elapsed;
+      this.wormholeMat.uniforms.uSurge.value = this.surgeIntensity + beatPulse * 0.45;
+      this.wormholeLight.intensity = 26 + this.surgeIntensity * 48 + beatPulse * 24 + Math.sin(elapsed * 4.5) * 6;
+      this.volumetricMat.uniforms.uTime.value = elapsed;
+      this.volumetricMat.uniforms.uSurge.value = this.surgeIntensity;
+      this.volumetricMat.uniforms.uBeat.value = beatPulse;
+      this.volumetricShafts.forEach((s, idx) => {
+        s.rotation.z += dt * (idx === 0 ? 0.14 : -0.22);
+      });
+      this.hazeMat.uniforms.uTime.value = elapsed;
+      this.hazeMat.uniforms.uIntensity.value = 0.85 + this.surgeIntensity * 0.6 + beatPulse * 0.35;
+      this.wormholeRings.forEach((ring, idx) => {
+        const dir = idx % 2 === 0 ? 1 : -1;
+        ring.rotation.z += dt * (0.45 + idx * 0.25) * dir;
+        ring.rotation.x = Math.sin(elapsed * 0.9 + idx) * 0.18;
+        const s = 1 + this.surgeIntensity * 0.12;
+        ring.scale.setScalar(s);
+      });
+    } else {
+      this.wormholeLight.intensity = 0;
+    }
     this.mats.empUniforms.uBeatPulse.value = beatPulse;
-    this.wormholeRings.forEach((ring, idx) => {
-      const dir = idx % 2 === 0 ? 1 : -1;
-      ring.rotation.z += dt * (0.45 + idx * 0.25) * dir;
-      ring.rotation.x = Math.sin(elapsed * 0.9 + idx) * 0.18;
-      const s = 1 + this.surgeIntensity * 0.12;
-      ring.scale.setScalar(s);
-    });
     this.warpIntensity = Math.max(0, this.warpIntensity - dt * 0.72);
     const warpMult = 1 + this.warpIntensity * 2.8;
     const speed = (19 + waveIntensity * 8.5) * this.speedScale * warpMult;
     this.travelS += dt * speed;
     if (this.warpIntensity > 0.02) {
-      this.warpStreaksGroup.visible = true;
+      if (this.warpStreaksProp.inPool) {
+        this.envPool?.acquireEnvironmentProp?.("warp_streaks");
+        this.warpStreaksMesh.position.set(0, 0, 0);
+      }
+      this.warpStreaksMesh.visible = true;
       const op = Math.min(0.88, this.warpIntensity * 1.15);
       this.warpStreaksMat.opacity = op;
-      for (const child of this.warpStreaksGroup.children) {
-        const m = child;
-        m.position.z += dt * (110 + this.warpIntensity * 140);
-        if (m.position.z > 8) m.position.z -= 122;
-        if (m.material !== this.warpStreaksMat) {
-          m.material.opacity = op * 0.85;
-        }
+      const dz = dt * (110 + this.warpIntensity * 140);
+      for (let i = 0; i < this.warpStreakCount; i++) {
+        const i3 = i * 3;
+        let sz = this.warpStreakPositions[i3 + 2] + dz;
+        if (sz > 8) sz -= 122;
+        this.warpStreakPositions[i3 + 2] = sz;
+        this.warpStreakDummy.position.set(
+          this.warpStreakPositions[i3],
+          this.warpStreakPositions[i3 + 1],
+          sz
+        );
+        this.warpStreakDummy.scale.set(1, 1, 1);
+        this.warpStreakDummy.updateMatrix();
+        this.warpStreaksMesh.setMatrixAt(i, this.warpStreakDummy.matrix);
       }
-    } else if (this.warpStreaksGroup.visible) {
-      this.warpStreaksGroup.visible = false;
+      this.warpStreaksMesh.instanceMatrix.needsUpdate = true;
+    } else if (!this.warpStreaksProp.inPool || this.warpStreaksMesh.visible) {
+      this.warpStreaksMat.opacity = 0;
+      this.envPool?.releaseEnvironmentProp?.(this.warpStreaksProp);
+      this.warpStreaksMesh.visible = false;
     }
     while (this.activeSegments.length > 0 && this.activeSegments[0].sEnd < this.travelS - SEG_LEN * 0.85) {
       const old = this.activeSegments.shift();
@@ -7438,7 +8131,16 @@ var TrenchEnvironment = class {
       this.spawnNextSegment();
     }
     this.syncWorldTransforms(elapsed);
-    this.megastructures.update(dt, elapsed, this.travelS, speed, this.surgeIntensity, this.curve);
+    this.megastructures.update(
+      dt,
+      elapsed,
+      this.travelS,
+      speed,
+      this.surgeIntensity,
+      this.curve,
+      frustum ?? null,
+      this.envPool
+    );
     const beat = 0.5 + 0.5 * Math.sin(elapsed * Math.PI * 2 * 2.3);
     this.mats.cyanNeonMat.emissiveIntensity = 1.15 + beat * 0.45 + this.surgeIntensity * 0.7;
     this.mats.magentaNeonMat.emissiveIntensity = 1.2 + (1 - beat) * 0.45 + this.surgeIntensity * 0.75;
@@ -8172,6 +8874,8 @@ var LaserArraySystem = class {
       inPool: true,
       physicsEnabled: false,
       movementEnabled: false,
+      vfxEnabled: false,
+      sfxEnabled: false,
       sweepCarriage,
       sweepX: 0,
       beamPulseGroups,
@@ -8312,6 +9016,14 @@ var LaserArraySystem = class {
       arr.scannerBeamGroup.visible = false;
     }
   }
+  isOutOfView(arr, frustum) {
+    if (arr.dist < -6) return true;
+    if (arr.dist > 165) return true;
+    if (frustum && arr.dist < 6 && this.envPool?.isPositionInFov) {
+      return !this.envPool.isPositionInFov(arr.group.position, 10.5, frustum, 165);
+    }
+    return false;
+  }
   /**
    * Animates shared emitter beacons, laser shimmer, sweeping carriages,
    * cracked cyan-core pulses, hex-grid implosions, and sweeping scanner beams.
@@ -8329,6 +9041,7 @@ var LaserArraySystem = class {
     this.scannerOuterMat.opacity = 0.24 + 0.1 * Math.sin(elapsed * 22);
     this.coreCrystalMat.emissiveIntensity = 2.6 + 0.9 * Math.sin(elapsed * 9);
     for (const arr of arrays) {
+      if (!arr.active || arr.inPool || !arr.movementEnabled) continue;
       if (arr.pattern === "sweep" && arr.sweepCarriage) {
         const oscX = Math.sin(elapsed * 1.9 + arr.phase) * 3.8;
         arr.sweepX = oscX;
@@ -9770,30 +10483,31 @@ function setTouchGamepadControls(_playing) {
 
 // src/trails.ts
 import * as THREE18 from "three";
-var MAX_TRAIL_PARTICLES = 1400;
+var DEFAULT_MAX_TRAIL_PARTICLES = 1400;
 var NeonTrailSystem = class {
   points;
+  maxParticles;
   geometry;
   material;
   // GPU attribute buffers
-  positions = new Float32Array(MAX_TRAIL_PARTICLES * 3);
-  colors = new Float32Array(MAX_TRAIL_PARTICLES * 3);
-  sizes = new Float32Array(MAX_TRAIL_PARTICLES);
-  alphas = new Float32Array(MAX_TRAIL_PARTICLES);
+  positions;
+  colors;
+  sizes;
+  alphas;
   // CPU simulation ring buffer
-  velX = new Float32Array(MAX_TRAIL_PARTICLES);
-  velY = new Float32Array(MAX_TRAIL_PARTICLES);
-  velZ = new Float32Array(MAX_TRAIL_PARTICLES);
-  age = new Float32Array(MAX_TRAIL_PARTICLES);
-  maxLife = new Float32Array(MAX_TRAIL_PARTICLES);
-  startSize = new Float32Array(MAX_TRAIL_PARTICLES);
-  startR = new Float32Array(MAX_TRAIL_PARTICLES);
-  startG = new Float32Array(MAX_TRAIL_PARTICLES);
-  startB = new Float32Array(MAX_TRAIL_PARTICLES);
-  endR = new Float32Array(MAX_TRAIL_PARTICLES);
-  endG = new Float32Array(MAX_TRAIL_PARTICLES);
-  endB = new Float32Array(MAX_TRAIL_PARTICLES);
-  alive = new Uint8Array(MAX_TRAIL_PARTICLES);
+  velX;
+  velY;
+  velZ;
+  age;
+  maxLife;
+  startSize;
+  startR;
+  startG;
+  startB;
+  endR;
+  endG;
+  endB;
+  alive;
   writeCursor = 0;
   _activeCount = 0;
   tempDir = new THREE18.Vector3();
@@ -9801,7 +10515,26 @@ var NeonTrailSystem = class {
   colAttr;
   sizeAttr;
   alphaAttr;
-  constructor() {
+  constructor(maxParticles = DEFAULT_MAX_TRAIL_PARTICLES) {
+    this.maxParticles = Math.max(128, Math.floor(maxParticles));
+    const n = this.maxParticles;
+    this.positions = new Float32Array(n * 3);
+    this.colors = new Float32Array(n * 3);
+    this.sizes = new Float32Array(n);
+    this.alphas = new Float32Array(n);
+    this.velX = new Float32Array(n);
+    this.velY = new Float32Array(n);
+    this.velZ = new Float32Array(n);
+    this.age = new Float32Array(n);
+    this.maxLife = new Float32Array(n);
+    this.startSize = new Float32Array(n);
+    this.startR = new Float32Array(n);
+    this.startG = new Float32Array(n);
+    this.startB = new Float32Array(n);
+    this.endR = new Float32Array(n);
+    this.endG = new Float32Array(n);
+    this.endB = new Float32Array(n);
+    this.alive = new Uint8Array(n);
     this.geometry = new THREE18.BufferGeometry();
     this.posAttr = new THREE18.BufferAttribute(this.positions, 3);
     this.colAttr = new THREE18.BufferAttribute(this.colors, 3);
@@ -9968,7 +10701,7 @@ var NeonTrailSystem = class {
   }
   spawnOne(x, y, z, vx, vy, vz, life, size, sr, sg, sb, er, eg, eb) {
     const idx = this.writeCursor;
-    this.writeCursor = (this.writeCursor + 1) % MAX_TRAIL_PARTICLES;
+    this.writeCursor = (this.writeCursor + 1) % this.maxParticles;
     if (this.alive[idx] === 0) {
       this._activeCount++;
     }
@@ -9999,7 +10732,7 @@ var NeonTrailSystem = class {
     if (this._activeCount === 0) return;
     const drag = Math.exp(-3.2 * dt);
     let active = 0;
-    for (let i = 0; i < MAX_TRAIL_PARTICLES; i++) {
+    for (let i = 0; i < this.maxParticles; i++) {
       if (this.alive[i] === 0) continue;
       const nextAge = this.age[i] + dt;
       const life = this.maxLife[i];
@@ -10064,7 +10797,18 @@ var TwinRailgunRig = class {
   targetQuat = new THREE19.Quaternion();
   lookMatrix = new THREE19.Matrix4();
   upVec = new THREE19.Vector3(0, 1, 0);
+  aimTargetCam = new THREE19.Vector3();
+  muzzleScratchA = new THREE19.Vector3();
+  muzzleScratchB = new THREE19.Vector3();
+  muzzleOutSingle = [];
+  muzzleOutTwin = [];
+  fireResult = {
+    muzzles: [],
+    firedSide: -1
+  };
   constructor() {
+    this.muzzleOutSingle = [this.muzzleScratchA];
+    this.muzzleOutTwin = [this.muzzleScratchA, this.muzzleScratchB];
     this.left = this.buildRailgun(-1);
     this.right = this.buildRailgun(1);
     this.root.add(this.left.gimbalMount);
@@ -10227,29 +10971,33 @@ var TwinRailgunRig = class {
   }
   /**
    * Fires next alternating barrel (or twin-linked at high Overclock tiers) and returns muzzle world positions.
+   * Zero per-shot heap allocations for lag-free rapid fire.
    */
   triggerFire(twinLinked, camera) {
-    camera.updateMatrixWorld(true);
-    const muzzles = [];
+    camera.updateMatrixWorld();
     const primary = this.activeBarrel === 0 ? this.left : this.right;
     this.activeBarrel = this.activeBarrel === 0 ? 1 : 0;
-    const triggerOne = (gun) => {
-      gun.recoilOffset = 0.145;
-      gun.muzzleTimer = 0.048;
-      gun.muzzleFlash.visible = true;
-      gun.muzzleFlash.rotation.z = Math.random() * Math.PI;
-      const wp = new THREE19.Vector3();
-      gun.muzzlePoint.getWorldPosition(wp);
-      muzzles.push(wp);
-    };
-    triggerOne(primary);
+    primary.recoilOffset = 0.145;
+    primary.muzzleTimer = 0.048;
+    primary.muzzleFlash.visible = true;
+    primary.muzzleFlash.rotation.z = Math.random() * Math.PI;
+    primary.muzzlePoint.getWorldPosition(this.muzzleScratchA);
     if (twinLinked) {
-      triggerOne(primary === this.left ? this.right : this.left);
+      const secondary = primary === this.left ? this.right : this.left;
+      secondary.recoilOffset = 0.145;
+      secondary.muzzleTimer = 0.048;
+      secondary.muzzleFlash.visible = true;
+      secondary.muzzleFlash.rotation.z = Math.random() * Math.PI;
+      secondary.muzzlePoint.getWorldPosition(this.muzzleScratchB);
+      this.fireResult.muzzles = this.muzzleOutTwin;
+    } else {
+      this.fireResult.muzzles = this.muzzleOutSingle;
     }
     this.heat = Math.min(1, this.heat + (twinLinked ? 0.095 : 0.068));
     this.muzzleLight.intensity = twinLinked ? 5.2 : 3.6;
     this.muzzleLight.position.set(primary.side * 0.55, -0.32, -1.25);
-    return { muzzles, firedSide: primary.side };
+    this.fireResult.firedSide = primary.side;
+    return this.fireResult;
   }
   update(dt, elapsed, aimNormX, aimNormY, wantsFire, overclockTier, beatPulse = 0) {
     const coolRate = wantsFire ? 0.14 : 0.42;
@@ -10259,7 +11007,7 @@ var TwinRailgunRig = class {
     } else {
       this.tmpColor.copy(this.midColor).lerp(this.hotColor, (this.heat - 0.5) * 2);
     }
-    const aimTargetCam = new THREE19.Vector3(aimNormX * 8.5, aimNormY * 5.2, -18);
+    this.aimTargetCam.set(aimNormX * 8.5, aimNormY * 5.2, -18);
     const swivelLerp = 1 - Math.exp(-18 * dt);
     const guns = [this.left, this.right];
     for (const gun of guns) {
@@ -10269,7 +11017,7 @@ var TwinRailgunRig = class {
       gun.pistonMesh.position.z = -0.24 - gun.recoilOffset * 0.55;
       gun.gimbalMount.position.x = gun.side * 0.62 + aimNormX * 0.06;
       gun.gimbalMount.position.y = -0.44 + aimNormY * 0.045 + Math.sin(elapsed * 2.6 + gun.side) * 6e-3;
-      this.lookMatrix.lookAt(gun.gimbalMount.position, aimTargetCam, this.upVec);
+      this.lookMatrix.lookAt(gun.gimbalMount.position, this.aimTargetCam, this.upVec);
       this.targetQuat.setFromRotationMatrix(this.lookMatrix);
       gun.barrelGroup.quaternion.slerp(this.targetQuat, swivelLerp);
       if (gun.muzzleTimer > 0) {
@@ -10656,18 +11404,30 @@ var VectorBreachGame = class {
   aimAssistEnabled = true;
   aimSensitivity = 1;
   lockedTargetId = null;
-  // Game Entities (enemies, bolts, particles, and EMP waves managed by js/pool_0.js)
+  // Game Entities (enemies, bolts, particles, and EMP waves managed by dedicated separate pools)
   nextEntityId = 1;
   bolts = [];
+  freeBoltRecords = [];
   superBeams = [];
   laserArrays = [];
   lastLaserPattern = null;
   particles = [];
+  freeParticleRecords = [];
   hexParticles = [];
   empWaves = [];
   combatLightPool = [];
   shatter;
-  trails = new NeonTrailSystem();
+  trails;
+  useDirectMobileRender = false;
+  hudSyncAccum = 0;
+  hudDirty = true;
+  cameraFrustum = new THREE22.Frustum();
+  projScreenMatrix = new THREE22.Matrix4();
+  boltBounds = {
+    wormholeDist: WORMHOLE_DIST,
+    trenchHalfW: TRENCH_HALF_W,
+    trenchHalfH: TRENCH_HALF_H
+  };
   tempTailWorld = new THREE22.Vector3();
   scratchFrame = createCurveFrame();
   scratchQuat = new THREE22.Quaternion();
@@ -10688,6 +11448,19 @@ var VectorBreachGame = class {
   scratchBasisFwd = new THREE22.Vector3();
   scratchTowardCam = new THREE22.Vector3();
   scratchMidpoint = new THREE22.Vector3();
+  scratchAimNdc = new THREE22.Vector2();
+  scratchTargetPoint = new THREE22.Vector3();
+  scratchToEnemy = new THREE22.Vector3();
+  scratchClosestOnRay = new THREE22.Vector3();
+  scratchBaseDir = new THREE22.Vector3();
+  scratchFireDir = new THREE22.Vector3();
+  scratchUpAxis = new THREE22.Vector3(0, 1, 0);
+  scratchStartPos = new THREE22.Vector3();
+  scratchPlayerTarget = new THREE22.Vector3();
+  scratchProjVec = new THREE22.Vector3();
+  scratchDesiredVel = new THREE22.Vector3();
+  scratchReticleDir = new THREE22.Vector3();
+  scratchOffsetVec = new THREE22.Vector3();
   torpedoCoreColor = new THREE22.Color(16752155);
   torpedoTailColor = new THREE22.Color(16716920);
   enemyBoltCoreColor = new THREE22.Color(16735462);
@@ -10886,20 +11659,28 @@ var VectorBreachGame = class {
         this.isTouchDevice = true;
       }
     }
+    const isMobileLike = this.deviceType === "mobile" || this.deviceType === "ar";
+    this.useDirectMobileRender = this.deviceType === "mobile";
+    this.audio.setDeviceProfile(this.deviceType);
+    this.trails = new NeonTrailSystem(isMobileLike ? 560 : 1400);
     this.renderer = new THREE22.WebGLRenderer({
       canvas,
-      antialias: true,
+      antialias: !isMobileLike,
       alpha: this.activeTweaks.passthroughAlpha,
       powerPreference: "high-performance"
     });
+    this.renderer.xr.enabled = this.deviceType === "vr" || this.deviceType === "ar";
     this.renderer.setPixelRatio(
       Math.min(window.devicePixelRatio || 1, this.activeTweaks.maxPixelRatio)
     );
     this.renderer.outputColorSpace = THREE22.SRGBColorSpace;
     this.renderer.toneMapping = THREE22.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.08;
-    this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE22.PCFShadowMap;
+    this.renderer.toneMappingExposure = this.useDirectMobileRender ? 1.16 : 1.08;
+    const enableShadows2 = !isMobileLike && this.activeTweaks.shadowMapSize > 0;
+    this.renderer.shadowMap.enabled = enableShadows2;
+    if (enableShadows2) {
+      this.renderer.shadowMap.type = THREE22.PCFShadowMap;
+    }
     this.scene = new THREE22.Scene();
     this.scene.background = this.activeTweaks.passthroughAlpha ? null : new THREE22.Color(329751);
     this.scene.fog = new THREE22.FogExp2(592930, this.activeTweaks.fogDensity);
@@ -10911,12 +11692,14 @@ var VectorBreachGame = class {
     this.scene.add(this.trails.points);
     this.composer = new EffectComposer(this.renderer);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
+    const bloomResScale = this.deviceType === "desktop" ? 1 : 0.5;
     this.bloomPass = new UnrealBloomPass(
-      new THREE22.Vector2(w, h),
+      new THREE22.Vector2(Math.max(1, Math.floor(w * bloomResScale)), Math.max(1, Math.floor(h * bloomResScale))),
       Math.min(this.activeTweaks.bloomStrength, 0.34),
       Math.min(this.activeTweaks.bloomRadius, 0.32),
-      Math.max(this.activeTweaks.bloomThreshold, 0.92)
+      Math.max(this.activeTweaks.bloomThreshold, 0.9)
     );
+    this.bloomPass.enabled = this.activeTweaks.bloomStrength > 0.01;
     this.composer.addPass(this.bloomPass);
     this.glitchPass = new ShaderPass(VisorGlitchShader);
     this.composer.addPass(this.glitchPass);
@@ -10925,17 +11708,19 @@ var VectorBreachGame = class {
     this.scene.add(hemi);
     const dirLight = new THREE22.DirectionalLight(14677759, 2.1);
     dirLight.position.set(6, 18, 12);
-    dirLight.castShadow = true;
-    dirLight.shadow.mapSize.set(
-      this.activeTweaks.shadowMapSize,
-      this.activeTweaks.shadowMapSize
-    );
-    dirLight.shadow.camera.near = 1;
-    dirLight.shadow.camera.far = 120;
-    dirLight.shadow.camera.left = -16;
-    dirLight.shadow.camera.right = 16;
-    dirLight.shadow.camera.top = 16;
-    dirLight.shadow.camera.bottom = -16;
+    dirLight.castShadow = enableShadows2;
+    if (enableShadows2) {
+      dirLight.shadow.mapSize.set(
+        this.activeTweaks.shadowMapSize,
+        this.activeTweaks.shadowMapSize
+      );
+      dirLight.shadow.camera.near = 1;
+      dirLight.shadow.camera.far = 120;
+      dirLight.shadow.camera.left = -16;
+      dirLight.shadow.camera.right = 16;
+      dirLight.shadow.camera.top = 16;
+      dirLight.shadow.camera.bottom = -16;
+    }
     this.scene.add(dirLight);
     const rigLight = new THREE22.PointLight(6745855, 1.8, 10, 1.8);
     rigLight.position.set(0, 0.6, 0.4);
@@ -11023,26 +11808,32 @@ var VectorBreachGame = class {
   }
   async init() {
     this.assets = await loadGameAssets(this.levelConfigs[1]);
+    this.preallocateRecordPools();
     for (const lvl of [1, 2, 3]) {
       const mod = this.poolModules[lvl];
       if (mod && typeof mod.createLevelPool === "function") {
         const lvlPool = mod.createLevelPool(this.scene, this.assets, {
-          createEmpDomeMaterial
+          createEmpDomeMaterial,
+          sfxController: this.audio
         });
         lvlPool.preload();
+        lvlPool.setLevelActive?.(lvl === 1);
         this.levelPools[lvl] = lvlPool;
       }
     }
     if (!this.levelPools[1]) {
       const fallbackPool = pool_level1_desktop_default(this.scene, this.assets, {
-        createEmpDomeMaterial
+        createEmpDomeMaterial,
+        sfxController: this.audio
       });
       fallbackPool.preload();
+      fallbackPool.setLevelActive?.(true);
       this.levelPools[1] = fallbackPool;
       this.levelPools[2] = fallbackPool;
       this.levelPools[3] = fallbackPool;
     }
     this.pool = this.levelPools[1];
+    this.pool.setSfxController?.(this.audio);
     if (typeof window !== "undefined") {
       window.Pool0 = this.pool;
     }
@@ -11055,7 +11846,7 @@ var VectorBreachGame = class {
     });
     this.scene.add(this.trench.group);
     this.initCombatLightPool();
-    this.shatter = new ShatterDebrisSystem(this.scene, this.deviceType === "mobile" ? 28 : 48);
+    this.shatter = new ShatterDebrisSystem(this.scene, this.deviceType === "mobile" ? 24 : 48);
     this.laserArraySystem = new LaserArraySystem(this.scene, this.assets, {
       environmentPool: this.pool.environment,
       poolPerPattern: this.activeTweaks.laserArrayPoolPerPattern
@@ -11066,15 +11857,116 @@ var VectorBreachGame = class {
     this.exposeWindowHandle();
     this.hud.sync(this.buildStateSnapshot());
     this.timer.update();
-    const tick = (now) => {
+    this.renderer.setAnimationLoop((now) => {
       if (this.disposed) return;
       this.timer.update(now);
       const dt = Math.min(this.timer.getDelta(), 0.05);
       this.step(dt);
       this.render();
-      this.rafId = requestAnimationFrame(tick);
+    });
+  }
+  preallocateRecordPools() {
+    const isMobileLike = this.deviceType === "mobile" || this.deviceType === "ar";
+    const boltRecordCap = isMobileLike ? 180 : 240;
+    for (let i = 0; i < boltRecordCap; i++) {
+      this.freeBoltRecords.push({
+        mesh: null,
+        poolKind: "playerBolt",
+        pooledEnemy: null,
+        pos: new THREE22.Vector3(),
+        vel: new THREE22.Vector3(),
+        fromPlayer: true,
+        reflected: false,
+        isTorpedo: false,
+        parryable: false,
+        attackKind: void 0,
+        sourceEnemyId: null,
+        initialDist: 0,
+        inParryWindow: false,
+        timingRingMesh: null,
+        damage: 1,
+        radius: 0.55,
+        life: 0,
+        targetEnemyId: null,
+        nearMissed: false
+      });
+    }
+    const particleRecordCap = isMobileLike ? 240 : 300;
+    for (let i = 0; i < particleRecordCap; i++) {
+      this.freeParticleRecords.push({
+        mesh: null,
+        vel: new THREE22.Vector3(),
+        life: 0,
+        maxLife: 0.3
+      });
+    }
+  }
+  acquireBoltRecord(mesh, poolKind) {
+    const rec = this.freeBoltRecords.pop();
+    if (rec) {
+      rec.mesh = mesh;
+      rec.poolKind = poolKind;
+      rec.pooledEnemy = null;
+      rec.fromPlayer = true;
+      rec.reflected = false;
+      rec.isTorpedo = false;
+      rec.parryable = false;
+      rec.attackKind = void 0;
+      rec.sourceEnemyId = null;
+      rec.initialDist = 0;
+      rec.inParryWindow = false;
+      rec.timingRingMesh = null;
+      rec.damage = 1;
+      rec.radius = 0.55;
+      rec.life = 0;
+      rec.targetEnemyId = null;
+      rec.nearMissed = false;
+      return rec;
+    }
+    return {
+      mesh,
+      poolKind,
+      pooledEnemy: null,
+      pos: new THREE22.Vector3(),
+      vel: new THREE22.Vector3(),
+      fromPlayer: true,
+      reflected: false,
+      isTorpedo: false,
+      parryable: false,
+      attackKind: void 0,
+      sourceEnemyId: null,
+      initialDist: 0,
+      inParryWindow: false,
+      timingRingMesh: null,
+      damage: 1,
+      radius: 0.55,
+      life: 0,
+      targetEnemyId: null,
+      nearMissed: false
     };
-    this.rafId = requestAnimationFrame(tick);
+  }
+  acquireParticleRecord(mesh, maxLife) {
+    const rec = this.freeParticleRecords.pop();
+    if (rec) {
+      rec.mesh = mesh;
+      rec.life = maxLife;
+      rec.maxLife = maxLife;
+      return rec;
+    }
+    return {
+      mesh,
+      vel: new THREE22.Vector3(),
+      life: maxLife,
+      maxLife
+    };
+  }
+  updateCameraFrustum() {
+    this.camera.updateMatrixWorld();
+    this.projScreenMatrix.multiplyMatrices(
+      this.camera.projectionMatrix,
+      this.camera.matrixWorldInverse
+    );
+    this.cameraFrustum.setFromProjectionMatrix(this.projScreenMatrix);
   }
   setupViewModels() {
     this.camera.add(this.viewModelRig);
@@ -11170,8 +12062,12 @@ var VectorBreachGame = class {
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h, false);
     this.composer.setSize(w, h);
-    this.bloomPass.resolution.set(w, h);
-    this.trails.setPixelRatio(window.devicePixelRatio || 1);
+    const bloomResScale = this.deviceType === "desktop" ? 1 : 0.5;
+    this.bloomPass.resolution.set(
+      Math.max(1, Math.floor(w * bloomResScale)),
+      Math.max(1, Math.floor(h * bloomResScale))
+    );
+    this.trails.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.activeTweaks.maxPixelRatio));
     this.snapAimToGrid();
   };
   snapAimToGrid() {
@@ -11243,7 +12139,7 @@ var VectorBreachGame = class {
     let bestDist = this.isTouchDevice ? 0.19 : 0.11;
     let bestNx = this.aimNormX;
     let bestNy = this.aimNormY;
-    const proj = new THREE22.Vector3();
+    const proj = this.scratchProjVec;
     for (const e of this.enemies) {
       if (!this.isEnemyHittable(e)) continue;
       proj.copy(e.mesh.position).project(this.camera);
@@ -11928,14 +12824,18 @@ var VectorBreachGame = class {
       this.camera.updateProjectionMatrix();
       this.bloomPass.strength = Math.min(this.activeTweaks.bloomStrength, 0.34);
       this.bloomPass.radius = Math.min(this.activeTweaks.bloomRadius, 0.32);
-      this.bloomPass.threshold = Math.max(this.activeTweaks.bloomThreshold, 0.92);
+      this.bloomPass.threshold = Math.max(this.activeTweaks.bloomThreshold, 0.9);
+      this.bloomPass.enabled = this.activeTweaks.bloomStrength > 0.01;
     }
     this.mobileFullscreen?.applyLevelConfig(cfg?.mobileFullscreen);
     this.applyMobileControlsConfig(cfg?.mobileControls);
     if (nextPool && nextPool !== this.pool) {
       this.clearEntities();
       this.pool?.releaseAll();
+      this.pool?.setLevelActive?.(false);
       this.pool = nextPool;
+      this.pool.setSfxController?.(this.audio);
+      this.pool.setLevelActive?.(true);
       if (typeof window !== "undefined") {
         window.Pool0 = this.pool;
       }
@@ -11962,6 +12862,13 @@ var VectorBreachGame = class {
     } else if (bolt.poolKind !== "deflectedTorpedo") {
       this.pool.releaseBoltMesh(bolt.poolKind, bolt.mesh);
     }
+    bolt.mesh = null;
+    this.freeBoltRecords.push(bolt);
+  }
+  releaseParticle(p) {
+    this.pool.releaseParticleMesh(p.mesh);
+    p.mesh = null;
+    this.freeParticleRecords.push(p);
   }
   clearEntities() {
     if (this.pool) {
@@ -11970,7 +12877,7 @@ var VectorBreachGame = class {
       for (const sb of this.superBeams) this.pool.releaseSuperBeamMesh(sb.mesh);
       this.superBeams.length = 0;
       this.pool.releaseAllEnemies();
-      for (const p of this.particles) this.pool.releaseParticleMesh(p.mesh);
+      for (const p of this.particles) this.releaseParticle(p);
       this.particles.length = 0;
       for (const hp of this.hexParticles) this.pool.releaseHexParticleMesh(hp.mesh);
       this.hexParticles.length = 0;
@@ -11981,10 +12888,10 @@ var VectorBreachGame = class {
       for (const arr of this.laserArrays) this.laserArraySystem.release(arr);
     }
     this.laserArrays.length = 0;
+    this.audio.stopAllPooledSfx();
     this.trench?.setEmpWaveVisual(-100, 0, this.elapsed);
     this.trails.clear();
     this.shatter?.clear();
-    this.levelHologram.hide();
     for (const cl of this.combatLightPool) {
       cl.active = false;
       cl.followBolt = null;
@@ -11992,9 +12899,11 @@ var VectorBreachGame = class {
       cl.light.intensity = 0;
       cl.light.position.set(0, -1e4, 0);
     }
+    this.levelHologram.hide();
+    this.hudDirty = true;
   }
   initCombatLightPool() {
-    const count = this.deviceType === "mobile" ? 4 : 8;
+    const count = this.deviceType === "mobile" || this.deviceType === "ar" ? 0 : 6;
     for (let i = 0; i < count; i++) {
       const light = new THREE22.PointLight(61695, 0, 26, 1.7);
       light.position.set(0, -1e4, 0);
@@ -12118,8 +13027,9 @@ var VectorBreachGame = class {
       this.trench?.triggerWormholeSurge();
     }
     this.spawnTimer = isNewLevel ? 0.85 : 0.35;
-    this.audio.play("wave_spawn", 0.72);
+    this.audio.play("wave_spawn", 0.72, 0.04, 25, 0, 1, this.trench?.getWormholeSfxOwnerId());
     this.audio.pulseWaveSync();
+    this.hudDirty = true;
     this.hud.showBanner(
       `SECTOR 0${this.currentSector}: ${SECTOR_META[this.currentSector].name} // WAVE ${String(waveNum).padStart(2, "0")}`,
       isNewLevel ? "cyan" : "pink",
@@ -12131,7 +13041,7 @@ var VectorBreachGame = class {
     this.warpFovBoost = 22;
     this.cameraShake = Math.max(this.cameraShake, 0.22);
     this.trench?.setSector(sector, true);
-    this.audio.play("thruster_dash", 0.85, 0.04);
+    this.audio.play("thruster_dash", 0.85, 0.04, 25, 0, 1, this.trench?.getWarpSfxOwnerId());
     this.audio.pulseWaveSync();
     this.hud.showBanner(`PORTAL WARP -> SECTOR 0${sector}: ${SECTOR_META[sector].name}`, "cyan", 2.2);
   }
@@ -12271,12 +13181,14 @@ var VectorBreachGame = class {
   triggerEmp() {
     if (this.screen !== "playing" || this.empCooldown > 0.01) return;
     this.empCooldown = this.empMaxCooldown;
-    this.audio.play("emp_shockwave", 0.9);
+    this.hudDirty = true;
     this.cameraShake = Math.max(this.cameraShake, 0.28);
     this.hud.triggerEmpFlash();
     this.triggerHaptic([35, 25, 20]);
     this.hud.showBanner("EMP SHOCKWAVE DISCHARGED", "cyan", 1.45);
     const mesh = this.pool.acquireEmpWaveMesh();
+    const empSfxOwner = mesh.userData?.poolState?.sfxOwnerId;
+    this.audio.play("emp_shockwave", 0.9, 0.03, 25, 0, 1, empSfxOwner);
     const f = this.trench.getViewFrameAtDist(1.5, this.scratchFrame);
     mesh.position.copy(f.pos);
     this.trench.curve.frameToQuaternion(f.right, f.up, f.forward, mesh.quaternion);
@@ -12360,38 +13272,40 @@ var VectorBreachGame = class {
   }
   spawnEmpShatter(pos, count) {
     const colors = [62975, 8978431, 16777215, 2550015];
-    for (let i = 0; i < count; i++) {
+    const scaledCount = Math.max(3, Math.round(count * this.activeTweaks.particleScale));
+    for (let i = 0; i < scaledCount; i++) {
       const mesh = this.pool.acquireParticleMesh(colors[i % colors.length]);
       mesh.position.copy(pos);
       const speed = 10 + Math.random() * 18;
       const theta = Math.random() * Math.PI * 2;
       const phi = Math.acos(2 * Math.random() - 1);
-      const vel = new THREE22.Vector3(
+      const maxLife = 0.28 + Math.random() * 0.28;
+      const rec = this.acquireParticleRecord(mesh, maxLife);
+      rec.vel.set(
         Math.sin(phi) * Math.cos(theta) * speed,
         Math.cos(phi) * speed,
         Math.sin(phi) * Math.sin(theta) * speed
       );
-      const maxLife = 0.28 + Math.random() * 0.28;
-      this.particles.push({ mesh, vel, life: maxLife, maxLife });
+      this.particles.push(rec);
     }
   }
   firePlayerLaser() {
     this.shotsFired++;
     const twinLinked = this.multiplier >= 4;
-    const speedScale = 1 + Math.min(0.45, (this.multiplier - 1) * 0.065);
-    this.fireCooldown = 0.125 / speedScale;
+    const speedScale = 1 + Math.min(0.55, (this.multiplier - 1) * 0.075);
+    this.fireCooldown = 0.095 / speedScale;
     this.recoilOffset = 0.14;
-    this.camRecoilBump = Math.min(0.085, this.camRecoilBump + 0.036);
-    this.muzzleFlashTimer = 0.05;
+    this.camRecoilBump = Math.min(0.085, this.camRecoilBump + 0.032);
+    this.muzzleFlashTimer = 0.045;
     const { muzzles, firedSide } = this.railguns.triggerFire(twinLinked, this.camera);
     const pitchBoost = 1 + Math.min(0.26, (this.multiplier - 1) * 0.036);
-    this.audio.play("laser_fire", 0.52, 0.05, 36, firedSide * 0.25, pitchBoost);
-    this.triggerHaptic(8);
-    this.camera.updateMatrixWorld();
-    this.raycaster.setFromCamera(new THREE22.Vector2(this.aimNormX, this.aimNormY), this.camera);
+    this.audio.play("laser_fire", 0.48, 0.05, 48, firedSide * 0.25, pitchBoost);
+    this.scratchAimNdc.set(this.aimNormX, this.aimNormY);
+    this.raycaster.setFromCamera(this.scratchAimNdc, this.camera);
     const ray = this.raycaster.ray;
     let maxStunnedRange = 0;
-    for (const enemy of this.enemies) {
+    for (let i = 0; i < this.enemies.length; i++) {
+      const enemy = this.enemies[i];
       if (!this.isEnemyStunned(enemy)) continue;
       const d = Math.max(enemy.dist, enemy.mesh.position.distanceTo(ray.origin));
       if (d > maxStunnedRange) {
@@ -12399,27 +13313,29 @@ var VectorBreachGame = class {
       }
     }
     const defaultRayDist = Math.max(Math.abs(this.engagementZ) + 4, maxStunnedRange);
-    let targetPoint = ray.origin.clone().addScaledVector(ray.direction, defaultRayDist);
+    this.scratchTargetPoint.copy(ray.origin).addScaledVector(ray.direction, defaultRayDist);
     let bestDist = Infinity;
     let snappedStunnedEnemyId = null;
-    for (const enemy of this.enemies) {
+    for (let i = 0; i < this.enemies.length; i++) {
+      const enemy = this.enemies[i];
       if (!this.isEnemyHittable(enemy)) continue;
       const stunned = this.isEnemyStunned(enemy);
       const maxProj = stunned ? WORMHOLE_DIST + 20 : Math.abs(this.engagementZ) + 8;
-      const toEnemy = enemy.mesh.position.clone().sub(ray.origin);
-      const proj = toEnemy.dot(ray.direction);
+      this.scratchToEnemy.subVectors(enemy.mesh.position, ray.origin);
+      const proj = this.scratchToEnemy.dot(ray.direction);
       if (proj < 2 || proj > maxProj) continue;
-      const closestOnRay = ray.origin.clone().addScaledVector(ray.direction, proj);
-      const perp = closestOnRay.distanceTo(enemy.mesh.position);
+      this.scratchClosestOnRay.copy(ray.origin).addScaledVector(ray.direction, proj);
+      const perp = this.scratchClosestOnRay.distanceTo(enemy.mesh.position);
       const snapRadius = stunned && proj > Math.abs(this.engagementZ) ? enemy.radius * 1.75 : enemy.radius * 1.35;
       if (perp <= snapRadius && proj < bestDist) {
         bestDist = proj;
-        targetPoint = enemy.mesh.position.clone();
+        this.scratchTargetPoint.copy(enemy.mesh.position);
         snappedStunnedEnemyId = stunned && proj > Math.abs(this.engagementZ) ? enemy.id : null;
       }
     }
     let hasUnbreachedCore = false;
-    for (const arr of this.laserArrays) {
+    for (let i = 0; i < this.laserArrays.length; i++) {
+      const arr = this.laserArrays[i];
       if (arr.gateType !== "cracked_core" || arr.breached || arr.dist <= 1 || arr.dist > 82) {
         continue;
       }
@@ -12427,184 +13343,165 @@ var VectorBreachGame = class {
       arr.group.updateMatrixWorld();
       this.scratchWorldCenter.set(arr.coreCenterX, arr.coreCenterY, 0.12);
       arr.group.localToWorld(this.scratchWorldCenter);
-      const toCore = this.scratchWorldCenter.clone().sub(ray.origin);
-      const proj = toCore.dot(ray.direction);
+      this.scratchToEnemy.subVectors(this.scratchWorldCenter, ray.origin);
+      const proj = this.scratchToEnemy.dot(ray.direction);
       if (proj < 2 || proj > 84) continue;
-      const closestOnRay = ray.origin.clone().addScaledVector(ray.direction, proj);
-      const perp = closestOnRay.distanceTo(this.scratchWorldCenter);
+      this.scratchClosestOnRay.copy(ray.origin).addScaledVector(ray.direction, proj);
+      const perp = this.scratchClosestOnRay.distanceTo(this.scratchWorldCenter);
       if (perp <= arr.coreHalfW * 1.25 && proj < bestDist) {
         bestDist = proj;
-        targetPoint = this.scratchWorldCenter.clone();
+        this.scratchTargetPoint.copy(this.scratchWorldCenter);
         snappedStunnedEnemyId = null;
       }
     }
-    const boltSpeed = 178;
-    const baseLife = hasUnbreachedCore ? 0.52 : 0.36;
+    const boltSpeed = 186;
+    const baseLife = hasUnbreachedCore ? 0.52 : 0.35;
     const stunnedLife = maxStunnedRange > 0 ? (maxStunnedRange + 24) / boltSpeed : 0;
     const boltLife = Math.max(baseLife, stunnedLife);
-    for (const muzzleWorld of muzzles) {
-      const baseDir = targetPoint.clone().sub(muzzleWorld).normalize();
-      const spreadAngles = this.activeUpgrades.has("prism_split") ? [-0.075, 0, 0.075] : [0];
-      for (let s = 0; s < 3; s++) {
+    const hasPrismSplit = this.activeUpgrades.has("prism_split");
+    const sparkCount = this.useDirectMobileRender ? 1 : 2;
+    for (let mIdx = 0; mIdx < muzzles.length; mIdx++) {
+      const muzzleWorld = muzzles[mIdx];
+      this.scratchBaseDir.subVectors(this.scratchTargetPoint, muzzleWorld).normalize();
+      for (let s = 0; s < sparkCount; s++) {
         const sp = this.pool.acquireParticleMesh(s === 0 ? 16777215 : 61695);
         sp.position.copy(muzzleWorld);
         sp.scale.setScalar(0.55);
-        const vel = baseDir.clone().multiplyScalar(14 + Math.random() * 12).add(
-          new THREE22.Vector3(
-            (Math.random() - 0.5) * 7,
-            (Math.random() - 0.5) * 7,
-            (Math.random() - 0.5) * 4
-          )
+        const rec = this.acquireParticleRecord(sp, 0.11 + Math.random() * 0.05);
+        const spd = 14 + Math.random() * 12;
+        rec.vel.set(
+          this.scratchBaseDir.x * spd + (Math.random() - 0.5) * 7,
+          this.scratchBaseDir.y * spd + (Math.random() - 0.5) * 7,
+          this.scratchBaseDir.z * spd + (Math.random() - 0.5) * 4
         );
-        this.particles.push({ mesh: sp, vel, life: 0.11 + Math.random() * 0.06, maxLife: 0.17 });
+        this.particles.push(rec);
       }
-      for (const yawOff of spreadAngles) {
-        const dir = baseDir.clone();
+      const spreadCount = hasPrismSplit ? 3 : 1;
+      for (let k = 0; k < spreadCount; k++) {
+        const yawOff = hasPrismSplit ? (k - 1) * 0.075 : 0;
+        this.scratchFireDir.copy(this.scratchBaseDir);
         if (yawOff !== 0) {
-          dir.applyAxisAngle(new THREE22.Vector3(0, 1, 0), yawOff).normalize();
+          this.scratchFireDir.applyAxisAngle(this.scratchUpAxis, yawOff).normalize();
         }
         const boltMesh = this.pool.acquireBoltMesh("playerBolt");
         boltMesh.position.copy(muzzleWorld);
-        this.scratchLookTarget.copy(muzzleWorld).add(dir);
+        this.scratchLookTarget.copy(muzzleWorld).add(this.scratchFireDir);
         boltMesh.lookAt(this.scratchLookTarget);
-        const boltObj = {
-          mesh: boltMesh,
-          poolKind: "playerBolt",
-          pooledEnemy: null,
-          pos: muzzleWorld.clone(),
-          vel: dir.multiplyScalar(boltSpeed),
-          fromPlayer: true,
-          reflected: false,
-          isTorpedo: false,
-          parryable: false,
-          sourceEnemyId: null,
-          initialDist: 0,
-          inParryWindow: false,
-          timingRingMesh: null,
-          damage: 1,
-          radius: 0.55,
-          life: boltLife,
-          targetEnemyId: yawOff === 0 ? snappedStunnedEnemyId : null
-        };
+        const boltObj = this.acquireBoltRecord(boltMesh, "playerBolt");
+        boltObj.pos.copy(muzzleWorld);
+        boltObj.vel.copy(this.scratchFireDir).multiplyScalar(boltSpeed);
+        boltObj.fromPlayer = true;
+        boltObj.reflected = false;
+        boltObj.damage = 1;
+        boltObj.radius = 0.55;
+        boltObj.life = boltLife;
+        boltObj.targetEnemyId = yawOff === 0 ? snappedStunnedEnemyId : null;
         this.bolts.push(boltObj);
-        if (yawOff === 0 && (this.shotsFired % 2 === 0 || twinLinked)) {
+        if (yawOff === 0 && this.combatLightPool.length > 0 && (this.shotsFired % 2 === 0 || twinLinked)) {
           this.spawnCombatLight(muzzleWorld, 61695, twinLinked ? 20 : 14, 22, boltLife, boltObj);
         }
       }
       if (this.activeUpgrades.has("seeker_micro") && this.shotsFired % 3 === 0) {
         const seekerTgt = this.findNearestEnemyInView();
         if (seekerTgt) {
-          const sDir = seekerTgt.mesh.position.clone().sub(muzzleWorld).normalize();
+          this.scratchFireDir.subVectors(seekerTgt.mesh.position, muzzleWorld).normalize();
           const sMesh = this.pool.acquireBoltMesh("parryBolt");
           sMesh.position.copy(muzzleWorld);
           sMesh.scale.setScalar(0.68);
-          this.bolts.push({
-            mesh: sMesh,
-            poolKind: "parryBolt",
-            pooledEnemy: null,
-            pos: muzzleWorld.clone(),
-            vel: sDir.multiplyScalar(135),
-            fromPlayer: true,
-            reflected: true,
-            isTorpedo: false,
-            parryable: false,
-            sourceEnemyId: null,
-            initialDist: 0,
-            inParryWindow: false,
-            timingRingMesh: null,
-            damage: 2,
-            radius: 0.65,
-            life: 1.4,
-            targetEnemyId: seekerTgt.id
-          });
+          const sBolt = this.acquireBoltRecord(sMesh, "parryBolt");
+          sBolt.pos.copy(muzzleWorld);
+          sBolt.vel.copy(this.scratchFireDir).multiplyScalar(135);
+          sBolt.fromPlayer = true;
+          sBolt.reflected = true;
+          sBolt.damage = 2;
+          sBolt.radius = 0.65;
+          sBolt.life = 1.4;
+          sBolt.targetEnemyId = seekerTgt.id;
+          this.bolts.push(sBolt);
         }
       }
     }
   }
   fireEnemyLaser(enemy) {
-    const start = enemy.mesh.position.clone().add(new THREE22.Vector3(0, 0, 0.9).applyQuaternion(enemy.mesh.quaternion));
-    const playerTarget = new THREE22.Vector3(this.playerX, this.playerY, 0);
-    playerTarget.x += (Math.random() - 0.5) * 0.9;
-    playerTarget.y += (Math.random() - 0.5) * 0.65;
-    const initialDist = Math.max(8, start.distanceTo(playerTarget));
-    const dir = playerTarget.sub(start).normalize();
+    if (!enemy.active || enemy.inPool || !enemy.movementEnabled) return;
+    this.scratchOffsetVec.set(0, 0, 0.9).applyQuaternion(enemy.mesh.quaternion);
+    this.scratchStartPos.copy(enemy.mesh.position).add(this.scratchOffsetVec);
+    this.scratchPlayerTarget.set(
+      this.playerX + (Math.random() - 0.5) * 0.9,
+      this.playerY + (Math.random() - 0.5) * 0.65,
+      0
+    );
+    const initialDist = Math.max(8, this.scratchStartPos.distanceTo(this.scratchPlayerTarget));
+    this.scratchFireDir.subVectors(this.scratchPlayerTarget, this.scratchStartPos).normalize();
     this.enemyShotCounter++;
     const mod = this.enemyShotCounter % 3;
     const parryable = mod !== 0;
     const attackKind = parryable ? mod === 1 ? "plasma_orb" : "laser_ring" : void 0;
     const poolKind = attackKind === "laser_ring" ? "enemyRing" : "enemyBolt";
     const mesh = this.pool.acquireBoltMesh(poolKind);
-    mesh.position.copy(start);
+    mesh.position.copy(this.scratchStartPos);
     if (attackKind === "plasma_orb") {
       mesh.scale.setScalar(1.42);
     } else if (attackKind === "laser_ring") {
-      this.scratchLookTarget.copy(start).add(dir);
+      this.scratchLookTarget.copy(this.scratchStartPos).add(this.scratchFireDir);
       mesh.lookAt(this.scratchLookTarget);
     }
     const timingRingMesh = parryable ? this.pool.acquireTimingRingMesh() : null;
     if (timingRingMesh) {
-      timingRingMesh.position.copy(start);
+      timingRingMesh.position.copy(this.scratchStartPos);
       timingRingMesh.quaternion.copy(this.camera.quaternion);
     }
     const baseSpeed = enemy.kind === "stealth" ? 24 : 20 + Math.min(6, this.wave * 1);
     const speed = parryable ? baseSpeed * 0.88 : baseSpeed;
-    this.bolts.push({
-      mesh,
-      poolKind,
-      pooledEnemy: null,
-      pos: start,
-      vel: dir.multiplyScalar(speed),
-      fromPlayer: false,
-      reflected: false,
-      isTorpedo: false,
-      parryable,
-      attackKind,
-      sourceEnemyId: enemy.id,
-      initialDist,
-      inParryWindow: false,
-      timingRingMesh,
-      damage: parryable ? 18 : 14,
-      radius: attackKind === "laser_ring" ? 0.92 : 0.78,
-      life: 4.5,
-      targetEnemyId: null
-    });
-    this.audio.play("enemy_fire", 0.42, 0.08, 90);
+    const boltObj = this.acquireBoltRecord(mesh, poolKind);
+    boltObj.pos.copy(this.scratchStartPos);
+    boltObj.vel.copy(this.scratchFireDir).multiplyScalar(speed);
+    boltObj.fromPlayer = false;
+    boltObj.parryable = parryable;
+    boltObj.attackKind = attackKind;
+    boltObj.sourceEnemyId = enemy.id;
+    boltObj.initialDist = initialDist;
+    boltObj.timingRingMesh = timingRingMesh;
+    boltObj.damage = parryable ? 18 : 14;
+    boltObj.radius = attackKind === "laser_ring" ? 0.92 : 0.78;
+    boltObj.life = 4.5;
+    this.bolts.push(boltObj);
+    if (enemy.sfxEnabled !== false) {
+      const panX = THREE22.MathUtils.clamp((enemy.mesh.position.x - this.playerX) / TRENCH_HALF_W, -1, 1);
+      this.audio.play("enemy_fire", 0.42, 0.08, 90, panX, 1, enemy.sfxOwnerId);
+    }
   }
   fireInterceptorBurstRound(enemy, muzzleWorld, targetWorld, parryable) {
-    const start = muzzleWorld.clone();
-    const initialDist = Math.max(8, start.distanceTo(targetWorld));
-    const dir = targetWorld.clone().sub(start).normalize();
+    if (!enemy.active || enemy.inPool || !enemy.movementEnabled) return;
+    const initialDist = Math.max(8, muzzleWorld.distanceTo(targetWorld));
+    this.scratchFireDir.subVectors(targetWorld, muzzleWorld).normalize();
     const mesh = this.pool.acquireBoltMesh("enemyBolt");
-    mesh.position.copy(start);
+    mesh.position.copy(muzzleWorld);
     mesh.scale.setScalar(parryable ? 1.38 : 1.08);
     const timingRingMesh = parryable ? this.pool.acquireTimingRingMesh() : null;
     if (timingRingMesh) {
-      timingRingMesh.position.copy(start);
+      timingRingMesh.position.copy(muzzleWorld);
       timingRingMesh.quaternion.copy(this.camera.quaternion);
     }
     const baseSpeed = 26 + Math.min(6, this.wave * 1.1);
     const speed = parryable ? baseSpeed * 0.9 : baseSpeed;
-    this.bolts.push({
-      mesh,
-      poolKind: "enemyBolt",
-      pooledEnemy: null,
-      pos: start,
-      vel: dir.multiplyScalar(speed),
-      fromPlayer: false,
-      reflected: false,
-      isTorpedo: false,
-      parryable,
-      attackKind: parryable ? "plasma_orb" : void 0,
-      sourceEnemyId: enemy.id,
-      initialDist,
-      inParryWindow: false,
-      timingRingMesh,
-      damage: parryable ? 16 : 12,
-      radius: parryable ? 0.78 : 0.65,
-      life: 4.2,
-      targetEnemyId: null
-    });
-    this.audio.play("enemy_fire", 0.46, 0.12, 45);
+    const boltObj = this.acquireBoltRecord(mesh, "enemyBolt");
+    boltObj.pos.copy(muzzleWorld);
+    boltObj.vel.copy(this.scratchFireDir).multiplyScalar(speed);
+    boltObj.fromPlayer = false;
+    boltObj.parryable = parryable;
+    boltObj.attackKind = parryable ? "plasma_orb" : void 0;
+    boltObj.sourceEnemyId = enemy.id;
+    boltObj.initialDist = initialDist;
+    boltObj.timingRingMesh = timingRingMesh;
+    boltObj.damage = parryable ? 16 : 12;
+    boltObj.radius = parryable ? 0.78 : 0.65;
+    boltObj.life = 4.2;
+    this.bolts.push(boltObj);
+    if (enemy.sfxEnabled !== false) {
+      const panX = THREE22.MathUtils.clamp((enemy.mesh.position.x - this.playerX) / TRENCH_HALF_W, -1, 1);
+      this.audio.play("enemy_fire", 0.46, 0.12, 45, panX, 1, enemy.sfxOwnerId);
+    }
   }
   spawnParryableAttack(kind = "plasma_orb", dist = 16) {
     if (this.screen !== "playing" || !this.pool) return;
@@ -12622,42 +13519,36 @@ var VectorBreachGame = class {
       spawned.prevTrailPos.copy(spawned.mesh.position);
       attacker = spawned;
     }
-    const start = new THREE22.Vector3(this.playerX, this.playerY + 0.2, -Math.max(4, dist));
-    const playerTarget = new THREE22.Vector3(this.playerX, this.playerY, 0);
-    const initialDist = Math.max(8, start.distanceTo(playerTarget));
-    const dir = playerTarget.sub(start).normalize();
+    this.scratchStartPos.set(this.playerX, this.playerY + 0.2, -Math.max(4, dist));
+    this.scratchPlayerTarget.set(this.playerX, this.playerY, 0);
+    const initialDist = Math.max(8, this.scratchStartPos.distanceTo(this.scratchPlayerTarget));
+    this.scratchFireDir.subVectors(this.scratchPlayerTarget, this.scratchStartPos).normalize();
     const poolKind = kind === "laser_ring" ? "enemyRing" : "enemyBolt";
     const mesh = this.pool.acquireBoltMesh(poolKind);
-    mesh.position.copy(start);
+    mesh.position.copy(this.scratchStartPos);
     if (kind === "plasma_orb") {
       mesh.scale.setScalar(1.42);
     } else {
-      this.scratchLookTarget.copy(start).add(dir);
+      this.scratchLookTarget.copy(this.scratchStartPos).add(this.scratchFireDir);
       mesh.lookAt(this.scratchLookTarget);
     }
     const timingRingMesh = this.pool.acquireTimingRingMesh();
-    timingRingMesh.position.copy(start);
+    timingRingMesh.position.copy(this.scratchStartPos);
     timingRingMesh.quaternion.copy(this.camera.quaternion);
-    this.bolts.push({
-      mesh,
-      poolKind,
-      pooledEnemy: null,
-      pos: start,
-      vel: dir.multiplyScalar(18),
-      fromPlayer: false,
-      reflected: false,
-      isTorpedo: false,
-      parryable: true,
-      attackKind: kind,
-      sourceEnemyId: attacker.id,
-      initialDist,
-      inParryWindow: dist <= 10.5,
-      timingRingMesh,
-      damage: 18,
-      radius: kind === "laser_ring" ? 0.92 : 0.78,
-      life: 4.5,
-      targetEnemyId: null
-    });
+    const boltObj = this.acquireBoltRecord(mesh, poolKind);
+    boltObj.pos.copy(this.scratchStartPos);
+    boltObj.vel.copy(this.scratchFireDir).multiplyScalar(18);
+    boltObj.fromPlayer = false;
+    boltObj.parryable = true;
+    boltObj.attackKind = kind;
+    boltObj.sourceEnemyId = attacker.id;
+    boltObj.initialDist = initialDist;
+    boltObj.inParryWindow = dist <= 10.5;
+    boltObj.timingRingMesh = timingRingMesh;
+    boltObj.damage = 18;
+    boltObj.radius = kind === "laser_ring" ? 0.92 : 0.78;
+    boltObj.life = 4.5;
+    this.bolts.push(boltObj);
   }
   pollGamepad(dt) {
     const res = { moveX: 0, moveY: 0, fire: false, shield: false, emp: false, dash: false };
@@ -12694,7 +13585,6 @@ var VectorBreachGame = class {
     this.elapsed += dt;
     this.hud.tickTimers(dt);
     if (this.screen === "title") {
-      this.trench?.update(dt, this.elapsed, 0.45);
       const curveBank2 = THREE22.MathUtils.clamp(-(this.trench?.getCurrentCurvature() ?? 0) * 18, -0.09, 0.09);
       this.camera.position.set(
         Math.sin(this.elapsed * 0.5) * 1.1,
@@ -12707,6 +13597,8 @@ var VectorBreachGame = class {
         curveBank2 + Math.sin(this.elapsed * 0.5) * -0.02,
         "YXZ"
       );
+      this.updateCameraFrustum();
+      this.trench?.update(dt, this.elapsed, 0.45, 0, this.cameraFrustum);
       this.glitchPass.uniforms.uTime.value = this.elapsed;
       this.glitchPass.uniforms.uIntensity.value = 0;
       this.audio.setCombatIntensity(0.25, false);
@@ -12833,6 +13725,7 @@ var VectorBreachGame = class {
     const dashRoll = this.dashTimer > 0 ? -this.dashDirX * 0.16 : 0;
     const bankRoll = -this.playerVx * 0.022 + curveBank + dashRoll;
     this.camera.rotation.set(this.camPitch + this.camRecoilBump * 0.18, this.camYaw, bankRoll, "YXZ");
+    this.updateCameraFrustum();
     if (this.tapParryHoldTimer > 0) {
       this.tapParryHoldTimer = Math.max(0, this.tapParryHoldTimer - dt);
     }
@@ -12902,7 +13795,7 @@ var VectorBreachGame = class {
       this.multiplier,
       this.elapsed
     );
-    this.trench?.update(dt, this.elapsed, intensity, this.beatPulse);
+    this.trench?.update(dt, this.elapsed, intensity, this.beatPulse, this.cameraFrustum);
     this.updateWaveDirector(dt);
     this.updateEnemies(dt);
     this.updateBolts(dt);
@@ -12936,7 +13829,13 @@ var VectorBreachGame = class {
       moveX: this.moveTouchCurrX,
       moveY: this.moveTouchCurrY
     });
-    this.hud.sync(this.buildStateSnapshot());
+    this.hudSyncAccum += dt;
+    const hudInterval = this.useDirectMobileRender ? 0.065 : 0.04;
+    if (this.hudDirty || this.hudSyncAccum >= hudInterval) {
+      this.hudSyncAccum = 0;
+      this.hudDirty = false;
+      this.hud.sync(this.buildStateSnapshot());
+    }
   }
   updateViewModels(dt, wantsFire) {
     this.recoilOffset = Math.max(0, this.recoilOffset - dt * 1.4);
@@ -13161,11 +14060,13 @@ var VectorBreachGame = class {
     };
     for (let i = this.enemies.length - 1; i >= 0; i--) {
       const enemy = this.enemies[i];
-      if (!enemy.active || !enemy.movementEnabled) continue;
-      const outcome = this.pool.updateEnemy(enemy, dt, ctx);
+      if (!enemy.active || enemy.inPool || !enemy.movementEnabled) continue;
+      const outcome = this.pool.updateEnemy(enemy, dt, ctx, this.cameraFrustum);
       if (outcome === "out_of_fov") {
-        const panX = THREE22.MathUtils.clamp((enemy.mesh.position.x - this.playerX) / TRENCH_HALF_W, -1, 1);
-        this.audio.playFlybyWhoosh(panX);
+        if (enemy.sfxEnabled !== false) {
+          const panX = THREE22.MathUtils.clamp((enemy.mesh.position.x - this.playerX) / TRENCH_HALF_W, -1, 1);
+          this.audio.playFlybyWhoosh(panX, enemy.sfxOwnerId);
+        }
         this.pool.releaseEnemy(enemy);
       } else if (outcome === "impact_shield") {
         this.deflectTorpedo(enemy);
@@ -13179,33 +14080,31 @@ var VectorBreachGame = class {
   }
   deflectTorpedo(enemy) {
     this.parries++;
+    this.hudDirty = true;
     this.parryFlashUniform = 1;
     this.audio.play("shield_parry", 0.85);
     this.hud.triggerParryFlash();
     this.cameraShake = Math.max(this.cameraShake, 0.15);
     this.triggerHaptic([18, 26, 28]);
     const targetEnemy = this.findNearestEnemyInView(enemy.id);
-    const dir = targetEnemy ? targetEnemy.mesh.position.clone().sub(enemy.mesh.position).normalize() : this.getReticleDirection();
+    if (targetEnemy) {
+      this.scratchFireDir.subVectors(targetEnemy.mesh.position, enemy.mesh.position).normalize();
+    } else {
+      this.scratchFireDir.copy(this.getReticleDirection());
+    }
     this.pool.detachEnemyForDeflection(enemy);
-    this.bolts.push({
-      mesh: enemy.mesh,
-      poolKind: "deflectedTorpedo",
-      pooledEnemy: enemy,
-      pos: enemy.mesh.position.clone(),
-      vel: dir.multiplyScalar(115),
-      fromPlayer: true,
-      reflected: true,
-      isTorpedo: true,
-      parryable: false,
-      sourceEnemyId: null,
-      initialDist: 0,
-      inParryWindow: false,
-      timingRingMesh: null,
-      damage: 4,
-      radius: 1.4,
-      life: 2.2,
-      targetEnemyId: targetEnemy ? targetEnemy.id : null
-    });
+    const boltObj = this.acquireBoltRecord(enemy.mesh, "deflectedTorpedo");
+    boltObj.pooledEnemy = enemy;
+    boltObj.pos.copy(enemy.mesh.position);
+    boltObj.vel.copy(this.scratchFireDir).multiplyScalar(115);
+    boltObj.fromPlayer = true;
+    boltObj.reflected = true;
+    boltObj.isTorpedo = true;
+    boltObj.damage = 4;
+    boltObj.radius = 1.4;
+    boltObj.life = 2.2;
+    boltObj.targetEnemyId = targetEnemy ? targetEnemy.id : null;
+    this.bolts.push(boltObj);
     this.registerHit(enemy.mesh.position, 300, true, "TORPEDO PARRY!");
   }
   isParryableInTimingWindow(bolt) {
@@ -13349,12 +14248,13 @@ var VectorBreachGame = class {
     let best = null;
     let bestDist = Infinity;
     const aimDir = this.getReticleDirection();
-    for (const e of this.enemies) {
+    for (let i = 0; i < this.enemies.length; i++) {
+      const e = this.enemies[i];
       if (e.id === excludeId) continue;
       if (!this.isEnemyHittable(e)) continue;
-      const toE = e.mesh.position.clone().sub(this.camera.position);
-      const len = toE.length();
-      const align = toE.clone().normalize().dot(aimDir);
+      this.scratchToEnemy.subVectors(e.mesh.position, this.camera.position);
+      const len = this.scratchToEnemy.length();
+      const align = len > 1e-4 ? this.scratchToEnemy.dot(aimDir) / len : 0;
       const score = len * (1.6 - align);
       if (score < bestDist) {
         bestDist = score;
@@ -13364,20 +14264,23 @@ var VectorBreachGame = class {
     return best;
   }
   getReticleDirection() {
-    this.camera.updateMatrixWorld();
-    this.raycaster.setFromCamera(new THREE22.Vector2(this.aimNormX, this.aimNormY), this.camera);
-    return this.raycaster.ray.direction.clone().normalize();
+    this.scratchAimNdc.set(this.aimNormX, this.aimNormY);
+    this.raycaster.setFromCamera(this.scratchAimNdc, this.camera);
+    return this.scratchReticleDir.copy(this.raycaster.ray.direction).normalize();
   }
   updateBolts(dt) {
-    const remaining = [];
+    let writeIdx = 0;
+    const count = this.bolts.length;
     this.scratchPlayerPos.set(this.playerX, this.playerY, 0);
-    for (const bolt of this.bolts) {
+    for (let idx = 0; idx < count; idx++) {
+      const bolt = this.bolts[idx];
+      const poolState = bolt.mesh?.userData?.poolState;
+      if (poolState && (!poolState.active || !poolState.movementEnabled)) {
+        this.releaseBolt(bolt);
+        continue;
+      }
       bolt.life -= dt;
-      if (bolt.life <= 0 || this.pool.isProjectileOutOfView(bolt.pos, {
-        wormholeDist: WORMHOLE_DIST,
-        trenchHalfW: TRENCH_HALF_W,
-        trenchHalfH: TRENCH_HALF_H
-      })) {
+      if (bolt.life <= 0 || this.pool.isProjectileOutOfView(bolt.pos, this.boltBounds, this.cameraFrustum, bolt.radius)) {
         if (bolt.fromPlayer && !bolt.reflected) {
           this.resetStreak();
         }
@@ -13385,24 +14288,33 @@ var VectorBreachGame = class {
         continue;
       }
       if (bolt.fromPlayer && bolt.targetEnemyId !== null) {
-        const tgt = this.enemies.find((e) => e.id === bolt.targetEnemyId);
+        let tgt;
+        for (let eIdx = 0; eIdx < this.enemies.length; eIdx++) {
+          if (this.enemies[eIdx].id === bolt.targetEnemyId) {
+            tgt = this.enemies[eIdx];
+            break;
+          }
+        }
         if (tgt && (bolt.reflected ? this.isEnemyHittable(tgt) : this.isEnemyStunned(tgt))) {
           const speed = bolt.reflected ? 120 : 175;
           const turnRate = bolt.reflected ? 8 : 16;
-          const desired = tgt.mesh.position.clone().sub(bolt.pos).normalize().multiplyScalar(speed);
-          bolt.vel.lerp(desired, Math.min(1, dt * turnRate));
+          this.scratchDesiredVel.subVectors(tgt.mesh.position, bolt.pos).normalize().multiplyScalar(speed);
+          bolt.vel.lerp(this.scratchDesiredVel, Math.min(1, dt * turnRate));
         }
       }
       this.scratchPrevPos.copy(bolt.pos);
       bolt.pos.addScaledVector(bolt.vel, dt);
       bolt.mesh.position.copy(bolt.pos);
+      const vfxEnabled = poolState ? poolState.vfxEnabled !== false : true;
       if (bolt.isTorpedo || bolt.fromPlayer && bolt.targetEnemyId !== null) {
         this.scratchLookTarget.copy(bolt.pos).add(bolt.vel);
         bolt.mesh.lookAt(this.scratchLookTarget);
       } else if (bolt.attackKind === "laser_ring") {
         bolt.mesh.quaternion.copy(this.camera.quaternion);
-        bolt.mesh.rotateZ(this.elapsed * 6.5);
-      } else if (!bolt.fromPlayer) {
+        if (vfxEnabled) {
+          bolt.mesh.rotateZ(this.elapsed * 6.5);
+        }
+      } else if (!bolt.fromPlayer && vfxEnabled) {
         const ud = bolt.mesh.userData;
         if (ud.coreMesh) {
           const pulse = 0.88 + 0.24 * Math.sin(this.elapsed * 22 + bolt.initialDist);
@@ -13421,61 +14333,64 @@ var VectorBreachGame = class {
           }
         }
       }
-      if (!bolt.fromPlayer) {
-        this.trails.emitSegment({
-          from: this.scratchPrevPos,
-          to: bolt.pos,
-          spacing: 0.36,
-          coreColor: this.enemyBoltCoreColor,
-          tailColor: this.enemyBoltTailColor,
-          life: 0.46,
-          size: bolt.parryable ? 0.94 : 0.78,
-          spread: 0.1,
-          drift: 1.15,
-          exhaustSpeed: 2.8,
-          sparksPerSample: 2,
-          intensity: bolt.parryable ? 2.15 : 1.85,
-          swirlRadius: bolt.attackKind === "laser_ring" ? 0.42 : 0.18,
-          swirlPhase: this.elapsed * 22
-        });
-      } else if (bolt.reflected) {
-        this.trails.emitSegment({
-          from: this.scratchPrevPos,
-          to: bolt.pos,
-          spacing: bolt.isTorpedo ? 0.5 : 0.7,
-          coreColor: this.parryCoreColor,
-          tailColor: this.parryTailColor,
-          life: bolt.isTorpedo ? 0.54 : 0.34,
-          size: bolt.isTorpedo ? 1.15 : 0.68,
-          spread: bolt.isTorpedo ? 0.16 : 0.06,
-          drift: bolt.isTorpedo ? 1.65 : 0.85,
-          exhaustSpeed: bolt.isTorpedo ? 5.5 : 2.2,
-          sparksPerSample: 2,
-          intensity: 2.1,
-          swirlRadius: bolt.isTorpedo ? 0.3 : 0.1,
-          swirlPhase: this.elapsed * 20
-        });
-      } else {
-        this.trails.emitSegment({
-          from: this.scratchPrevPos,
-          to: bolt.pos,
-          spacing: 1.15,
-          coreColor: this.parryCoreColor,
-          tailColor: this.parryTailColor,
-          life: 0.16,
-          size: 0.44,
-          spread: 0.03,
-          drift: 0.35,
-          exhaustSpeed: 1.1,
-          sparksPerSample: 1,
-          intensity: 1.55,
-          swirlRadius: 0.04,
-          swirlPhase: this.elapsed * 18
-        });
+      if (vfxEnabled) {
+        if (!bolt.fromPlayer) {
+          this.trails.emitSegment({
+            from: this.scratchPrevPos,
+            to: bolt.pos,
+            spacing: this.useDirectMobileRender ? 0.68 : 0.36,
+            coreColor: this.enemyBoltCoreColor,
+            tailColor: this.enemyBoltTailColor,
+            life: 0.44,
+            size: bolt.parryable ? 0.94 : 0.78,
+            spread: 0.1,
+            drift: 1.15,
+            exhaustSpeed: 2.8,
+            sparksPerSample: this.useDirectMobileRender ? 1 : 2,
+            intensity: bolt.parryable ? 2.15 : 1.85,
+            swirlRadius: bolt.attackKind === "laser_ring" ? 0.42 : 0.18,
+            swirlPhase: this.elapsed * 22
+          });
+        } else if (bolt.reflected) {
+          this.trails.emitSegment({
+            from: this.scratchPrevPos,
+            to: bolt.pos,
+            spacing: bolt.isTorpedo ? 0.55 : 0.85,
+            coreColor: this.parryCoreColor,
+            tailColor: this.parryTailColor,
+            life: bolt.isTorpedo ? 0.52 : 0.32,
+            size: bolt.isTorpedo ? 1.15 : 0.68,
+            spread: bolt.isTorpedo ? 0.16 : 0.06,
+            drift: bolt.isTorpedo ? 1.65 : 0.85,
+            exhaustSpeed: bolt.isTorpedo ? 5.5 : 2.2,
+            sparksPerSample: this.useDirectMobileRender ? 1 : 2,
+            intensity: 2.1,
+            swirlRadius: bolt.isTorpedo ? 0.3 : 0.1,
+            swirlPhase: this.elapsed * 20
+          });
+        } else {
+          this.trails.emitSegment({
+            from: this.scratchPrevPos,
+            to: bolt.pos,
+            spacing: this.useDirectMobileRender ? 2.2 : 1.25,
+            coreColor: this.parryCoreColor,
+            tailColor: this.parryTailColor,
+            life: 0.15,
+            size: 0.44,
+            spread: 0.03,
+            drift: 0.35,
+            exhaustSpeed: 1.1,
+            sparksPerSample: this.useDirectMobileRender ? 0 : 1,
+            intensity: 1.55,
+            swirlRadius: 0.04,
+            swirlPhase: this.elapsed * 18
+          });
+        }
       }
       if (bolt.fromPlayer) {
         let hitEnemy = null;
-        for (const enemy of this.enemies) {
+        for (let eIdx = 0; eIdx < this.enemies.length; eIdx++) {
+          const enemy = this.enemies[eIdx];
           if (!this.isEnemyHittable(enemy)) continue;
           const hitR = enemy.radius + bolt.radius;
           if (this.segmentSphereDistSq(this.scratchPrevPos, bolt.pos, enemy.mesh.position) <= hitR * hitR) {
@@ -13488,7 +14403,7 @@ var VectorBreachGame = class {
           this.spawnExplosion(
             bolt.pos,
             bolt.reflected ? 62975 : 61695,
-            hitEnemy.hp <= 0 ? 16 : 6
+            hitEnemy.hp <= 0 ? 16 : 5
           );
           if (hitEnemy.hp <= 0) {
             const basePts = this.pool.getEnemyBasePoints(hitEnemy.kind);
@@ -13505,7 +14420,8 @@ var VectorBreachGame = class {
         }
         let hitCoreGate = null;
         let hasUnbreachedCore = false;
-        for (const arr of this.laserArrays) {
+        for (let aIdx = 0; aIdx < this.laserArrays.length; aIdx++) {
+          const arr = this.laserArrays[aIdx];
           if (arr.gateType !== "cracked_core" || arr.breached || arr.dist <= 0.2) continue;
           hasUnbreachedCore = true;
           this.scratchInvQuat.copy(arr.group.quaternion).invert();
@@ -13526,7 +14442,7 @@ var VectorBreachGame = class {
         }
         if (hitCoreGate) {
           const outcome = this.laserArraySystem.damageCore(hitCoreGate, bolt.damage);
-          this.spawnExplosion(bolt.pos, 62975, outcome === "breached" ? 12 : 6);
+          this.spawnExplosion(bolt.pos, 62975, outcome === "breached" ? 12 : 5);
           if (outcome === "breached") {
             hitCoreGate.group.updateMatrixWorld();
             this.scratchWorldCenter.set(hitCoreGate.coreCenterX, hitCoreGate.coreCenterY, 0.12);
@@ -13542,7 +14458,8 @@ var VectorBreachGame = class {
           continue;
         }
         let maxStunnedRangeZ = this.engagementZ - 6;
-        for (const enemy of this.enemies) {
+        for (let eIdx = 0; eIdx < this.enemies.length; eIdx++) {
+          const enemy = this.enemies[eIdx];
           if (this.isEnemyStunned(enemy)) {
             const enemyMinZ = Math.min(enemy.mesh.position.z, -enemy.dist) - 12;
             if (enemyMinZ < maxStunnedRangeZ) {
@@ -13591,38 +14508,30 @@ var VectorBreachGame = class {
             continue;
           }
           this.parries++;
+          this.hudDirty = true;
           this.parryFlashUniform = 1;
           this.hud.triggerParryFlash();
           this.audio.play("shield_parry", 0.8, 0.05);
           const isPerfect = this.parryWindowTimer > 0;
           this.triggerHaptic(isPerfect ? [18, 28, 32] : 18);
-          const reflectDir = this.getReticleDirection();
+          this.scratchFireDir.copy(this.getReticleDirection());
+          this.scratchStartPos.copy(bolt.pos);
           const newMesh = this.pool.acquireBoltMesh("parryBolt");
-          newMesh.position.copy(bolt.pos);
-          this.scratchLookTarget.copy(bolt.pos).add(reflectDir);
+          newMesh.position.copy(this.scratchStartPos);
+          this.scratchLookTarget.copy(this.scratchStartPos).add(this.scratchFireDir);
           newMesh.lookAt(this.scratchLookTarget);
           this.releaseBolt(bolt);
-          remaining.push({
-            mesh: newMesh,
-            poolKind: "parryBolt",
-            pooledEnemy: null,
-            pos: bolt.pos.clone(),
-            vel: reflectDir.multiplyScalar(160),
-            fromPlayer: true,
-            reflected: true,
-            isTorpedo: false,
-            parryable: false,
-            sourceEnemyId: null,
-            initialDist: 0,
-            inParryWindow: false,
-            timingRingMesh: null,
-            damage: isPerfect ? 3 : 2,
-            radius: 0.75,
-            life: 1.5,
-            targetEnemyId: null
-          });
+          const reflectedBolt = this.acquireBoltRecord(newMesh, "parryBolt");
+          reflectedBolt.pos.copy(this.scratchStartPos);
+          reflectedBolt.vel.copy(this.scratchFireDir).multiplyScalar(160);
+          reflectedBolt.fromPlayer = true;
+          reflectedBolt.reflected = true;
+          reflectedBolt.damage = isPerfect ? 3 : 2;
+          reflectedBolt.radius = 0.75;
+          reflectedBolt.life = 1.5;
+          this.bolts[writeIdx++] = reflectedBolt;
           this.registerHit(
-            bolt.pos,
+            this.scratchStartPos,
             isPerfect ? 250 : 180,
             true,
             isPerfect ? "PERFECT PARRY!" : "PARRY!"
@@ -13640,32 +14549,39 @@ var VectorBreachGame = class {
               this.registerHit(bolt.pos, 180, true, "PHASE NEAR-MISS!");
             } else {
               this.applyPlayerDamage(bolt.damage, bolt.pos);
-              this.spawnExplosion(new THREE22.Vector3(bolt.pos.x, bolt.pos.y, -1.8), 16719498, 7);
+              this.scratchStartPos.set(bolt.pos.x, bolt.pos.y, -1.8);
+              this.spawnExplosion(this.scratchStartPos, 16719498, 7);
             }
           } else if (distToPlayer < 3.45 && !bolt.nearMissed) {
             bolt.nearMissed = true;
             this.hitStreak += 2;
-            this.registerHit(new THREE22.Vector3(bolt.pos.x, bolt.pos.y, -2), 150, true, "NEAR MISS!");
+            this.scratchStartPos.set(bolt.pos.x, bolt.pos.y, -2);
+            this.registerHit(this.scratchStartPos, 150, true, "NEAR MISS!");
           }
           this.releaseBolt(bolt);
           continue;
         }
       }
-      remaining.push(bolt);
+      this.bolts[writeIdx++] = bolt;
     }
-    this.bolts = remaining;
+    this.bolts.length = writeIdx;
   }
   updateLaserGrids(dt) {
     if (!this.laserArraySystem) return;
-    const alive = [];
-    for (const arr of this.laserArrays) {
+    let writeIdx = 0;
+    for (let i = 0; i < this.laserArrays.length; i++) {
+      const arr = this.laserArrays[i];
+      if (!arr.active || arr.inPool || !arr.movementEnabled) {
+        this.laserArraySystem.release(arr);
+        continue;
+      }
       arr.dist -= arr.speed * dt;
       const f = this.trench.getViewFrameAtDist(arr.dist, this.scratchFrame);
       arr.group.position.copy(f.pos);
       this.trench.curve.frameToQuaternion(f.right, f.up, f.forward, arr.group.quaternion);
-      if (!arr.humPlayed && arr.dist < 54) {
+      if (!arr.humPlayed && arr.dist < 54 && arr.sfxEnabled !== false) {
         arr.humPlayed = true;
-        this.audio.play("laser_grid_hum", 0.55);
+        this.audio.play("laser_grid_hum", 0.55, 0.04, 25, 0, 1, arr.sfxOwnerId);
       }
       if (!arr.warned && arr.dist < 62) {
         arr.warned = true;
@@ -13682,15 +14598,12 @@ var VectorBreachGame = class {
           this.shieldEnergy = Math.min(this.maxShieldEnergy, this.shieldEnergy + 20);
           this.hitStreak += 2;
           const pts = 300 * Math.min(8, 1 + Math.floor((this.hitStreak + 1) / 4));
-          this.registerHit(
-            new THREE22.Vector3(this.playerX, this.playerY, -2.5),
-            300,
-            true,
-            "SCANNER DASH!"
-          );
+          this.scratchStartPos.set(this.playerX, this.playerY, -2.5);
+          this.registerHit(this.scratchStartPos, 300, true, "SCANNER DASH!");
           this.hud.triggerDashFlash();
           this.audio.play("shield_parry", 0.78, 0.08);
-          this.spawnExplosion(new THREE22.Vector3(this.playerX, this.playerY, -2), 62975, 12);
+          this.scratchStartPos.set(this.playerX, this.playerY, -2);
+          this.spawnExplosion(this.scratchStartPos, 62975, 12);
           this.hud.showBanner(`SCANNER DASH +${pts}`, "cyan", 1.3);
         } else if (this.shieldActive) {
           arr.resolved = true;
@@ -13704,15 +14617,12 @@ var VectorBreachGame = class {
           const basePts = isPerfect ? 400 : 280;
           const label = isPerfect ? "PERFECT SCANNER PARRY!" : "SCANNER PARRY!";
           const nextMult = Math.min(8, 1 + Math.floor((this.hitStreak + 1) / 4));
-          this.registerHit(
-            new THREE22.Vector3(this.playerX, this.playerY, -2.5),
-            basePts,
-            true,
-            label
-          );
+          this.scratchStartPos.set(this.playerX, this.playerY, -2.5);
+          this.registerHit(this.scratchStartPos, basePts, true, label);
           this.hud.triggerParryFlash();
           this.audio.play("shield_parry", 0.88, 0.05);
-          this.spawnExplosion(new THREE22.Vector3(this.playerX, this.playerY, -2), 16765286, 14);
+          this.scratchStartPos.set(this.playerX, this.playerY, -2);
+          this.spawnExplosion(this.scratchStartPos, 16765286, 14);
           this.hud.showBanner(`${label} +${basePts * nextMult}`, "amber", 1.35);
         }
       }
@@ -13739,15 +14649,15 @@ var VectorBreachGame = class {
           this.hud.showBanner(`LASER ARRAY EVADED +${pts}`, "cyan", 1.1);
         }
       }
-      if (arr.dist < -8) {
+      if (this.laserArraySystem.isOutOfView(arr, this.cameraFrustum)) {
         this.laserArraySystem.release(arr);
         continue;
       }
-      alive.push(arr);
+      this.laserArrays[writeIdx++] = arr;
     }
-    this.laserArrays = alive;
-    if (alive.length > 0) {
-      this.laserArraySystem.animate(alive, this.elapsed, dt, (breachedArr) => {
+    this.laserArrays.length = writeIdx;
+    if (writeIdx > 0) {
+      this.laserArraySystem.animate(this.laserArrays, this.elapsed, dt, (breachedArr) => {
         this.spawnHexBreachShatter(breachedArr);
       });
     }
@@ -13835,11 +14745,12 @@ var VectorBreachGame = class {
     this.trench?.setEmpWaveVisual(leadDist, leadStrength, this.elapsed);
   }
   updateParticles(dt) {
-    const alive = [];
-    for (const p of this.particles) {
+    let writeP = 0;
+    for (let i = 0; i < this.particles.length; i++) {
+      const p = this.particles[i];
       p.life -= dt;
       if (p.life <= 0) {
-        this.pool.releaseParticleMesh(p.mesh);
+        this.releaseParticle(p);
         continue;
       }
       p.mesh.position.addScaledVector(p.vel, dt);
@@ -13847,11 +14758,12 @@ var VectorBreachGame = class {
       p.mesh.rotation.y += dt * 5;
       const t = p.life / p.maxLife;
       p.mesh.scale.setScalar(Math.max(0.05, t));
-      alive.push(p);
+      this.particles[writeP++] = p;
     }
-    this.particles = alive;
-    const aliveHex = [];
-    for (const hp of this.hexParticles) {
+    this.particles.length = writeP;
+    let writeHex = 0;
+    for (let i = 0; i < this.hexParticles.length; i++) {
+      const hp = this.hexParticles[i];
       hp.life -= dt;
       if (hp.life <= 0) {
         this.pool.releaseHexParticleMesh(hp.mesh);
@@ -13867,23 +14779,33 @@ var VectorBreachGame = class {
       const fade = Math.max(0.05, 1 - progress);
       hp.mesh.scale.setScalar(0.15 + fade * 1.05);
       hp.mesh.material.opacity = fade * 0.95;
-      aliveHex.push(hp);
+      this.hexParticles[writeHex++] = hp;
     }
-    this.hexParticles = aliveHex;
+    this.hexParticles.length = writeHex;
   }
   spawnExplosion(pos, colorHex, count) {
-    const lightCol = count >= 14 ? 16743196 : colorHex;
-    this.spawnCombatLight(pos, lightCol, count >= 14 ? 38 : 20, count >= 14 ? 32 : 20, count >= 14 ? 0.45 : 0.24);
-    for (let i = 0; i < count; i++) {
+    if (this.combatLightPool.length > 0) {
+      const lightCol = count >= 14 ? 16743196 : colorHex;
+      this.spawnCombatLight(
+        pos,
+        lightCol,
+        count >= 14 ? 38 : 20,
+        count >= 14 ? 32 : 20,
+        count >= 14 ? 0.45 : 0.24
+      );
+    }
+    const scaledCount = Math.max(2, Math.round(count * this.activeTweaks.particleScale));
+    for (let i = 0; i < scaledCount; i++) {
       const mesh = this.pool.acquireParticleMesh(colorHex);
       mesh.position.copy(pos);
-      const vel = new THREE22.Vector3(
+      const maxLife = 0.28 + Math.random() * 0.32;
+      const rec = this.acquireParticleRecord(mesh, maxLife);
+      rec.vel.set(
         (Math.random() - 0.5) * 24,
         (Math.random() - 0.5) * 24,
         (Math.random() - 0.5) * 24
       );
-      const maxLife = 0.28 + Math.random() * 0.32;
-      this.particles.push({ mesh, vel, life: maxLife, maxLife });
+      this.particles.push(rec);
     }
   }
   computeOverclockTier(streak) {
@@ -13897,6 +14819,7 @@ var VectorBreachGame = class {
     this.hitStreak++;
     this.multiplier = this.computeOverclockTier(this.hitStreak);
     this.maxMultiplierReached = Math.max(this.maxMultiplierReached, this.multiplier);
+    this.hudDirty = true;
     const pts = basePoints * this.multiplier;
     this.addScore(pts);
     const panX = THREE22.MathUtils.clamp((worldPos.x - this.playerX) / TRENCH_HALF_W, -1, 1);
@@ -13954,6 +14877,7 @@ var VectorBreachGame = class {
   }
   applyPlayerDamage(dmg, sourcePos) {
     this.hull = Math.max(0, this.hull - dmg);
+    this.hudDirty = true;
     this.resetStreak();
     const shakeScale = THREE22.MathUtils.clamp(dmg / 22, 0.65, 1.5);
     this.cameraShake = Math.max(this.cameraShake, 0.36 * shakeScale);
@@ -14204,10 +15128,16 @@ var VectorBreachGame = class {
     window.game = handle;
   }
   render() {
-    this.composer.render();
+    const glitchActive = this.glitchPass.uniforms.uIntensity.value > 1e-3;
+    if (this.renderer.xr.isPresenting || !this.bloomPass.enabled && !glitchActive) {
+      this.renderer.render(this.scene, this.camera);
+    } else {
+      this.composer.render();
+    }
   }
   dispose() {
     this.disposed = true;
+    this.renderer.setAnimationLoop(null);
     cancelAnimationFrame(this.rafId);
     this.unsubscribeAutoSave();
     this.mobileFullscreen?.dispose();
@@ -14250,9 +15180,9 @@ var LEVEL_CONFIG = {
   "deviceTweaks": {
     "fov": 68,
     "maxPixelRatio": 2,
-    "bloomStrength": 0.38,
-    "bloomRadius": 0.35,
-    "bloomThreshold": 0.85,
+    "bloomStrength": 0.34,
+    "bloomRadius": 0.32,
+    "bloomThreshold": 0.9,
     "trenchSpeedScale": 1,
     "enemySpeedScale": 1,
     "aimAssistScale": 1,
@@ -14316,9 +15246,9 @@ var LEVEL_CONFIG2 = {
   "deviceTweaks": {
     "fov": 68,
     "maxPixelRatio": 2,
-    "bloomStrength": 0.38,
-    "bloomRadius": 0.35,
-    "bloomThreshold": 0.85,
+    "bloomStrength": 0.34,
+    "bloomRadius": 0.32,
+    "bloomThreshold": 0.9,
     "trenchSpeedScale": 1,
     "enemySpeedScale": 1,
     "aimAssistScale": 1,
@@ -14380,9 +15310,9 @@ var LEVEL_CONFIG3 = {
   "deviceTweaks": {
     "fov": 68,
     "maxPixelRatio": 2,
-    "bloomStrength": 0.38,
-    "bloomRadius": 0.35,
-    "bloomThreshold": 0.85,
+    "bloomStrength": 0.34,
+    "bloomRadius": 0.32,
+    "bloomThreshold": 0.9,
     "trenchSpeedScale": 1,
     "enemySpeedScale": 1,
     "aimAssistScale": 1,
@@ -14443,41 +15373,23 @@ var LEVEL_CONFIG4 = {
   },
   "deviceTweaks": {
     "fov": 72,
-    "maxPixelRatio": 1.5,
-    "bloomStrength": 0.28,
-    "bloomRadius": 0.3,
-    "bloomThreshold": 0.9,
+    "maxPixelRatio": 1,
+    "bloomStrength": 0,
+    "bloomRadius": 0,
+    "bloomThreshold": 1,
     "trenchSpeedScale": 0.94,
     "enemySpeedScale": 0.92,
     "aimAssistScale": 1.25,
-    "particleScale": 0.72,
-    "activeSegmentCount": 8,
+    "particleScale": 0.65,
+    "activeSegmentCount": 6,
     "segmentPoolPerType": 3,
     "laserArrayPoolPerPattern": 2,
-    "fogDensity": 58e-4,
-    "shadowMapSize": 512,
+    "fogDensity": 64e-4,
+    "shadowMapSize": 0,
     "textureSize": 512,
     "textureQuality": 84,
     "xrMode": "none",
     "passthroughAlpha": false
-  },
-  "mobileFullscreen": {
-    "enabled": true,
-    "autoFullscreenOnSplash": true,
-    "autoFullscreenOnLaunch": true,
-    "exitOnXButton": true,
-    "xButtonReturnUrl": "https://calmchessgames.com",
-    "swipeLeftTogglesFullscreen": true
-  },
-  "mobileControls": {
-    "tapLowerLeftPadTriggersParry": true,
-    "tapOutsidePadsTriggersEmp": true,
-    "tiltLeftRightMovesPlayer": true,
-    "tiltUpDownMovesPlayer": true,
-    "tiltVerticalMaxSpeed": 16,
-    "tiltVerticalResponseRate": 12,
-    "tiltVerticalDeadzoneDeg": 3.5,
-    "tiltVerticalFullAngleDeg": 15
   },
   "atmosphere": {
     "fogColor": 592930,
@@ -14496,6 +15408,24 @@ var LEVEL_CONFIG4 = {
       "interceptor"
     ],
     "boss": "sector_boss"
+  },
+  "mobileFullscreen": {
+    "enabled": true,
+    "autoFullscreenOnSplash": true,
+    "autoFullscreenOnLaunch": true,
+    "exitOnXButton": true,
+    "xButtonReturnUrl": "https://calmchessgames.com",
+    "swipeLeftTogglesFullscreen": true
+  },
+  "mobileControls": {
+    "tapLowerLeftPadTriggersParry": true,
+    "tapOutsidePadsTriggersEmp": true,
+    "tiltLeftRightMovesPlayer": true,
+    "tiltUpDownMovesPlayer": true,
+    "tiltVerticalMaxSpeed": 16,
+    "tiltVerticalResponseRate": 12,
+    "tiltVerticalDeadzoneDeg": 3.5,
+    "tiltVerticalFullAngleDeg": 15
   }
 };
 var level1_default2 = LEVEL_CONFIG4;
@@ -14527,23 +15457,39 @@ var LEVEL_CONFIG5 = {
   },
   "deviceTweaks": {
     "fov": 72,
-    "maxPixelRatio": 1.5,
-    "bloomStrength": 0.28,
-    "bloomRadius": 0.3,
-    "bloomThreshold": 0.9,
+    "maxPixelRatio": 1,
+    "bloomStrength": 0,
+    "bloomRadius": 0,
+    "bloomThreshold": 1,
     "trenchSpeedScale": 0.94,
     "enemySpeedScale": 0.92,
     "aimAssistScale": 1.25,
-    "particleScale": 0.72,
-    "activeSegmentCount": 8,
+    "particleScale": 0.65,
+    "activeSegmentCount": 6,
     "segmentPoolPerType": 3,
     "laserArrayPoolPerPattern": 2,
-    "fogDensity": 58e-4,
-    "shadowMapSize": 512,
+    "fogDensity": 64e-4,
+    "shadowMapSize": 0,
     "textureSize": 512,
     "textureQuality": 84,
     "xrMode": "none",
     "passthroughAlpha": false
+  },
+  "atmosphere": {
+    "fogColor": 1116710,
+    "cyanNeon": 2946559,
+    "magentaNeon": 12865023,
+    "amberNeon": 16747546,
+    "wormholeLight": 12865023,
+    "wormholeRingPrimary": 12865023,
+    "wormholeRingSecondary": 16747546
+  },
+  "enemies": {
+    "regular": [
+      "rail_striders",
+      "aegis_weavers"
+    ],
+    "boss": "sector_boss"
   },
   "mobileFullscreen": {
     "enabled": true,
@@ -14562,22 +15508,6 @@ var LEVEL_CONFIG5 = {
     "tiltVerticalResponseRate": 12.5,
     "tiltVerticalDeadzoneDeg": 3.5,
     "tiltVerticalFullAngleDeg": 15
-  },
-  "atmosphere": {
-    "fogColor": 1116710,
-    "cyanNeon": 2946559,
-    "magentaNeon": 12865023,
-    "amberNeon": 16747546,
-    "wormholeLight": 12865023,
-    "wormholeRingPrimary": 12865023,
-    "wormholeRingSecondary": 16747546
-  },
-  "enemies": {
-    "regular": [
-      "rail_striders",
-      "aegis_weavers"
-    ],
-    "boss": "sector_boss"
   }
 };
 var level2_default2 = LEVEL_CONFIG5;
@@ -14609,23 +15539,39 @@ var LEVEL_CONFIG6 = {
   },
   "deviceTweaks": {
     "fov": 72,
-    "maxPixelRatio": 1.5,
-    "bloomStrength": 0.28,
-    "bloomRadius": 0.3,
-    "bloomThreshold": 0.9,
+    "maxPixelRatio": 1,
+    "bloomStrength": 0,
+    "bloomRadius": 0,
+    "bloomThreshold": 1,
     "trenchSpeedScale": 0.94,
     "enemySpeedScale": 0.92,
     "aimAssistScale": 1.25,
-    "particleScale": 0.72,
-    "activeSegmentCount": 8,
+    "particleScale": 0.65,
+    "activeSegmentCount": 6,
     "segmentPoolPerType": 3,
     "laserArrayPoolPerPattern": 2,
-    "fogDensity": 58e-4,
-    "shadowMapSize": 512,
+    "fogDensity": 64e-4,
+    "shadowMapSize": 0,
     "textureSize": 512,
     "textureQuality": 84,
     "xrMode": "none",
     "passthroughAlpha": false
+  },
+  "atmosphere": {
+    "fogColor": 1575196,
+    "cyanNeon": 65493,
+    "magentaNeon": 16722541,
+    "amberNeon": 16752155,
+    "wormholeLight": 16722541,
+    "wormholeRingPrimary": 16722541,
+    "wormholeRingSecondary": 65493
+  },
+  "enemies": {
+    "regular": [
+      "splitter_swarms",
+      "null_siphons"
+    ],
+    "boss": "sector_boss"
   },
   "mobileFullscreen": {
     "enabled": true,
@@ -14644,22 +15590,6 @@ var LEVEL_CONFIG6 = {
     "tiltVerticalResponseRate": 13,
     "tiltVerticalDeadzoneDeg": 3.5,
     "tiltVerticalFullAngleDeg": 15
-  },
-  "atmosphere": {
-    "fogColor": 1575196,
-    "cyanNeon": 65493,
-    "magentaNeon": 16722541,
-    "amberNeon": 16752155,
-    "wormholeLight": 16722541,
-    "wormholeRingPrimary": 16722541,
-    "wormholeRingSecondary": 65493
-  },
-  "enemies": {
-    "regular": [
-      "splitter_swarms",
-      "null_siphons"
-    ],
-    "boss": "sector_boss"
   }
 };
 var level3_default2 = LEVEL_CONFIG6;
@@ -14691,19 +15621,19 @@ var LEVEL_CONFIG7 = {
   },
   "deviceTweaks": {
     "fov": 90,
-    "maxPixelRatio": 1.75,
-    "bloomStrength": 0.3,
-    "bloomRadius": 0.32,
-    "bloomThreshold": 0.88,
+    "maxPixelRatio": 1.5,
+    "bloomStrength": 0.24,
+    "bloomRadius": 0.3,
+    "bloomThreshold": 0.9,
     "trenchSpeedScale": 0.88,
     "enemySpeedScale": 0.9,
     "aimAssistScale": 1.15,
     "particleScale": 0.85,
-    "activeSegmentCount": 9,
+    "activeSegmentCount": 8,
     "segmentPoolPerType": 3,
     "laserArrayPoolPerPattern": 2,
     "fogDensity": 48e-4,
-    "shadowMapSize": 1024,
+    "shadowMapSize": 512,
     "textureSize": 1024,
     "textureQuality": 86,
     "xrMode": "immersive-vr",
@@ -14757,19 +15687,19 @@ var LEVEL_CONFIG8 = {
   },
   "deviceTweaks": {
     "fov": 90,
-    "maxPixelRatio": 1.75,
-    "bloomStrength": 0.3,
-    "bloomRadius": 0.32,
-    "bloomThreshold": 0.88,
+    "maxPixelRatio": 1.5,
+    "bloomStrength": 0.24,
+    "bloomRadius": 0.3,
+    "bloomThreshold": 0.9,
     "trenchSpeedScale": 0.88,
     "enemySpeedScale": 0.9,
     "aimAssistScale": 1.15,
     "particleScale": 0.85,
-    "activeSegmentCount": 9,
+    "activeSegmentCount": 8,
     "segmentPoolPerType": 3,
     "laserArrayPoolPerPattern": 2,
     "fogDensity": 48e-4,
-    "shadowMapSize": 1024,
+    "shadowMapSize": 512,
     "textureSize": 1024,
     "textureQuality": 86,
     "xrMode": "immersive-vr",
@@ -14821,19 +15751,19 @@ var LEVEL_CONFIG9 = {
   },
   "deviceTweaks": {
     "fov": 90,
-    "maxPixelRatio": 1.75,
-    "bloomStrength": 0.3,
-    "bloomRadius": 0.32,
-    "bloomThreshold": 0.88,
+    "maxPixelRatio": 1.5,
+    "bloomStrength": 0.24,
+    "bloomRadius": 0.3,
+    "bloomThreshold": 0.9,
     "trenchSpeedScale": 0.88,
     "enemySpeedScale": 0.9,
     "aimAssistScale": 1.15,
     "particleScale": 0.85,
-    "activeSegmentCount": 9,
+    "activeSegmentCount": 8,
     "segmentPoolPerType": 3,
     "laserArrayPoolPerPattern": 2,
     "fogDensity": 48e-4,
-    "shadowMapSize": 1024,
+    "shadowMapSize": 512,
     "textureSize": 1024,
     "textureQuality": 86,
     "xrMode": "immersive-vr",
@@ -14885,19 +15815,19 @@ var LEVEL_CONFIG10 = {
   },
   "deviceTweaks": {
     "fov": 76,
-    "maxPixelRatio": 1.5,
-    "bloomStrength": 0.24,
-    "bloomRadius": 0.28,
+    "maxPixelRatio": 1.25,
+    "bloomStrength": 0.18,
+    "bloomRadius": 0.26,
     "bloomThreshold": 0.92,
     "trenchSpeedScale": 0.86,
     "enemySpeedScale": 0.88,
     "aimAssistScale": 1.2,
-    "particleScale": 0.75,
-    "activeSegmentCount": 7,
+    "particleScale": 0.72,
+    "activeSegmentCount": 6,
     "segmentPoolPerType": 3,
     "laserArrayPoolPerPattern": 2,
-    "fogDensity": 42e-4,
-    "shadowMapSize": 512,
+    "fogDensity": 46e-4,
+    "shadowMapSize": 0,
     "textureSize": 512,
     "textureQuality": 84,
     "xrMode": "immersive-ar",
@@ -14951,19 +15881,19 @@ var LEVEL_CONFIG11 = {
   },
   "deviceTweaks": {
     "fov": 76,
-    "maxPixelRatio": 1.5,
-    "bloomStrength": 0.24,
-    "bloomRadius": 0.28,
+    "maxPixelRatio": 1.25,
+    "bloomStrength": 0.18,
+    "bloomRadius": 0.26,
     "bloomThreshold": 0.92,
     "trenchSpeedScale": 0.86,
     "enemySpeedScale": 0.88,
     "aimAssistScale": 1.2,
-    "particleScale": 0.75,
-    "activeSegmentCount": 7,
+    "particleScale": 0.72,
+    "activeSegmentCount": 6,
     "segmentPoolPerType": 3,
     "laserArrayPoolPerPattern": 2,
-    "fogDensity": 42e-4,
-    "shadowMapSize": 512,
+    "fogDensity": 46e-4,
+    "shadowMapSize": 0,
     "textureSize": 512,
     "textureQuality": 84,
     "xrMode": "immersive-ar",
@@ -15015,19 +15945,19 @@ var LEVEL_CONFIG12 = {
   },
   "deviceTweaks": {
     "fov": 76,
-    "maxPixelRatio": 1.5,
-    "bloomStrength": 0.24,
-    "bloomRadius": 0.28,
+    "maxPixelRatio": 1.25,
+    "bloomStrength": 0.18,
+    "bloomRadius": 0.26,
     "bloomThreshold": 0.92,
     "trenchSpeedScale": 0.86,
     "enemySpeedScale": 0.88,
     "aimAssistScale": 1.2,
-    "particleScale": 0.75,
-    "activeSegmentCount": 7,
+    "particleScale": 0.72,
+    "activeSegmentCount": 6,
     "segmentPoolPerType": 3,
     "laserArrayPoolPerPattern": 2,
-    "fogDensity": 42e-4,
-    "shadowMapSize": 512,
+    "fogDensity": 46e-4,
+    "shadowMapSize": 0,
     "textureSize": 512,
     "textureQuality": 84,
     "xrMode": "immersive-ar",
@@ -15067,6 +15997,10 @@ var POOL_CONFIG2 = {
   "deviceType": "desktop",
   "poolFile": "pools/pool_level2_desktop.js",
   "imagesDir": "images_level2_desktop",
+  "separatePools": true,
+  "fovCullingEnabled": true,
+  "sfxCycleOnPool": true,
+  "vfxCycleOnPool": true,
   "enemySpeedScale": 1,
   "characterCounts": {
     "rail_striders": 10,
@@ -15074,20 +16008,21 @@ var POOL_CONFIG2 = {
     "sector_boss": 2
   },
   "projectileCounts": {
-    "playerBolt": 28,
-    "parryBolt": 12,
-    "enemyBolt": 36,
-    "enemyRing": 16,
-    "parryTimingRing": 24,
-    "superCyanBeam": 8,
-    "particle": 160,
-    "hexParticle": 72,
-    "empWave": 3
+    "playerBolt": 128,
+    "parryBolt": 40,
+    "enemyBolt": 80,
+    "enemyRing": 36,
+    "parryTimingRing": 48,
+    "superCyanBeam": 16,
+    "particle": 280,
+    "hexParticle": 96,
+    "empWave": 6
   },
   "environmentCounts": {
     "activeSegmentCount": 9,
     "segmentPoolPerType": 3,
-    "laserArrayPoolPerPattern": 2
+    "laserArrayPoolPerPattern": 2,
+    "environmentProps": 6
   },
   "projectilePalette": {
     "playerBolt": 2946559,
@@ -15117,6 +16052,10 @@ var POOL_CONFIG3 = {
   "deviceType": "desktop",
   "poolFile": "pools/pool_level3_desktop.js",
   "imagesDir": "images_level3_desktop",
+  "separatePools": true,
+  "fovCullingEnabled": true,
+  "sfxCycleOnPool": true,
+  "vfxCycleOnPool": true,
   "enemySpeedScale": 1,
   "characterCounts": {
     "splitter_swarms": 12,
@@ -15124,20 +16063,21 @@ var POOL_CONFIG3 = {
     "sector_boss": 2
   },
   "projectileCounts": {
-    "playerBolt": 28,
-    "parryBolt": 12,
-    "enemyBolt": 36,
-    "enemyRing": 16,
-    "parryTimingRing": 24,
-    "superCyanBeam": 8,
-    "particle": 160,
-    "hexParticle": 72,
-    "empWave": 3
+    "playerBolt": 128,
+    "parryBolt": 40,
+    "enemyBolt": 80,
+    "enemyRing": 36,
+    "parryTimingRing": 48,
+    "superCyanBeam": 16,
+    "particle": 280,
+    "hexParticle": 96,
+    "empWave": 6
   },
   "environmentCounts": {
     "activeSegmentCount": 9,
     "segmentPoolPerType": 3,
-    "laserArrayPoolPerPattern": 2
+    "laserArrayPoolPerPattern": 2,
+    "environmentProps": 6
   },
   "projectilePalette": {
     "playerBolt": 65493,
@@ -15167,6 +16107,10 @@ var POOL_CONFIG4 = {
   "deviceType": "mobile",
   "poolFile": "pools/pool_level1_mobile.js",
   "imagesDir": "images_level1_mobile",
+  "separatePools": true,
+  "fovCullingEnabled": true,
+  "sfxCycleOnPool": true,
+  "vfxCycleOnPool": true,
   "enemySpeedScale": 0.92,
   "characterCounts": {
     "sentinel": 12,
@@ -15176,20 +16120,21 @@ var POOL_CONFIG4 = {
     "sector_boss": 2
   },
   "projectileCounts": {
-    "playerBolt": 22,
-    "parryBolt": 10,
-    "enemyBolt": 29,
-    "enemyRing": 13,
-    "parryTimingRing": 19,
-    "superCyanBeam": 6,
-    "particle": 115,
-    "hexParticle": 52,
-    "empWave": 3
+    "playerBolt": 96,
+    "parryBolt": 32,
+    "enemyBolt": 64,
+    "enemyRing": 28,
+    "parryTimingRing": 36,
+    "superCyanBeam": 12,
+    "particle": 220,
+    "hexParticle": 72,
+    "empWave": 6
   },
   "environmentCounts": {
-    "activeSegmentCount": 8,
+    "activeSegmentCount": 6,
     "segmentPoolPerType": 3,
-    "laserArrayPoolPerPattern": 2
+    "laserArrayPoolPerPattern": 2,
+    "environmentProps": 4
   },
   "projectilePalette": {
     "playerBolt": 61695,
@@ -15219,6 +16164,10 @@ var POOL_CONFIG5 = {
   "deviceType": "mobile",
   "poolFile": "pools/pool_level2_mobile.js",
   "imagesDir": "images_level2_mobile",
+  "separatePools": true,
+  "fovCullingEnabled": true,
+  "sfxCycleOnPool": true,
+  "vfxCycleOnPool": true,
   "enemySpeedScale": 0.92,
   "characterCounts": {
     "rail_striders": 10,
@@ -15226,20 +16175,21 @@ var POOL_CONFIG5 = {
     "sector_boss": 2
   },
   "projectileCounts": {
-    "playerBolt": 22,
-    "parryBolt": 10,
-    "enemyBolt": 29,
-    "enemyRing": 13,
-    "parryTimingRing": 19,
-    "superCyanBeam": 6,
-    "particle": 115,
-    "hexParticle": 52,
-    "empWave": 3
+    "playerBolt": 96,
+    "parryBolt": 32,
+    "enemyBolt": 64,
+    "enemyRing": 28,
+    "parryTimingRing": 36,
+    "superCyanBeam": 12,
+    "particle": 220,
+    "hexParticle": 72,
+    "empWave": 6
   },
   "environmentCounts": {
-    "activeSegmentCount": 8,
+    "activeSegmentCount": 6,
     "segmentPoolPerType": 3,
-    "laserArrayPoolPerPattern": 2
+    "laserArrayPoolPerPattern": 2,
+    "environmentProps": 4
   },
   "projectilePalette": {
     "playerBolt": 2946559,
@@ -15269,6 +16219,10 @@ var POOL_CONFIG6 = {
   "deviceType": "mobile",
   "poolFile": "pools/pool_level3_mobile.js",
   "imagesDir": "images_level3_mobile",
+  "separatePools": true,
+  "fovCullingEnabled": true,
+  "sfxCycleOnPool": true,
+  "vfxCycleOnPool": true,
   "enemySpeedScale": 0.92,
   "characterCounts": {
     "splitter_swarms": 12,
@@ -15276,20 +16230,21 @@ var POOL_CONFIG6 = {
     "sector_boss": 2
   },
   "projectileCounts": {
-    "playerBolt": 22,
-    "parryBolt": 10,
-    "enemyBolt": 29,
-    "enemyRing": 13,
-    "parryTimingRing": 19,
-    "superCyanBeam": 6,
-    "particle": 115,
-    "hexParticle": 52,
-    "empWave": 3
+    "playerBolt": 96,
+    "parryBolt": 32,
+    "enemyBolt": 64,
+    "enemyRing": 28,
+    "parryTimingRing": 36,
+    "superCyanBeam": 12,
+    "particle": 220,
+    "hexParticle": 72,
+    "empWave": 6
   },
   "environmentCounts": {
-    "activeSegmentCount": 8,
+    "activeSegmentCount": 6,
     "segmentPoolPerType": 3,
-    "laserArrayPoolPerPattern": 2
+    "laserArrayPoolPerPattern": 2,
+    "environmentProps": 4
   },
   "projectilePalette": {
     "playerBolt": 65493,
@@ -15319,6 +16274,10 @@ var POOL_CONFIG7 = {
   "deviceType": "vr",
   "poolFile": "pools/pool_level1_vr.js",
   "imagesDir": "images_level1_vr",
+  "separatePools": true,
+  "fovCullingEnabled": true,
+  "sfxCycleOnPool": true,
+  "vfxCycleOnPool": true,
   "enemySpeedScale": 0.9,
   "characterCounts": {
     "sentinel": 12,
@@ -15328,20 +16287,21 @@ var POOL_CONFIG7 = {
     "sector_boss": 2
   },
   "projectileCounts": {
-    "playerBolt": 28,
-    "parryBolt": 12,
-    "enemyBolt": 36,
-    "enemyRing": 16,
-    "parryTimingRing": 24,
-    "superCyanBeam": 8,
-    "particle": 136,
-    "hexParticle": 61,
-    "empWave": 3
+    "playerBolt": 128,
+    "parryBolt": 40,
+    "enemyBolt": 80,
+    "enemyRing": 36,
+    "parryTimingRing": 48,
+    "superCyanBeam": 16,
+    "particle": 280,
+    "hexParticle": 96,
+    "empWave": 6
   },
   "environmentCounts": {
-    "activeSegmentCount": 9,
+    "activeSegmentCount": 8,
     "segmentPoolPerType": 3,
-    "laserArrayPoolPerPattern": 2
+    "laserArrayPoolPerPattern": 2,
+    "environmentProps": 6
   },
   "projectilePalette": {
     "playerBolt": 61695,
@@ -15371,6 +16331,10 @@ var POOL_CONFIG8 = {
   "deviceType": "vr",
   "poolFile": "pools/pool_level2_vr.js",
   "imagesDir": "images_level2_vr",
+  "separatePools": true,
+  "fovCullingEnabled": true,
+  "sfxCycleOnPool": true,
+  "vfxCycleOnPool": true,
   "enemySpeedScale": 0.9,
   "characterCounts": {
     "rail_striders": 10,
@@ -15378,20 +16342,21 @@ var POOL_CONFIG8 = {
     "sector_boss": 2
   },
   "projectileCounts": {
-    "playerBolt": 28,
-    "parryBolt": 12,
-    "enemyBolt": 36,
-    "enemyRing": 16,
-    "parryTimingRing": 24,
-    "superCyanBeam": 8,
-    "particle": 136,
-    "hexParticle": 61,
-    "empWave": 3
+    "playerBolt": 128,
+    "parryBolt": 40,
+    "enemyBolt": 80,
+    "enemyRing": 36,
+    "parryTimingRing": 48,
+    "superCyanBeam": 16,
+    "particle": 280,
+    "hexParticle": 96,
+    "empWave": 6
   },
   "environmentCounts": {
-    "activeSegmentCount": 9,
+    "activeSegmentCount": 8,
     "segmentPoolPerType": 3,
-    "laserArrayPoolPerPattern": 2
+    "laserArrayPoolPerPattern": 2,
+    "environmentProps": 6
   },
   "projectilePalette": {
     "playerBolt": 2946559,
@@ -15421,6 +16386,10 @@ var POOL_CONFIG9 = {
   "deviceType": "vr",
   "poolFile": "pools/pool_level3_vr.js",
   "imagesDir": "images_level3_vr",
+  "separatePools": true,
+  "fovCullingEnabled": true,
+  "sfxCycleOnPool": true,
+  "vfxCycleOnPool": true,
   "enemySpeedScale": 0.9,
   "characterCounts": {
     "splitter_swarms": 12,
@@ -15428,20 +16397,21 @@ var POOL_CONFIG9 = {
     "sector_boss": 2
   },
   "projectileCounts": {
-    "playerBolt": 28,
-    "parryBolt": 12,
-    "enemyBolt": 36,
-    "enemyRing": 16,
-    "parryTimingRing": 24,
-    "superCyanBeam": 8,
-    "particle": 136,
-    "hexParticle": 61,
-    "empWave": 3
+    "playerBolt": 128,
+    "parryBolt": 40,
+    "enemyBolt": 80,
+    "enemyRing": 36,
+    "parryTimingRing": 48,
+    "superCyanBeam": 16,
+    "particle": 280,
+    "hexParticle": 96,
+    "empWave": 6
   },
   "environmentCounts": {
-    "activeSegmentCount": 9,
+    "activeSegmentCount": 8,
     "segmentPoolPerType": 3,
-    "laserArrayPoolPerPattern": 2
+    "laserArrayPoolPerPattern": 2,
+    "environmentProps": 6
   },
   "projectilePalette": {
     "playerBolt": 65493,
@@ -15471,6 +16441,10 @@ var POOL_CONFIG10 = {
   "deviceType": "ar",
   "poolFile": "pools/pool_level1_ar.js",
   "imagesDir": "images_level1_ar",
+  "separatePools": true,
+  "fovCullingEnabled": true,
+  "sfxCycleOnPool": true,
+  "vfxCycleOnPool": true,
   "enemySpeedScale": 0.88,
   "characterCounts": {
     "sentinel": 12,
@@ -15480,20 +16454,21 @@ var POOL_CONFIG10 = {
     "sector_boss": 2
   },
   "projectileCounts": {
-    "playerBolt": 22,
-    "parryBolt": 10,
-    "enemyBolt": 29,
-    "enemyRing": 13,
-    "parryTimingRing": 19,
-    "superCyanBeam": 6,
-    "particle": 120,
-    "hexParticle": 54,
-    "empWave": 3
+    "playerBolt": 96,
+    "parryBolt": 32,
+    "enemyBolt": 64,
+    "enemyRing": 28,
+    "parryTimingRing": 36,
+    "superCyanBeam": 12,
+    "particle": 220,
+    "hexParticle": 72,
+    "empWave": 6
   },
   "environmentCounts": {
-    "activeSegmentCount": 7,
+    "activeSegmentCount": 6,
     "segmentPoolPerType": 3,
-    "laserArrayPoolPerPattern": 2
+    "laserArrayPoolPerPattern": 2,
+    "environmentProps": 4
   },
   "projectilePalette": {
     "playerBolt": 61695,
@@ -15523,6 +16498,10 @@ var POOL_CONFIG11 = {
   "deviceType": "ar",
   "poolFile": "pools/pool_level2_ar.js",
   "imagesDir": "images_level2_ar",
+  "separatePools": true,
+  "fovCullingEnabled": true,
+  "sfxCycleOnPool": true,
+  "vfxCycleOnPool": true,
   "enemySpeedScale": 0.88,
   "characterCounts": {
     "rail_striders": 10,
@@ -15530,20 +16509,21 @@ var POOL_CONFIG11 = {
     "sector_boss": 2
   },
   "projectileCounts": {
-    "playerBolt": 22,
-    "parryBolt": 10,
-    "enemyBolt": 29,
-    "enemyRing": 13,
-    "parryTimingRing": 19,
-    "superCyanBeam": 6,
-    "particle": 120,
-    "hexParticle": 54,
-    "empWave": 3
+    "playerBolt": 96,
+    "parryBolt": 32,
+    "enemyBolt": 64,
+    "enemyRing": 28,
+    "parryTimingRing": 36,
+    "superCyanBeam": 12,
+    "particle": 220,
+    "hexParticle": 72,
+    "empWave": 6
   },
   "environmentCounts": {
-    "activeSegmentCount": 7,
+    "activeSegmentCount": 6,
     "segmentPoolPerType": 3,
-    "laserArrayPoolPerPattern": 2
+    "laserArrayPoolPerPattern": 2,
+    "environmentProps": 4
   },
   "projectilePalette": {
     "playerBolt": 2946559,
@@ -15573,6 +16553,10 @@ var POOL_CONFIG12 = {
   "deviceType": "ar",
   "poolFile": "pools/pool_level3_ar.js",
   "imagesDir": "images_level3_ar",
+  "separatePools": true,
+  "fovCullingEnabled": true,
+  "sfxCycleOnPool": true,
+  "vfxCycleOnPool": true,
   "enemySpeedScale": 0.88,
   "characterCounts": {
     "splitter_swarms": 12,
@@ -15580,20 +16564,21 @@ var POOL_CONFIG12 = {
     "sector_boss": 2
   },
   "projectileCounts": {
-    "playerBolt": 22,
-    "parryBolt": 10,
-    "enemyBolt": 29,
-    "enemyRing": 13,
-    "parryTimingRing": 19,
-    "superCyanBeam": 6,
-    "particle": 120,
-    "hexParticle": 54,
-    "empWave": 3
+    "playerBolt": 96,
+    "parryBolt": 32,
+    "enemyBolt": 64,
+    "enemyRing": 28,
+    "parryTimingRing": 36,
+    "superCyanBeam": 12,
+    "particle": 220,
+    "hexParticle": 72,
+    "empWave": 6
   },
   "environmentCounts": {
-    "activeSegmentCount": 7,
+    "activeSegmentCount": 6,
     "segmentPoolPerType": 3,
-    "laserArrayPoolPerPattern": 2
+    "laserArrayPoolPerPattern": 2,
+    "environmentProps": 4
   },
   "projectilePalette": {
     "playerBolt": 65493,

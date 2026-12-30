@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { createCurveFrame, TrenchCurve } from './trenchCurve';
+import { EnvironmentPoolLike } from './types';
 
 interface BoxPart {
   w: number;
@@ -23,6 +24,11 @@ interface TowerInstance {
   height: number;
   depth: number;
   rotY: number;
+  active: boolean;
+  inPool: boolean;
+  movementEnabled: boolean;
+  sfxEnabled: boolean;
+  sfxOwnerId: string;
 }
 
 interface BeaconAttachment {
@@ -334,8 +340,9 @@ export class MegastructureSkyline {
   private readonly scratchFrame = createCurveFrame();
   private readonly dummy = new THREE.Object3D();
 
-  constructor() {
+  constructor(deviceType = 'desktop') {
     const rand = createSeededRandom(0x56424d47); // "VBMG" deterministic skyline seed
+    const isMobileLike = deviceType === 'mobile' || deviceType === 'ar';
 
     const countA: number[] = [];
     const countB: number[] = [];
@@ -385,6 +392,11 @@ export class MegastructureSkyline {
             height,
             depth,
             rotY,
+            active: true,
+            inPool: false,
+            movementEnabled: true,
+            sfxEnabled: true,
+            sfxOwnerId: `env_megastructure_${deviceType}_${towerIdx}`,
           });
 
           // Attach 2-4 faint cyan/magenta beacon strips per spire
@@ -475,10 +487,10 @@ export class MegastructureSkyline {
 
     // Band 0: Mid-distance obsidian data spires flanking the trench (0.40x parallax)
     // Strictly outside |x - cx| >= 27m so they never touch walls (±10m) or floating monoliths (±14.5m)
-    addTowerBand(20, 0, 0.4, 27, 56, 7.5, 15.5, 58, 112, -46, -28);
+    addTowerBand(isMobileLike ? 10 : 20, 0, 0.4, 27, 56, 7.5, 15.5, 58, 112, -46, -28);
 
     // Band 1: Far-horizon colossal megacity arcologies (0.18x parallax)
-    addTowerBand(16, 1, 0.18, 62, 126, 16.0, 32.0, 108, 182, -74, -48);
+    addTowerBand(isMobileLike ? 8 : 16, 1, 0.18, 62, 126, 16.0, 32.0, 108, 182, -74, -48);
 
     const geoA = createSteppedSpireGeometry();
     const geoB = createTwinFinArcologyGeometry();
@@ -535,7 +547,8 @@ export class MegastructureSkyline {
   }
 
   /**
-   * Advances parallax depth recycling and updates all instanced megastructure & beacon matrices.
+   * Advances parallax depth recycling, culls out-of-FOV towers/beacons into the parked state (y = -10000),
+   * toggles their EnvironmentPool active/SFX state, and updates all instanced matrices.
    */
   update(
     dt: number,
@@ -543,7 +556,9 @@ export class MegastructureSkyline {
     travelS: number,
     trenchSpeed: number,
     surgeIntensity: number,
-    curve: TrenchCurve
+    curve: TrenchCurve,
+    frustum?: THREE.Frustum | null,
+    envPool?: EnvironmentPoolLike | null
   ): void {
     this.beaconMat.uniforms.uTime.value = elapsed;
     this.beaconMat.uniforms.uSurge.value = surgeIntensity;
@@ -551,7 +566,7 @@ export class MegastructureSkyline {
     // 1. Sample 17 knots of the curved trench centerline in view space
     this.sampleCurveCenterline(travelS, curve);
 
-    // 2. Advance each spire at its parallax speed and place safely outside the trench curve
+    // 2. Advance each spire at its parallax speed, check player FOV, and park out-of-FOV towers at y = -10000
     for (let i = 0; i < this.towers.length; i++) {
       const t = this.towers[i];
       if (dt > 0) {
@@ -564,10 +579,23 @@ export class MegastructureSkyline {
       const distAhead = Math.max(0, -t.z);
       const cx = this.evalCenterX(distAhead);
       const cy = this.evalCenterY(distAhead);
+      const worldX = cx + t.side * t.lateralOffset;
+      const worldY = cy + t.baseY + t.height * 0.5;
+      const boundRadius = Math.max(t.width, t.height * 0.65, t.depth);
 
-      this.dummy.position.set(cx + t.side * t.lateralOffset, cy + t.baseY, t.z);
-      this.dummy.rotation.set(0, t.rotY, 0);
-      this.dummy.scale.set(t.width, t.height, t.depth);
+      const inFov = envPool?.syncInstancedEnvState
+        ? envPool.syncInstancedEnvState(t, worldX, worldY, t.z, boundRadius, frustum, 260)
+        : t.z < 18 && t.z > -255;
+
+      if (!inFov) {
+        this.dummy.position.set(0, -10000, 0);
+        this.dummy.rotation.set(0, 0, 0);
+        this.dummy.scale.set(0, 0, 0);
+      } else {
+        this.dummy.position.set(worldX, cy + t.baseY, t.z);
+        this.dummy.rotation.set(0, t.rotY, 0);
+        this.dummy.scale.set(t.width, t.height, t.depth);
+      }
       this.dummy.updateMatrix();
 
       if (t.archetype === 0) {
@@ -577,10 +605,19 @@ export class MegastructureSkyline {
       }
     }
 
-    // 3. Place each beacon strip locked to its parent tower facade
+    // 3. Place each beacon strip locked to its parent tower facade (park at y = -10000 if parent tower is out of FOV)
     for (let i = 0; i < this.beacons.length; i++) {
       const b = this.beacons[i];
       const t = this.towers[b.towerIndex];
+      if (!t.active || t.inPool) {
+        this.dummy.position.set(0, -10000, 0);
+        this.dummy.rotation.set(0, 0, 0);
+        this.dummy.scale.set(0, 0, 0);
+        this.dummy.updateMatrix();
+        this.beaconMesh.setMatrixAt(i, this.dummy.matrix);
+        continue;
+      }
+
       const distAhead = Math.max(0, -t.z);
       const cx = this.evalCenterX(distAhead);
       const cy = this.evalCenterY(distAhead);

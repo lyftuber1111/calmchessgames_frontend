@@ -30,8 +30,19 @@ export class TwinRailgunRig {
   private readonly targetQuat = new THREE.Quaternion();
   private readonly lookMatrix = new THREE.Matrix4();
   private readonly upVec = new THREE.Vector3(0, 1, 0);
+  private readonly aimTargetCam = new THREE.Vector3();
+  private readonly muzzleScratchA = new THREE.Vector3();
+  private readonly muzzleScratchB = new THREE.Vector3();
+  private readonly muzzleOutSingle: THREE.Vector3[] = [];
+  private readonly muzzleOutTwin: THREE.Vector3[] = [];
+  private readonly fireResult: { muzzles: THREE.Vector3[]; firedSide: -1 | 1 } = {
+    muzzles: [],
+    firedSide: -1,
+  };
 
   constructor() {
+    this.muzzleOutSingle = [this.muzzleScratchA];
+    this.muzzleOutTwin = [this.muzzleScratchA, this.muzzleScratchB];
     this.left = this.buildRailgun(-1);
     this.right = this.buildRailgun(1);
     this.root.add(this.left.gimbalMount);
@@ -236,36 +247,40 @@ export class TwinRailgunRig {
 
   /**
    * Fires next alternating barrel (or twin-linked at high Overclock tiers) and returns muzzle world positions.
+   * Zero per-shot heap allocations for lag-free rapid fire.
    */
   triggerFire(
     twinLinked: boolean,
     camera: THREE.Camera
   ): { muzzles: THREE.Vector3[]; firedSide: -1 | 1 } {
-    camera.updateMatrixWorld(true);
-    const muzzles: THREE.Vector3[] = [];
+    camera.updateMatrixWorld();
     const primary = this.activeBarrel === 0 ? this.left : this.right;
     this.activeBarrel = this.activeBarrel === 0 ? 1 : 0;
 
-    const triggerOne = (gun: RailgunAssembly) => {
-      gun.recoilOffset = 0.145;
-      gun.muzzleTimer = 0.048;
-      gun.muzzleFlash.visible = true;
-      gun.muzzleFlash.rotation.z = Math.random() * Math.PI;
-      const wp = new THREE.Vector3();
-      gun.muzzlePoint.getWorldPosition(wp);
-      muzzles.push(wp);
-    };
+    primary.recoilOffset = 0.145;
+    primary.muzzleTimer = 0.048;
+    primary.muzzleFlash.visible = true;
+    primary.muzzleFlash.rotation.z = Math.random() * Math.PI;
+    primary.muzzlePoint.getWorldPosition(this.muzzleScratchA);
 
-    triggerOne(primary);
     if (twinLinked) {
-      triggerOne(primary === this.left ? this.right : this.left);
+      const secondary = primary === this.left ? this.right : this.left;
+      secondary.recoilOffset = 0.145;
+      secondary.muzzleTimer = 0.048;
+      secondary.muzzleFlash.visible = true;
+      secondary.muzzleFlash.rotation.z = Math.random() * Math.PI;
+      secondary.muzzlePoint.getWorldPosition(this.muzzleScratchB);
+      this.fireResult.muzzles = this.muzzleOutTwin;
+    } else {
+      this.fireResult.muzzles = this.muzzleOutSingle;
     }
 
     this.heat = Math.min(1, this.heat + (twinLinked ? 0.095 : 0.068));
     this.muzzleLight.intensity = twinLinked ? 5.2 : 3.6;
     this.muzzleLight.position.set(primary.side * 0.55, -0.32, -1.25);
 
-    return { muzzles, firedSide: primary.side };
+    this.fireResult.firedSide = primary.side;
+    return this.fireResult;
   }
 
   update(
@@ -289,7 +304,7 @@ export class TwinRailgunRig {
     }
 
     // Converge both dual-gimbal mounts smoothly toward a virtual reticle point 18m downrange in camera space
-    const aimTargetCam = new THREE.Vector3(aimNormX * 8.5, aimNormY * 5.2, -18.0);
+    this.aimTargetCam.set(aimNormX * 8.5, aimNormY * 5.2, -18.0);
     const swivelLerp = 1 - Math.exp(-18 * dt);
 
     const guns = [this.left, this.right];
@@ -305,7 +320,7 @@ export class TwinRailgunRig {
       gun.gimbalMount.position.y =
         -0.44 + aimNormY * 0.045 + Math.sin(elapsed * 2.6 + gun.side) * 0.006;
 
-      this.lookMatrix.lookAt(gun.gimbalMount.position, aimTargetCam, this.upVec);
+      this.lookMatrix.lookAt(gun.gimbalMount.position, this.aimTargetCam, this.upVec);
       this.targetQuat.setFromRotationMatrix(this.lookMatrix);
       gun.barrelGroup.quaternion.slerp(this.targetQuat, swivelLerp);
 

@@ -462,6 +462,14 @@
       clip-path: polygon(0 0, calc(100% - 12px) 0, 100% 12px, 100% 100%, 12px 100%, 0 calc(100% - 12px));
       backdrop-filter: blur(4px);
     }
+    html[data-device-type="mobile"] .hud-plate,
+    body.device-mobile .hud-plate,
+    html[data-device-type="mobile"] .exit-home-btn,
+    body.device-mobile .exit-home-btn {
+      backdrop-filter: none;
+      -webkit-backdrop-filter: none;
+      background: rgba(8, 12, 26, 0.86);
+    }
 
     .hud-plate-pink {
       border-color: var(--border-pink);

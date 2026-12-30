@@ -25,23 +25,39 @@ export const LEVEL_CONFIG = {
   },
   "deviceTweaks": {
     "fov": 72,
-    "maxPixelRatio": 1.5,
-    "bloomStrength": 0.28,
-    "bloomRadius": 0.3,
-    "bloomThreshold": 0.9,
+    "maxPixelRatio": 1.0,
+    "bloomStrength": 0.0,
+    "bloomRadius": 0.0,
+    "bloomThreshold": 1.0,
     "trenchSpeedScale": 0.94,
     "enemySpeedScale": 0.92,
     "aimAssistScale": 1.25,
-    "particleScale": 0.72,
-    "activeSegmentCount": 8,
+    "particleScale": 0.65,
+    "activeSegmentCount": 6,
     "segmentPoolPerType": 3,
     "laserArrayPoolPerPattern": 2,
-    "fogDensity": 0.0058,
-    "shadowMapSize": 512,
+    "fogDensity": 0.0064,
+    "shadowMapSize": 0,
     "textureSize": 512,
     "textureQuality": 84,
     "xrMode": "none",
     "passthroughAlpha": false
+  },
+  "atmosphere": {
+    "fogColor": 1575196,
+    "cyanNeon": 65493,
+    "magentaNeon": 16722541,
+    "amberNeon": 16752155,
+    "wormholeLight": 16722541,
+    "wormholeRingPrimary": 16722541,
+    "wormholeRingSecondary": 65493
+  },
+  "enemies": {
+    "regular": [
+      "splitter_swarms",
+      "null_siphons"
+    ],
+    "boss": "sector_boss"
   },
   "mobileFullscreen": {
     "enabled": true,
@@ -60,22 +76,6 @@ export const LEVEL_CONFIG = {
     "tiltVerticalResponseRate": 13.0,
     "tiltVerticalDeadzoneDeg": 3.5,
     "tiltVerticalFullAngleDeg": 15.0
-  },
-  "atmosphere": {
-    "fogColor": 1575196,
-    "cyanNeon": 65493,
-    "magentaNeon": 16722541,
-    "amberNeon": 16752155,
-    "wormholeLight": 16722541,
-    "wormholeRingPrimary": 16722541,
-    "wormholeRingSecondary": 65493
-  },
-  "enemies": {
-    "regular": [
-      "splitter_swarms",
-      "null_siphons"
-    ],
-    "boss": "sector_boss"
   }
 };
 

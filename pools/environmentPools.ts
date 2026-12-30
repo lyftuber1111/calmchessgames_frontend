@@ -69,6 +69,18 @@ export class EnvironmentPools {
 
   private readonly dummy = new THREE.Object3D();
   private readonly testSphere = new THREE.Sphere(new THREE.Vector3(), 16.0);
+  private splineCurveX = 0.00055; // Subtle futuristic curved highway horizon bend
+  private splineTiltZ = 0.0;
+
+  public setSplineCurve(curveX: number, tiltZ = 0): void {
+    this.splineCurveX = curveX;
+    this.splineTiltZ = tiltZ;
+  }
+
+  private sampleCurveOffset(z: number): number {
+    const dist = Math.max(0, 12.0 - z);
+    return this.splineCurveX * dist * dist;
+  }
 
   constructor(
     scene: THREE.Scene,
@@ -269,19 +281,20 @@ export class EnvironmentPools {
       return;
     }
     const z = item.group.position.z;
+    const cx = this.sampleCurveOffset(z);
     this.dummy.scale.set(1, 1, 1);
-    this.dummy.position.set(-13.3, 0.18, z);
-    this.dummy.rotation.set(0, 0, 0.18);
+    this.dummy.position.set(cx - 13.3, 0.18, z);
+    this.dummy.rotation.set(0, 0, 0.18 + this.splineTiltZ);
     this.dummy.updateMatrix();
     this.roadCurbInstancedMesh.setMatrixAt(item.instanceIdx * 2, this.dummy.matrix);
 
-    this.dummy.position.set(13.3, 0.18, z);
-    this.dummy.rotation.set(0, 0, -0.18);
+    this.dummy.position.set(cx + 13.3, 0.18, z);
+    this.dummy.rotation.set(0, 0, -0.18 + this.splineTiltZ);
     this.dummy.updateMatrix();
     this.roadCurbInstancedMesh.setMatrixAt(item.instanceIdx * 2 + 1, this.dummy.matrix);
 
-    this.dummy.position.set(0, 0.04, z);
-    this.dummy.rotation.set(0, 0, 0);
+    this.dummy.position.set(cx, 0.04, z);
+    this.dummy.rotation.set(0, 0, this.splineTiltZ);
     this.dummy.updateMatrix();
     this.roadRibInstancedMesh.setMatrixAt(item.instanceIdx, this.dummy.matrix);
   }
@@ -301,13 +314,14 @@ export class EnvironmentPools {
       return;
     }
     const z = item.group.position.z;
-    this.dummy.rotation.set(0, 0, 0);
+    const cx = this.sampleCurveOffset(z);
+    this.dummy.rotation.set(0, 0, this.splineTiltZ);
     this.dummy.scale.set(1, 1, 1);
-    this.dummy.position.set(0, 0.4, z);
+    this.dummy.position.set(cx, 0.4, z);
     this.dummy.updateMatrix();
     this.archOuterInstancedMesh.setMatrixAt(item.instanceIdx, this.dummy.matrix);
 
-    this.dummy.position.set(0, 0.4, z + 0.25);
+    this.dummy.position.set(cx, 0.4, z + 0.25);
     this.dummy.updateMatrix();
     this.archInnerInstancedMesh.setMatrixAt(item.instanceIdx, this.dummy.matrix);
   }
@@ -326,9 +340,9 @@ export class EnvironmentPools {
       this.parkEmitterInstance(item.instanceIdx);
       return;
     }
-    const x = item.group.position.x;
+    const x = item.group.position.x + this.sampleCurveOffset(item.group.position.z);
     const z = item.group.position.z;
-    this.dummy.rotation.set(0, 0, 0);
+    this.dummy.rotation.set(0, 0, this.splineTiltZ);
     this.dummy.scale.set(1, 1, 1);
     this.dummy.position.set(x, 1.2, z);
     this.dummy.updateMatrix();
@@ -405,10 +419,10 @@ export class EnvironmentPools {
         this.dummy.position.set(0, POOL_PARK_Y, 0);
         this.dummy.scale.set(0, 0, 0);
       } else {
-        this.dummy.position.set(d.x, d.y, d.z);
+        this.dummy.position.set(d.x + this.sampleCurveOffset(d.z), d.y, d.z);
         this.dummy.scale.set(1, 1, 1);
       }
-      this.dummy.rotation.set(0, 0, 0);
+      this.dummy.rotation.set(0, 0, this.splineTiltZ);
       this.dummy.updateMatrix();
       this.laneDividerInstancedMesh.setMatrixAt(i, this.dummy.matrix);
     }

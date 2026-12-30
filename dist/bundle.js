@@ -7683,26 +7683,121 @@ var ArcadeAudio = class {
       }
     }
   }
-  playKineticDriftWhoosh() {
+  playKineticDriftWhoosh(dirSign = 0) {
     if (!this.ctx || !this.sfxGain || this.muted) return;
     const now = this.ctx.currentTime;
-    const dur = 0.42;
+    const dur = 0.45;
+    const panner = this.ctx.createStereoPanner();
+    const startPan = Math.max(-0.75, Math.min(0.75, -dirSign * 0.65));
+    const endPan = Math.max(-0.75, Math.min(0.75, dirSign * 0.65));
+    panner.pan.setValueAtTime(startPan, now);
+    panner.pan.linearRampToValueAtTime(endPan, now + dur);
+    panner.connect(this.sfxGain);
+    const sub = this.ctx.createOscillator();
+    const sg = this.ctx.createGain();
+    sub.type = "sine";
+    sub.frequency.setValueAtTime(165, now);
+    sub.frequency.exponentialRampToValueAtTime(48, now + 0.16);
+    sg.gain.setValueAtTime(0.32, now);
+    sg.gain.exponentialRampToValueAtTime(1e-3, now + 0.18);
+    sub.connect(sg).connect(panner);
+    sub.start(now);
+    sub.stop(now + 0.2);
+    [320, 642].forEach((baseHz, idx) => {
+      if (!this.ctx) return;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = idx === 0 ? "sawtooth" : "triangle";
+      osc.frequency.setValueAtTime(baseHz, now);
+      osc.frequency.exponentialRampToValueAtTime(baseHz * 2.15, now + 0.14);
+      osc.frequency.exponentialRampToValueAtTime(baseHz * 0.78, now + dur);
+      const flt = this.ctx.createBiquadFilter();
+      flt.type = "bandpass";
+      flt.Q.setValueAtTime(3.2, now);
+      flt.frequency.setValueAtTime(baseHz * 2.4, now);
+      flt.frequency.exponentialRampToValueAtTime(baseHz * 4.5, now + 0.18);
+      flt.frequency.exponentialRampToValueAtTime(baseHz * 1.4, now + dur);
+      g.gain.setValueAtTime(0.01, now);
+      g.gain.linearRampToValueAtTime(idx === 0 ? 0.15 : 0.11, now + 0.06);
+      g.gain.exponentialRampToValueAtTime(1e-3, now + dur);
+      osc.connect(flt).connect(g).connect(panner);
+      osc.start(now);
+      osc.stop(now + dur + 0.03);
+    });
     const buf = this.getNoiseBuffer(dur);
-    if (!buf) return;
-    const src = this.ctx.createBufferSource();
-    src.buffer = buf;
-    const bp = this.ctx.createBiquadFilter();
-    bp.type = "bandpass";
-    bp.Q.setValueAtTime(2.6, now);
-    bp.frequency.setValueAtTime(420, now);
-    bp.frequency.exponentialRampToValueAtTime(1650, now + 0.16);
-    bp.frequency.exponentialRampToValueAtTime(340, now + dur);
-    const g = this.ctx.createGain();
-    g.gain.setValueAtTime(0.01, now);
-    g.gain.linearRampToValueAtTime(0.24, now + 0.12);
-    g.gain.exponentialRampToValueAtTime(1e-3, now + dur);
-    src.connect(bp).connect(g).connect(this.sfxGain);
-    src.start(now, 0, dur + 0.02);
+    if (buf) {
+      const src = this.ctx.createBufferSource();
+      src.buffer = buf;
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = "bandpass";
+      bp.Q.setValueAtTime(2.4, now);
+      bp.frequency.setValueAtTime(480, now);
+      bp.frequency.exponentialRampToValueAtTime(2400, now + 0.15);
+      bp.frequency.exponentialRampToValueAtTime(420, now + dur);
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.01, now);
+      g.gain.linearRampToValueAtTime(0.3, now + 0.1);
+      g.gain.exponentialRampToValueAtTime(1e-3, now + dur);
+      src.connect(bp).connect(g).connect(panner);
+      src.start(now, 0, dur + 0.02);
+    }
+    window.setTimeout(() => {
+      try {
+        panner.disconnect();
+      } catch {
+      }
+    }, 620);
+  }
+  /**
+   * Prompt a: Awesome high-reward Near-Miss Graze SFX —
+   * crisp cyan electric spark snap + multiplier-scaled rising crystal chime (2x..24x)
+   * + cryo-vent weapon cool hiss (-45% heat) + Rail Gun capacitor charge ping (+25%).
+   */
+  playNearMissGraze(combo = 2) {
+    if (!this.ctx || !this.sfxGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const multRatio = Math.max(0, Math.min(1, (combo - 2) / 22));
+    const pitchScale = Math.pow(2, multRatio * 0.75);
+    [987.77, 1479.98, 1975.53].forEach((freq, idx) => {
+      if (!this.ctx || !this.sfxGain) return;
+      const t0 = now + idx * 0.022;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = idx === 0 ? "triangle" : "sine";
+      osc.frequency.setValueAtTime(freq * pitchScale, t0);
+      osc.frequency.exponentialRampToValueAtTime(freq * pitchScale * 1.16, t0 + 0.14);
+      g.gain.setValueAtTime(0.24 - idx * 0.04, t0);
+      g.gain.exponentialRampToValueAtTime(1e-3, t0 + 0.22);
+      osc.connect(g).connect(this.sfxGain);
+      osc.start(t0);
+      osc.stop(t0 + 0.24);
+    });
+    const buf = this.getNoiseBuffer(0.24);
+    if (buf) {
+      const src = this.ctx.createBufferSource();
+      src.buffer = buf;
+      const hp = this.ctx.createBiquadFilter();
+      hp.type = "highpass";
+      hp.frequency.setValueAtTime(2800, now);
+      const ng = this.ctx.createGain();
+      ng.gain.setValueAtTime(0.18, now);
+      ng.gain.exponentialRampToValueAtTime(1e-3, now + 0.22);
+      src.connect(hp).connect(ng).connect(this.sfxGain);
+      src.start(now, 0, 0.24);
+    }
+    const cap = this.ctx.createOscillator();
+    const cg = this.ctx.createGain();
+    cap.type = "sawtooth";
+    cap.frequency.setValueAtTime(340 * pitchScale, now + 0.03);
+    cap.frequency.exponentialRampToValueAtTime(860 * pitchScale, now + 0.19);
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = "lowpass";
+    lp.frequency.setValueAtTime(2200, now + 0.03);
+    cg.gain.setValueAtTime(0.12, now + 0.03);
+    cg.gain.exponentialRampToValueAtTime(1e-3, now + 0.21);
+    cap.connect(lp).connect(cg).connect(this.sfxGain);
+    cap.start(now + 0.03);
+    cap.stop(now + 0.23);
   }
   /**
    * Prompt h: 3D spatial positional Doppler "zzzhwoom" whoosh as laser hurdles & pinch gates whip past each ear.
@@ -8606,8 +8701,8 @@ var DODGE_GHOST_CAPACITY = 10;
 var RAIL_BEAM_CAPACITY = 4;
 var VENT_CONE_CAPACITY = 3;
 var HEX_BREACH_CAPACITY = 6;
-var RIBBON_SEGMENTS = 26;
-var RIBBON_HALF_WIDTH = 0.24;
+var RIBBON_SEGMENTS = 30;
+var RIBBON_HALF_WIDTH = 0.44;
 var VfxPool = class {
   sparkMesh;
   sparkSlots = [];
@@ -8936,20 +9031,25 @@ var VfxPool = class {
           float coreMask = smoothstep(1.0, 0.15, edgeDist);
           float tailFade = pow(1.0 - vUv.x, 1.35) * smoothstep(0.0, 0.06, vUv.x);
 
-          // Rich electric cyan outer ribbon + luminous turquoise-cyan core (preserves saturation!)
-          vec3 outerCyan = vec3(0.0, 0.72, 0.96);
-          vec3 innerCyan = vec3(0.22, 0.95, 1.0);
-          vec3 col = mix(outerCyan, innerCyan, pow(coreMask, 1.8));
+          // Rich electric cyan outer ribbon + intensely luminous white-cyan inner plasma core
+          // modeled directly from FLUX.2 plasma_drift_ion_ribbon_trails_0.png
+          vec3 outerCyan = vec3(0.0, 0.78, 1.0);
+          vec3 innerCyan = vec3(0.32, 0.97, 1.0);
+          vec3 whiteCore = vec3(0.92, 0.99, 1.0);
+          vec3 col = mix(outerCyan, innerCyan, pow(coreMask, 1.45));
+          float coreFilament = smoothstep(0.28, 0.02, edgeDist);
+          col = mix(col, whiteCore, coreFilament * 0.62);
 
-          // Subtle ~2px hairline neon-white electricity filament weaving along the ribbon without blowing it out
-          float seg = floor(vUv.x * 22.0 - uTime * 28.0);
-          float jitter = (hash1(seg) - 0.5) * 0.42 + sin(vUv.x * 38.0 - uTime * 34.0) * 0.14;
+          // Twin crackling ionized white-blue electricity wisps weaving along the plasma ribbon
+          float seg = floor(vUv.x * 26.0 - uTime * 34.0);
+          float jitter = (hash1(seg) - 0.5) * 0.52 + sin(vUv.x * 42.0 - uTime * 38.0) * 0.16;
           float arcDist = abs((vUv.y - 0.5) - jitter);
-          float hairlineArc = smoothstep(0.055, 0.008, arcDist) * (0.45 + 0.55 * hash1(seg + 13.7));
-          // Keep white electricity crisp & subtle (never washes out the cyan ribbon)
-          col = mix(col, vec3(0.90, 0.99, 1.0), hairlineArc * 0.52);
+          float hairlineArc = smoothstep(0.068, 0.008, arcDist) * (0.52 + 0.48 * hash1(seg + 13.7));
+          float wisp2 = smoothstep(0.055, 0.008, abs((vUv.y - 0.5) + jitter * 0.75)) * (0.4 + 0.6 * hash1(seg + 41.3));
+          float sparkEnergy = max(hairlineArc, wisp2 * 0.78);
+          col = mix(col, vec3(0.96, 1.0, 1.0), sparkEnergy * 0.72);
 
-          float alpha = (coreMask * 0.78 + hairlineArc * 0.24) * tailFade * uOpacity;
+          float alpha = (coreMask * 0.84 + coreFilament * 0.22 + sparkEnergy * 0.3) * tailFade * uOpacity;
           gl_FragColor = vec4(col, alpha);
         }
       `
@@ -9299,9 +9399,24 @@ var VfxPool = class {
     this.spawnBurst(x, y, z, 16777215, 6, 11);
   }
   spawnGrazeFlash(x, y, z) {
-    this.spawnBurst(x, y, z, 62975, 12, 13.5);
-    this.spawnBurst(x, y, z, 15269887, 4, 9.5);
+    this.spawnBurst(x, y, z, 62975, 16, 15);
+    this.spawnBurst(x, y, z, 15794175, 7, 11.5);
     this.spawnHexDisintegration(x, y, z, 62975);
+    for (const ring of this.hexRingSlots) {
+      if (!ring.active) {
+        ring.active = true;
+        ring.life = 0.26;
+        ring.maxLife = 0.26;
+        ring.scaleStart = 0.45;
+        ring.scaleEnd = 2.6;
+        ring.mat.color.setHex(6750207);
+        ring.mat.opacity = 0.95;
+        ring.mesh.position.set(x, y, z);
+        ring.mesh.scale.setScalar(ring.scaleStart);
+        ring.mesh.visible = true;
+        break;
+      }
+    }
   }
   updatePlasmaDriftRibbons(dt, active, leftEmitter, rightEmitter, forwardScrollSpeed = 34) {
     this.ribbonElapsed += dt;
@@ -11097,7 +11212,7 @@ var TitanDriftGame = class {
       this.spreadHeat = Math.max(0, this.spreadHeat * 0.25);
     }
     this.audio.playDodge();
-    this.audio.playKineticDriftWhoosh();
+    this.audio.playKineticDriftWhoosh(this.dodgeVec.x);
     this.spawnBurst(this.playerPos.clone().add(new THREE11.Vector3(0, 1, 0)), 62975, 8, 9);
     if (navigator.vibrate) navigator.vibrate(15);
   }
@@ -13337,8 +13452,9 @@ var TitanDriftGame = class {
     this.combo = this.combo < 2 ? 2 : Math.min(MAX_COMBO_MULTIPLIER, this.combo + 2);
     this.comboTimer = 5.5;
     this.addScore(350);
-    this.audio.playShieldDeflect();
-    this.shakeIntensity = Math.max(this.shakeIntensity, 0.22);
+    this.audio.playNearMissGraze(this.combo);
+    this.shakeIntensity = Math.max(this.shakeIntensity, 0.24);
+    this.chromaTimer = Math.max(this.chromaTimer, 0.045);
     if (navigator.vibrate) navigator.vibrate(14);
     this.emitState();
   }

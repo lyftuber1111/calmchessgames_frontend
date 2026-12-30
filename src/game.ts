@@ -1516,7 +1516,7 @@ export class TitanDriftGame {
     }
 
     this.audio.playDodge();
-    this.audio.playKineticDriftWhoosh();
+    this.audio.playKineticDriftWhoosh(this.dodgeVec.x);
     this.spawnBurst(this.playerPos.clone().add(new THREE.Vector3(0, 1.0, 0)), 0x00f5ff, 8, 9);
     if (navigator.vibrate) navigator.vibrate(15);
   }
@@ -4168,8 +4168,9 @@ export class TitanDriftGame {
     this.comboTimer = 5.5;
     this.addScore(350);
 
-    this.audio.playShieldDeflect();
-    this.shakeIntensity = Math.max(this.shakeIntensity, 0.22);
+    this.audio.playNearMissGraze(this.combo);
+    this.shakeIntensity = Math.max(this.shakeIntensity, 0.24);
+    this.chromaTimer = Math.max(this.chromaTimer, 0.045);
     if (navigator.vibrate) navigator.vibrate(14);
     this.emitState();
   }

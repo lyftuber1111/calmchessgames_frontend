@@ -102,8 +102,8 @@ const DODGE_GHOST_CAPACITY = 10;
 const RAIL_BEAM_CAPACITY = 4;
 const VENT_CONE_CAPACITY = 3;
 const HEX_BREACH_CAPACITY = 6;
-const RIBBON_SEGMENTS = 26;
-const RIBBON_HALF_WIDTH = 0.24;
+const RIBBON_SEGMENTS = 30;
+const RIBBON_HALF_WIDTH = 0.44;
 
 /**
  * Zero-allocation, zero-VRAM-leak VFX Pool parked at y = -10000 when inactive.
@@ -466,20 +466,25 @@ export class VfxPool {
           float coreMask = smoothstep(1.0, 0.15, edgeDist);
           float tailFade = pow(1.0 - vUv.x, 1.35) * smoothstep(0.0, 0.06, vUv.x);
 
-          // Rich electric cyan outer ribbon + luminous turquoise-cyan core (preserves saturation!)
-          vec3 outerCyan = vec3(0.0, 0.72, 0.96);
-          vec3 innerCyan = vec3(0.22, 0.95, 1.0);
-          vec3 col = mix(outerCyan, innerCyan, pow(coreMask, 1.8));
+          // Rich electric cyan outer ribbon + intensely luminous white-cyan inner plasma core
+          // modeled directly from FLUX.2 plasma_drift_ion_ribbon_trails_0.png
+          vec3 outerCyan = vec3(0.0, 0.78, 1.0);
+          vec3 innerCyan = vec3(0.32, 0.97, 1.0);
+          vec3 whiteCore = vec3(0.92, 0.99, 1.0);
+          vec3 col = mix(outerCyan, innerCyan, pow(coreMask, 1.45));
+          float coreFilament = smoothstep(0.28, 0.02, edgeDist);
+          col = mix(col, whiteCore, coreFilament * 0.62);
 
-          // Subtle ~2px hairline neon-white electricity filament weaving along the ribbon without blowing it out
-          float seg = floor(vUv.x * 22.0 - uTime * 28.0);
-          float jitter = (hash1(seg) - 0.5) * 0.42 + sin(vUv.x * 38.0 - uTime * 34.0) * 0.14;
+          // Twin crackling ionized white-blue electricity wisps weaving along the plasma ribbon
+          float seg = floor(vUv.x * 26.0 - uTime * 34.0);
+          float jitter = (hash1(seg) - 0.5) * 0.52 + sin(vUv.x * 42.0 - uTime * 38.0) * 0.16;
           float arcDist = abs((vUv.y - 0.5) - jitter);
-          float hairlineArc = smoothstep(0.055, 0.008, arcDist) * (0.45 + 0.55 * hash1(seg + 13.7));
-          // Keep white electricity crisp & subtle (never washes out the cyan ribbon)
-          col = mix(col, vec3(0.90, 0.99, 1.0), hairlineArc * 0.52);
+          float hairlineArc = smoothstep(0.068, 0.008, arcDist) * (0.52 + 0.48 * hash1(seg + 13.7));
+          float wisp2 = smoothstep(0.055, 0.008, abs((vUv.y - 0.5) + jitter * 0.75)) * (0.4 + 0.6 * hash1(seg + 41.3));
+          float sparkEnergy = max(hairlineArc, wisp2 * 0.78);
+          col = mix(col, vec3(0.96, 1.0, 1.0), sparkEnergy * 0.72);
 
-          float alpha = (coreMask * 0.78 + hairlineArc * 0.24) * tailFade * uOpacity;
+          float alpha = (coreMask * 0.84 + coreFilament * 0.22 + sparkEnergy * 0.3) * tailFade * uOpacity;
           gl_FragColor = vec4(col, alpha);
         }
       `,
@@ -866,9 +871,25 @@ export class VfxPool {
   }
 
   public spawnGrazeFlash(x: number, y: number, z: number): void {
-    this.spawnBurst(x, y, z, 0x00f5ff, 12, 13.5);
-    this.spawnBurst(x, y, z, 0xe8ffff, 4, 9.5);
+    this.spawnBurst(x, y, z, 0x00f5ff, 16, 15.0);
+    this.spawnBurst(x, y, z, 0xf0ffff, 7, 11.5);
     this.spawnHexDisintegration(x, y, z, 0x00f5ff);
+    // Crisp expanding cyan hexagonal ring flash on Near-Miss Graze
+    for (const ring of this.hexRingSlots) {
+      if (!ring.active) {
+        ring.active = true;
+        ring.life = 0.26;
+        ring.maxLife = 0.26;
+        ring.scaleStart = 0.45;
+        ring.scaleEnd = 2.6;
+        ring.mat.color.setHex(0x66ffff);
+        ring.mat.opacity = 0.95;
+        ring.mesh.position.set(x, y, z);
+        ring.mesh.scale.setScalar(ring.scaleStart);
+        ring.mesh.visible = true;
+        break;
+      }
+    }
   }
 
   public updatePlasmaDriftRibbons(

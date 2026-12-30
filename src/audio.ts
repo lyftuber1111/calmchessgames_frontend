@@ -1814,26 +1814,136 @@ export class ArcadeAudio {
     }
   }
 
-  public playKineticDriftWhoosh(): void {
+  public playKineticDriftWhoosh(dirSign = 0): void {
     if (!this.ctx || !this.sfxGain || this.muted) return;
     const now = this.ctx.currentTime;
-    const dur = 0.42;
+    const dur = 0.45;
+    const panner = this.ctx.createStereoPanner();
+    const startPan = Math.max(-0.75, Math.min(0.75, -dirSign * 0.65));
+    const endPan = Math.max(-0.75, Math.min(0.75, dirSign * 0.65));
+    panner.pan.setValueAtTime(startPan, now);
+    panner.pan.linearRampToValueAtTime(endPan, now + dur);
+    panner.connect(this.sfxGain);
+
+    // 1. Punchy lateral plasma thruster ignition sub-kick
+    const sub = this.ctx.createOscillator();
+    const sg = this.ctx.createGain();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(165, now);
+    sub.frequency.exponentialRampToValueAtTime(48, now + 0.16);
+    sg.gain.setValueAtTime(0.32, now);
+    sg.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+    sub.connect(sg).connect(panner);
+    sub.start(now);
+    sub.stop(now + 0.2);
+
+    // 2. Twin harmonic cyan ion-ribbon plasma glide tone
+    [320, 642].forEach((baseHz, idx) => {
+      if (!this.ctx) return;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = idx === 0 ? 'sawtooth' : 'triangle';
+      osc.frequency.setValueAtTime(baseHz, now);
+      osc.frequency.exponentialRampToValueAtTime(baseHz * 2.15, now + 0.14);
+      osc.frequency.exponentialRampToValueAtTime(baseHz * 0.78, now + dur);
+      const flt = this.ctx.createBiquadFilter();
+      flt.type = 'bandpass';
+      flt.Q.setValueAtTime(3.2, now);
+      flt.frequency.setValueAtTime(baseHz * 2.4, now);
+      flt.frequency.exponentialRampToValueAtTime(baseHz * 4.5, now + 0.18);
+      flt.frequency.exponentialRampToValueAtTime(baseHz * 1.4, now + dur);
+      g.gain.setValueAtTime(0.01, now);
+      g.gain.linearRampToValueAtTime(idx === 0 ? 0.15 : 0.11, now + 0.06);
+      g.gain.exponentialRampToValueAtTime(0.001, now + dur);
+      osc.connect(flt).connect(g).connect(panner);
+      osc.start(now);
+      osc.stop(now + dur + 0.03);
+    });
+
+    // 3. Aerodynamic ion-ribbon whoosh + ionized electric crackle tail
     const buf = this.getNoiseBuffer(dur);
-    if (!buf) return;
-    const src = this.ctx.createBufferSource();
-    src.buffer = buf;
-    const bp = this.ctx.createBiquadFilter();
-    bp.type = 'bandpass';
-    bp.Q.setValueAtTime(2.6, now);
-    bp.frequency.setValueAtTime(420, now);
-    bp.frequency.exponentialRampToValueAtTime(1650, now + 0.16);
-    bp.frequency.exponentialRampToValueAtTime(340, now + dur);
-    const g = this.ctx.createGain();
-    g.gain.setValueAtTime(0.01, now);
-    g.gain.linearRampToValueAtTime(0.24, now + 0.12);
-    g.gain.exponentialRampToValueAtTime(0.001, now + dur);
-    src.connect(bp).connect(g).connect(this.sfxGain);
-    src.start(now, 0, dur + 0.02);
+    if (buf) {
+      const src = this.ctx.createBufferSource();
+      src.buffer = buf;
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.Q.setValueAtTime(2.4, now);
+      bp.frequency.setValueAtTime(480, now);
+      bp.frequency.exponentialRampToValueAtTime(2400, now + 0.15);
+      bp.frequency.exponentialRampToValueAtTime(420, now + dur);
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.01, now);
+      g.gain.linearRampToValueAtTime(0.3, now + 0.1);
+      g.gain.exponentialRampToValueAtTime(0.001, now + dur);
+      src.connect(bp).connect(g).connect(panner);
+      src.start(now, 0, dur + 0.02);
+    }
+
+    window.setTimeout(() => {
+      try {
+        panner.disconnect();
+      } catch {
+        /* ignore */
+      }
+    }, 620);
+  }
+
+  /**
+   * Prompt a: Awesome high-reward Near-Miss Graze SFX —
+   * crisp cyan electric spark snap + multiplier-scaled rising crystal chime (2x..24x)
+   * + cryo-vent weapon cool hiss (-45% heat) + Rail Gun capacitor charge ping (+25%).
+   */
+  public playNearMissGraze(combo = 2): void {
+    if (!this.ctx || !this.sfxGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const multRatio = Math.max(0, Math.min(1, (combo - 2) / 22));
+    const pitchScale = Math.pow(2, multRatio * 0.75); // climbs smoothly up to +9 semitones at 24x!
+
+    // 1. Crisp cyan spark flash transient + harmonic crystalline arpeggio
+    [987.77, 1479.98, 1975.53].forEach((freq, idx) => {
+      if (!this.ctx || !this.sfxGain) return;
+      const t0 = now + idx * 0.022;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = idx === 0 ? 'triangle' : 'sine';
+      osc.frequency.setValueAtTime(freq * pitchScale, t0);
+      osc.frequency.exponentialRampToValueAtTime(freq * pitchScale * 1.16, t0 + 0.14);
+      g.gain.setValueAtTime(0.24 - idx * 0.04, t0);
+      g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.22);
+      osc.connect(g).connect(this.sfxGain);
+      osc.start(t0);
+      osc.stop(t0 + 0.24);
+    });
+
+    // 2. Pressurized cryo-cool hiss (-45% Spread heat)
+    const buf = this.getNoiseBuffer(0.24);
+    if (buf) {
+      const src = this.ctx.createBufferSource();
+      src.buffer = buf;
+      const hp = this.ctx.createBiquadFilter();
+      hp.type = 'highpass';
+      hp.frequency.setValueAtTime(2800, now);
+      const ng = this.ctx.createGain();
+      ng.gain.setValueAtTime(0.18, now);
+      ng.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+      src.connect(hp).connect(ng).connect(this.sfxGain);
+      src.start(now, 0, 0.24);
+    }
+
+    // 3. Rail Gun capacitor +25% charge upward synth chirp
+    const cap = this.ctx.createOscillator();
+    const cg = this.ctx.createGain();
+    cap.type = 'sawtooth';
+    cap.frequency.setValueAtTime(340 * pitchScale, now + 0.03);
+    cap.frequency.exponentialRampToValueAtTime(860 * pitchScale, now + 0.19);
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(2200, now + 0.03);
+    cg.gain.setValueAtTime(0.12, now + 0.03);
+    cg.gain.exponentialRampToValueAtTime(0.001, now + 0.21);
+    cap.connect(lp).connect(cg).connect(this.sfxGain);
+    cap.start(now + 0.03);
+    cap.stop(now + 0.23);
   }
 
   /**

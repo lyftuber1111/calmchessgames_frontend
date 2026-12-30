@@ -11095,12 +11095,10 @@ function buildBossRimLightRig(scene) {
   const target = new THREE13.Object3D();
   target.position.set(0, 4.5, -22);
   scene.add(target);
-  const leftRim = new THREE13.SpotLight(8975615, 6.5, 58, THREE13.MathUtils.degToRad(36), 0.72, 1.1);
-  leftRim.position.set(-14, 12, -12);
-  leftRim.target = target;
-  const rightRim = new THREE13.SpotLight(16731558, 5.5, 58, THREE13.MathUtils.degToRad(36), 0.72, 1.1);
-  rightRim.position.set(14, 11, -12);
-  rightRim.target = target;
+  const leftRim = new THREE13.PointLight(8975615, 0, 46, 1.2);
+  leftRim.position.set(-14, 10, -14);
+  const rightRim = new THREE13.PointLight(16731558, 0, 46, 1.2);
+  rightRim.position.set(14, 9, -14);
   group.add(leftRim, rightRim);
   scene.add(group);
   return { group, leftRim, rightRim, target };

@@ -41,13 +41,14 @@ function addRimEdges(mesh: THREE.Mesh, colorHex = 0x5ceeff): void {
 
 export interface BossRimLightRig {
   group: THREE.Group;
-  leftRim: THREE.SpotLight;
-  rightRim: THREE.SpotLight;
+  leftRim: THREE.PointLight;
+  rightRim: THREE.PointLight;
   target: THREE.Object3D;
 }
 
 /**
- * Prompt e: Dedicated edge rim spotlights for monumental Sector Bosses (10-22m wide).
+ * Prompt e: Dedicated edge rim lighting rig for monumental Sector Bosses (10-22m wide).
+ * Uses lightweight PointLights (zero SpotLight shader uniform overflow / WebGL context loss).
  */
 export function buildBossRimLightRig(scene: THREE.Scene): BossRimLightRig {
   const group = new THREE.Group();
@@ -55,13 +56,11 @@ export function buildBossRimLightRig(scene: THREE.Scene): BossRimLightRig {
   target.position.set(0, 4.5, -22);
   scene.add(target);
 
-  const leftRim = new THREE.SpotLight(0x88f4ff, 6.5, 58, THREE.MathUtils.degToRad(36), 0.72, 1.1);
-  leftRim.position.set(-14, 12, -12);
-  leftRim.target = target;
+  const leftRim = new THREE.PointLight(0x88f4ff, 0, 46, 1.2);
+  leftRim.position.set(-14, 10, -14);
 
-  const rightRim = new THREE.SpotLight(0xff4da6, 5.5, 58, THREE.MathUtils.degToRad(36), 0.72, 1.1);
-  rightRim.position.set(14, 11, -12);
-  rightRim.target = target;
+  const rightRim = new THREE.PointLight(0xff4da6, 0, 46, 1.2);
+  rightRim.position.set(14, 9, -14);
 
   group.add(leftRim, rightRim);
   scene.add(group);

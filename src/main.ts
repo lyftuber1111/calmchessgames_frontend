@@ -485,6 +485,9 @@ async function boot(): Promise<void> {
     chargeRailFull() {
       game.chargeRailFull();
     },
+    triggerFloatingOverclockDemo() {
+      game.triggerFloatingOverclockDemo();
+    },
     selectUpgrade(id) {
       game.selectUpgrade(id);
     },

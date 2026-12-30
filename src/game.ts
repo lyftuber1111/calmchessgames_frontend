@@ -35,6 +35,7 @@ import {
   type TwinValkyriesBossRig,
 } from './proceduralCharacters';
 import { ModularEnemyManager } from './modularEnemyManager';
+import { FloatingOverclockCards } from './floatingOverclockCards';
 import {
   buildBossRimLightRig,
   buildDreadnoughtMk1Rig,
@@ -214,6 +215,7 @@ export class TitanDriftGame {
   private vfxPool!: VfxPool;
   private unitPool!: ProceduralUnitPool;
   private modularEnemies!: ModularEnemyManager;
+  private floatingOverclockCards!: FloatingOverclockCards;
   private modularSpawnTimer = 2.6;
   private modularCycleIdx = 0;
 
@@ -503,6 +505,7 @@ export class TitanDriftGame {
       },
       fireEnemyBolt: (origin, speed, turnRate) => this.fireEnemyBolt(origin, speed, turnRate),
     });
+    this.floatingOverclockCards = new FloatingOverclockCards(this.scene);
     this.buildHologramPool();
     this.buildPlayer();
 
@@ -1309,7 +1312,8 @@ export class TitanDriftGame {
   }
 
   public selectUpgrade(id: OverclockUpgradeId): void {
-    if (this.screen !== 'upgrade') return;
+    if (this.screen !== 'upgrade' && !this.floatingOverclockCards?.isActive() && this.pendingUpgrades.length === 0) return;
+    this.floatingOverclockCards?.clear();
     this.activeUpgrades.add(id);
     if (id === 'ricochet_buckler') {
       this.shieldMaxCharges = SHIELD_BASE_MAX_CHARGES + 1;
@@ -1744,6 +1748,15 @@ export class TitanDriftGame {
     this.updateEnemies(dt);
     this.updateProceduralUnits(dt);
     this.modularEnemies?.update(dt, this.elapsed, this.playerPos, this.camera.position.z, this.dodgeTimer > 0);
+    // Prompt h: Floating 3D holographic Overclock Cards hovering directly over the 3 highway lanes!
+    const pickedCard = this.floatingOverclockCards?.update(dt, this.playerPos.x, this.playerPos.z);
+    if (pickedCard) {
+      const fxPos = new THREE.Vector3(pickedCard.laneX, 2.2, this.playerPos.z);
+      this.spawnBurst(fxPos, 0x00f5ff, 18, 16);
+      this.spawnHexDisintegration(fxPos, 0xffd426);
+      this.shakeIntensity = Math.max(this.shakeIntensity, 0.35);
+      this.selectUpgrade(pickedCard.pickedId);
+    }
     this.updateLaserHazards(dt);
     this.updateBoss(dt);
     this.updateProjectiles(dt);
@@ -3633,11 +3646,14 @@ export class TitanDriftGame {
         this.audio.setBossIntensity(false);
         this.audio.playWaveClear();
 
-        // Offer 3 Between-Sector Overclock Upgrades before advancing to the next Sector!
+        // Prompt h: Immediately deploy 3 floating 3D holographic Overclock Cards directly over the 3 highway lanes
+        // so the player literally drifts into the lane of the upgrade they want without opening a menu or breaking flow!
         this.hologramPool.releaseActive();
         this.sectorBannerTimer = 0;
-        this.pendingUpgrades = pickUpgradeChoices(this.activeUpgrades, 3);
-        this.screen = 'upgrade';
+        const choices = pickUpgradeChoices(this.activeUpgrades, 3);
+        this.pendingUpgrades = choices;
+        this.floatingOverclockCards?.deploy(choices);
+        this.audio.playOverclockCardDeploy();
         this.emitState();
       }
       return;
@@ -4796,7 +4812,17 @@ export class TitanDriftGame {
     for (let i = this.aegisTanks.length - 1; i >= 0; i--) this.destroyAegisTank(i, false);
     for (let i = this.heliosArtilleries.length - 1; i >= 0; i--) this.destroyHeliosArtillery(i, false);
     this.modularEnemies?.clearAll();
+    this.floatingOverclockCards?.clear();
     this.vfxPool?.clearAll();
+  }
+
+  public triggerFloatingOverclockDemo(): void {
+    if (this.screen !== 'playing') this.startGame();
+    const choices = pickUpgradeChoices(this.activeUpgrades, 3);
+    this.pendingUpgrades = choices;
+    this.floatingOverclockCards?.deploy(choices);
+    this.audio.playOverclockCardDeploy();
+    this.emitState();
   }
 
   public spawnArchetypeShowcase(): void {

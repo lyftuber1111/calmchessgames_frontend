@@ -8982,8 +8982,9 @@ var VfxPool = class {
   hexShardSlots = [];
   hexShardCursor = 0;
   hexShardActiveCount = 0;
-  // Prompt c: Batched THREE.InstancedMesh for Player & Enemy Projectile Bolts (2 draw calls total!)
+  // Batched THREE.InstancedMesh for Player (core + glowing plasma halo) & Enemy Projectile Bolts
   boltInstancedMesh;
+  boltHaloInstancedMesh;
   boltInstancePrevCount = 0;
   enemyBoltInstancedMesh;
   enemyBoltRingInstancedMesh;
@@ -9082,22 +9083,41 @@ var VfxPool = class {
     if (this.hexShardMesh.instanceColor) this.hexShardMesh.instanceColor.needsUpdate = true;
     this.hexShardMesh.visible = false;
     scene.add(this.hexShardMesh);
-    const instBoltGeo = new THREE10.BoxGeometry(0.22, 0.18, 1.85);
+    const instBoltGeo = new THREE10.BoxGeometry(0.28, 0.24, 3.6);
     const instBoltMat = new THREE10.MeshBasicMaterial({
-      color: 16777215,
+      color: new THREE10.Color(16777215).multiplyScalar(1.45),
       toneMapped: false
     });
     this.boltInstancedMesh = new THREE10.InstancedMesh(instBoltGeo, instBoltMat, BOLT_INSTANCE_CAPACITY);
     this.boltInstancedMesh.frustumCulled = false;
     this.boltInstancedMesh.instanceMatrix.setUsage(THREE10.DynamicDrawUsage);
+    const haloBoltGeo = new THREE10.BoxGeometry(0.68, 0.52, 4.4);
+    const haloBoltMat = new THREE10.MeshBasicMaterial({
+      color: 16777215,
+      toneMapped: false,
+      transparent: true,
+      opacity: 0.72,
+      blending: THREE10.AdditiveBlending,
+      depthWrite: false
+    });
+    this.boltHaloInstancedMesh = new THREE10.InstancedMesh(haloBoltGeo, haloBoltMat, BOLT_INSTANCE_CAPACITY);
+    this.boltHaloInstancedMesh.frustumCulled = false;
+    this.boltHaloInstancedMesh.instanceMatrix.setUsage(THREE10.DynamicDrawUsage);
     for (let i = 0; i < BOLT_INSTANCE_CAPACITY; i++) {
       this.boltInstancedMesh.setMatrixAt(i, this.dummyObj.matrix);
-      this.boltInstancedMesh.setColorAt(i, this.tmpColor.setHex(62975));
+      this.boltInstancedMesh.setColorAt(i, this.tmpColor.setHex(15269887));
+      this.boltHaloInstancedMesh.setMatrixAt(i, this.dummyObj.matrix);
+      this.boltHaloInstancedMesh.setColorAt(i, this.tmpColor.setHex(62975));
     }
+    this.boltInstancedMesh.count = 0;
+    this.boltHaloInstancedMesh.count = 0;
     this.boltInstancedMesh.instanceMatrix.needsUpdate = true;
+    this.boltHaloInstancedMesh.instanceMatrix.needsUpdate = true;
     if (this.boltInstancedMesh.instanceColor) this.boltInstancedMesh.instanceColor.needsUpdate = true;
+    if (this.boltHaloInstancedMesh.instanceColor) this.boltHaloInstancedMesh.instanceColor.needsUpdate = true;
     this.boltInstancedMesh.visible = false;
-    scene.add(this.boltInstancedMesh);
+    this.boltHaloInstancedMesh.visible = false;
+    scene.add(this.boltInstancedMesh, this.boltHaloInstancedMesh);
     const eBoltGeo = new THREE10.ConeGeometry(0.28, 1.18, 4).rotateX(Math.PI / 2);
     const eBoltMat = new THREE10.MeshBasicMaterial({ color: 16719482, toneMapped: false });
     this.enemyBoltInstancedMesh = new THREE10.InstancedMesh(eBoltGeo, eBoltMat, ENEMY_BOLT_INSTANCE_CAPACITY);
@@ -9452,21 +9472,6 @@ var VfxPool = class {
     }
   }
   spawnExplosion(x, y, z, colorHex, radius) {
-    if (this.hexShardActiveCount > 0) {
-      this.dummyObj.position.set(0, POOL_PARK_Y, 0);
-      this.dummyObj.scale.set(0, 0, 0);
-      this.dummyObj.updateMatrix();
-      for (let i = 0; i < HEX_SHARD_CAPACITY; i++) {
-        this.hexShardSlots[i].active = false;
-        this.hexShardSlots[i].pos.set(0, POOL_PARK_Y, 0);
-        this.hexShardMesh.setMatrixAt(i, this.dummyObj.matrix);
-      }
-      this.hexShardMesh.instanceMatrix.needsUpdate = true;
-      this.hexShardActiveCount = 0;
-      this.hexShardMesh.visible = false;
-    }
-    this.syncInstancedBolts([], 62975);
-    this.syncInstancedEnemyBolts([]);
     for (const s of this.shockSlots) {
       if (!s.active) {
         s.active = true;
@@ -9539,33 +9544,33 @@ var VfxPool = class {
       this.dummyObj.position.copy(b.mesh.position);
       this.dummyObj.quaternion.copy(b.mesh.quaternion);
       if (b.isDeflectedLance) {
-        this.dummyObj.scale.set(1.65, 1.55, 1.85);
-        this.tmpColor.setHex(10288383);
+        this.dummyObj.scale.set(1.35, 1.35, 1.55);
+        this.tmpColor.setHex(8978431);
       } else if (b.isSpread) {
-        this.dummyObj.scale.set(1.35, 1.25, 1.35);
+        this.dummyObj.scale.set(1.15, 1.15, 1.15);
         this.tmpColor.setHex(spreadHexColor);
       } else {
-        this.dummyObj.scale.set(1.35, 1.25, 1.45);
-        this.tmpColor.setHex(63743);
+        this.dummyObj.scale.set(1, 1, 1);
+        this.tmpColor.setHex(62975);
       }
       this.dummyObj.updateMatrix();
+      this.boltHaloInstancedMesh.setMatrixAt(i, this.dummyObj.matrix);
+      this.boltHaloInstancedMesh.setColorAt(i, this.tmpColor);
       this.boltInstancedMesh.setMatrixAt(i, this.dummyObj.matrix);
+      this.tmpColor.setHex(b.isSpread ? 16775382 : 15794175);
       this.boltInstancedMesh.setColorAt(i, this.tmpColor);
     }
-    if (this.boltInstancePrevCount > count) {
-      this.dummyObj.position.set(0, POOL_PARK_Y, 0);
-      this.dummyObj.scale.set(0, 0, 0);
-      this.dummyObj.updateMatrix();
-      for (let i = count; i < this.boltInstancePrevCount; i++) {
-        this.boltInstancedMesh.setMatrixAt(i, this.dummyObj.matrix);
-      }
-    }
-    this.boltInstancePrevCount = count;
+    this.boltInstancedMesh.count = count;
+    this.boltHaloInstancedMesh.count = count;
     this.boltInstancedMesh.visible = count > 0;
+    this.boltHaloInstancedMesh.visible = count > 0;
     if (count > 0 || this.boltInstancePrevCount > 0) {
       this.boltInstancedMesh.instanceMatrix.needsUpdate = true;
+      this.boltHaloInstancedMesh.instanceMatrix.needsUpdate = true;
       if (this.boltInstancedMesh.instanceColor) this.boltInstancedMesh.instanceColor.needsUpdate = true;
+      if (this.boltHaloInstancedMesh.instanceColor) this.boltHaloInstancedMesh.instanceColor.needsUpdate = true;
     }
+    this.boltInstancePrevCount = count;
   }
   syncInstancedEnemyBolts(bolts) {
     const count = Math.min(bolts.length, ENEMY_BOLT_INSTANCE_CAPACITY);
@@ -9824,21 +9829,6 @@ var VfxPool = class {
         this.hexShardMesh.visible = false;
       }
     }
-    if (this.hexShardActiveCount > 0) {
-      this.dummyObj.position.set(0, POOL_PARK_Y, 0);
-      this.dummyObj.scale.set(0, 0, 0);
-      this.dummyObj.updateMatrix();
-      for (let i = 0; i < HEX_SHARD_CAPACITY; i++) {
-        this.hexShardSlots[i].active = false;
-        this.hexShardSlots[i].pos.set(0, POOL_PARK_Y, 0);
-        this.hexShardMesh.setMatrixAt(i, this.dummyObj.matrix);
-      }
-      this.hexShardMesh.instanceMatrix.needsUpdate = true;
-      this.hexShardActiveCount = 0;
-      this.hexShardMesh.visible = false;
-    }
-    this.syncInstancedBolts([], 62975);
-    this.syncInstancedEnemyBolts([]);
     for (const s of this.shockSlots) {
       if (!s.active) continue;
       s.life -= dt;
@@ -11527,7 +11517,6 @@ var SPREAD_COOLDOWN_DURATION = 10;
 var SPREAD_PASSIVE_COOL_RATE = 0.35;
 var SPREAD_VENT_MIN_HEAT = 0.8;
 var SPREAD_VENT_MAX_HEAT = 0.99;
-var SPREAD_BOLT_SPEED = 84;
 var SPREAD_BOLT_DAMAGE = 1.15;
 var SPREAD_BOLT_HOMING_RATE = 3.8;
 var MAX_LIVES = 3;
@@ -12810,6 +12799,13 @@ var TitanDriftGame = class {
   setTouchRail(held) {
     this.touchRailHeld = held;
   }
+  cancelTouchRailCharge() {
+    this.touchRailHeld = false;
+    this.railCharging = false;
+    this.railCharge = this.railCapacitor;
+    this.audio.stopRailCharge();
+    this.railChargeRing.material.opacity = 0;
+  }
   setTouchFire(held) {
     this.touchFireHeld = held;
   }
@@ -13364,7 +13360,8 @@ var TitanDriftGame = class {
     lineMat.opacity = this.railCharging ? 0.55 : spreadActiveVis ? 0.42 : 0.22;
   }
   updateWeapons(dt) {
-    const wantRail = this.mouseRightDown || this.keys.has("KeyE") || this.keys.has("KeyF") || this.touchRailHeld;
+    const fromTouchAimPad = this.touchAimActive;
+    const wantRail = this.mouseRightDown || this.keys.has("KeyE") || this.keys.has("KeyF") || this.touchRailHeld || fromTouchAimPad;
     if (wantRail) {
       this.railCharging = true;
       this.railCharge = Math.min(1, Math.max(this.railCharge, this.railCapacitor) + dt / RAIL_CHARGE_TIME);
@@ -13375,7 +13372,7 @@ var TitanDriftGame = class {
       this.railChargeRing.scale.setScalar(1.45 - this.railCharge * 0.75);
       this.railChargeRing.rotation.z += dt * (4 + this.railCharge * 10);
     } else if (this.railCharging) {
-      if (this.railCharge >= RAIL_MIN_FIRE_CHARGE) {
+      if (this.railCharge >= 0.35) {
         this.fireRailGun();
         this.railCapacitor = 0;
       } else {
@@ -13388,6 +13385,7 @@ var TitanDriftGame = class {
       this.railCharge = this.railCapacitor;
     }
     const spreadInputHeld = this.touchAimActive || this.mouseLeftDown;
+    const pureDesktopRailHold = this.railCharging && !this.touchAimActive;
     if (this.spreadOverheated) {
       this.spreadCooldownTimer = Math.max(0, this.spreadCooldownTimer - dt);
       this.spreadHeat = THREE15.MathUtils.clamp(this.spreadCooldownTimer / SPREAD_COOLDOWN_DURATION, 0, 1);
@@ -13398,7 +13396,7 @@ var TitanDriftGame = class {
         this.audio.playSpreadReady();
         this.emitState();
       }
-    } else if (spreadInputHeld && !this.railCharging) {
+    } else if (spreadInputHeld && !pureDesktopRailHold) {
       this.spreadHeat = Math.min(1, this.spreadHeat + dt / SPREAD_HEAT_DURATION);
       if (this.spreadHeat >= 1) {
         this.spreadHeat = 1;
@@ -13413,9 +13411,9 @@ var TitanDriftGame = class {
       const coolMult = this.activeUpgrades.has("cryo_drift") ? 1.35 : 1;
       this.spreadHeat = Math.max(0, this.spreadHeat - dt * SPREAD_PASSIVE_COOL_RATE * coolMult);
     }
-    const spreadActive = spreadInputHeld && !this.spreadOverheated && !this.railCharging;
+    const spreadActive = spreadInputHeld && !this.spreadOverheated && !pureDesktopRailHold;
     if (this.blasterTimer > 0) this.blasterTimer -= dt;
-    const wantFire = !this.railCharging && (spreadActive || this.mouseLeftDown || this.keys.has("KeyJ") || this.keys.has("KeyZ") || this.touchFireHeld || this.autoFire);
+    const wantFire = spreadActive || !pureDesktopRailHold && (this.mouseLeftDown || this.keys.has("KeyJ") || this.keys.has("KeyZ") || this.touchFireHeld || this.autoFire);
     if (wantFire && this.blasterTimer <= 0) {
       if (spreadActive) {
         this.fireWideSpread();
@@ -13427,23 +13425,27 @@ var TitanDriftGame = class {
     }
   }
   fireBlaster() {
-    const origin = this.tmpVec3.set(this.playerPos.x, this.playerPos.y + 1.1, this.playerPos.z - 0.95);
+    const origin = this.tmpVec3.set(this.playerPos.x, this.playerPos.y + 1.25, this.playerPos.z - 1.35);
     const dir = this.tmpVec4.subVectors(this.aimWorld, origin).normalize();
     for (const side of [-1, 1]) {
       const bolt = this.levelPools.blasterBoltPool.acquire();
-      bolt.mesh.position.set(origin.x + side * 0.54, origin.y, origin.z);
-      bolt.mesh.lookAt(bolt.mesh.position.x + dir.x, bolt.mesh.position.y + dir.y, bolt.mesh.position.z + dir.z);
-      bolt.vel.copy(dir).multiplyScalar(86);
-      bolt.life = 1.4;
+      const mx = origin.x + side * 1.12;
+      const my = origin.y;
+      const mz = origin.z;
+      bolt.mesh.position.set(mx, my, mz);
+      bolt.mesh.lookAt(mx + dir.x, my + dir.y, mz + dir.z);
+      bolt.vel.copy(dir).multiplyScalar(68);
+      bolt.life = 1.65;
       bolt.damage = 1;
       bolt.isSpread = false;
       bolt.isDeflectedLance = false;
       this.playerBolts.push(bolt);
+      this.vfxPool.spawnSpark(mx, my, mz - 0.3, 7405567, 0.08, 3);
     }
     this.audio.playBlaster();
   }
   fireWideSpread() {
-    const origin = this.spreadOrigin.set(this.playerPos.x, this.playerPos.y + 1.1, this.playerPos.z - 0.95);
+    const origin = this.spreadOrigin.set(this.playerPos.x, this.playerPos.y + 1.28, this.playerPos.z - 1.35);
     const dir = this.spreadDir.subVectors(this.aimWorld, origin).normalize();
     const right = this.spreadRight.crossVectors(dir, this.spreadWorldUp);
     if (right.lengthSq() < 1e-5) {
@@ -13530,8 +13532,8 @@ var TitanDriftGame = class {
         bolt.mesh.position.y + boltDir.y,
         bolt.mesh.position.z + boltDir.z
       );
-      bolt.vel.copy(boltDir).multiplyScalar(SPREAD_BOLT_SPEED);
-      bolt.life = 1.4;
+      bolt.vel.copy(boltDir).multiplyScalar(68);
+      bolt.life = 1.6;
       bolt.damage = SPREAD_BOLT_DAMAGE;
       bolt.isSpread = true;
       bolt.isDeflectedLance = false;
@@ -15784,7 +15786,7 @@ var TitanDriftGame = class {
         spreadVentReady,
         spreadCooldownLeft: Math.round(this.spreadCooldownTimer * 100) / 100,
         spreadCooldownMax: SPREAD_COOLDOWN_DURATION,
-        spreadActive: (this.touchAimActive || this.mouseLeftDown) && !this.spreadOverheated && !this.railCharging
+        spreadActive: !this.spreadOverheated && (this.touchAimActive || this.mouseLeftDown && !this.railCharging)
       }
     };
   }
@@ -16658,6 +16660,10 @@ async function boot() {
   touchJoypadZone.addEventListener("pointerup", endJoypad);
   touchJoypadZone.addEventListener("pointercancel", endJoypad);
   touchJoypadZone.addEventListener("lostpointercapture", endJoypad);
+  let aimPadDownTime = 0;
+  let aimPadDownX = 0;
+  let aimPadDownY = 0;
+  let aimPadMaxDrag = 0;
   const updateAimPadFromPoint = (clientX, clientY) => {
     const m = aimpadMetrics ?? measureAimpad();
     const dx = clientX - m.centerX;
@@ -16687,21 +16693,40 @@ async function boot() {
     if (activeAimPadPointerId !== null && activeAimPadPointerId !== e.pointerId) return;
     activeAimPadPointerId = e.pointerId;
     measureAimpad();
+    aimPadDownTime = performance.now();
+    aimPadDownX = e.clientX;
+    aimPadDownY = e.clientY;
+    aimPadMaxDrag = 0;
     try {
       touchAimpadZone.setPointerCapture(e.pointerId);
     } catch {
     }
     updateAimPadFromPoint(e.clientX, e.clientY);
+    game.setTouchRail(true);
+    btnTouchRail.classList.add("charging");
   });
   touchAimpadZone.addEventListener("pointermove", (e) => {
     if (e.pointerId !== activeAimPadPointerId) return;
     e.preventDefault();
     const [cx, cy] = latestPointerCoords(e);
+    const dragDist = Math.hypot(cx - aimPadDownX, cy - aimPadDownY);
+    if (dragDist > aimPadMaxDrag) aimPadMaxDrag = dragDist;
     updateAimPadFromPoint(cx, cy);
   });
   const endAimPad = (e) => {
     if (e.pointerId !== activeAimPadPointerId) return;
+    const elapsedMs = performance.now() - aimPadDownTime;
+    const m = aimpadMetrics ?? measureAimpad();
+    const tapOffsetX = e.clientX - m.centerX;
+    const isQuickTap = elapsedMs <= 240 && aimPadMaxDrag < 28 && Math.abs(tapOffsetX) >= 8;
     resetAimPad();
+    btnTouchRail.classList.remove("charging");
+    if (isQuickTap) {
+      game.cancelTouchRailCharge();
+      game.triggerDodge(tapOffsetX < 0 ? -1 : 1);
+    } else {
+      game.setTouchRail(false);
+    }
   };
   touchAimpadZone.addEventListener("pointerup", endAimPad);
   touchAimpadZone.addEventListener("pointercancel", endAimPad);

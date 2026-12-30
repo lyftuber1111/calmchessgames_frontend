@@ -1562,6 +1562,14 @@ export class TitanDriftGame {
     this.touchRailHeld = held;
   }
 
+  public cancelTouchRailCharge(): void {
+    this.touchRailHeld = false;
+    this.railCharging = false;
+    this.railCharge = this.railCapacitor;
+    this.audio.stopRailCharge();
+    (this.railChargeRing.material as THREE.MeshBasicMaterial).opacity = 0;
+  }
+
   public setTouchFire(held: boolean): void {
     this.touchFireHeld = held;
   }
@@ -2246,12 +2254,14 @@ export class TitanDriftGame {
   }
 
   private updateWeapons(dt: number): void {
-    // Rail Gun Charge (Right-click, E, F, or touch/gamepad)
+    // Rail Gun Charge (Right-click, E, F, touch Rail button, OR holding the upper-right thumb pad!)
+    const fromTouchAimPad = this.touchAimActive;
     const wantRail =
       this.mouseRightDown ||
       this.keys.has('KeyE') ||
       this.keys.has('KeyF') ||
-      this.touchRailHeld;
+      this.touchRailHeld ||
+      fromTouchAimPad;
 
     if (wantRail) {
       this.railCharging = true;
@@ -2264,8 +2274,8 @@ export class TitanDriftGame {
       this.railChargeRing.scale.setScalar(1.45 - this.railCharge * 0.75);
       this.railChargeRing.rotation.z += dt * (4 + this.railCharge * 10);
     } else if (this.railCharging) {
-      // Released! Fire piercing rail beam if sufficiently charged
-      if (this.railCharge >= RAIL_MIN_FIRE_CHARGE) {
+      // Released! Fire piercing rail beam if charged (responsive 0.35 threshold on release!)
+      if (this.railCharge >= 0.35) {
         this.fireRailGun();
         this.railCapacitor = 0;
       } else {
@@ -2279,7 +2289,9 @@ export class TitanDriftGame {
     }
 
     // Wide-spread heat buildup (5s continuous use -> overheat) & 10s lockout cooldown
+    // Pressing the upper-right thumb pad activates Spreader Shot AND charges the Rail Gun simultaneously!
     const spreadInputHeld = this.touchAimActive || this.mouseLeftDown;
+    const pureDesktopRailHold = this.railCharging && !this.touchAimActive;
     if (this.spreadOverheated) {
       this.spreadCooldownTimer = Math.max(0, this.spreadCooldownTimer - dt);
       this.spreadHeat = THREE.MathUtils.clamp(this.spreadCooldownTimer / SPREAD_COOLDOWN_DURATION, 0, 1);
@@ -2290,7 +2302,7 @@ export class TitanDriftGame {
         this.audio.playSpreadReady();
         this.emitState();
       }
-    } else if (spreadInputHeld && !this.railCharging) {
+    } else if (spreadInputHeld && !pureDesktopRailHold) {
       this.spreadHeat = Math.min(1, this.spreadHeat + dt / SPREAD_HEAT_DURATION);
       if (this.spreadHeat >= 1) {
         this.spreadHeat = 1;
@@ -2306,17 +2318,17 @@ export class TitanDriftGame {
       this.spreadHeat = Math.max(0, this.spreadHeat - dt * SPREAD_PASSIVE_COOL_RATE * coolMult);
     }
 
-    // Primary Blaster or Wide-Spread Field (mobile upper-right pad or desktop left mouse button)
-    const spreadActive = spreadInputHeld && !this.spreadOverheated && !this.railCharging;
+    // Primary Blaster or Wide-Spread Field (upper-right thumb pad fires Spread even while charging Rail Gun!)
+    const spreadActive = spreadInputHeld && !this.spreadOverheated && !pureDesktopRailHold;
     if (this.blasterTimer > 0) this.blasterTimer -= dt;
     const wantFire =
-      !this.railCharging &&
-      (spreadActive ||
-        this.mouseLeftDown ||
-        this.keys.has('KeyJ') ||
-        this.keys.has('KeyZ') ||
-        this.touchFireHeld ||
-        this.autoFire);
+      spreadActive ||
+      (!pureDesktopRailHold &&
+        (this.mouseLeftDown ||
+          this.keys.has('KeyJ') ||
+          this.keys.has('KeyZ') ||
+          this.touchFireHeld ||
+          this.autoFire));
 
     if (wantFire && this.blasterTimer <= 0) {
       if (spreadActive) {
@@ -2330,26 +2342,31 @@ export class TitanDriftGame {
   }
 
   private fireBlaster(): void {
-    const origin = this.tmpVec3.set(this.playerPos.x, this.playerPos.y + 1.1, this.playerPos.z - 0.95);
+    // Spawn twin glowing laser bolts cleanly outside wingtip cannons so they streak boldly into view!
+    const origin = this.tmpVec3.set(this.playerPos.x, this.playerPos.y + 1.25, this.playerPos.z - 1.35);
     const dir = this.tmpVec4.subVectors(this.aimWorld, origin).normalize();
 
     for (const side of [-1, 1]) {
       const bolt = this.levelPools.blasterBoltPool.acquire();
-      bolt.mesh.position.set(origin.x + side * 0.54, origin.y, origin.z);
-      bolt.mesh.lookAt(bolt.mesh.position.x + dir.x, bolt.mesh.position.y + dir.y, bolt.mesh.position.z + dir.z);
-      bolt.vel.copy(dir).multiplyScalar(86);
-      bolt.life = 1.4;
+      const mx = origin.x + side * 1.12;
+      const my = origin.y;
+      const mz = origin.z;
+      bolt.mesh.position.set(mx, my, mz);
+      bolt.mesh.lookAt(mx + dir.x, my + dir.y, mz + dir.z);
+      bolt.vel.copy(dir).multiplyScalar(68);
+      bolt.life = 1.65;
       bolt.damage = 1;
       bolt.isSpread = false;
       bolt.isDeflectedLance = false;
       this.playerBolts.push(bolt);
+      this.vfxPool.spawnSpark(mx, my, mz - 0.3, 0x70ffff, 0.08, 3.0);
     }
     this.audio.playBlaster();
   }
 
   private fireWideSpread(): void {
     // Zero-GC rapid-fire wide spread: reuses pre-allocated scratch vectors & target array (no per-shot allocations!)
-    const origin = this.spreadOrigin.set(this.playerPos.x, this.playerPos.y + 1.1, this.playerPos.z - 0.95);
+    const origin = this.spreadOrigin.set(this.playerPos.x, this.playerPos.y + 1.28, this.playerPos.z - 1.35);
     const dir = this.spreadDir.subVectors(this.aimWorld, origin).normalize();
 
     const right = this.spreadRight.crossVectors(dir, this.spreadWorldUp);
@@ -2453,8 +2470,8 @@ export class TitanDriftGame {
         bolt.mesh.position.y + boltDir.y,
         bolt.mesh.position.z + boltDir.z,
       );
-      bolt.vel.copy(boltDir).multiplyScalar(SPREAD_BOLT_SPEED);
-      bolt.life = 1.4;
+      bolt.vel.copy(boltDir).multiplyScalar(68);
+      bolt.life = 1.6;
       bolt.damage = SPREAD_BOLT_DAMAGE;
       bolt.isSpread = true;
       bolt.isDeflectedLance = false;
@@ -5063,7 +5080,7 @@ export class TitanDriftGame {
         spreadVentReady,
         spreadCooldownLeft: Math.round(this.spreadCooldownTimer * 100) / 100,
         spreadCooldownMax: SPREAD_COOLDOWN_DURATION,
-        spreadActive: (this.touchAimActive || this.mouseLeftDown) && !this.spreadOverheated && !this.railCharging,
+        spreadActive: !this.spreadOverheated && (this.touchAimActive || (this.mouseLeftDown && !this.railCharging)),
       },
     };
   }

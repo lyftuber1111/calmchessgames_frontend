@@ -783,7 +783,12 @@ async function boot(): Promise<void> {
   touchJoypadZone.addEventListener('pointercancel', endJoypad);
   touchJoypadZone.addEventListener('lostpointercapture', endJoypad);
 
-  // --- Upper-Right Fine-Tune Aim Thumb Pad (Multi-Touch) ---
+  // --- Upper-Right Thumb Pad: Hold = Spreader Shot + Rail Gun Charge -> Release = Fire Rail Gun; Quick Tap Left/Right = Dodge Left/Right! ---
+  let aimPadDownTime = 0;
+  let aimPadDownX = 0;
+  let aimPadDownY = 0;
+  let aimPadMaxDrag = 0;
+
   const updateAimPadFromPoint = (clientX: number, clientY: number): void => {
     const m = aimpadMetrics ?? measureAimpad();
     const dx = clientX - m.centerX;
@@ -818,24 +823,48 @@ async function boot(): Promise<void> {
     if (activeAimPadPointerId !== null && activeAimPadPointerId !== e.pointerId) return;
     activeAimPadPointerId = e.pointerId;
     measureAimpad();
+    aimPadDownTime = performance.now();
+    aimPadDownX = e.clientX;
+    aimPadDownY = e.clientY;
+    aimPadMaxDrag = 0;
     try {
       touchAimpadZone.setPointerCapture(e.pointerId);
     } catch {
       // Ignore if synthetic event has no active pointer capture
     }
+    // Pressing upper-right thumb pad activates Spreader Shot AND starts charging the Rail Gun!
     updateAimPadFromPoint(e.clientX, e.clientY);
+    game.setTouchRail(true);
+    btnTouchRail.classList.add('charging');
   });
 
   touchAimpadZone.addEventListener('pointermove', (e) => {
     if (e.pointerId !== activeAimPadPointerId) return;
     e.preventDefault();
     const [cx, cy] = latestPointerCoords(e);
+    const dragDist = Math.hypot(cx - aimPadDownX, cy - aimPadDownY);
+    if (dragDist > aimPadMaxDrag) aimPadMaxDrag = dragDist;
     updateAimPadFromPoint(cx, cy);
   });
 
   const endAimPad = (e: PointerEvent): void => {
     if (e.pointerId !== activeAimPadPointerId) return;
+    const elapsedMs = performance.now() - aimPadDownTime;
+    const m = aimpadMetrics ?? measureAimpad();
+    const tapOffsetX = e.clientX - m.centerX;
+    const isQuickTap = elapsedMs <= 240 && aimPadMaxDrag < 28 && Math.abs(tapOffsetX) >= 8;
+
     resetAimPad();
+    btnTouchRail.classList.remove('charging');
+
+    if (isQuickTap) {
+      // Quick tap left or right side of upper-right pad -> instant Plasma Drift Dodge left or right!
+      game.cancelTouchRailCharge();
+      game.triggerDodge(tapOffsetX < 0 ? -1 : 1);
+    } else {
+      // Releasing upper-right thumb pad fires the charged Rail Gun!
+      game.setTouchRail(false);
+    }
   };
   touchAimpadZone.addEventListener('pointerup', endAimPad);
   touchAimpadZone.addEventListener('pointercancel', endAimPad);

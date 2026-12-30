@@ -369,6 +369,11 @@ export class TitanDriftGame {
   private aegisTanks: PooledAegisTank[] = [];
   private heliosArtilleries: PooledHeliosArtillery[] = [];
   private twinValkyriesRig: TwinValkyriesBossRig | null = null;
+  private dreadnoughtMk1Rig: DreadnoughtMk1Rig | null = null;
+  private leviathanRig: LeviathanSerpentRig | null = null;
+  private hyperionRig: HyperionCitadelRig | null = null;
+  private omegaRig: SingularityOmegaRig | null = null;
+  private dreadnoughtPhase = 1;
   private bossHiddenChildren: THREE.Object3D[] = [];
   private unitShowcaseTimer = 1.2;
   private unitCycleIdx = 0;
@@ -2895,6 +2900,24 @@ export class TitanDriftGame {
       this.twinValkyriesRig.root.parent?.remove(this.twinValkyriesRig.root);
       this.twinValkyriesRig = null;
     }
+    if (this.dreadnoughtMk1Rig) {
+      this.dreadnoughtMk1Rig.root.parent?.remove(this.dreadnoughtMk1Rig.root);
+      this.dreadnoughtMk1Rig = null;
+    }
+    if (this.leviathanRig) {
+      this.leviathanRig.root.parent?.remove(this.leviathanRig.root);
+      this.leviathanRig = null;
+    }
+    if (this.hyperionRig) {
+      this.hyperionRig.root.parent?.remove(this.hyperionRig.root);
+      this.hyperionRig = null;
+    }
+    if (this.omegaRig) {
+      this.omegaRig.root.parent?.remove(this.omegaRig.root);
+      this.omegaRig = null;
+    }
+    this.dreadnoughtPhase = 1;
+    this.environmentPools?.setSplineCurve(0.00055, 0);
     for (const ch of this.bossHiddenChildren) ch.visible = true;
     this.bossHiddenChildren = [];
   }
@@ -2925,7 +2948,14 @@ export class TitanDriftGame {
 
     const cfg = this.deviceLevelPack.getLevel(tier).sector;
     b.tier = tier;
-    b.name = sectorMod === 3 ? 'OBSIDIAN TWIN-VALKYRIES' : `${cfg.bossName} MK-${tier}`;
+    b.name =
+      sectorMod === 1
+        ? 'DREADNOUGHT MK-I ASSAULT CARRIER'
+        : sectorMod === 2
+          ? 'LEVIATHAN RAIL-SERPENT'
+          : sectorMod === 3
+            ? 'OBSIDIAN TWIN-VALKYRIES'
+            : `${cfg.bossName} MK-${tier}`;
     b.targetZ = sectorMod === 3 ? -18.0 : -22.0;
     b.timeLeft = BOSS_TIME_LIMIT;
     b.maxTime = BOSS_TIME_LIMIT;
@@ -2937,8 +2967,7 @@ export class TitanDriftGame {
     b.nextExplosionAt = 0;
     b.explosionStep = 0;
 
-    if (sectorMod === 3) {
-      // Sector 3 Boss: OBSIDIAN TWIN-VALKYRIES (modeled directly from obsidian_twin_valkyries_0.png)
+    const hideDefaultBossHull = (): void => {
       const portSet = new Set<THREE.Object3D>(b.ports.map((p) => p.group));
       for (const ch of b.group.children) {
         if (!portSet.has(ch)) {
@@ -2946,6 +2975,25 @@ export class TitanDriftGame {
           this.bossHiddenChildren.push(ch);
         }
       }
+    };
+
+    if (sectorMod === 1) {
+      // Prompt f: Sector 1 Dreadnought MK-I Assault Carrier (14m wide, 22m away, 3 phases)
+      hideDefaultBossHull();
+      b.group.scale.setScalar(1.0);
+      this.dreadnoughtMk1Rig = buildDreadnoughtMk1Rig();
+      this.dreadnoughtPhase = 1;
+      b.group.add(this.dreadnoughtMk1Rig.root);
+    } else if (sectorMod === 2) {
+      // Prompt f: Sector 2 Leviathan Rail-Serpent (30m-long, 12 linked hex segments coiling highway arches)
+      hideDefaultBossHull();
+      b.group.scale.setScalar(1.0);
+      this.leviathanRig = buildLeviathanSerpentRig();
+      b.group.add(this.leviathanRig.root);
+    } else if (sectorMod === 3) {
+      // Prompt f: Sector 3 Obsidian Twin-Valkyries banking ±35° off highway walls with sweeping magenta tether
+      hideDefaultBossHull();
+      b.group.scale.setScalar(1.0);
       this.twinValkyriesRig = buildObsidianTwinValkyriesBoss();
       b.group.add(this.twinValkyriesRig.root);
       this.valkyrieSweepZ = -12;
@@ -3520,6 +3568,24 @@ export class TitanDriftGame {
     // Cinematic chain-reaction death sequence!
     if (b.dying) {
       b.deathTimer += dt;
+      // Prompt f: Shatter Dreadnought MK-I into tumbling code-generated hull slabs on finisher!
+      if (this.dreadnoughtMk1Rig) {
+        if (!this.dreadnoughtMk1Rig.shattered) {
+          this.dreadnoughtMk1Rig.shattered = true;
+          this.audio.playBossHullGroan(0);
+          for (const sl of this.dreadnoughtMk1Rig.hullSlabs) {
+            sl.mesh.visible = true;
+            sl.mesh.position.set((Math.random() - 0.5) * 8, 4.2 + (Math.random() - 0.5) * 2, 0);
+          }
+        }
+        for (const sl of this.dreadnoughtMk1Rig.hullSlabs) {
+          sl.mesh.position.addScaledVector(sl.vel, dt);
+          sl.vel.y -= 9.8 * dt;
+          sl.mesh.rotation.x += sl.rotVel.x * dt;
+          sl.mesh.rotation.y += sl.rotVel.y * dt;
+          sl.mesh.rotation.z += sl.rotVel.z * dt;
+        }
+      }
       b.group.position.y -= dt * 1.4;
       b.group.rotation.z = Math.sin(b.deathTimer * 18) * 0.04;
 
@@ -3560,25 +3626,104 @@ export class TitanDriftGame {
       return;
     }
 
-    // Slide into forward dreadnought position (or animate Sector 3 OBSIDIAN TWIN-VALKYRIES with zero clipping!)
-    if (this.twinValkyriesRig) {
+    // Animate Sector 1 Dreadnought MK-I, Sector 2 Leviathan Rail-Serpent, Sector 3 Obsidian Twin-Valkyries!
+    if (this.dreadnoughtMk1Rig) {
+      const dr = this.dreadnoughtMk1Rig;
+      const alivePorts = b.ports.filter((p) => !p.destroyed).length;
+      const nextPhase = alivePorts <= 1 ? 3 : alivePorts <= 2 ? 2 : 1;
+      if (nextPhase > this.dreadnoughtPhase) {
+        this.dreadnoughtPhase = nextPhase;
+        this.audio.playBossHullGroan(0);
+        this.audio.playBossFormMorph();
+        if (nextPhase === 2) {
+          // Phase 2: launch a pair of Vanguard Rushers when bow plates split apart!
+          this.modularEnemies?.spawn('vanguard_rusher', 0, -24, 3);
+          this.modularEnemies?.spawn('vanguard_rusher', 2, -28, 3);
+        }
+      }
+      const desiredZ = this.dreadnoughtPhase === 3 ? -16.0 : -22.0;
+      b.group.position.z = THREE.MathUtils.lerp(b.group.position.z, desiredZ, Math.min(1, dt * 3.0));
+      b.group.position.x = Math.sin(this.elapsed * (this.dreadnoughtPhase === 3 ? 1.1 : 0.65)) * 2.6;
+
+      // Phase 1: +12° forward bow closed; Phase 2: armor splits, -15° tilt exposes central amber reactor core; Phase 3: enraged!
+      const targetPitchDeg = this.dreadnoughtPhase === 1 ? 12 : this.dreadnoughtPhase === 2 ? -15 : 8 * Math.sin(this.elapsed * 2.4);
+      b.group.rotation.x = THREE.MathUtils.lerp(b.group.rotation.x, THREE.MathUtils.degToRad(targetPitchDeg), Math.min(1, dt * 5));
+      b.group.rotation.z = THREE.MathUtils.lerp(b.group.rotation.z, -b.group.position.x * 0.03, Math.min(1, dt * 5));
+
+      const splitX = this.dreadnoughtPhase >= 2 ? 2.65 : 0.0;
+      dr.leftBowPlate.position.x = THREE.MathUtils.lerp(dr.leftBowPlate.position.x, -splitX, Math.min(1, dt * 4.5));
+      dr.rightBowPlate.position.x = THREE.MathUtils.lerp(dr.rightBowPlate.position.x, splitX, Math.min(1, dt * 4.5));
+      dr.centralCore.visible = this.dreadnoughtPhase >= 2;
+      dr.centralCore.rotation.y += dt * 3.2;
+      dr.centralCore.scale.setScalar(1.0 + 0.16 * Math.sin(this.elapsed * 14));
+
+      // Sweeping magenta lance beams
+      const lanceActive = Math.sin(this.elapsed * 1.4) > 0.15;
+      for (let li = 0; li < dr.sweepingLances.length; li++) {
+        dr.sweepingLances[li].visible = lanceActive;
+        dr.sweepingLances[li].rotation.y = Math.sin(this.elapsed * 2.1 + li * Math.PI) * 0.32;
+      }
+
+      // Map thermal ports to left/right wings (Phase 1) & central amber reactor core (Phase 2/3)
+      const pOffsets = [
+        new THREE.Vector3(-6.2, 4.1, 1.8),
+        new THREE.Vector3(6.2, 4.1, 1.8),
+        new THREE.Vector3(0, 4.4, 2.9),
+        new THREE.Vector3(0, 5.2, 2.6),
+      ];
+      for (let pi = 0; pi < Math.min(4, b.ports.length); pi++) {
+        if (!b.ports[pi].destroyed) b.ports[pi].group.position.copy(pOffsets[pi]);
+      }
+    } else if (this.leviathanRig) {
+      // Prompt f (Sector 2): 30m-long 12-segment Leviathan Rail-Serpent coiling around highway tunnel arches!
+      const lev = this.leviathanRig;
+      b.group.position.set(0, 0, THREE.MathUtils.lerp(b.group.position.z, -20.0, Math.min(1, dt * 2.6)));
+      b.group.rotation.set(0, 0, 0);
+      const t = this.elapsed * 1.35;
+      const activeInnerNode = Math.floor(this.elapsed * 1.8) % 10 + 1;
+      for (let si = 0; si < lev.segments.length; si++) {
+        const phase = t - si * 0.38;
+        const sx = Math.sin(phase) * 9.8;
+        const sy = 4.2 + Math.cos(phase * 1.5) * 2.8 + (si * 0.14);
+        const sz = 4.0 - si * 2.55; // 30-meter-long serpent spanning z = +4 to -26
+        const seg = lev.segments[si];
+        seg.position.set(sx, sy, sz);
+        seg.rotation.z = -Math.cos(phase) * 0.45;
+        seg.rotation.y = Math.cos(phase) * 0.35;
+
+        // Open glowing orange dorsal weak-point nodes sequentially along inner side of turns!
+        const innerTurn = Math.abs(Math.sin(phase)) > 0.45;
+        const isOpen = innerTurn && Math.abs(si - activeInnerNode) <= 2;
+        lev.dorsalNodes[si].scale.setScalar(isOpen ? 1.45 : 0.45);
+        lev.dorsalMats[si].opacity = isOpen ? 0.96 : 0.18;
+      }
+      // Attach hit ports to the coiling inner-turn dorsal segments
+      const portSegs = [1, 3, 5, 7, 9];
+      for (let pi = 0; pi < b.ports.length; pi++) {
+        if (!b.ports[pi].destroyed) {
+          const seg = lev.segments[portSegs[pi % portSegs.length]];
+          b.ports[pi].group.position.set(seg.position.x, seg.position.y + 1.55, seg.position.z);
+        }
+      }
+    } else if (this.twinValkyriesRig) {
       b.group.position.set(0, 0, THREE.MathUtils.lerp(b.group.position.z, b.targetZ, Math.min(1, dt * 2.8)));
       this.valkyrieSweepZ += dt * 11.5;
       if (this.valkyrieSweepZ > 16) {
         this.valkyrieSweepZ = -10;
         this.valkyrieSweepY = this.valkyrieSweepY < 2.0 ? 2.85 : 1.25;
       }
-      const xSpan = 6.2 + Math.sin(this.elapsed * 1.9) * 0.85; // Stays strictly within ±7.1m (zero edge clipping!)
-      const yPos = THREE.MathUtils.clamp(this.valkyrieSweepY + 1.2, 2.2, 4.6);
-      const zOff = this.valkyrieSweepZ * 0.35;
+      const xSpan = 8.4 + Math.sin(this.elapsed * 1.8) * 1.1; // Banking right off the highway walls!
+      const yPos = THREE.MathUtils.clamp(this.valkyrieSweepY + 1.1, 1.35, 4.4);
+      const zOff = this.valkyrieSweepZ * 0.38;
       this.twinValkyriesRig.leftShip.position.set(-xSpan, yPos, zOff);
       this.twinValkyriesRig.rightShip.position.set(xSpan, yPos, zOff);
-      this.twinValkyriesRig.leftShip.rotation.z = -THREE.MathUtils.degToRad(28);
-      this.twinValkyriesRig.rightShip.rotation.z = THREE.MathUtils.degToRad(28);
+      // Prompt f: Exact ±35° wall banking tolerance while linking sweeping magenta laser tether!
+      this.twinValkyriesRig.leftShip.rotation.z = -THREE.MathUtils.degToRad(35);
+      this.twinValkyriesRig.rightShip.rotation.z = THREE.MathUtils.degToRad(35);
 
-      const tetherSpan = Math.max(2, (xSpan - 2.6) * 2);
+      const tetherSpan = Math.max(2, (xSpan - 2.4) * 2);
       this.twinValkyriesRig.tetherMesh.position.set(0, yPos - 0.1, zOff + 0.72);
-      this.twinValkyriesRig.tetherMesh.scale.set(tetherSpan, 1 + 0.22 * Math.sin(this.elapsed * 30), 1);
+      this.twinValkyriesRig.tetherMesh.scale.set(tetherSpan, 1 + 0.25 * Math.sin(this.elapsed * 30), 1);
 
       const portPos = [
         new THREE.Vector3(-xSpan + 0.8, yPos + 0.4, zOff + 1.2),

@@ -11090,6 +11090,10 @@ var weakAmberMat = new THREE13.MeshBasicMaterial({
   color: new THREE13.Color(16752152).multiplyScalar(2),
   toneMapped: false
 });
+function addRimEdges(mesh, colorHex = 6090495) {
+  const mat = colorHex === 6090495 ? rimCyanEdgeMat : new THREE13.LineBasicMaterial({ color: colorHex, transparent: true, opacity: 0.85 });
+  mesh.add(new THREE13.LineSegments(new THREE13.EdgesGeometry(mesh.geometry, 26), mat));
+}
 function buildBossRimLightRig(scene) {
   const group = new THREE13.Group();
   const target = new THREE13.Object3D();
@@ -11102,6 +11106,105 @@ function buildBossRimLightRig(scene) {
   group.add(leftRim, rightRim);
   scene.add(group);
   return { group, leftRim, rightRim, target };
+}
+function buildDreadnoughtMk1Rig() {
+  const root = new THREE13.Group();
+  const spine = new THREE13.Mesh(new THREE13.BoxGeometry(5.6, 2.8, 7.6), bossObsidianMat);
+  spine.position.set(0, 4.6, 0);
+  addRimEdges(spine, 6090495);
+  root.add(spine);
+  const bridge = new THREE13.Mesh(new THREE13.BoxGeometry(3.2, 1.6, 3), bossTitaniumMat);
+  bridge.position.set(0, 6.6, -1.2);
+  addRimEdges(bridge, 6090495);
+  root.add(bridge);
+  for (const s of [-1, 1]) {
+    const wing = new THREE13.Mesh(new THREE13.BoxGeometry(4.8, 1.25, 4.4), bossTitaniumMat);
+    wing.position.set(s * 4.9, 4.2, -0.3);
+    wing.rotation.z = s * -0.08;
+    addRimEdges(wing, 6090495);
+    root.add(wing);
+    const emitter = new THREE13.Mesh(new THREE13.BoxGeometry(0.95, 0.45, 1.6), attackMagentaMat);
+    emitter.position.set(s * 6.6, 3.7, 1.5);
+    root.add(emitter);
+  }
+  const leftBowPlate = new THREE13.Group();
+  const lMesh = new THREE13.Mesh(new THREE13.BoxGeometry(3.1, 2.6, 2.2), bossObsidianMat);
+  lMesh.position.set(-1.6, 4.5, 3.4);
+  addRimEdges(lMesh, 3718648);
+  leftBowPlate.add(lMesh);
+  const rightBowPlate = new THREE13.Group();
+  const rMesh = new THREE13.Mesh(new THREE13.BoxGeometry(3.1, 2.6, 2.2), bossObsidianMat);
+  rMesh.position.set(1.6, 4.5, 3.4);
+  addRimEdges(rMesh, 3718648);
+  rightBowPlate.add(rMesh);
+  root.add(leftBowPlate, rightBowPlate);
+  const centralCore = new THREE13.Mesh(new THREE13.OctahedronGeometry(1.55, 1), weakAmberMat.clone());
+  centralCore.position.set(0, 4.4, 2.45);
+  centralCore.visible = false;
+  root.add(centralCore);
+  const sweepingLances = [];
+  const lanceGeo = new THREE13.CylinderGeometry(0.18, 0.24, 34, 8);
+  lanceGeo.rotateX(Math.PI / 2);
+  for (const s of [-1, 1]) {
+    const beam = new THREE13.Mesh(lanceGeo, attackMagentaMat.clone());
+    beam.position.set(s * 6.2, 3.6, 17.5);
+    beam.visible = false;
+    root.add(beam);
+    sweepingLances.push(beam);
+  }
+  const hullSlabs = [];
+  const slabGeo = new THREE13.BoxGeometry(2.4, 0.55, 2.8);
+  for (let i = 0; i < 8; i++) {
+    const slab = new THREE13.Mesh(slabGeo, i % 2 === 0 ? bossObsidianMat : bossTitaniumMat);
+    addRimEdges(slab, 16755224);
+    slab.visible = false;
+    root.add(slab);
+    hullSlabs.push({
+      mesh: slab,
+      vel: new THREE13.Vector3((i - 3.5) * 3.8, 3.5 + i % 3 * 2.4, 4.5 + i % 2 * 3),
+      rotVel: new THREE13.Vector3(2.8 + i * 0.4, 3.4 - i * 0.3, 2.1 + i * 0.2)
+    });
+  }
+  return { root, leftBowPlate, rightBowPlate, centralCore, sweepingLances, hullSlabs, shattered: false };
+}
+function buildLeviathanSerpentRig() {
+  const root = new THREE13.Group();
+  const segments = [];
+  const dorsalNodes = [];
+  const dorsalMats = [];
+  const segGeo = new THREE13.CylinderGeometry(1.55, 1.72, 2.45, 6);
+  segGeo.rotateX(Math.PI / 2);
+  for (let i = 0; i < 12; i++) {
+    const segGroup = new THREE13.Group();
+    const scale = i === 0 ? 1.28 : 1.08 - i * 0.035;
+    const armor = new THREE13.Mesh(segGeo, i % 2 === 0 ? bossObsidianMat : bossTitaniumMat);
+    armor.scale.setScalar(scale);
+    addRimEdges(armor, i === 0 ? 16719502 : 6090495);
+    segGroup.add(armor);
+    if (i === 0) {
+      for (const s of [-1, 1]) {
+        const jaw = new THREE13.Mesh(new THREE13.ConeGeometry(0.48, 2.8, 4).rotateX(Math.PI / 2), bossTitaniumMat);
+        jaw.position.set(s * 1.15, -0.1, 2.1);
+        jaw.rotation.y = s * -0.22;
+        addRimEdges(jaw, 16719502);
+        segGroup.add(jaw);
+      }
+    }
+    const dMat = new THREE13.MeshBasicMaterial({
+      color: new THREE13.Color(16749586).multiplyScalar(1.9),
+      toneMapped: false,
+      transparent: true,
+      opacity: 0.25
+    });
+    const dorsal = new THREE13.Mesh(new THREE13.OctahedronGeometry(0.75 * scale, 0), dMat);
+    dorsal.position.set(0, 1.55 * scale, 0);
+    segGroup.add(dorsal);
+    root.add(segGroup);
+    segments.push(segGroup);
+    dorsalNodes.push(dorsal);
+    dorsalMats.push(dMat);
+  }
+  return { root, segments, dorsalNodes, dorsalMats };
 }
 
 // src/game.ts
@@ -11369,6 +11472,11 @@ var TitanDriftGame = class {
   aegisTanks = [];
   heliosArtilleries = [];
   twinValkyriesRig = null;
+  dreadnoughtMk1Rig = null;
+  leviathanRig = null;
+  hyperionRig = null;
+  omegaRig = null;
+  dreadnoughtPhase = 1;
   bossHiddenChildren = [];
   unitShowcaseTimer = 1.2;
   unitCycleIdx = 0;
@@ -13527,6 +13635,24 @@ var TitanDriftGame = class {
       this.twinValkyriesRig.root.parent?.remove(this.twinValkyriesRig.root);
       this.twinValkyriesRig = null;
     }
+    if (this.dreadnoughtMk1Rig) {
+      this.dreadnoughtMk1Rig.root.parent?.remove(this.dreadnoughtMk1Rig.root);
+      this.dreadnoughtMk1Rig = null;
+    }
+    if (this.leviathanRig) {
+      this.leviathanRig.root.parent?.remove(this.leviathanRig.root);
+      this.leviathanRig = null;
+    }
+    if (this.hyperionRig) {
+      this.hyperionRig.root.parent?.remove(this.hyperionRig.root);
+      this.hyperionRig = null;
+    }
+    if (this.omegaRig) {
+      this.omegaRig.root.parent?.remove(this.omegaRig.root);
+      this.omegaRig = null;
+    }
+    this.dreadnoughtPhase = 1;
+    this.environmentPools?.setSplineCurve(55e-5, 0);
     for (const ch of this.bossHiddenChildren) ch.visible = true;
     this.bossHiddenChildren = [];
   }
@@ -13552,7 +13678,7 @@ var TitanDriftGame = class {
     }
     const cfg = this.deviceLevelPack.getLevel(tier).sector;
     b.tier = tier;
-    b.name = sectorMod === 3 ? "OBSIDIAN TWIN-VALKYRIES" : `${cfg.bossName} MK-${tier}`;
+    b.name = sectorMod === 1 ? "DREADNOUGHT MK-I ASSAULT CARRIER" : sectorMod === 2 ? "LEVIATHAN RAIL-SERPENT" : sectorMod === 3 ? "OBSIDIAN TWIN-VALKYRIES" : `${cfg.bossName} MK-${tier}`;
     b.targetZ = sectorMod === 3 ? -18 : -22;
     b.timeLeft = BOSS_TIME_LIMIT;
     b.maxTime = BOSS_TIME_LIMIT;
@@ -13563,7 +13689,7 @@ var TitanDriftGame = class {
     b.deathTimer = 0;
     b.nextExplosionAt = 0;
     b.explosionStep = 0;
-    if (sectorMod === 3) {
+    const hideDefaultBossHull = () => {
       const portSet = new Set(b.ports.map((p) => p.group));
       for (const ch of b.group.children) {
         if (!portSet.has(ch)) {
@@ -13571,6 +13697,21 @@ var TitanDriftGame = class {
           this.bossHiddenChildren.push(ch);
         }
       }
+    };
+    if (sectorMod === 1) {
+      hideDefaultBossHull();
+      b.group.scale.setScalar(1);
+      this.dreadnoughtMk1Rig = buildDreadnoughtMk1Rig();
+      this.dreadnoughtPhase = 1;
+      b.group.add(this.dreadnoughtMk1Rig.root);
+    } else if (sectorMod === 2) {
+      hideDefaultBossHull();
+      b.group.scale.setScalar(1);
+      this.leviathanRig = buildLeviathanSerpentRig();
+      b.group.add(this.leviathanRig.root);
+    } else if (sectorMod === 3) {
+      hideDefaultBossHull();
+      b.group.scale.setScalar(1);
       this.twinValkyriesRig = buildObsidianTwinValkyriesBoss();
       b.group.add(this.twinValkyriesRig.root);
       this.valkyrieSweepZ = -12;
@@ -14062,6 +14203,23 @@ var TitanDriftGame = class {
     if (!b || !b.active || b.physicsSuspended) return;
     if (b.dying) {
       b.deathTimer += dt;
+      if (this.dreadnoughtMk1Rig) {
+        if (!this.dreadnoughtMk1Rig.shattered) {
+          this.dreadnoughtMk1Rig.shattered = true;
+          this.audio.playBossHullGroan(0);
+          for (const sl of this.dreadnoughtMk1Rig.hullSlabs) {
+            sl.mesh.visible = true;
+            sl.mesh.position.set((Math.random() - 0.5) * 8, 4.2 + (Math.random() - 0.5) * 2, 0);
+          }
+        }
+        for (const sl of this.dreadnoughtMk1Rig.hullSlabs) {
+          sl.mesh.position.addScaledVector(sl.vel, dt);
+          sl.vel.y -= 9.8 * dt;
+          sl.mesh.rotation.x += sl.rotVel.x * dt;
+          sl.mesh.rotation.y += sl.rotVel.y * dt;
+          sl.mesh.rotation.z += sl.rotVel.z * dt;
+        }
+      }
       b.group.position.y -= dt * 1.4;
       b.group.rotation.z = Math.sin(b.deathTimer * 18) * 0.04;
       if (b.deathTimer >= b.nextExplosionAt) {
@@ -14096,23 +14254,89 @@ var TitanDriftGame = class {
       }
       return;
     }
-    if (this.twinValkyriesRig) {
+    if (this.dreadnoughtMk1Rig) {
+      const dr = this.dreadnoughtMk1Rig;
+      const alivePorts = b.ports.filter((p) => !p.destroyed).length;
+      const nextPhase = alivePorts <= 1 ? 3 : alivePorts <= 2 ? 2 : 1;
+      if (nextPhase > this.dreadnoughtPhase) {
+        this.dreadnoughtPhase = nextPhase;
+        this.audio.playBossHullGroan(0);
+        this.audio.playBossFormMorph();
+        if (nextPhase === 2) {
+          this.modularEnemies?.spawn("vanguard_rusher", 0, -24, 3);
+          this.modularEnemies?.spawn("vanguard_rusher", 2, -28, 3);
+        }
+      }
+      const desiredZ = this.dreadnoughtPhase === 3 ? -16 : -22;
+      b.group.position.z = THREE14.MathUtils.lerp(b.group.position.z, desiredZ, Math.min(1, dt * 3));
+      b.group.position.x = Math.sin(this.elapsed * (this.dreadnoughtPhase === 3 ? 1.1 : 0.65)) * 2.6;
+      const targetPitchDeg = this.dreadnoughtPhase === 1 ? 12 : this.dreadnoughtPhase === 2 ? -15 : 8 * Math.sin(this.elapsed * 2.4);
+      b.group.rotation.x = THREE14.MathUtils.lerp(b.group.rotation.x, THREE14.MathUtils.degToRad(targetPitchDeg), Math.min(1, dt * 5));
+      b.group.rotation.z = THREE14.MathUtils.lerp(b.group.rotation.z, -b.group.position.x * 0.03, Math.min(1, dt * 5));
+      const splitX = this.dreadnoughtPhase >= 2 ? 2.65 : 0;
+      dr.leftBowPlate.position.x = THREE14.MathUtils.lerp(dr.leftBowPlate.position.x, -splitX, Math.min(1, dt * 4.5));
+      dr.rightBowPlate.position.x = THREE14.MathUtils.lerp(dr.rightBowPlate.position.x, splitX, Math.min(1, dt * 4.5));
+      dr.centralCore.visible = this.dreadnoughtPhase >= 2;
+      dr.centralCore.rotation.y += dt * 3.2;
+      dr.centralCore.scale.setScalar(1 + 0.16 * Math.sin(this.elapsed * 14));
+      const lanceActive = Math.sin(this.elapsed * 1.4) > 0.15;
+      for (let li = 0; li < dr.sweepingLances.length; li++) {
+        dr.sweepingLances[li].visible = lanceActive;
+        dr.sweepingLances[li].rotation.y = Math.sin(this.elapsed * 2.1 + li * Math.PI) * 0.32;
+      }
+      const pOffsets = [
+        new THREE14.Vector3(-6.2, 4.1, 1.8),
+        new THREE14.Vector3(6.2, 4.1, 1.8),
+        new THREE14.Vector3(0, 4.4, 2.9),
+        new THREE14.Vector3(0, 5.2, 2.6)
+      ];
+      for (let pi = 0; pi < Math.min(4, b.ports.length); pi++) {
+        if (!b.ports[pi].destroyed) b.ports[pi].group.position.copy(pOffsets[pi]);
+      }
+    } else if (this.leviathanRig) {
+      const lev = this.leviathanRig;
+      b.group.position.set(0, 0, THREE14.MathUtils.lerp(b.group.position.z, -20, Math.min(1, dt * 2.6)));
+      b.group.rotation.set(0, 0, 0);
+      const t = this.elapsed * 1.35;
+      const activeInnerNode = Math.floor(this.elapsed * 1.8) % 10 + 1;
+      for (let si = 0; si < lev.segments.length; si++) {
+        const phase = t - si * 0.38;
+        const sx = Math.sin(phase) * 9.8;
+        const sy = 4.2 + Math.cos(phase * 1.5) * 2.8 + si * 0.14;
+        const sz = 4 - si * 2.55;
+        const seg = lev.segments[si];
+        seg.position.set(sx, sy, sz);
+        seg.rotation.z = -Math.cos(phase) * 0.45;
+        seg.rotation.y = Math.cos(phase) * 0.35;
+        const innerTurn = Math.abs(Math.sin(phase)) > 0.45;
+        const isOpen = innerTurn && Math.abs(si - activeInnerNode) <= 2;
+        lev.dorsalNodes[si].scale.setScalar(isOpen ? 1.45 : 0.45);
+        lev.dorsalMats[si].opacity = isOpen ? 0.96 : 0.18;
+      }
+      const portSegs = [1, 3, 5, 7, 9];
+      for (let pi = 0; pi < b.ports.length; pi++) {
+        if (!b.ports[pi].destroyed) {
+          const seg = lev.segments[portSegs[pi % portSegs.length]];
+          b.ports[pi].group.position.set(seg.position.x, seg.position.y + 1.55, seg.position.z);
+        }
+      }
+    } else if (this.twinValkyriesRig) {
       b.group.position.set(0, 0, THREE14.MathUtils.lerp(b.group.position.z, b.targetZ, Math.min(1, dt * 2.8)));
       this.valkyrieSweepZ += dt * 11.5;
       if (this.valkyrieSweepZ > 16) {
         this.valkyrieSweepZ = -10;
         this.valkyrieSweepY = this.valkyrieSweepY < 2 ? 2.85 : 1.25;
       }
-      const xSpan = 6.2 + Math.sin(this.elapsed * 1.9) * 0.85;
-      const yPos = THREE14.MathUtils.clamp(this.valkyrieSweepY + 1.2, 2.2, 4.6);
-      const zOff = this.valkyrieSweepZ * 0.35;
+      const xSpan = 8.4 + Math.sin(this.elapsed * 1.8) * 1.1;
+      const yPos = THREE14.MathUtils.clamp(this.valkyrieSweepY + 1.1, 1.35, 4.4);
+      const zOff = this.valkyrieSweepZ * 0.38;
       this.twinValkyriesRig.leftShip.position.set(-xSpan, yPos, zOff);
       this.twinValkyriesRig.rightShip.position.set(xSpan, yPos, zOff);
-      this.twinValkyriesRig.leftShip.rotation.z = -THREE14.MathUtils.degToRad(28);
-      this.twinValkyriesRig.rightShip.rotation.z = THREE14.MathUtils.degToRad(28);
-      const tetherSpan = Math.max(2, (xSpan - 2.6) * 2);
+      this.twinValkyriesRig.leftShip.rotation.z = -THREE14.MathUtils.degToRad(35);
+      this.twinValkyriesRig.rightShip.rotation.z = THREE14.MathUtils.degToRad(35);
+      const tetherSpan = Math.max(2, (xSpan - 2.4) * 2);
       this.twinValkyriesRig.tetherMesh.position.set(0, yPos - 0.1, zOff + 0.72);
-      this.twinValkyriesRig.tetherMesh.scale.set(tetherSpan, 1 + 0.22 * Math.sin(this.elapsed * 30), 1);
+      this.twinValkyriesRig.tetherMesh.scale.set(tetherSpan, 1 + 0.25 * Math.sin(this.elapsed * 30), 1);
       const portPos = [
         new THREE14.Vector3(-xSpan + 0.8, yPos + 0.4, zOff + 1.2),
         new THREE14.Vector3(xSpan - 0.8, yPos + 0.4, zOff + 1.2),

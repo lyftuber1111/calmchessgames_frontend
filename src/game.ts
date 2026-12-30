@@ -2955,10 +2955,14 @@ export class TitanDriftGame {
           ? 'LEVIATHAN RAIL-SERPENT'
           : sectorMod === 3
             ? 'OBSIDIAN TWIN-VALKYRIES'
-            : `${cfg.bossName} MK-${tier}`;
-    b.targetZ = sectorMod === 3 ? -18.0 : -22.0;
-    b.timeLeft = BOSS_TIME_LIMIT;
-    b.maxTime = BOSS_TIME_LIMIT;
+            : sectorMod === 4
+              ? 'HYPERION CITADEL MK-2 ORBITAL FORTRESS'
+              : 'SINGULARITY CORE OMEGA';
+    b.targetZ = sectorMod === 3 ? -18.0 : sectorMod === 4 ? -28.0 : sectorMod === 5 ? -24.0 : -22.0;
+    // Prompt g: Sector 4 Hyperion Citadel MK-2 has a 60-second orbital cannon countdown!
+    const bossTime = sectorMod === 4 ? 60.0 : BOSS_TIME_LIMIT;
+    b.timeLeft = bossTime;
+    b.maxTime = bossTime;
     b.attackTimer = 1.4;
     b.laserTimer = 3.6;
     b.missileTimer = 4.8;
@@ -2998,6 +3002,19 @@ export class TitanDriftGame {
       b.group.add(this.twinValkyriesRig.root);
       this.valkyrieSweepZ = -12;
       this.valkyrieSweepY = 1.3;
+    } else if (sectorMod === 4) {
+      // Prompt g: Sector 4 Hyperion Citadel MK-2 (22m diameter multi-ring rotating fortress + 5 ports + canyon trench + 60s countdown)
+      hideDefaultBossHull();
+      b.group.scale.setScalar(1.0);
+      this.hyperionRig = buildHyperionCitadelRig();
+      b.group.add(this.hyperionRig.root);
+    } else if (sectorMod === 5) {
+      // Prompt g: Sector 5 Final Boss Singularity Core Omega (3-form shape-shifting Dyson polyhedron)
+      hideDefaultBossHull();
+      b.group.scale.setScalar(1.0);
+      this.omegaRig = buildSingularityOmegaRig();
+      b.group.add(this.omegaRig.root);
+      this.audio.playBossFormMorph();
     }
 
     this.boss = b;
@@ -3734,6 +3751,125 @@ export class TitanDriftGame {
       ];
       for (let pi = 0; pi < b.ports.length; pi++) {
         if (!b.ports[pi].destroyed) b.ports[pi].group.position.copy(portPos[pi]);
+      }
+    } else if (this.hyperionRig) {
+      // Prompt g (Sector 4): Hyperion Citadel MK-2 Orbital Fortress (22m diameter, 5 rotating ports behind shifting shutters, outer ring locks -> canyon trench dive!)
+      const hyp = this.hyperionRig;
+      b.group.position.set(0, 0, THREE.MathUtils.lerp(b.group.position.z, b.targetZ, Math.min(1, dt * 2.2)));
+      b.group.rotation.set(0, 0, 0);
+
+      const destroyedCount = b.ports.filter((p) => p.destroyed).length;
+      const shouldHalt = destroyedCount >= 3;
+      if (shouldHalt && !hyp.rotationHalted) {
+        hyp.rotationHalted = true;
+        this.audio.playBossHullGroan(0);
+        this.audio.playBossFormMorph();
+      }
+      if (!hyp.rotationHalted) {
+        hyp.outerRing.rotation.z += dt * 0.55;
+        hyp.midRing.rotation.z -= dt * 0.95;
+      }
+      // Shifting blast shutters oscillate open/closed
+      for (let si = 0; si < hyp.shutters.length; si++) {
+        const openSlide = hyp.rotationHalted ? 1.65 : 0.75 + 0.65 * Math.sin(this.elapsed * 2.4 + si * 1.25);
+        const ang = (si / 5) * Math.PI * 2;
+        hyp.shutters[si].position.set(Math.cos(ang) * (6.8 + openSlide), Math.sin(ang) * (6.8 + openSlide), 1.1);
+      }
+      hyp.coreMesh.rotation.y += dt * 2.2;
+      hyp.coreMesh.scale.setScalar(hyp.rotationHalted ? 1.25 + 0.2 * Math.sin(this.elapsed * 16) : 0.92);
+
+      // Map 5 concentric thermal ports around the rotating fortress rings & central canyon core
+      for (let pi = 0; pi < b.ports.length; pi++) {
+        if (b.ports[pi].destroyed) continue;
+        if (pi < 3) {
+          const ang = (pi / 3) * Math.PI * 2 + hyp.outerRing.rotation.z;
+          b.ports[pi].group.position.set(Math.cos(ang) * 9.5, 8.2 + Math.sin(ang) * 6.0, 1.8);
+        } else if (pi === 3) {
+          const ang = hyp.midRing.rotation.z;
+          b.ports[pi].group.position.set(Math.cos(ang) * 6.0, 7.6 + Math.sin(ang) * 4.5, 1.5);
+        } else {
+          b.ports[pi].group.position.set(0, 7.4, 1.2);
+        }
+      }
+    } else if (this.omegaRig) {
+      // Prompt g (Sector 5 Final Boss): Singularity Core Omega — 3-form real-time shape-shifting Dyson polyhedron!
+      const om = this.omegaRig;
+      b.group.position.set(0, 0, THREE.MathUtils.lerp(b.group.position.z, b.targetZ, Math.min(1, dt * 2.5)));
+      b.group.rotation.set(0, 0, 0);
+
+      om.formTimer -= dt;
+      if (om.formTimer <= 0) {
+        om.formTimer = 5.2;
+        om.currentForm =
+          om.currentForm === 'cube_fortress'
+            ? 'helix_spire'
+            : om.currentForm === 'helix_spire'
+              ? 'star_core'
+              : 'cube_fortress';
+        this.audio.playBossFormMorph();
+      }
+
+      const t = this.elapsed;
+      // Smoothly morph all 12 Dyson polyhedron facets into the active combat form!
+      for (let fi = 0; fi < om.facets.length; fi++) {
+        const m = om.facets[fi];
+        let tx = 0;
+        let ty = 6.5;
+        let tz = 0;
+        if (om.currentForm === 'cube_fortress') {
+          const col = (fi % 4) - 1.5;
+          const row = Math.floor(fi / 4) - 1;
+          tx = col * 3.6;
+          ty = 6.5 + row * 3.0;
+          tz = Math.cos(fi * 1.1 + t) * 1.2;
+        } else if (om.currentForm === 'helix_spire') {
+          const ang = t * 2.6 + fi * 0.72;
+          const rad = 4.6 + Math.sin(t * 2 + fi) * 0.8;
+          tx = Math.cos(ang) * rad;
+          ty = 2.4 + fi * 0.85;
+          tz = Math.sin(ang) * rad;
+        } else {
+          // Exposed Star Core bloom!
+          const ang = (fi / om.facets.length) * Math.PI * 2 + t * 0.9;
+          tx = Math.cos(ang) * 8.6;
+          ty = 6.5 + Math.sin(ang) * 5.2;
+          tz = -1.8;
+        }
+        m.position.x = THREE.MathUtils.lerp(m.position.x, tx, Math.min(1, dt * 6));
+        m.position.y = THREE.MathUtils.lerp(m.position.y, ty, Math.min(1, dt * 6));
+        m.position.z = THREE.MathUtils.lerp(m.position.z, tz, Math.min(1, dt * 6));
+        m.rotation.x += dt * (om.currentForm === 'helix_spire' ? 2.4 : 0.8);
+        m.rotation.y += dt * 1.3;
+      }
+
+      // Form 1: Cube Fortress projects pinch-laser grid
+      for (let li = 0; li < om.pinchGridLasers.length; li++) {
+        om.pinchGridLasers[li].visible = om.currentForm === 'cube_fortress';
+        if (om.currentForm === 'cube_fortress') {
+          om.pinchGridLasers[li].position.y = 1.6 + li * 2.1 + Math.sin(t * 2.5 + li) * 0.7;
+        }
+      }
+
+      // Form 2: Helix Spire triggers gravity pull + highway spline tilt!
+      if (om.currentForm === 'helix_spire') {
+        const tilt = Math.sin(t * 1.4) * 0.16;
+        this.environmentPools?.setSplineCurve(Math.sin(t * 1.1) * 0.0022, tilt);
+        this.playerPos.x = THREE.MathUtils.lerp(this.playerPos.x, 0, Math.min(1, dt * 0.55));
+      } else {
+        this.environmentPools?.setSplineCurve(0.00055, 0);
+      }
+
+      // Form 3: Exposed Star Core climax glow!
+      om.starCore.rotation.y += dt * 2.6;
+      om.starCore.rotation.x += dt * 1.4;
+      om.starCore.scale.setScalar(om.currentForm === 'star_core' ? 1.45 + 0.22 * Math.sin(t * 18) : 0.88);
+
+      for (let pi = 0; pi < b.ports.length; pi++) {
+        if (!b.ports[pi].destroyed) {
+          const ang = (pi / b.ports.length) * Math.PI * 2 + t * 0.8;
+          const r = om.currentForm === 'star_core' ? 3.2 : 5.4;
+          b.ports[pi].group.position.set(Math.cos(ang) * r, 6.5 + Math.sin(ang) * 2.8, 2.2);
+        }
       }
     } else if (b.group.position.z < b.targetZ) {
       b.group.position.z = Math.min(b.targetZ, b.group.position.z + 34 * dt);

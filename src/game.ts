@@ -27,6 +27,7 @@ import {
 } from '../pools/index';
 import { ArcadeAudio } from './audio';
 import { setGunshipEnvMap } from './gunship';
+import { mergeStaticMeshesByMaterial } from './meshMerge';
 import { cloneAssetModel, type LoadedAssets } from './models';
 import { loadSaveData, persistSaveData, registerAutoSave } from './platform';
 import {
@@ -521,16 +522,16 @@ export class TitanDriftGame {
     }
     this.levelPools.setActiveSector(levelDef.levelName, levelDef.poolFile);
 
-    // Pull lightweight trackside props from device pool (skyline spires & lane dividers are batched in EnvironmentPools InstancedMesh -> strictly <80 draw calls!)
+    // Pull lightweight trackside props from device pool (skyline spires, arches, curbs, emitters & lane dividers are batched in EnvironmentPools InstancedMesh -> strictly <80 draw calls!)
     const envCfg = levelDef.images.proceduralEnvironment;
-    const flankCap = Math.min(envCfg.flankCount, 5);
+    const flankCap = this.deviceLevelPack.deviceType === 'desktop' ? Math.min(envCfg.flankCount, 2) : 0;
     for (let i = 0; i < flankCap; i++) {
       const prop = this.levelPools.flankPropPool.acquire();
-      prop.group.position.set(0, 0, 14 - i * 24);
+      prop.group.position.set(0, 0, 14 - i * 48);
       this.flankProps.push(prop);
     }
 
-    const bargeCap = Math.min(envCfg.bargeCount, 2);
+    const bargeCap = this.deviceLevelPack.deviceType === 'mobile' ? 1 : Math.min(envCfg.bargeCount, 2);
     for (let i = 0; i < bargeCap; i++) {
       const barge = this.levelPools.bargePropPool.acquire();
       const side = i % 2 === 0 ? -1 : 1;
@@ -737,18 +738,19 @@ export class TitanDriftGame {
       roughness: 0.32,
     });
 
+    const staticTrackGroup = new THREE.Group();
     for (const side of [-1, 1]) {
       const outerRail = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.3, 170), railMatCyan);
       outerRail.position.set(side * 13.6, 0.16, -56);
-      this.scene.add(outerRail);
+      staticTrackGroup.add(outerRail);
 
       const guardWall = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.15, 170), guardMat);
       guardWall.position.set(side * 14.4, 0.58, -56);
-      this.scene.add(guardWall);
+      staticTrackGroup.add(guardWall);
 
       const innerStrip = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.04, 170), railMatAccent);
       innerStrip.position.set(side * 6.2, 0.03, -56);
-      this.scene.add(innerStrip);
+      staticTrackGroup.add(innerStrip);
     }
 
     const centerStrip = new THREE.Mesh(
@@ -756,7 +758,9 @@ export class TitanDriftGame {
       new THREE.MeshBasicMaterial({ color: 0x00c8ff, transparent: true, opacity: 0.45 }),
     );
     centerStrip.position.set(0, 0.025, -56);
-    this.scene.add(centerStrip);
+    staticTrackGroup.add(centerStrip);
+    mergeStaticMeshesByMaterial(staticTrackGroup);
+    this.scene.add(staticTrackGroup);
 
     // LAYER 1 & 2 (FOREGROUND TRACKSIDE PYLONS, MIDGROUND ARCOLOGY TOWERS, CARGO BARGES)
     // are instantiated and pooled inside each level's dedicated Environment Pool (y = -10000 when parked)
@@ -3922,6 +3926,8 @@ export class TitanDriftGame {
         this.enemyBolts.splice(i, 1);
       }
     }
+    // Prompt c: Batch all active enemy projectile bolts into ONE InstancedMesh pair!
+    this.vfxPool.syncInstancedEnemyBolts(this.enemyBolts);
   }
 
   private reflectBoltAsCyanLance(origin: THREE.Vector3): void {
@@ -4429,6 +4435,29 @@ export class TitanDriftGame {
 
   public getDrawCalls(): number {
     return this.renderer.info.render.calls;
+  }
+
+  public getVisibleRenderablesCount(): { meshes: number; lines: number; instanced: number; points: number } {
+    let meshes = 0;
+    let lines = 0;
+    let instanced = 0;
+    let points = 0;
+    const isVis = (o: THREE.Object3D): boolean => {
+      let cur: THREE.Object3D | null = o;
+      while (cur) {
+        if (!cur.visible) return false;
+        cur = cur.parent;
+      }
+      return true;
+    };
+    this.scene.traverse((obj) => {
+      if (!isVis(obj)) return;
+      if ((obj as THREE.InstancedMesh).isInstancedMesh) instanced++;
+      else if ((obj as THREE.Mesh).isMesh) meshes++;
+      else if ((obj as THREE.LineSegments).isLineSegments || (obj as THREE.Line).isLine) lines++;
+      else if ((obj as THREE.Points).isPoints) points++;
+    });
+    return { meshes, lines, instanced, points };
   }
 
   public getHologramPoolStats(): HologramPoolStats {

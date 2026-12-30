@@ -260,6 +260,7 @@ export interface GameHandle {
   getTelemetry(): TelemetrySnapshot;
   getPoolStats(): LevelPoolStats;
   getDrawCalls?(): number;
+  getVisibleRenderablesCount?(): { meshes: number; lines: number; instanced: number; points: number };
   getHologramPoolStats(): HologramPoolStats;
   getDeviceType(): DeviceType;
 }

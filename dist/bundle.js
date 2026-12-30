@@ -2421,6 +2421,7 @@ async function loadGameAssets() {
       (gltf) => {
         const normalized = normalizeGrounded(gltf.scene, TARGET_HEIGHTS[key]);
         enhanceModelMaterials(normalized, key, pbr);
+        mergeStaticMeshesByMaterial(normalized);
         resolve(normalized);
       },
       void 0,
@@ -2454,6 +2455,7 @@ var MODEL_PATHS, EDGE_COLORS, FRESNEL_COLORS, TARGET_HEIGHTS;
 var init_models = __esm({
   "src/models.ts"() {
     init_gunship();
+    init_meshMerge();
     init_textures();
     MODEL_PATHS = {
       mech: "assets/models/mech_suit.glb",
@@ -7831,15 +7833,19 @@ var EnvironmentPools = class {
   roadSectionPool;
   overheadArchPool;
   hazardEmitterPool;
-  // Batched THREE.InstancedMesh for repeating skyline towers & lane dividers (strictly < 80 draw calls!)
   skylineSpireInstancedMesh;
   laneDividerInstancedMesh;
+  roadCurbInstancedMesh;
+  roadRibInstancedMesh;
+  archOuterInstancedMesh;
+  archInnerInstancedMesh;
+  emitterBodyInstancedMesh;
+  emitterLensInstancedMesh;
   activeRoadSections = [];
   activeArches = [];
   activeEmitters = [];
   spireSlots = [];
   dividerSlots = [];
-  // Scratch math (zero per-frame GC allocations)
   dummy = new THREE8.Object3D();
   testSphere = new THREE8.Sphere(new THREE8.Vector3(), 16);
   constructor(scene, pbr, sectorAccentMats) {
@@ -7865,73 +7871,97 @@ var EnvironmentPools = class {
       color: 16719502
     });
     sectorAccentMats.push(archGlowMat);
-    const curbGeo = new THREE8.BoxGeometry(0.42, 0.34, 18);
-    const ribGeo = new THREE8.BoxGeometry(27.2, 0.08, 0.45);
+    const roadCap = 10;
+    this.roadCurbInstancedMesh = new THREE8.InstancedMesh(new THREE8.BoxGeometry(0.42, 0.34, 18), roadMat, roadCap * 2);
+    this.roadCurbInstancedMesh.frustumCulled = false;
+    this.roadCurbInstancedMesh.instanceMatrix.setUsage(THREE8.DynamicDrawUsage);
+    this.roadRibInstancedMesh = new THREE8.InstancedMesh(new THREE8.BoxGeometry(27.2, 0.08, 0.45), archGlowMat, roadCap);
+    this.roadRibInstancedMesh.frustumCulled = false;
+    this.roadRibInstancedMesh.instanceMatrix.setUsage(THREE8.DynamicDrawUsage);
+    scene.add(this.roadCurbInstancedMesh, this.roadRibInstancedMesh);
+    let roadIdx = 0;
     this.roadSectionPool = new ObjectPool(
-      10,
+      roadCap,
       () => {
-        const group = new THREE8.Group();
-        for (const side of [-1, 1]) {
-          const curb = new THREE8.Mesh(curbGeo, roadMat);
-          curb.position.set(side * 13.3, 0.18, 0);
-          curb.rotation.z = side * -0.18;
-          group.add(curb);
-        }
-        const rib = new THREE8.Mesh(ribGeo, archGlowMat);
-        rib.position.set(0, 0.04, 0);
-        group.add(rib);
-        scene.add(group);
+        const idx = roadIdx++;
+        const group = new THREE8.Object3D();
         return {
           active: false,
           physicsSuspended: true,
+          movementEnabled: false,
+          sfxEnabled: false,
+          vfxEnabled: false,
           object3d: group,
           group,
-          length: 18
+          length: 18,
+          instanceIdx: idx
         };
-      }
+      },
+      (item) => this.parkRoadInstance(item.instanceIdx)
     );
-    const archOuterGeo = new THREE8.TorusGeometry(15.6, 0.34, 6, 22, Math.PI);
-    const archInnerGeo = new THREE8.TorusGeometry(15.05, 0.12, 6, 24, Math.PI);
+    const archCap = 8;
+    this.archOuterInstancedMesh = new THREE8.InstancedMesh(
+      new THREE8.TorusGeometry(15.6, 0.34, 6, 22, Math.PI),
+      archFrameMat,
+      archCap
+    );
+    this.archOuterInstancedMesh.frustumCulled = false;
+    this.archOuterInstancedMesh.instanceMatrix.setUsage(THREE8.DynamicDrawUsage);
+    this.archInnerInstancedMesh = new THREE8.InstancedMesh(
+      new THREE8.TorusGeometry(15.05, 0.12, 6, 24, Math.PI),
+      archGlowMat,
+      archCap
+    );
+    this.archInnerInstancedMesh.frustumCulled = false;
+    this.archInnerInstancedMesh.instanceMatrix.setUsage(THREE8.DynamicDrawUsage);
+    scene.add(this.archOuterInstancedMesh, this.archInnerInstancedMesh);
+    let archIdx = 0;
     this.overheadArchPool = new ObjectPool(
-      8,
+      archCap,
       () => {
-        const group = new THREE8.Group();
-        const outer = new THREE8.Mesh(archOuterGeo, archFrameMat);
-        outer.position.set(0, 0.4, 0);
-        const inner = new THREE8.Mesh(archInnerGeo, archGlowMat);
-        inner.position.set(0, 0.4, 0.25);
-        group.add(outer, inner);
-        scene.add(group);
+        const idx = archIdx++;
+        const group = new THREE8.Object3D();
         return {
           active: false,
           physicsSuspended: true,
+          movementEnabled: false,
+          sfxEnabled: false,
+          vfxEnabled: false,
           object3d: group,
-          group
+          group,
+          instanceIdx: idx
         };
-      }
+      },
+      (item) => this.parkArchInstance(item.instanceIdx)
     );
-    const emitterBodyGeo = new THREE8.BoxGeometry(0.95, 2.4, 1.1);
-    const emitterLensGeo = new THREE8.BoxGeometry(0.24, 1.6, 0.35);
+    const emCap = 12;
+    this.emitterBodyInstancedMesh = new THREE8.InstancedMesh(new THREE8.BoxGeometry(0.95, 2.4, 1.1), archFrameMat, emCap);
+    this.emitterBodyInstancedMesh.frustumCulled = false;
+    this.emitterBodyInstancedMesh.instanceMatrix.setUsage(THREE8.DynamicDrawUsage);
+    this.emitterLensInstancedMesh = new THREE8.InstancedMesh(new THREE8.BoxGeometry(0.24, 1.6, 0.35), emitterAccentMat, emCap);
+    this.emitterLensInstancedMesh.frustumCulled = false;
+    this.emitterLensInstancedMesh.instanceMatrix.setUsage(THREE8.DynamicDrawUsage);
+    scene.add(this.emitterBodyInstancedMesh, this.emitterLensInstancedMesh);
     let emIdx = 0;
     this.hazardEmitterPool = new ObjectPool(
-      12,
+      emCap,
       () => {
-        const side = emIdx++ % 2 === 0 ? -1 : 1;
-        const group = new THREE8.Group();
-        const body = new THREE8.Mesh(emitterBodyGeo, archFrameMat);
-        body.position.set(0, 1.2, 0);
-        const lens = new THREE8.Mesh(emitterLensGeo, emitterAccentMat);
-        lens.position.set(-side * 0.42, 1.25, 0);
-        group.add(body, lens);
-        scene.add(group);
+        const idx = emIdx++;
+        const side = idx % 2 === 0 ? -1 : 1;
+        const group = new THREE8.Object3D();
         return {
           active: false,
           physicsSuspended: true,
+          movementEnabled: false,
+          sfxEnabled: false,
+          vfxEnabled: false,
           object3d: group,
           group,
-          side
+          side,
+          instanceIdx: idx
         };
-      }
+      },
+      (item) => this.parkEmitterInstance(item.instanceIdx)
     );
     const spireCount = 36;
     const spireGeo = new THREE8.BoxGeometry(1, 1, 1);
@@ -7982,24 +8012,112 @@ var EnvironmentPools = class {
     scene.add(this.laneDividerInstancedMesh);
     this.activateInitialLayout();
   }
+  parkRoadInstance(idx) {
+    this.dummy.position.set(0, POOL_PARK_Y, 0);
+    this.dummy.rotation.set(0, 0, 0);
+    this.dummy.scale.set(0, 0, 0);
+    this.dummy.updateMatrix();
+    this.roadCurbInstancedMesh.setMatrixAt(idx * 2, this.dummy.matrix);
+    this.roadCurbInstancedMesh.setMatrixAt(idx * 2 + 1, this.dummy.matrix);
+    this.roadRibInstancedMesh.setMatrixAt(idx, this.dummy.matrix);
+  }
+  syncRoadInstance(item, visible) {
+    if (!visible) {
+      this.parkRoadInstance(item.instanceIdx);
+      return;
+    }
+    const z = item.group.position.z;
+    this.dummy.scale.set(1, 1, 1);
+    this.dummy.position.set(-13.3, 0.18, z);
+    this.dummy.rotation.set(0, 0, 0.18);
+    this.dummy.updateMatrix();
+    this.roadCurbInstancedMesh.setMatrixAt(item.instanceIdx * 2, this.dummy.matrix);
+    this.dummy.position.set(13.3, 0.18, z);
+    this.dummy.rotation.set(0, 0, -0.18);
+    this.dummy.updateMatrix();
+    this.roadCurbInstancedMesh.setMatrixAt(item.instanceIdx * 2 + 1, this.dummy.matrix);
+    this.dummy.position.set(0, 0.04, z);
+    this.dummy.rotation.set(0, 0, 0);
+    this.dummy.updateMatrix();
+    this.roadRibInstancedMesh.setMatrixAt(item.instanceIdx, this.dummy.matrix);
+  }
+  parkArchInstance(idx) {
+    this.dummy.position.set(0, POOL_PARK_Y, 0);
+    this.dummy.rotation.set(0, 0, 0);
+    this.dummy.scale.set(0, 0, 0);
+    this.dummy.updateMatrix();
+    this.archOuterInstancedMesh.setMatrixAt(idx, this.dummy.matrix);
+    this.archInnerInstancedMesh.setMatrixAt(idx, this.dummy.matrix);
+  }
+  syncArchInstance(item, visible) {
+    if (!visible) {
+      this.parkArchInstance(item.instanceIdx);
+      return;
+    }
+    const z = item.group.position.z;
+    this.dummy.rotation.set(0, 0, 0);
+    this.dummy.scale.set(1, 1, 1);
+    this.dummy.position.set(0, 0.4, z);
+    this.dummy.updateMatrix();
+    this.archOuterInstancedMesh.setMatrixAt(item.instanceIdx, this.dummy.matrix);
+    this.dummy.position.set(0, 0.4, z + 0.25);
+    this.dummy.updateMatrix();
+    this.archInnerInstancedMesh.setMatrixAt(item.instanceIdx, this.dummy.matrix);
+  }
+  parkEmitterInstance(idx) {
+    this.dummy.position.set(0, POOL_PARK_Y, 0);
+    this.dummy.rotation.set(0, 0, 0);
+    this.dummy.scale.set(0, 0, 0);
+    this.dummy.updateMatrix();
+    this.emitterBodyInstancedMesh.setMatrixAt(idx, this.dummy.matrix);
+    this.emitterLensInstancedMesh.setMatrixAt(idx, this.dummy.matrix);
+  }
+  syncEmitterInstance(item, visible) {
+    if (!visible) {
+      this.parkEmitterInstance(item.instanceIdx);
+      return;
+    }
+    const x = item.group.position.x;
+    const z = item.group.position.z;
+    this.dummy.rotation.set(0, 0, 0);
+    this.dummy.scale.set(1, 1, 1);
+    this.dummy.position.set(x, 1.2, z);
+    this.dummy.updateMatrix();
+    this.emitterBodyInstancedMesh.setMatrixAt(item.instanceIdx, this.dummy.matrix);
+    this.dummy.position.set(x - item.side * 0.42, 1.25, z);
+    this.dummy.updateMatrix();
+    this.emitterLensInstancedMesh.setMatrixAt(item.instanceIdx, this.dummy.matrix);
+  }
   activateInitialLayout() {
     this.releaseAllActive();
     for (let i = 0; i < 8; i++) {
       const sec = this.roadSectionPool.acquire();
       sec.group.position.set(0, 0, 12 - i * 18);
       this.activeRoadSections.push(sec);
+      this.syncRoadInstance(sec, true);
     }
     for (let i = 0; i < 6; i++) {
       const arch = this.overheadArchPool.acquire();
       arch.group.position.set(0, 0, 6 - i * 24);
       this.activeArches.push(arch);
+      this.syncArchInstance(arch, true);
     }
     for (let i = 0; i < 10; i++) {
       const em = this.hazardEmitterPool.acquire();
       const row = Math.floor(i / 2);
       em.group.position.set(em.side * 13.9, 0, 4 - row * 28);
       this.activeEmitters.push(em);
+      this.syncEmitterInstance(em, true);
     }
+    this.markAllDirty();
+  }
+  markAllDirty() {
+    this.roadCurbInstancedMesh.instanceMatrix.needsUpdate = true;
+    this.roadRibInstancedMesh.instanceMatrix.needsUpdate = true;
+    this.archOuterInstancedMesh.instanceMatrix.needsUpdate = true;
+    this.archInnerInstancedMesh.instanceMatrix.needsUpdate = true;
+    this.emitterBodyInstancedMesh.instanceMatrix.needsUpdate = true;
+    this.emitterLensInstancedMesh.instanceMatrix.needsUpdate = true;
   }
   releaseAllActive() {
     for (const s of this.activeRoadSections) this.roadSectionPool.release(s);
@@ -8041,11 +8159,6 @@ var EnvironmentPools = class {
     }
     this.laneDividerInstancedMesh.instanceMatrix.needsUpdate = true;
   }
-  /**
-   * Advances pooled environment sections & instanced skyline/dividers, recycling
-   * immediately as soon as any object passes more than 4 meters behind the camera,
-   * and toggles visibility/SFX cleanly based on the player's camera FOV frustum.
-   */
   update(dt, scrollSpeed, cameraZ, frustum) {
     const cullZ = cameraZ + 4;
     const roadSpan = this.activeRoadSections.length * 18;
@@ -8059,12 +8172,16 @@ var EnvironmentPools = class {
         const fresh = this.roadSectionPool.acquire();
         fresh.group.position.set(0, 0, nextZ);
         this.activeRoadSections[i] = fresh;
-      } else if (frustum) {
-        this.testSphere.center.set(0, 0.5, sec.group.position.z);
-        this.testSphere.radius = 20;
-        const inFov = frustum.intersectsSphere(this.testSphere);
-        sec.group.visible = inFov;
+        this.syncRoadInstance(fresh, true);
+      } else {
+        let inFov = true;
+        if (frustum) {
+          this.testSphere.center.set(0, 0.5, sec.group.position.z);
+          this.testSphere.radius = 20;
+          inFov = frustum.intersectsSphere(this.testSphere);
+        }
         sec.sfxEnabled = inFov;
+        this.syncRoadInstance(sec, inFov);
       }
     }
     const archSpan = this.activeArches.length * 24;
@@ -8078,12 +8195,16 @@ var EnvironmentPools = class {
         const fresh = this.overheadArchPool.acquire();
         fresh.group.position.set(0, 0, nextZ);
         this.activeArches[i] = fresh;
-      } else if (frustum) {
-        this.testSphere.center.set(0, 6, arch.group.position.z);
-        this.testSphere.radius = 18;
-        const inFov = frustum.intersectsSphere(this.testSphere);
-        arch.group.visible = inFov;
+        this.syncArchInstance(fresh, true);
+      } else {
+        let inFov = true;
+        if (frustum) {
+          this.testSphere.center.set(0, 6, arch.group.position.z);
+          this.testSphere.radius = 18;
+          inFov = frustum.intersectsSphere(this.testSphere);
+        }
         arch.sfxEnabled = inFov;
+        this.syncArchInstance(arch, inFov);
       }
     }
     const emitterSpan = Math.max(1, Math.floor(this.activeEmitters.length / 2)) * 28;
@@ -8097,14 +8218,19 @@ var EnvironmentPools = class {
         const fresh = this.hazardEmitterPool.acquire();
         fresh.group.position.set(fresh.side * 13.9, 0, nextZ);
         this.activeEmitters[i] = fresh;
-      } else if (frustum) {
-        this.testSphere.center.set(em.group.position.x, 1.5, em.group.position.z);
-        this.testSphere.radius = 6;
-        const inFov = frustum.intersectsSphere(this.testSphere);
-        em.group.visible = inFov;
+        this.syncEmitterInstance(fresh, true);
+      } else {
+        let inFov = true;
+        if (frustum) {
+          this.testSphere.center.set(em.group.position.x, 1.5, em.group.position.z);
+          this.testSphere.radius = 6;
+          inFov = frustum.intersectsSphere(this.testSphere);
+        }
         em.sfxEnabled = inFov;
+        this.syncEmitterInstance(em, inFov);
       }
     }
+    this.markAllDirty();
     const spireSpan = this.spireSlots.length / 2 * 10.5;
     for (let i = 0; i < this.spireSlots.length; i++) {
       const s = this.spireSlots[i];
@@ -8473,6 +8599,7 @@ init_poolCore();
 var SPARK_POOL_CAPACITY = 144;
 var HEX_SHARD_CAPACITY = 96;
 var BOLT_INSTANCE_CAPACITY = 256;
+var ENEMY_BOLT_INSTANCE_CAPACITY = 64;
 var SHOCK_POOL_CAPACITY = 12;
 var HEX_RING_POOL_CAPACITY = 24;
 var DODGE_GHOST_CAPACITY = 10;
@@ -8491,9 +8618,12 @@ var VfxPool = class {
   hexShardSlots = [];
   hexShardCursor = 0;
   hexShardActiveCount = 0;
-  // Prompt c: Batched THREE.InstancedMesh for Player Projectile Bolts (1 draw call for up to 128 bolts!)
+  // Prompt c: Batched THREE.InstancedMesh for Player & Enemy Projectile Bolts (2 draw calls total!)
   boltInstancedMesh;
   boltInstancePrevCount = 0;
+  enemyBoltInstancedMesh;
+  enemyBoltRingInstancedMesh;
+  enemyBoltInstancePrevCount = 0;
   shockSlots = [];
   hexRingSlots = [];
   dodgeGhostSlots = [];
@@ -8604,6 +8734,25 @@ var VfxPool = class {
     if (this.boltInstancedMesh.instanceColor) this.boltInstancedMesh.instanceColor.needsUpdate = true;
     this.boltInstancedMesh.visible = false;
     scene.add(this.boltInstancedMesh);
+    const eBoltGeo = new THREE10.ConeGeometry(0.28, 1.18, 4).rotateX(Math.PI / 2);
+    const eBoltMat = new THREE10.MeshBasicMaterial({ color: 16719482, toneMapped: false });
+    this.enemyBoltInstancedMesh = new THREE10.InstancedMesh(eBoltGeo, eBoltMat, ENEMY_BOLT_INSTANCE_CAPACITY);
+    this.enemyBoltInstancedMesh.frustumCulled = false;
+    this.enemyBoltInstancedMesh.instanceMatrix.setUsage(THREE10.DynamicDrawUsage);
+    const eRingGeo = new THREE10.RingGeometry(0.42, 0.54, 4);
+    const eRingMat = new THREE10.MeshBasicMaterial({ color: 16762916, side: THREE10.DoubleSide });
+    this.enemyBoltRingInstancedMesh = new THREE10.InstancedMesh(eRingGeo, eRingMat, ENEMY_BOLT_INSTANCE_CAPACITY);
+    this.enemyBoltRingInstancedMesh.frustumCulled = false;
+    this.enemyBoltRingInstancedMesh.instanceMatrix.setUsage(THREE10.DynamicDrawUsage);
+    for (let i = 0; i < ENEMY_BOLT_INSTANCE_CAPACITY; i++) {
+      this.enemyBoltInstancedMesh.setMatrixAt(i, this.dummyObj.matrix);
+      this.enemyBoltRingInstancedMesh.setMatrixAt(i, this.dummyObj.matrix);
+    }
+    this.enemyBoltInstancedMesh.instanceMatrix.needsUpdate = true;
+    this.enemyBoltRingInstancedMesh.instanceMatrix.needsUpdate = true;
+    this.enemyBoltInstancedMesh.visible = false;
+    this.enemyBoltRingInstancedMesh.visible = false;
+    scene.add(this.enemyBoltInstancedMesh, this.enemyBoltRingInstancedMesh);
     this.sharedShockGeo = new THREE10.SphereGeometry(1, 14, 10);
     for (let i = 0; i < SHOCK_POOL_CAPACITY; i++) {
       const mat = new THREE10.MeshBasicMaterial({
@@ -8948,6 +9097,7 @@ var VfxPool = class {
       this.hexShardMesh.visible = false;
     }
     this.syncInstancedBolts([], 62975);
+    this.syncInstancedEnemyBolts([]);
     for (const s of this.shockSlots) {
       if (!s.active) {
         s.active = true;
@@ -9046,6 +9196,46 @@ var VfxPool = class {
     if (count > 0 || this.boltInstancePrevCount > 0) {
       this.boltInstancedMesh.instanceMatrix.needsUpdate = true;
       if (this.boltInstancedMesh.instanceColor) this.boltInstancedMesh.instanceColor.needsUpdate = true;
+    }
+  }
+  syncInstancedEnemyBolts(bolts) {
+    const count = Math.min(bolts.length, ENEMY_BOLT_INSTANCE_CAPACITY);
+    for (let i = 0; i < count; i++) {
+      const b = bolts[i];
+      b.group.visible = false;
+      this.dummyObj.position.copy(b.group.position);
+      this.dummyObj.quaternion.copy(b.group.quaternion);
+      this.dummyObj.scale.set(1, 1, 1);
+      this.dummyObj.updateMatrix();
+      this.enemyBoltInstancedMesh.setMatrixAt(i, this.dummyObj.matrix);
+      if (b.homingActive && b.vfxEnabled !== false) {
+        this.dummyObj.rotation.copy(b.group.rotation);
+        this.dummyObj.rotation.z += b.ring.rotation.z;
+        this.dummyObj.updateMatrix();
+        this.enemyBoltRingInstancedMesh.setMatrixAt(i, this.dummyObj.matrix);
+      } else {
+        this.dummyObj.position.set(0, POOL_PARK_Y, 0);
+        this.dummyObj.scale.set(0, 0, 0);
+        this.dummyObj.updateMatrix();
+        this.enemyBoltRingInstancedMesh.setMatrixAt(i, this.dummyObj.matrix);
+      }
+    }
+    if (this.enemyBoltInstancePrevCount > count) {
+      this.dummyObj.position.set(0, POOL_PARK_Y, 0);
+      this.dummyObj.scale.set(0, 0, 0);
+      this.dummyObj.updateMatrix();
+      for (let i = count; i < this.enemyBoltInstancePrevCount; i++) {
+        this.enemyBoltInstancedMesh.setMatrixAt(i, this.dummyObj.matrix);
+        this.enemyBoltRingInstancedMesh.setMatrixAt(i, this.dummyObj.matrix);
+      }
+    }
+    const dirty = count > 0 || this.enemyBoltInstancePrevCount > 0;
+    this.enemyBoltInstancePrevCount = count;
+    this.enemyBoltInstancedMesh.visible = count > 0;
+    this.enemyBoltRingInstancedMesh.visible = count > 0;
+    if (dirty) {
+      this.enemyBoltInstancedMesh.instanceMatrix.needsUpdate = true;
+      this.enemyBoltRingInstancedMesh.instanceMatrix.needsUpdate = true;
     }
   }
   spawnDodgeGhost(x, y, z) {
@@ -9264,6 +9454,7 @@ var VfxPool = class {
       this.hexShardMesh.visible = false;
     }
     this.syncInstancedBolts([], 62975);
+    this.syncInstancedEnemyBolts([]);
     for (const s of this.shockSlots) {
       if (!s.active) continue;
       s.life -= dt;
@@ -9375,6 +9566,7 @@ var VfxPool = class {
       this.hexShardMesh.visible = false;
     }
     this.syncInstancedBolts([], 62975);
+    this.syncInstancedEnemyBolts([]);
     for (const s of this.shockSlots) {
       s.active = false;
       s.mesh.visible = false;
@@ -9551,6 +9743,7 @@ function createLevelPoolForDevice(sectorIndex, deviceType, ctx) {
 
 // src/game.ts
 init_gunship();
+init_meshMerge();
 init_models();
 
 // src/platform.ts
@@ -10032,13 +10225,13 @@ var TitanDriftGame = class {
     }
     this.levelPools.setActiveSector(levelDef.levelName, levelDef.poolFile);
     const envCfg = levelDef.images.proceduralEnvironment;
-    const flankCap = Math.min(envCfg.flankCount, 5);
+    const flankCap = this.deviceLevelPack.deviceType === "desktop" ? Math.min(envCfg.flankCount, 2) : 0;
     for (let i = 0; i < flankCap; i++) {
       const prop = this.levelPools.flankPropPool.acquire();
-      prop.group.position.set(0, 0, 14 - i * 24);
+      prop.group.position.set(0, 0, 14 - i * 48);
       this.flankProps.push(prop);
     }
-    const bargeCap = Math.min(envCfg.bargeCount, 2);
+    const bargeCap = this.deviceLevelPack.deviceType === "mobile" ? 1 : Math.min(envCfg.bargeCount, 2);
     for (let i = 0; i < bargeCap; i++) {
       const barge = this.levelPools.bargePropPool.acquire();
       const side = i % 2 === 0 ? -1 : 1;
@@ -10217,23 +10410,26 @@ var TitanDriftGame = class {
       metalness: 0.78,
       roughness: 0.32
     });
+    const staticTrackGroup = new THREE11.Group();
     for (const side of [-1, 1]) {
       const outerRail = new THREE11.Mesh(new THREE11.BoxGeometry(0.24, 0.3, 170), railMatCyan);
       outerRail.position.set(side * 13.6, 0.16, -56);
-      this.scene.add(outerRail);
+      staticTrackGroup.add(outerRail);
       const guardWall = new THREE11.Mesh(new THREE11.BoxGeometry(1.1, 1.15, 170), guardMat);
       guardWall.position.set(side * 14.4, 0.58, -56);
-      this.scene.add(guardWall);
+      staticTrackGroup.add(guardWall);
       const innerStrip = new THREE11.Mesh(new THREE11.BoxGeometry(0.08, 0.04, 170), railMatAccent);
       innerStrip.position.set(side * 6.2, 0.03, -56);
-      this.scene.add(innerStrip);
+      staticTrackGroup.add(innerStrip);
     }
     const centerStrip = new THREE11.Mesh(
       new THREE11.BoxGeometry(0.09, 0.03, 170),
       new THREE11.MeshBasicMaterial({ color: 51455, transparent: true, opacity: 0.45 })
     );
     centerStrip.position.set(0, 0.025, -56);
-    this.scene.add(centerStrip);
+    staticTrackGroup.add(centerStrip);
+    mergeStaticMeshesByMaterial(staticTrackGroup);
+    this.scene.add(staticTrackGroup);
     const dysonMat1 = new THREE11.MeshBasicMaterial({ color: 58879, transparent: true, opacity: 0.42 });
     const dysonMat2 = new THREE11.MeshBasicMaterial({ color: 16752128, transparent: true, opacity: 0.28 });
     this.sectorAccentMats.push(dysonMat1);
@@ -12945,6 +13141,7 @@ var TitanDriftGame = class {
         this.enemyBolts.splice(i, 1);
       }
     }
+    this.vfxPool.syncInstancedEnemyBolts(this.enemyBolts);
   }
   reflectBoltAsCyanLance(origin) {
     this.deflectedBoltsCount++;
@@ -13373,6 +13570,28 @@ var TitanDriftGame = class {
   }
   getDrawCalls() {
     return this.renderer.info.render.calls;
+  }
+  getVisibleRenderablesCount() {
+    let meshes = 0;
+    let lines = 0;
+    let instanced = 0;
+    let points = 0;
+    const isVis = (o) => {
+      let cur = o;
+      while (cur) {
+        if (!cur.visible) return false;
+        cur = cur.parent;
+      }
+      return true;
+    };
+    this.scene.traverse((obj) => {
+      if (!isVis(obj)) return;
+      if (obj.isInstancedMesh) instanced++;
+      else if (obj.isMesh) meshes++;
+      else if (obj.isLineSegments || obj.isLine) lines++;
+      else if (obj.isPoints) points++;
+    });
+    return { meshes, lines, instanced, points };
   }
   getHologramPoolStats() {
     return this.hologramPool.getStats();
@@ -13936,6 +14155,9 @@ async function boot() {
     },
     getDrawCalls() {
       return game.getDrawCalls();
+    },
+    getVisibleRenderablesCount() {
+      return game.getVisibleRenderablesCount();
     },
     getHologramPoolStats() {
       return game.getHologramPoolStats();

@@ -95,6 +95,7 @@ interface HexShardSlot {
 const SPARK_POOL_CAPACITY = 144;
 const HEX_SHARD_CAPACITY = 96;
 const BOLT_INSTANCE_CAPACITY = 256;
+const ENEMY_BOLT_INSTANCE_CAPACITY = 64;
 const SHOCK_POOL_CAPACITY = 12;
 const HEX_RING_POOL_CAPACITY = 24;
 const DODGE_GHOST_CAPACITY = 10;
@@ -121,9 +122,12 @@ export class VfxPool {
   private hexShardCursor = 0;
   private hexShardActiveCount = 0;
 
-  // Prompt c: Batched THREE.InstancedMesh for Player Projectile Bolts (1 draw call for up to 128 bolts!)
+  // Prompt c: Batched THREE.InstancedMesh for Player & Enemy Projectile Bolts (2 draw calls total!)
   private readonly boltInstancedMesh: THREE.InstancedMesh;
   private boltInstancePrevCount = 0;
+  private readonly enemyBoltInstancedMesh: THREE.InstancedMesh;
+  private readonly enemyBoltRingInstancedMesh: THREE.InstancedMesh;
+  private enemyBoltInstancePrevCount = 0;
 
   private readonly shockSlots: ShockSlot[] = [];
   private readonly hexRingSlots: HexRingSlot[] = [];
@@ -246,6 +250,29 @@ export class VfxPool {
     if (this.boltInstancedMesh.instanceColor) this.boltInstancedMesh.instanceColor.needsUpdate = true;
     this.boltInstancedMesh.visible = false;
     scene.add(this.boltInstancedMesh);
+
+    // 1d. Batched THREE.InstancedMesh for Enemy Projectile Bolts + Homing Rings (2 draw calls total!)
+    const eBoltGeo = new THREE.ConeGeometry(0.28, 1.18, 4).rotateX(Math.PI / 2);
+    const eBoltMat = new THREE.MeshBasicMaterial({ color: 0xff1e7a, toneMapped: false });
+    this.enemyBoltInstancedMesh = new THREE.InstancedMesh(eBoltGeo, eBoltMat, ENEMY_BOLT_INSTANCE_CAPACITY);
+    this.enemyBoltInstancedMesh.frustumCulled = false;
+    this.enemyBoltInstancedMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+
+    const eRingGeo = new THREE.RingGeometry(0.42, 0.54, 4);
+    const eRingMat = new THREE.MeshBasicMaterial({ color: 0xffc824, side: THREE.DoubleSide });
+    this.enemyBoltRingInstancedMesh = new THREE.InstancedMesh(eRingGeo, eRingMat, ENEMY_BOLT_INSTANCE_CAPACITY);
+    this.enemyBoltRingInstancedMesh.frustumCulled = false;
+    this.enemyBoltRingInstancedMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+
+    for (let i = 0; i < ENEMY_BOLT_INSTANCE_CAPACITY; i++) {
+      this.enemyBoltInstancedMesh.setMatrixAt(i, this.dummyObj.matrix);
+      this.enemyBoltRingInstancedMesh.setMatrixAt(i, this.dummyObj.matrix);
+    }
+    this.enemyBoltInstancedMesh.instanceMatrix.needsUpdate = true;
+    this.enemyBoltRingInstancedMesh.instanceMatrix.needsUpdate = true;
+    this.enemyBoltInstancedMesh.visible = false;
+    this.enemyBoltRingInstancedMesh.visible = false;
+    scene.add(this.enemyBoltInstancedMesh, this.enemyBoltRingInstancedMesh);
 
     // 2. Explosion Shockwave Pool
     this.sharedShockGeo = new THREE.SphereGeometry(1, 14, 10);
@@ -614,6 +641,7 @@ export class VfxPool {
       this.hexShardMesh.visible = false;
     }
     this.syncInstancedBolts([], 0x00f5ff);
+    this.syncInstancedEnemyBolts([]);
     for (const s of this.shockSlots) {
       if (!s.active) {
         s.active = true;
@@ -720,6 +748,50 @@ export class VfxPool {
     if (count > 0 || this.boltInstancePrevCount > 0) {
       this.boltInstancedMesh.instanceMatrix.needsUpdate = true;
       if (this.boltInstancedMesh.instanceColor) this.boltInstancedMesh.instanceColor.needsUpdate = true;
+    }
+  }
+
+  public syncInstancedEnemyBolts(
+    bolts: ReadonlyArray<{ group: THREE.Group; ring: THREE.Mesh; homingActive: boolean; vfxEnabled?: boolean }>,
+  ): void {
+    const count = Math.min(bolts.length, ENEMY_BOLT_INSTANCE_CAPACITY);
+    for (let i = 0; i < count; i++) {
+      const b = bolts[i];
+      b.group.visible = false; // Batched in InstancedMesh (cuts 3 draw calls per enemy bolt -> 2 draw calls total!)
+      this.dummyObj.position.copy(b.group.position);
+      this.dummyObj.quaternion.copy(b.group.quaternion);
+      this.dummyObj.scale.set(1, 1, 1);
+      this.dummyObj.updateMatrix();
+      this.enemyBoltInstancedMesh.setMatrixAt(i, this.dummyObj.matrix);
+
+      if (b.homingActive && b.vfxEnabled !== false) {
+        this.dummyObj.rotation.copy(b.group.rotation);
+        this.dummyObj.rotation.z += b.ring.rotation.z;
+        this.dummyObj.updateMatrix();
+        this.enemyBoltRingInstancedMesh.setMatrixAt(i, this.dummyObj.matrix);
+      } else {
+        this.dummyObj.position.set(0, POOL_PARK_Y, 0);
+        this.dummyObj.scale.set(0, 0, 0);
+        this.dummyObj.updateMatrix();
+        this.enemyBoltRingInstancedMesh.setMatrixAt(i, this.dummyObj.matrix);
+      }
+    }
+    if (this.enemyBoltInstancePrevCount > count) {
+      this.dummyObj.position.set(0, POOL_PARK_Y, 0);
+      this.dummyObj.scale.set(0, 0, 0);
+      this.dummyObj.updateMatrix();
+      for (let i = count; i < this.enemyBoltInstancePrevCount; i++) {
+        this.enemyBoltInstancedMesh.setMatrixAt(i, this.dummyObj.matrix);
+        this.enemyBoltRingInstancedMesh.setMatrixAt(i, this.dummyObj.matrix);
+      }
+    }
+    const dirty = count > 0 || this.enemyBoltInstancePrevCount > 0;
+    this.enemyBoltInstancePrevCount = count;
+    this.enemyBoltInstancedMesh.visible = count > 0;
+    this.enemyBoltRingInstancedMesh.visible = count > 0;
+    if (dirty) {
+      this.enemyBoltInstancedMesh.instanceMatrix.needsUpdate = true;
+      this.enemyBoltRingInstancedMesh.instanceMatrix.needsUpdate = true;
     }
   }
 
@@ -975,6 +1047,7 @@ export class VfxPool {
       this.hexShardMesh.visible = false;
     }
     this.syncInstancedBolts([], 0x00f5ff);
+    this.syncInstancedEnemyBolts([]);
     for (const s of this.shockSlots) {
       if (!s.active) continue;
       s.life -= dt;
@@ -1097,6 +1170,7 @@ export class VfxPool {
       this.hexShardMesh.visible = false;
     }
     this.syncInstancedBolts([], 0x00f5ff);
+    this.syncInstancedEnemyBolts([]);
     for (const s of this.shockSlots) {
       s.active = false;
       s.mesh.visible = false;

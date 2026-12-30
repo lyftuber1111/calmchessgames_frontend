@@ -298,6 +298,18 @@ export class TitanDriftGame {
   private driftLeftEmitterWorld = new THREE.Vector3();
   private driftRightEmitterWorld = new THREE.Vector3();
   private dodgeVec = new THREE.Vector3(1, 0, 0);
+
+  // Zero-GC scratch objects for FOV frustum culling & rapid-fire weapon spread
+  private cameraFrustum = new THREE.Frustum();
+  private projScreenMatrix = new THREE.Matrix4();
+  private spreadOrigin = new THREE.Vector3();
+  private spreadDir = new THREE.Vector3();
+  private spreadWorldUp = new THREE.Vector3(0, 1, 0);
+  private spreadRight = new THREE.Vector3();
+  private spreadUp = new THREE.Vector3();
+  private spreadFanDir = new THREE.Vector3();
+  private spreadToTarget = new THREE.Vector3();
+  private spreadConeTargets: Array<{ x: number; y: number; z: number; enemyId?: number; bossPortIdx?: number; score: number }> = [];
   private invulnTimer = 0;
   private shieldReady = true;
   private shieldMaxCharges = SHIELD_BASE_MAX_CHARGES;
@@ -1543,7 +1555,12 @@ export class TitanDriftGame {
       this.timer.update(time);
       const dt = Math.min(this.timer.getDelta(), 0.05);
       this.update(dt);
-      this.composer.render();
+      // Mobile GPU optimization: render directly without 6-pass offscreen UnrealBloomPass unless chromatic pulse active
+      if (this.deviceLevelPack.deviceType === 'mobile' && this.chromaTimer <= 0) {
+        this.renderer.render(this.scene, this.camera);
+      } else {
+        this.composer.render();
+      }
     });
   }
 
@@ -1572,9 +1589,12 @@ export class TitanDriftGame {
       this.deckRoughTex.offset.y = this.deckColorTex.offset.y;
       this.hexCircuitTex.offset.y = this.deckColorTex.offset.y;
 
-      // Prompt c: Separate EnvironmentPools update with strict >4m behind-camera frustum culling
+      // Prompt c: Separate EnvironmentPools update with FOV frustum + strict >4m behind-camera culling
       const camCullZ = this.camera.position.z + 4.0;
-      this.environmentPools.update(dt, scrollSpeed, this.camera.position.z);
+      this.camera.updateMatrixWorld();
+      this.projScreenMatrix.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse);
+      this.cameraFrustum.setFromProjectionMatrix(this.projScreenMatrix);
+      this.environmentPools.update(dt, scrollSpeed, this.camera.position.z, this.cameraFrustum);
 
       // Layer 1: Foreground trackside pylons & energy arches (recycle >4m behind camera to y=-10000)
       const flankSpan = Math.max(1, this.flankProps.length) * 24;
@@ -2209,55 +2229,60 @@ export class TitanDriftGame {
   }
 
   private fireWideSpread(): void {
-    const origin = new THREE.Vector3(this.playerPos.x, this.playerPos.y + 1.1, this.playerPos.z - 0.95);
-    const dir = this.aimWorld.clone().sub(origin).normalize();
+    // Zero-GC rapid-fire wide spread: reuses pre-allocated scratch vectors & target array (no per-shot allocations!)
+    const origin = this.spreadOrigin.set(this.playerPos.x, this.playerPos.y + 1.1, this.playerPos.z - 0.95);
+    const dir = this.spreadDir.subVectors(this.aimWorld, origin).normalize();
 
-    const worldUp = new THREE.Vector3(0, 1, 0);
-    const right = new THREE.Vector3().crossVectors(dir, worldUp);
+    const right = this.spreadRight.crossVectors(dir, this.spreadWorldUp);
     if (right.lengthSq() < 1e-5) {
       right.set(1, 0, 0);
     } else {
       right.normalize();
     }
-    const up = new THREE.Vector3().crossVectors(right, dir).normalize();
+    const up = this.spreadUp.crossVectors(right, dir).normalize();
 
-    interface SpreadTarget {
-      pos: THREE.Vector3;
-      enemyId?: number;
-      bossPortIdx?: number;
-      score: number;
-    }
-    const coneTargets: SpreadTarget[] = [];
+    const coneTargets = this.spreadConeTargets;
+    coneTargets.length = 0;
 
     if (this.boss && !this.boss.dying) {
       for (const port of this.boss.ports) {
         if (port.destroyed) continue;
-        const wp = port.group.getWorldPosition(new THREE.Vector3());
-        if (wp.z >= this.playerPos.z - 1.5) continue;
-        const toTarget = wp.clone().sub(origin);
-        const dist = toTarget.length();
+        port.group.getWorldPosition(this.tmpVec);
+        if (this.tmpVec.z >= this.playerPos.z - 1.5) continue;
+        this.spreadToTarget.subVectors(this.tmpVec, origin);
+        const dist = this.spreadToTarget.length();
         if (dist < 0.5) continue;
-        const dot = toTarget.dot(dir) / dist;
+        const dot = this.spreadToTarget.dot(dir) / dist;
         if (dot > 0.52) {
-          coneTargets.push({ pos: wp, bossPortIdx: port.index, score: (1 - dot) * 40 + dist * 0.12 });
+          coneTargets.push({
+            x: this.tmpVec.x,
+            y: this.tmpVec.y,
+            z: this.tmpVec.z,
+            bossPortIdx: port.index,
+            score: (1 - dot) * 40 + dist * 0.12,
+          });
         }
       }
     }
 
     for (const e of this.enemies) {
-      if (e.kind === 'missile') continue;
+      if (e.kind === 'missile' || !e.active || e.physicsSuspended) continue;
       if (e.group.position.z >= this.playerPos.z - 0.5) continue;
-      const pos = e.group.position.clone().add(new THREE.Vector3(0, 0.95, 0));
-      const toTarget = pos.clone().sub(origin);
-      const dist = toTarget.length();
+      const ex = e.group.position.x;
+      const ey = e.group.position.y + 0.95;
+      const ez = e.group.position.z;
+      this.spreadToTarget.set(ex - origin.x, ey - origin.y, ez - origin.z);
+      const dist = this.spreadToTarget.length();
       if (dist < 0.5) continue;
-      const dot = toTarget.dot(dir) / dist;
+      const dot = this.spreadToTarget.dot(dir) / dist;
       if (dot > 0.52) {
-        coneTargets.push({ pos, enemyId: e.id, score: (1 - dot) * 40 + dist * 0.14 });
+        coneTargets.push({ x: ex, y: ey, z: ez, enemyId: e.id, score: (1 - dot) * 40 + dist * 0.14 });
       }
     }
 
-    coneTargets.sort((a, b) => a.score - b.score);
+    if (coneTargets.length > 1) {
+      coneTargets.sort((a, b) => a.score - b.score);
+    }
 
     this.spreadBoltMat.color.setHex(this.getSpreadHeatColorHex(this.spreadHeat));
 
@@ -2275,17 +2300,16 @@ export class TitanDriftGame {
 
     for (let k = 0; k < spreadPattern.length; k++) {
       const [yawOff, pitchOff] = spreadPattern[k];
-      const fanDir = dir
-        .clone()
+      const boltDir = this.spreadFanDir
+        .copy(dir)
         .addScaledVector(right, yawOff)
         .addScaledVector(up, pitchOff)
         .normalize();
 
       const assigned = coneTargets.length > 0 ? coneTargets[k % coneTargets.length] : null;
-      const boltDir = fanDir;
       if (assigned) {
-        const toAssigned = assigned.pos.clone().sub(origin).normalize();
-        boltDir.lerp(toAssigned, k === 0 ? 0.65 : 0.32).normalize();
+        this.spreadToTarget.set(assigned.x - origin.x, assigned.y - origin.y, assigned.z - origin.z).normalize();
+        boltDir.lerp(this.spreadToTarget, k === 0 ? 0.65 : 0.32).normalize();
       }
 
       const bolt = this.levelPools.spreadBoltPool.acquire();
@@ -2293,7 +2317,11 @@ export class TitanDriftGame {
         .copy(origin)
         .addScaledVector(right, yawOff * 2.0)
         .addScaledVector(up, pitchOff * 1.4);
-      bolt.mesh.lookAt(bolt.mesh.position.clone().add(boltDir));
+      bolt.mesh.lookAt(
+        bolt.mesh.position.x + boltDir.x,
+        bolt.mesh.position.y + boltDir.y,
+        bolt.mesh.position.z + boltDir.z,
+      );
       bolt.vel.copy(boltDir).multiplyScalar(SPREAD_BOLT_SPEED);
       bolt.life = 1.4;
       bolt.damage = SPREAD_BOLT_DAMAGE;
@@ -3284,12 +3312,13 @@ export class TitanDriftGame {
 
   private fireEnemyBolt(origin: THREE.Vector3, speed: number, turnRate = ENEMY_BOLT_TURN_RATE): void {
     if (this.enemyBolts.length >= MAX_ENEMY_BOLTS) return;
-    const target = this.playerPos.clone().add(new THREE.Vector3(0, 1.05, 0));
-    const dir = target.sub(origin).normalize();
+    const dir = this.tmpVec6
+      .set(this.playerPos.x - origin.x, this.playerPos.y + 1.05 - origin.y, this.playerPos.z - origin.z)
+      .normalize();
 
     const b = this.levelPools.enemyBoltPool.acquire();
     b.group.position.copy(origin);
-    b.group.lookAt(origin.clone().add(dir));
+    b.group.lookAt(origin.x + dir.x, origin.y + dir.y, origin.z + dir.z);
     b.vel.copy(dir).multiplyScalar(speed);
     b.speed = speed;
     b.turnRate = Math.min(turnRate, ENEMY_BOLT_MAX_TURN_RATE);
@@ -3297,7 +3326,7 @@ export class TitanDriftGame {
     b.trailTimer = 0.04;
     b.life = 4.5;
     b.radius = 0.44;
-    b.ring.visible = true;
+    b.ring.visible = b.vfxEnabled !== false;
     this.enemyBolts.push(b);
   }
 
@@ -3332,8 +3361,8 @@ export class TitanDriftGame {
           for (const b of h.beams) {
             b.scale.set(crackle, 1, crackle);
           }
-          // Prompt h: 3D HRTF Doppler "zzzhwoom" fly-by as laser hurdle whips past player
-          if (Math.abs(h.zPos - this.playerPos.z) < 4.5 && !this.dopplerPlayedHazards.has(h)) {
+          // Prompt h: 3D spatial Doppler "zzzhwoom" fly-by as laser hurdle whips past player (only when hazard SFX is active in FOV)
+          if (h.sfxEnabled !== false && Math.abs(h.zPos - this.playerPos.z) < 4.5 && !this.dopplerPlayedHazards.has(h)) {
             this.dopplerPlayedHazards.add(h);
             this.audio.playDopplerFlyBy(-this.playerPos.x * 0.45);
           }
@@ -3362,7 +3391,7 @@ export class TitanDriftGame {
           if (h.movingRoot) {
             h.movingRoot.position.z = h.zPos;
           }
-          if (Math.abs(h.zPos - this.playerPos.z) < 4.8 && !this.dopplerPlayedHazards.has(h)) {
+          if (h.sfxEnabled !== false && Math.abs(h.zPos - this.playerPos.z) < 4.8 && !this.dopplerPlayedHazards.has(h)) {
             this.dopplerPlayedHazards.add(h);
             this.audio.playDopplerFlyBy(-this.playerPos.x * 0.45);
           }
@@ -3861,11 +3890,11 @@ export class TitanDriftGame {
       b.ring.rotation.z += dt * 7.5;
       b.life -= dt;
 
-      if (b.homingActive) {
+      if (b.homingActive && b.vfxEnabled !== false) {
         b.trailTimer -= dt;
         if (b.trailTimer <= 0) {
           b.trailTimer = 0.085;
-          this.spawnSpark(b.group.position.clone(), 0xff1e7a, 0.18, 0.45);
+          this.vfxPool.spawnSpark(b.group.position.x, b.group.position.y, b.group.position.z, 0xff1e7a, 0.18, 0.45);
         }
       }
 

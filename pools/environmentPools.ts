@@ -60,6 +60,7 @@ export class EnvironmentPools {
 
   // Scratch math (zero per-frame GC allocations)
   private readonly dummy = new THREE.Object3D();
+  private readonly testSphere = new THREE.Sphere(new THREE.Vector3(), 16.0);
 
   constructor(
     scene: THREE.Scene,
@@ -283,9 +284,10 @@ export class EnvironmentPools {
 
   /**
    * Advances pooled environment sections & instanced skyline/dividers, recycling
-   * immediately as soon as any object passes more than 4 meters behind the camera.
+   * immediately as soon as any object passes more than 4 meters behind the camera,
+   * and toggles visibility/SFX cleanly based on the player's camera FOV frustum.
    */
-  public update(dt: number, scrollSpeed: number, cameraZ: number): void {
+  public update(dt: number, scrollSpeed: number, cameraZ: number, frustum?: THREE.Frustum): void {
     const cullZ = cameraZ + 4.0; // Strictly > 4 meters behind camera frustum culling!
 
     const roadSpan = this.activeRoadSections.length * 18.0;
@@ -299,6 +301,12 @@ export class EnvironmentPools {
         const fresh = this.roadSectionPool.acquire();
         fresh.group.position.set(0, 0, nextZ);
         this.activeRoadSections[i] = fresh;
+      } else if (frustum) {
+        this.testSphere.center.set(0, 0.5, sec.group.position.z);
+        this.testSphere.radius = 20.0;
+        const inFov = frustum.intersectsSphere(this.testSphere);
+        sec.group.visible = inFov;
+        sec.sfxEnabled = inFov;
       }
     }
 
@@ -313,6 +321,12 @@ export class EnvironmentPools {
         const fresh = this.overheadArchPool.acquire();
         fresh.group.position.set(0, 0, nextZ);
         this.activeArches[i] = fresh;
+      } else if (frustum) {
+        this.testSphere.center.set(0, 6.0, arch.group.position.z);
+        this.testSphere.radius = 18.0;
+        const inFov = frustum.intersectsSphere(this.testSphere);
+        arch.group.visible = inFov;
+        arch.sfxEnabled = inFov;
       }
     }
 
@@ -327,6 +341,12 @@ export class EnvironmentPools {
         const fresh = this.hazardEmitterPool.acquire();
         fresh.group.position.set(fresh.side * 13.9, 0, nextZ);
         this.activeEmitters[i] = fresh;
+      } else if (frustum) {
+        this.testSphere.center.set(em.group.position.x, 1.5, em.group.position.z);
+        this.testSphere.radius = 6.0;
+        const inFov = frustum.intersectsSphere(this.testSphere);
+        em.group.visible = inFov;
+        em.sfxEnabled = inFov;
       }
     }
 

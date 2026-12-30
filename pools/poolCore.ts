@@ -21,6 +21,9 @@ export const POOL_PARK_Y = -10000;
 export interface PoolableRecord {
   active: boolean;
   physicsSuspended: boolean;
+  movementEnabled?: boolean;
+  sfxEnabled?: boolean;
+  vfxEnabled?: boolean;
   readonly object3d: THREE.Object3D;
 }
 
@@ -51,6 +54,9 @@ export class ObjectPool<T extends PoolableRecord> {
   private parkItem(item: T): void {
     item.active = false;
     item.physicsSuspended = true;
+    item.movementEnabled = false;
+    item.sfxEnabled = false;
+    item.vfxEnabled = false;
     item.object3d.position.set(0, POOL_PARK_Y, 0);
     item.object3d.visible = false;
     this.onPark?.(item);
@@ -64,6 +70,9 @@ export class ObjectPool<T extends PoolableRecord> {
     }
     item.active = true;
     item.physicsSuspended = false;
+    item.movementEnabled = true;
+    item.sfxEnabled = true;
+    item.vfxEnabled = true;
     item.object3d.visible = true;
     this.onAcquire?.(item);
     return item;
@@ -355,7 +364,7 @@ export class LevelPoolBundle {
     const { scene, assets } = ctx;
     const pbr = assets.pbr;
 
-    // --- CHARACTER POOLS ---
+    // --- CHARACTER POOLS (Separate from Environment & Projectile pools; cycles SFX, VFX & Movement on/off) ---
     const parkEnemy = (e: PooledEnemyEntity): void => {
       e.vel.set(0, 0, 0);
       e.sepVel.set(0, 0, 0);
@@ -367,7 +376,22 @@ export class LevelPoolBundle {
       e.vulnerableTimer = 0;
       e.firingLevelTimer = 0;
       e.muzzleFlashTimer = 0;
+      e.sfxEnabled = false;
+      e.vfxEnabled = false;
+      e.movementEnabled = false;
       if (e.muzzleFlash) e.muzzleFlash.visible = false;
+      if (e.thrusterFlames) {
+        for (const f of e.thrusterFlames) f.visible = false;
+      }
+    };
+
+    const wakeEnemy = (e: PooledEnemyEntity): void => {
+      e.sfxEnabled = true;
+      e.vfxEnabled = true;
+      e.movementEnabled = true;
+      if (e.thrusterFlames) {
+        for (const f of e.thrusterFlames) f.visible = true;
+      }
     };
 
     this.turretPool = new ObjectPool<PooledEnemyEntity>(
@@ -398,6 +422,7 @@ export class LevelPoolBundle {
         };
       },
       parkEnemy,
+      wakeEnemy,
     );
 
     const buildGunshipEnemy = (kind: 'drone' | 'rusher'): PooledEnemyEntity => {
@@ -441,12 +466,14 @@ export class LevelPoolBundle {
       capacities.drones,
       () => buildGunshipEnemy('drone'),
       parkEnemy,
+      wakeEnemy,
     );
 
     this.rusherPool = new ObjectPool<PooledEnemyEntity>(
       capacities.rushers,
       () => buildGunshipEnemy('rusher'),
       parkEnemy,
+      wakeEnemy,
     );
 
     this.missilePool = new ObjectPool<PooledEnemyEntity>(
@@ -557,12 +584,21 @@ export class LevelPoolBundle {
       },
     );
 
-    // --- PROJECTILE POOLS ---
+    // --- LARGE SEPARATE PROJECTILE POOLS (Cycles VFX & Movement OFF when parked, ON when used) ---
     const parkPlayerBolt = (b: PooledPlayerBolt): void => {
       b.vel.set(0, 0, 0);
       b.life = 0;
+      b.movementEnabled = false;
+      b.vfxEnabled = false;
+      b.sfxEnabled = false;
+      b.mesh.visible = false;
       b.targetEnemyId = undefined;
       b.targetBossPortIdx = undefined;
+    };
+    const wakePlayerBolt = (b: PooledPlayerBolt): void => {
+      b.movementEnabled = true;
+      b.vfxEnabled = true;
+      b.sfxEnabled = true;
     };
 
     this.blasterBoltPool = new ObjectPool<PooledPlayerBolt>(
@@ -582,6 +618,7 @@ export class LevelPoolBundle {
         };
       },
       parkPlayerBolt,
+      wakePlayerBolt,
     );
 
     this.spreadBoltPool = new ObjectPool<PooledPlayerBolt>(
@@ -602,6 +639,7 @@ export class LevelPoolBundle {
         };
       },
       parkPlayerBolt,
+      wakePlayerBolt,
     );
 
     this.lanceBoltPool = new ObjectPool<PooledPlayerBolt>(
@@ -622,6 +660,7 @@ export class LevelPoolBundle {
         };
       },
       parkPlayerBolt,
+      wakePlayerBolt,
     );
 
     this.enemyBoltPool = new ObjectPool<PooledEnemyBolt>(
@@ -652,6 +691,16 @@ export class LevelPoolBundle {
         b.vel.set(0, 0, 0);
         b.life = 0;
         b.homingActive = false;
+        b.movementEnabled = false;
+        b.vfxEnabled = false;
+        b.sfxEnabled = false;
+        b.ring.visible = false;
+      },
+      (b) => {
+        b.movementEnabled = true;
+        b.vfxEnabled = true;
+        b.sfxEnabled = true;
+        b.ring.visible = true;
       },
     );
 

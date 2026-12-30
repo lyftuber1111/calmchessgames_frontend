@@ -2600,6 +2600,9 @@ var init_poolCore = __esm({
       parkItem(item) {
         item.active = false;
         item.physicsSuspended = true;
+        item.movementEnabled = false;
+        item.sfxEnabled = false;
+        item.vfxEnabled = false;
         item.object3d.position.set(0, POOL_PARK_Y, 0);
         item.object3d.visible = false;
         this.onPark?.(item);
@@ -2612,6 +2615,9 @@ var init_poolCore = __esm({
         }
         item.active = true;
         item.physicsSuspended = false;
+        item.movementEnabled = true;
+        item.sfxEnabled = true;
+        item.vfxEnabled = true;
         item.object3d.visible = true;
         this.onAcquire?.(item);
         return item;
@@ -2686,7 +2692,21 @@ var init_poolCore = __esm({
           e.vulnerableTimer = 0;
           e.firingLevelTimer = 0;
           e.muzzleFlashTimer = 0;
+          e.sfxEnabled = false;
+          e.vfxEnabled = false;
+          e.movementEnabled = false;
           if (e.muzzleFlash) e.muzzleFlash.visible = false;
+          if (e.thrusterFlames) {
+            for (const f of e.thrusterFlames) f.visible = false;
+          }
+        };
+        const wakeEnemy = (e) => {
+          e.sfxEnabled = true;
+          e.vfxEnabled = true;
+          e.movementEnabled = true;
+          if (e.thrusterFlames) {
+            for (const f of e.thrusterFlames) f.visible = true;
+          }
         };
         this.turretPool = new ObjectPool(
           capacities.turrets,
@@ -2715,7 +2735,8 @@ var init_poolCore = __esm({
               hitFlash: 0
             };
           },
-          parkEnemy
+          parkEnemy,
+          wakeEnemy
         );
         const buildGunshipEnemy = (kind) => {
           const group = cloneAssetModel(assets, "drone");
@@ -2756,12 +2777,14 @@ var init_poolCore = __esm({
         this.dronePool = new ObjectPool(
           capacities.drones,
           () => buildGunshipEnemy("drone"),
-          parkEnemy
+          parkEnemy,
+          wakeEnemy
         );
         this.rusherPool = new ObjectPool(
           capacities.rushers,
           () => buildGunshipEnemy("rusher"),
-          parkEnemy
+          parkEnemy,
+          wakeEnemy
         );
         this.missilePool = new ObjectPool(
           capacities.missiles,
@@ -2870,8 +2893,17 @@ var init_poolCore = __esm({
         const parkPlayerBolt = (b) => {
           b.vel.set(0, 0, 0);
           b.life = 0;
+          b.movementEnabled = false;
+          b.vfxEnabled = false;
+          b.sfxEnabled = false;
+          b.mesh.visible = false;
           b.targetEnemyId = void 0;
           b.targetBossPortIdx = void 0;
+        };
+        const wakePlayerBolt = (b) => {
+          b.movementEnabled = true;
+          b.vfxEnabled = true;
+          b.sfxEnabled = true;
         };
         this.blasterBoltPool = new ObjectPool(
           capacities.playerBolts,
@@ -2889,7 +2921,8 @@ var init_poolCore = __esm({
               damage: 1
             };
           },
-          parkPlayerBolt
+          parkPlayerBolt,
+          wakePlayerBolt
         );
         this.spreadBoltPool = new ObjectPool(
           capacities.spreadBolts,
@@ -2908,7 +2941,8 @@ var init_poolCore = __esm({
               isSpread: true
             };
           },
-          parkPlayerBolt
+          parkPlayerBolt,
+          wakePlayerBolt
         );
         this.lanceBoltPool = new ObjectPool(
           capacities.deflectedLances,
@@ -2927,7 +2961,8 @@ var init_poolCore = __esm({
               isDeflectedLance: true
             };
           },
-          parkPlayerBolt
+          parkPlayerBolt,
+          wakePlayerBolt
         );
         this.enemyBoltPool = new ObjectPool(
           capacities.enemyBolts,
@@ -2957,6 +2992,16 @@ var init_poolCore = __esm({
             b.vel.set(0, 0, 0);
             b.life = 0;
             b.homingActive = false;
+            b.movementEnabled = false;
+            b.vfxEnabled = false;
+            b.sfxEnabled = false;
+            b.ring.visible = false;
+          },
+          (b) => {
+            b.movementEnabled = true;
+            b.vfxEnabled = true;
+            b.sfxEnabled = true;
+            b.ring.visible = true;
           }
         );
         const pylonMat = new THREE7.MeshStandardMaterial({
@@ -3448,12 +3493,12 @@ var init_pool_sector1_mobile = __esm({
       rushers: 2,
       missiles: 5,
       bosses: 1,
-      playerBolts: 29,
-      spreadBolts: 39,
-      deflectedLances: 9,
-      enemyBolts: 22,
+      playerBolts: 120,
+      spreadBolts: 160,
+      deflectedLances: 36,
+      enemyBolts: 64,
       flankProps: 12,
-      midgroundTowers: 18,
+      midgroundTowers: 0,
       cargoBarges: 4,
       hazardHorizontal: 2,
       hazardOverhead: 2,
@@ -3568,12 +3613,12 @@ var init_pool_sector2_mobile = __esm({
       rushers: 2,
       missiles: 6,
       bosses: 1,
-      playerBolts: 31,
-      spreadBolts: 42,
-      deflectedLances: 10,
-      enemyBolts: 24,
+      playerBolts: 120,
+      spreadBolts: 160,
+      deflectedLances: 36,
+      enemyBolts: 64,
       flankProps: 12,
-      midgroundTowers: 18,
+      midgroundTowers: 0,
       cargoBarges: 4,
       hazardHorizontal: 2,
       hazardOverhead: 2,
@@ -3688,12 +3733,12 @@ var init_pool_sector3_mobile = __esm({
       rushers: 2,
       missiles: 7,
       bosses: 1,
-      playerBolts: 32,
-      spreadBolts: 46,
-      deflectedLances: 11,
-      enemyBolts: 26,
+      playerBolts: 120,
+      spreadBolts: 160,
+      deflectedLances: 36,
+      enemyBolts: 64,
       flankProps: 12,
-      midgroundTowers: 18,
+      midgroundTowers: 0,
       cargoBarges: 4,
       hazardHorizontal: 2,
       hazardOverhead: 2,
@@ -3808,12 +3853,12 @@ var init_pool_sector4_mobile = __esm({
       rushers: 2,
       missiles: 8,
       bosses: 1,
-      playerBolts: 34,
-      spreadBolts: 49,
-      deflectedLances: 12,
-      enemyBolts: 27,
+      playerBolts: 120,
+      spreadBolts: 160,
+      deflectedLances: 36,
+      enemyBolts: 64,
       flankProps: 12,
-      midgroundTowers: 18,
+      midgroundTowers: 0,
       cargoBarges: 4,
       hazardHorizontal: 2,
       hazardOverhead: 2,
@@ -3928,12 +3973,12 @@ var init_pool_sector5_mobile = __esm({
       rushers: 2,
       missiles: 8,
       bosses: 1,
-      playerBolts: 36,
-      spreadBolts: 53,
-      deflectedLances: 13,
-      enemyBolts: 29,
+      playerBolts: 120,
+      spreadBolts: 160,
+      deflectedLances: 36,
+      enemyBolts: 64,
       flankProps: 12,
-      midgroundTowers: 18,
+      midgroundTowers: 0,
       cargoBarges: 4,
       hazardHorizontal: 2,
       hazardOverhead: 2,
@@ -4095,12 +4140,12 @@ var init_pool_sector1_vr = __esm({
       rushers: 2,
       missiles: 6,
       bosses: 1,
-      playerBolts: 34,
-      spreadBolts: 46,
-      deflectedLances: 11,
-      enemyBolts: 26,
+      playerBolts: 120,
+      spreadBolts: 160,
+      deflectedLances: 36,
+      enemyBolts: 64,
       flankProps: 14,
-      midgroundTowers: 22,
+      midgroundTowers: 0,
       cargoBarges: 5,
       hazardHorizontal: 2,
       hazardOverhead: 2,
@@ -4215,12 +4260,12 @@ var init_pool_sector2_vr = __esm({
       rushers: 2,
       missiles: 7,
       bosses: 1,
-      playerBolts: 36,
-      spreadBolts: 50,
-      deflectedLances: 12,
-      enemyBolts: 28,
+      playerBolts: 120,
+      spreadBolts: 160,
+      deflectedLances: 36,
+      enemyBolts: 64,
       flankProps: 14,
-      midgroundTowers: 22,
+      midgroundTowers: 0,
       cargoBarges: 5,
       hazardHorizontal: 2,
       hazardOverhead: 2,
@@ -4335,12 +4380,12 @@ var init_pool_sector3_vr = __esm({
       rushers: 2,
       missiles: 8,
       bosses: 1,
-      playerBolts: 38,
-      spreadBolts: 54,
-      deflectedLances: 13,
-      enemyBolts: 30,
+      playerBolts: 120,
+      spreadBolts: 160,
+      deflectedLances: 36,
+      enemyBolts: 64,
       flankProps: 14,
-      midgroundTowers: 22,
+      midgroundTowers: 0,
       cargoBarges: 5,
       hazardHorizontal: 2,
       hazardOverhead: 2,
@@ -4455,12 +4500,12 @@ var init_pool_sector4_vr = __esm({
       rushers: 2,
       missiles: 9,
       bosses: 1,
-      playerBolts: 40,
-      spreadBolts: 58,
-      deflectedLances: 14,
-      enemyBolts: 32,
+      playerBolts: 120,
+      spreadBolts: 160,
+      deflectedLances: 36,
+      enemyBolts: 64,
       flankProps: 14,
-      midgroundTowers: 22,
+      midgroundTowers: 0,
       cargoBarges: 5,
       hazardHorizontal: 2,
       hazardOverhead: 2,
@@ -4575,12 +4620,12 @@ var init_pool_sector5_vr = __esm({
       rushers: 2,
       missiles: 10,
       bosses: 1,
-      playerBolts: 42,
-      spreadBolts: 62,
-      deflectedLances: 15,
-      enemyBolts: 34,
+      playerBolts: 120,
+      spreadBolts: 160,
+      deflectedLances: 36,
+      enemyBolts: 64,
       flankProps: 14,
-      midgroundTowers: 22,
+      midgroundTowers: 0,
       cargoBarges: 5,
       hazardHorizontal: 2,
       hazardOverhead: 2,
@@ -4742,12 +4787,12 @@ var init_pool_sector1_ar = __esm({
       rushers: 2,
       missiles: 5,
       bosses: 1,
-      playerBolts: 29,
-      spreadBolts: 39,
-      deflectedLances: 9,
-      enemyBolts: 22,
+      playerBolts: 120,
+      spreadBolts: 160,
+      deflectedLances: 36,
+      enemyBolts: 64,
       flankProps: 12,
-      midgroundTowers: 14,
+      midgroundTowers: 0,
       cargoBarges: 4,
       hazardHorizontal: 2,
       hazardOverhead: 2,
@@ -4862,12 +4907,12 @@ var init_pool_sector2_ar = __esm({
       rushers: 2,
       missiles: 6,
       bosses: 1,
-      playerBolts: 31,
-      spreadBolts: 42,
-      deflectedLances: 10,
-      enemyBolts: 24,
+      playerBolts: 120,
+      spreadBolts: 160,
+      deflectedLances: 36,
+      enemyBolts: 64,
       flankProps: 12,
-      midgroundTowers: 14,
+      midgroundTowers: 0,
       cargoBarges: 4,
       hazardHorizontal: 2,
       hazardOverhead: 2,
@@ -4982,12 +5027,12 @@ var init_pool_sector3_ar = __esm({
       rushers: 2,
       missiles: 7,
       bosses: 1,
-      playerBolts: 32,
-      spreadBolts: 46,
-      deflectedLances: 11,
-      enemyBolts: 26,
+      playerBolts: 120,
+      spreadBolts: 160,
+      deflectedLances: 36,
+      enemyBolts: 64,
       flankProps: 12,
-      midgroundTowers: 14,
+      midgroundTowers: 0,
       cargoBarges: 4,
       hazardHorizontal: 2,
       hazardOverhead: 2,
@@ -5102,12 +5147,12 @@ var init_pool_sector4_ar = __esm({
       rushers: 2,
       missiles: 8,
       bosses: 1,
-      playerBolts: 34,
-      spreadBolts: 49,
-      deflectedLances: 12,
-      enemyBolts: 27,
+      playerBolts: 120,
+      spreadBolts: 160,
+      deflectedLances: 36,
+      enemyBolts: 64,
       flankProps: 12,
-      midgroundTowers: 14,
+      midgroundTowers: 0,
       cargoBarges: 4,
       hazardHorizontal: 2,
       hazardOverhead: 2,
@@ -5222,12 +5267,12 @@ var init_pool_sector5_ar = __esm({
       rushers: 2,
       missiles: 8,
       bosses: 1,
-      playerBolts: 36,
-      spreadBolts: 53,
-      deflectedLances: 13,
-      enemyBolts: 29,
+      playerBolts: 120,
+      spreadBolts: 160,
+      deflectedLances: 36,
+      enemyBolts: 64,
       flankProps: 12,
-      midgroundTowers: 14,
+      midgroundTowers: 0,
       cargoBarges: 4,
       hazardHorizontal: 2,
       hazardOverhead: 2,
@@ -5389,12 +5434,12 @@ var init_pool_sector1_desktop = __esm({
       rushers: 2,
       missiles: 6,
       bosses: 1,
-      playerBolts: 34,
-      spreadBolts: 46,
-      deflectedLances: 11,
-      enemyBolts: 26,
+      playerBolts: 120,
+      spreadBolts: 160,
+      deflectedLances: 36,
+      enemyBolts: 64,
       flankProps: 14,
-      midgroundTowers: 22,
+      midgroundTowers: 0,
       cargoBarges: 5,
       hazardHorizontal: 2,
       hazardOverhead: 2,
@@ -5509,12 +5554,12 @@ var init_pool_sector2_desktop = __esm({
       rushers: 2,
       missiles: 7,
       bosses: 1,
-      playerBolts: 36,
-      spreadBolts: 50,
-      deflectedLances: 12,
-      enemyBolts: 28,
+      playerBolts: 120,
+      spreadBolts: 160,
+      deflectedLances: 36,
+      enemyBolts: 64,
       flankProps: 14,
-      midgroundTowers: 22,
+      midgroundTowers: 0,
       cargoBarges: 5,
       hazardHorizontal: 2,
       hazardOverhead: 2,
@@ -5629,12 +5674,12 @@ var init_pool_sector3_desktop = __esm({
       rushers: 2,
       missiles: 8,
       bosses: 1,
-      playerBolts: 38,
-      spreadBolts: 54,
-      deflectedLances: 13,
-      enemyBolts: 30,
+      playerBolts: 120,
+      spreadBolts: 160,
+      deflectedLances: 36,
+      enemyBolts: 64,
       flankProps: 14,
-      midgroundTowers: 22,
+      midgroundTowers: 0,
       cargoBarges: 5,
       hazardHorizontal: 2,
       hazardOverhead: 2,
@@ -5749,12 +5794,12 @@ var init_pool_sector4_desktop = __esm({
       rushers: 2,
       missiles: 9,
       bosses: 1,
-      playerBolts: 40,
-      spreadBolts: 58,
-      deflectedLances: 14,
-      enemyBolts: 32,
+      playerBolts: 120,
+      spreadBolts: 160,
+      deflectedLances: 36,
+      enemyBolts: 64,
       flankProps: 14,
-      midgroundTowers: 22,
+      midgroundTowers: 0,
       cargoBarges: 5,
       hazardHorizontal: 2,
       hazardOverhead: 2,
@@ -5869,12 +5914,12 @@ var init_pool_sector5_desktop = __esm({
       rushers: 2,
       missiles: 10,
       bosses: 1,
-      playerBolts: 42,
-      spreadBolts: 62,
-      deflectedLances: 15,
-      enemyBolts: 34,
+      playerBolts: 120,
+      spreadBolts: 160,
+      deflectedLances: 36,
+      enemyBolts: 64,
       flankProps: 14,
-      midgroundTowers: 22,
+      midgroundTowers: 0,
       cargoBarges: 5,
       hazardHorizontal: 2,
       hazardOverhead: 2,
@@ -6290,7 +6335,17 @@ var ArcadeAudio = class {
   bgmDelayNode = null;
   acidDriveCurve = null;
   kickDriveCurve = null;
+  sharedKickShaper = null;
+  sharedAcidShaper = null;
+  sharedBlasterLeftPan = null;
+  sharedBlasterRightPan = null;
   sharedNoiseBuffer = null;
+  // Rapid-fire & mobile audio-thread throttling (prevents WebAudio node floods / audio lag)
+  lastBlasterSfxTime = -1;
+  lastSpreadSfxTime = -1;
+  lastEnemyHitSfxTime = -1;
+  lastEnemyDestroySfxTime = -1;
+  lastArmorDeflectSfxTime = -1;
   unlocked = false;
   muted = false;
   // Procedural fast-paced cyberpunk techno BGM sequencer state
@@ -6318,10 +6373,10 @@ var ArcadeAudio = class {
   hoverFilter = null;
   hoverGain = null;
   blasterSideSign = 1;
-  createHrtfPanner(x, y, z) {
+  createSpatialPanner(x, y, z, cleanupAfterSec = 1.2) {
     if (!this.ctx || !this.sfxGain) return null;
     const p = this.ctx.createPanner();
-    p.panningModel = "HRTF";
+    p.panningModel = "equalpower";
     p.distanceModel = "inverse";
     p.refDistance = 3;
     p.maxDistance = 60;
@@ -6330,6 +6385,12 @@ var ArcadeAudio = class {
     p.positionY.setValueAtTime(y, this.ctx.currentTime);
     p.positionZ.setValueAtTime(z, this.ctx.currentTime);
     p.connect(this.sfxGain);
+    window.setTimeout(() => {
+      try {
+        p.disconnect();
+      } catch {
+      }
+    }, Math.ceil(cleanupAfterSec * 1e3) + 120);
     return p;
   }
   constructor(initialMuted = false) {
@@ -6404,6 +6465,20 @@ var ArcadeAudio = class {
         delayFilter.connect(this.bgmBus);
         this.acidDriveCurve = this.createSoftClipCurve(3.2);
         this.kickDriveCurve = this.createSoftClipCurve(1.85);
+        this.sharedKickShaper = this.ctx.createWaveShaper();
+        this.sharedKickShaper.curve = this.kickDriveCurve;
+        this.sharedKickShaper.connect(this.bgmBus);
+        this.sharedAcidShaper = this.ctx.createWaveShaper();
+        this.sharedAcidShaper.curve = this.acidDriveCurve;
+        this.sharedAcidShaper.connect(this.bgmBus);
+        if (typeof this.ctx.createStereoPanner === "function") {
+          this.sharedBlasterLeftPan = this.ctx.createStereoPanner();
+          this.sharedBlasterLeftPan.pan.value = -0.35;
+          this.sharedBlasterLeftPan.connect(this.sfxGain);
+          this.sharedBlasterRightPan = this.ctx.createStereoPanner();
+          this.sharedBlasterRightPan.pan.value = 0.35;
+          this.sharedBlasterRightPan.connect(this.sfxGain);
+        }
         this.sharedNoiseBuffer = this.createNoiseBuffer(1);
       }
     }
@@ -6743,10 +6818,8 @@ var ArcadeAudio = class {
     osc.frequency.exponentialRampToValueAtTime(38, time + 0.175);
     g.gain.setValueAtTime(0.86 * accent, time);
     g.gain.exponentialRampToValueAtTime(1e-3, time + 0.185);
-    if (this.kickDriveCurve) {
-      const shaper = this.ctx.createWaveShaper();
-      shaper.curve = this.kickDriveCurve;
-      osc.connect(shaper).connect(g).connect(this.bgmBus);
+    if (this.sharedKickShaper) {
+      osc.connect(g).connect(this.sharedKickShaper);
     } else {
       osc.connect(g).connect(this.bgmBus);
     }
@@ -6872,10 +6945,8 @@ var ArcadeAudio = class {
     g.gain.exponentialRampToValueAtTime(1e-3, time + dur);
     oscA.connect(filter);
     oscB.connect(filter);
-    if (this.acidDriveCurve) {
-      const shaper = this.ctx.createWaveShaper();
-      shaper.curve = this.acidDriveCurve;
-      filter.connect(shaper).connect(g).connect(this.bgmBus);
+    if (this.sharedAcidShaper) {
+      filter.connect(g).connect(this.sharedAcidShaper);
     } else {
       filter.connect(g).connect(this.bgmBus);
     }
@@ -7021,8 +7092,10 @@ var ArcadeAudio = class {
   playBlaster() {
     if (!this.ctx || !this.sfxGain || this.muted) return;
     const now = this.ctx.currentTime;
+    if (now - this.lastBlasterSfxTime < 0.055) return;
+    this.lastBlasterSfxTime = now;
     this.blasterSideSign = -this.blasterSideSign;
-    const panner = this.createHrtfPanner(this.blasterSideSign * 1.4, 0, -1.8) ?? this.sfxGain;
+    const dest = this.blasterSideSign < 0 ? this.sharedBlasterLeftPan ?? this.sfxGain : this.sharedBlasterRightPan ?? this.sfxGain;
     const pitchJitter = 0.94 + Math.random() * 0.14;
     const osc = this.ctx.createOscillator();
     const g = this.ctx.createGain();
@@ -7035,13 +7108,23 @@ var ArcadeAudio = class {
     filter.Q.value = 1.6;
     g.gain.setValueAtTime(0.17, now);
     g.gain.exponentialRampToValueAtTime(1e-3, now + 0.09);
-    osc.connect(filter).connect(g).connect(panner);
+    osc.connect(filter).connect(g).connect(dest);
+    osc.onended = () => {
+      try {
+        osc.disconnect();
+        filter.disconnect();
+        g.disconnect();
+      } catch {
+      }
+    };
     osc.start(now);
     osc.stop(now + 0.095);
   }
   playSpreadBlaster(heatRatio = 0) {
     if (!this.ctx || !this.sfxGain || this.muted) return;
     const now = this.ctx.currentTime;
+    if (now - this.lastSpreadSfxTime < 0.08) return;
+    this.lastSpreadSfxTime = now;
     const clampedHeat = Math.max(0, Math.min(1, heatRatio));
     const osc = this.ctx.createOscillator();
     const g = this.ctx.createGain();
@@ -7240,7 +7323,7 @@ var ArcadeAudio = class {
       if (!this.ctx || !this.sfxGain) return;
       const tail = this.ctx.createOscillator();
       const tg = this.ctx.createGain();
-      const panner = this.createHrtfPanner((idx % 2 === 0 ? -1 : 1) * 2.2, 0.3, -4) ?? this.sfxGain;
+      const panner = this.createSpatialPanner((idx % 2 === 0 ? -1 : 1) * 2.2, 0.3, -4, 0.7) ?? this.sfxGain;
       tail.type = "triangle";
       tail.frequency.setValueAtTime(980 - idx * 180, now + delaySec);
       tail.frequency.exponentialRampToValueAtTime(340, now + delaySec + 0.24);
@@ -7302,6 +7385,8 @@ var ArcadeAudio = class {
   playEnemyHit(shieldBlocked = false) {
     if (!this.ctx || !this.sfxGain || this.muted) return;
     const now = this.ctx.currentTime;
+    if (now - this.lastEnemyHitSfxTime < 0.048) return;
+    this.lastEnemyHitSfxTime = now;
     const osc = this.ctx.createOscillator();
     const g = this.ctx.createGain();
     osc.type = shieldBlocked ? "sine" : "square";
@@ -7345,6 +7430,8 @@ var ArcadeAudio = class {
   playEnemyDestroy(heavy = false) {
     if (!this.ctx || !this.sfxGain || this.muted) return;
     const now = this.ctx.currentTime;
+    if (now - this.lastEnemyDestroySfxTime < 0.05) return;
+    this.lastEnemyDestroySfxTime = now;
     const dur = heavy ? 0.42 : 0.24;
     const osc = this.ctx.createOscillator();
     const g = this.ctx.createGain();
@@ -7481,6 +7568,8 @@ var ArcadeAudio = class {
   playArmorDeflect() {
     if (!this.ctx || !this.sfxGain || this.muted) return;
     const now = this.ctx.currentTime;
+    if (now - this.lastArmorDeflectSfxTime < 0.065) return;
+    this.lastArmorDeflectSfxTime = now;
     const partials = [
       { f0: 1420, f1: 1180, type: "triangle", gain: 0.22, dur: 0.17 },
       { f0: 2340, f1: 1960, type: "square", gain: 0.11, dur: 0.13 },
@@ -7596,10 +7685,8 @@ var ArcadeAudio = class {
     if (!this.ctx || !this.sfxGain || this.muted) return;
     const now = this.ctx.currentTime;
     const dur = 0.42;
-    const bufLen = Math.floor(this.ctx.sampleRate * dur);
-    const buf = this.ctx.createBuffer(1, bufLen, this.ctx.sampleRate);
-    const d = buf.getChannelData(0);
-    for (let i = 0; i < bufLen; i++) d[i] = Math.random() * 2 - 1;
+    const buf = this.getNoiseBuffer(dur);
+    if (!buf) return;
     const src = this.ctx.createBufferSource();
     src.buffer = buf;
     const bp = this.ctx.createBiquadFilter();
@@ -7613,17 +7700,16 @@ var ArcadeAudio = class {
     g.gain.linearRampToValueAtTime(0.24, now + 0.12);
     g.gain.exponentialRampToValueAtTime(1e-3, now + dur);
     src.connect(bp).connect(g).connect(this.sfxGain);
-    src.start(now);
-    src.stop(now + dur + 0.02);
+    src.start(now, 0, dur + 0.02);
   }
   /**
-   * Prompt h: 3D HRTF positional Doppler "zzzhwoom" whoosh as laser hurdles & pinch gates whip past each ear.
+   * Prompt h: 3D spatial positional Doppler "zzzhwoom" whoosh as laser hurdles & pinch gates whip past each ear.
    */
   playDopplerFlyBy(xRel = 0) {
     if (!this.ctx || !this.sfxGain || this.muted) return;
     const now = this.ctx.currentTime;
     const dur = 0.45;
-    const panner = this.createHrtfPanner(xRel, 0.2, -9) ?? this.sfxGain;
+    const panner = this.createSpatialPanner(xRel, 0.2, -9, dur) ?? this.sfxGain;
     if (panner instanceof PannerNode) {
       panner.positionZ.linearRampToValueAtTime(6, now + dur);
     }
@@ -7662,7 +7748,7 @@ var ArcadeAudio = class {
     if (!this.ctx || !this.sfxGain || this.muted) return;
     const now = this.ctx.currentTime;
     const dur = 1.05;
-    const panner = this.createHrtfPanner(xRel, 0.5, -5) ?? this.sfxGain;
+    const panner = this.createSpatialPanner(xRel, 0.5, -5, dur) ?? this.sfxGain;
     const osc = this.ctx.createOscillator();
     const g = this.ctx.createGain();
     osc.type = "sawtooth";
@@ -7686,7 +7772,7 @@ var ArcadeAudio = class {
     if (!this.ctx || !this.sfxGain || this.muted) return;
     const now = this.ctx.currentTime;
     const dur = 0.85;
-    const panner = this.createHrtfPanner(xRel, 1.2, -10) ?? this.sfxGain;
+    const panner = this.createSpatialPanner(xRel, 1.2, -10, dur) ?? this.sfxGain;
     [58, 88, 176].forEach((f, idx) => {
       if (!this.ctx) return;
       const osc = this.ctx.createOscillator();
@@ -7755,6 +7841,7 @@ var EnvironmentPools = class {
   dividerSlots = [];
   // Scratch math (zero per-frame GC allocations)
   dummy = new THREE8.Object3D();
+  testSphere = new THREE8.Sphere(new THREE8.Vector3(), 16);
   constructor(scene, pbr, sectorAccentMats) {
     const roadMat = new THREE8.MeshStandardMaterial({
       color: 1450552,
@@ -7956,9 +8043,10 @@ var EnvironmentPools = class {
   }
   /**
    * Advances pooled environment sections & instanced skyline/dividers, recycling
-   * immediately as soon as any object passes more than 4 meters behind the camera.
+   * immediately as soon as any object passes more than 4 meters behind the camera,
+   * and toggles visibility/SFX cleanly based on the player's camera FOV frustum.
    */
-  update(dt, scrollSpeed, cameraZ) {
+  update(dt, scrollSpeed, cameraZ, frustum) {
     const cullZ = cameraZ + 4;
     const roadSpan = this.activeRoadSections.length * 18;
     for (let i = 0; i < this.activeRoadSections.length; i++) {
@@ -7971,6 +8059,12 @@ var EnvironmentPools = class {
         const fresh = this.roadSectionPool.acquire();
         fresh.group.position.set(0, 0, nextZ);
         this.activeRoadSections[i] = fresh;
+      } else if (frustum) {
+        this.testSphere.center.set(0, 0.5, sec.group.position.z);
+        this.testSphere.radius = 20;
+        const inFov = frustum.intersectsSphere(this.testSphere);
+        sec.group.visible = inFov;
+        sec.sfxEnabled = inFov;
       }
     }
     const archSpan = this.activeArches.length * 24;
@@ -7984,6 +8078,12 @@ var EnvironmentPools = class {
         const fresh = this.overheadArchPool.acquire();
         fresh.group.position.set(0, 0, nextZ);
         this.activeArches[i] = fresh;
+      } else if (frustum) {
+        this.testSphere.center.set(0, 6, arch.group.position.z);
+        this.testSphere.radius = 18;
+        const inFov = frustum.intersectsSphere(this.testSphere);
+        arch.group.visible = inFov;
+        arch.sfxEnabled = inFov;
       }
     }
     const emitterSpan = Math.max(1, Math.floor(this.activeEmitters.length / 2)) * 28;
@@ -7997,6 +8097,12 @@ var EnvironmentPools = class {
         const fresh = this.hazardEmitterPool.acquire();
         fresh.group.position.set(fresh.side * 13.9, 0, nextZ);
         this.activeEmitters[i] = fresh;
+      } else if (frustum) {
+        this.testSphere.center.set(em.group.position.x, 1.5, em.group.position.z);
+        this.testSphere.radius = 6;
+        const inFov = frustum.intersectsSphere(this.testSphere);
+        em.group.visible = inFov;
+        em.sfxEnabled = inFov;
       }
     }
     const spireSpan = this.spireSlots.length / 2 * 10.5;
@@ -8366,7 +8472,7 @@ init_meshMerge();
 init_poolCore();
 var SPARK_POOL_CAPACITY = 144;
 var HEX_SHARD_CAPACITY = 96;
-var BOLT_INSTANCE_CAPACITY = 128;
+var BOLT_INSTANCE_CAPACITY = 256;
 var SHOCK_POOL_CAPACITY = 12;
 var HEX_RING_POOL_CAPACITY = 24;
 var DODGE_GHOST_CAPACITY = 10;
@@ -9734,6 +9840,17 @@ var TitanDriftGame = class {
   driftLeftEmitterWorld = new THREE11.Vector3();
   driftRightEmitterWorld = new THREE11.Vector3();
   dodgeVec = new THREE11.Vector3(1, 0, 0);
+  // Zero-GC scratch objects for FOV frustum culling & rapid-fire weapon spread
+  cameraFrustum = new THREE11.Frustum();
+  projScreenMatrix = new THREE11.Matrix4();
+  spreadOrigin = new THREE11.Vector3();
+  spreadDir = new THREE11.Vector3();
+  spreadWorldUp = new THREE11.Vector3(0, 1, 0);
+  spreadRight = new THREE11.Vector3();
+  spreadUp = new THREE11.Vector3();
+  spreadFanDir = new THREE11.Vector3();
+  spreadToTarget = new THREE11.Vector3();
+  spreadConeTargets = [];
   invulnTimer = 0;
   shieldReady = true;
   shieldMaxCharges = SHIELD_BASE_MAX_CHARGES;
@@ -10822,7 +10939,11 @@ var TitanDriftGame = class {
       this.timer.update(time);
       const dt = Math.min(this.timer.getDelta(), 0.05);
       this.update(dt);
-      this.composer.render();
+      if (this.deviceLevelPack.deviceType === "mobile" && this.chromaTimer <= 0) {
+        this.renderer.render(this.scene, this.camera);
+      } else {
+        this.composer.render();
+      }
     });
   }
   update(dt) {
@@ -10845,7 +10966,10 @@ var TitanDriftGame = class {
       this.deckRoughTex.offset.y = this.deckColorTex.offset.y;
       this.hexCircuitTex.offset.y = this.deckColorTex.offset.y;
       const camCullZ = this.camera.position.z + 4;
-      this.environmentPools.update(dt, scrollSpeed, this.camera.position.z);
+      this.camera.updateMatrixWorld();
+      this.projScreenMatrix.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse);
+      this.cameraFrustum.setFromProjectionMatrix(this.projScreenMatrix);
+      this.environmentPools.update(dt, scrollSpeed, this.camera.position.z, this.cameraFrustum);
       const flankSpan = Math.max(1, this.flankProps.length) * 24;
       for (let i = 0; i < this.flankProps.length; i++) {
         const prop = this.flankProps[i];
@@ -11351,44 +11475,54 @@ var TitanDriftGame = class {
     this.audio.playBlaster();
   }
   fireWideSpread() {
-    const origin = new THREE11.Vector3(this.playerPos.x, this.playerPos.y + 1.1, this.playerPos.z - 0.95);
-    const dir = this.aimWorld.clone().sub(origin).normalize();
-    const worldUp = new THREE11.Vector3(0, 1, 0);
-    const right = new THREE11.Vector3().crossVectors(dir, worldUp);
+    const origin = this.spreadOrigin.set(this.playerPos.x, this.playerPos.y + 1.1, this.playerPos.z - 0.95);
+    const dir = this.spreadDir.subVectors(this.aimWorld, origin).normalize();
+    const right = this.spreadRight.crossVectors(dir, this.spreadWorldUp);
     if (right.lengthSq() < 1e-5) {
       right.set(1, 0, 0);
     } else {
       right.normalize();
     }
-    const up = new THREE11.Vector3().crossVectors(right, dir).normalize();
-    const coneTargets = [];
+    const up = this.spreadUp.crossVectors(right, dir).normalize();
+    const coneTargets = this.spreadConeTargets;
+    coneTargets.length = 0;
     if (this.boss && !this.boss.dying) {
       for (const port of this.boss.ports) {
         if (port.destroyed) continue;
-        const wp = port.group.getWorldPosition(new THREE11.Vector3());
-        if (wp.z >= this.playerPos.z - 1.5) continue;
-        const toTarget = wp.clone().sub(origin);
-        const dist = toTarget.length();
+        port.group.getWorldPosition(this.tmpVec);
+        if (this.tmpVec.z >= this.playerPos.z - 1.5) continue;
+        this.spreadToTarget.subVectors(this.tmpVec, origin);
+        const dist = this.spreadToTarget.length();
         if (dist < 0.5) continue;
-        const dot = toTarget.dot(dir) / dist;
+        const dot = this.spreadToTarget.dot(dir) / dist;
         if (dot > 0.52) {
-          coneTargets.push({ pos: wp, bossPortIdx: port.index, score: (1 - dot) * 40 + dist * 0.12 });
+          coneTargets.push({
+            x: this.tmpVec.x,
+            y: this.tmpVec.y,
+            z: this.tmpVec.z,
+            bossPortIdx: port.index,
+            score: (1 - dot) * 40 + dist * 0.12
+          });
         }
       }
     }
     for (const e of this.enemies) {
-      if (e.kind === "missile") continue;
+      if (e.kind === "missile" || !e.active || e.physicsSuspended) continue;
       if (e.group.position.z >= this.playerPos.z - 0.5) continue;
-      const pos = e.group.position.clone().add(new THREE11.Vector3(0, 0.95, 0));
-      const toTarget = pos.clone().sub(origin);
-      const dist = toTarget.length();
+      const ex = e.group.position.x;
+      const ey = e.group.position.y + 0.95;
+      const ez = e.group.position.z;
+      this.spreadToTarget.set(ex - origin.x, ey - origin.y, ez - origin.z);
+      const dist = this.spreadToTarget.length();
       if (dist < 0.5) continue;
-      const dot = toTarget.dot(dir) / dist;
+      const dot = this.spreadToTarget.dot(dir) / dist;
       if (dot > 0.52) {
-        coneTargets.push({ pos, enemyId: e.id, score: (1 - dot) * 40 + dist * 0.14 });
+        coneTargets.push({ x: ex, y: ey, z: ez, enemyId: e.id, score: (1 - dot) * 40 + dist * 0.14 });
       }
     }
-    coneTargets.sort((a, b) => a.score - b.score);
+    if (coneTargets.length > 1) {
+      coneTargets.sort((a, b) => a.score - b.score);
+    }
     this.spreadBoltMat.color.setHex(this.getSpreadHeatColorHex(this.spreadHeat));
     const spreadPattern = [
       [0, 0],
@@ -11403,16 +11537,19 @@ var TitanDriftGame = class {
     ];
     for (let k = 0; k < spreadPattern.length; k++) {
       const [yawOff, pitchOff] = spreadPattern[k];
-      const fanDir = dir.clone().addScaledVector(right, yawOff).addScaledVector(up, pitchOff).normalize();
+      const boltDir = this.spreadFanDir.copy(dir).addScaledVector(right, yawOff).addScaledVector(up, pitchOff).normalize();
       const assigned = coneTargets.length > 0 ? coneTargets[k % coneTargets.length] : null;
-      const boltDir = fanDir;
       if (assigned) {
-        const toAssigned = assigned.pos.clone().sub(origin).normalize();
-        boltDir.lerp(toAssigned, k === 0 ? 0.65 : 0.32).normalize();
+        this.spreadToTarget.set(assigned.x - origin.x, assigned.y - origin.y, assigned.z - origin.z).normalize();
+        boltDir.lerp(this.spreadToTarget, k === 0 ? 0.65 : 0.32).normalize();
       }
       const bolt = this.levelPools.spreadBoltPool.acquire();
       bolt.mesh.position.copy(origin).addScaledVector(right, yawOff * 2).addScaledVector(up, pitchOff * 1.4);
-      bolt.mesh.lookAt(bolt.mesh.position.clone().add(boltDir));
+      bolt.mesh.lookAt(
+        bolt.mesh.position.x + boltDir.x,
+        bolt.mesh.position.y + boltDir.y,
+        bolt.mesh.position.z + boltDir.z
+      );
       bolt.vel.copy(boltDir).multiplyScalar(SPREAD_BOLT_SPEED);
       bolt.life = 1.4;
       bolt.damage = SPREAD_BOLT_DAMAGE;
@@ -12278,11 +12415,10 @@ var TitanDriftGame = class {
   }
   fireEnemyBolt(origin, speed, turnRate = ENEMY_BOLT_TURN_RATE) {
     if (this.enemyBolts.length >= MAX_ENEMY_BOLTS) return;
-    const target = this.playerPos.clone().add(new THREE11.Vector3(0, 1.05, 0));
-    const dir = target.sub(origin).normalize();
+    const dir = this.tmpVec6.set(this.playerPos.x - origin.x, this.playerPos.y + 1.05 - origin.y, this.playerPos.z - origin.z).normalize();
     const b = this.levelPools.enemyBoltPool.acquire();
     b.group.position.copy(origin);
-    b.group.lookAt(origin.clone().add(dir));
+    b.group.lookAt(origin.x + dir.x, origin.y + dir.y, origin.z + dir.z);
     b.vel.copy(dir).multiplyScalar(speed);
     b.speed = speed;
     b.turnRate = Math.min(turnRate, ENEMY_BOLT_MAX_TURN_RATE);
@@ -12290,7 +12426,7 @@ var TitanDriftGame = class {
     b.trailTimer = 0.04;
     b.life = 4.5;
     b.radius = 0.44;
-    b.ring.visible = true;
+    b.ring.visible = b.vfxEnabled !== false;
     this.enemyBolts.push(b);
   }
   updateLaserHazards(dt) {
@@ -12322,7 +12458,7 @@ var TitanDriftGame = class {
           for (const b of h.beams) {
             b.scale.set(crackle, 1, crackle);
           }
-          if (Math.abs(h.zPos - this.playerPos.z) < 4.5 && !this.dopplerPlayedHazards.has(h)) {
+          if (h.sfxEnabled !== false && Math.abs(h.zPos - this.playerPos.z) < 4.5 && !this.dopplerPlayedHazards.has(h)) {
             this.dopplerPlayedHazards.add(h);
             this.audio.playDopplerFlyBy(-this.playerPos.x * 0.45);
           }
@@ -12346,7 +12482,7 @@ var TitanDriftGame = class {
           if (h.movingRoot) {
             h.movingRoot.position.z = h.zPos;
           }
-          if (Math.abs(h.zPos - this.playerPos.z) < 4.8 && !this.dopplerPlayedHazards.has(h)) {
+          if (h.sfxEnabled !== false && Math.abs(h.zPos - this.playerPos.z) < 4.8 && !this.dopplerPlayedHazards.has(h)) {
             this.dopplerPlayedHazards.add(h);
             this.audio.playDopplerFlyBy(-this.playerPos.x * 0.45);
           }
@@ -12782,11 +12918,11 @@ var TitanDriftGame = class {
       b.ring.visible = b.homingActive;
       b.ring.rotation.z += dt * 7.5;
       b.life -= dt;
-      if (b.homingActive) {
+      if (b.homingActive && b.vfxEnabled !== false) {
         b.trailTimer -= dt;
         if (b.trailTimer <= 0) {
           b.trailTimer = 0.085;
-          this.spawnSpark(b.group.position.clone(), 16719482, 0.18, 0.45);
+          this.vfxPool.spawnSpark(b.group.position.x, b.group.position.y, b.group.position.z, 16719482, 0.18, 0.45);
         }
       }
       const dist = b.group.position.distanceTo(playerTarget);

@@ -214,7 +214,18 @@ export class ArcadeAudio {
   private bgmDelayNode: DelayNode | null = null;
   private acidDriveCurve: Float32Array<ArrayBuffer> | null = null;
   private kickDriveCurve: Float32Array<ArrayBuffer> | null = null;
+  private sharedKickShaper: WaveShaperNode | null = null;
+  private sharedAcidShaper: WaveShaperNode | null = null;
+  private sharedBlasterLeftPan: StereoPannerNode | null = null;
+  private sharedBlasterRightPan: StereoPannerNode | null = null;
   private sharedNoiseBuffer: AudioBuffer | null = null;
+
+  // Rapid-fire & mobile audio-thread throttling (prevents WebAudio node floods / audio lag)
+  private lastBlasterSfxTime = -1;
+  private lastSpreadSfxTime = -1;
+  private lastEnemyHitSfxTime = -1;
+  private lastEnemyDestroySfxTime = -1;
+  private lastArmorDeflectSfxTime = -1;
 
   private unlocked = false;
   private muted = false;
@@ -243,10 +254,11 @@ export class ArcadeAudio {
   private hoverGain: GainNode | null = null;
   private blasterSideSign = 1;
 
-  private createHrtfPanner(x: number, y: number, z: number): PannerNode | null {
+  private createSpatialPanner(x: number, y: number, z: number, cleanupAfterSec = 1.2): PannerNode | null {
     if (!this.ctx || !this.sfxGain) return null;
     const p = this.ctx.createPanner();
-    p.panningModel = 'HRTF';
+    // Use lightweight 'equalpower' panning instead of heavy per-shot HRTF convolution so mobile audio never lags
+    p.panningModel = 'equalpower';
     p.distanceModel = 'inverse';
     p.refDistance = 3.0;
     p.maxDistance = 60.0;
@@ -255,6 +267,13 @@ export class ArcadeAudio {
     p.positionY.setValueAtTime(y, this.ctx.currentTime);
     p.positionZ.setValueAtTime(z, this.ctx.currentTime);
     p.connect(this.sfxGain);
+    window.setTimeout(() => {
+      try {
+        p.disconnect();
+      } catch {
+        /* ignore */
+      }
+    }, Math.ceil(cleanupAfterSec * 1000) + 120);
     return p;
   }
 
@@ -350,9 +369,27 @@ export class ArcadeAudio {
         delayFb.connect(this.bgmDelayNode);
         delayFilter.connect(this.bgmBus);
 
-        // Pre-compute soft-clipping saturation curves for punchy bass & kick
+        // Pre-compute soft-clipping saturation curves & REUSE single WaveShaperNodes (zero per-note allocations!)
         this.acidDriveCurve = this.createSoftClipCurve(3.2);
         this.kickDriveCurve = this.createSoftClipCurve(1.85);
+        this.sharedKickShaper = this.ctx.createWaveShaper();
+        this.sharedKickShaper.curve = this.kickDriveCurve;
+        this.sharedKickShaper.connect(this.bgmBus);
+
+        this.sharedAcidShaper = this.ctx.createWaveShaper();
+        this.sharedAcidShaper.curve = this.acidDriveCurve;
+        this.sharedAcidShaper.connect(this.bgmBus);
+
+        // Pre-allocate reusable left/right StereoPannerNodes for zero-lag rapid-fire twin blasters
+        if (typeof this.ctx.createStereoPanner === 'function') {
+          this.sharedBlasterLeftPan = this.ctx.createStereoPanner();
+          this.sharedBlasterLeftPan.pan.value = -0.35;
+          this.sharedBlasterLeftPan.connect(this.sfxGain);
+
+          this.sharedBlasterRightPan = this.ctx.createStereoPanner();
+          this.sharedBlasterRightPan.pan.value = 0.35;
+          this.sharedBlasterRightPan.connect(this.sfxGain);
+        }
 
         // Pre-allocate 1s white noise buffer for zero-GC percussion & SFX
         this.sharedNoiseBuffer = this.createNoiseBuffer(1.0);
@@ -758,10 +795,8 @@ export class ArcadeAudio {
     g.gain.setValueAtTime(0.86 * accent, time);
     g.gain.exponentialRampToValueAtTime(0.001, time + 0.185);
 
-    if (this.kickDriveCurve) {
-      const shaper = this.ctx.createWaveShaper();
-      shaper.curve = this.kickDriveCurve;
-      osc.connect(shaper).connect(g).connect(this.bgmBus);
+    if (this.sharedKickShaper) {
+      osc.connect(g).connect(this.sharedKickShaper);
     } else {
       osc.connect(g).connect(this.bgmBus);
     }
@@ -925,10 +960,8 @@ export class ArcadeAudio {
     oscA.connect(filter);
     oscB.connect(filter);
 
-    if (this.acidDriveCurve) {
-      const shaper = this.ctx.createWaveShaper();
-      shaper.curve = this.acidDriveCurve;
-      filter.connect(shaper).connect(g).connect(this.bgmBus);
+    if (this.sharedAcidShaper) {
+      filter.connect(g).connect(this.sharedAcidShaper);
     } else {
       filter.connect(g).connect(this.bgmBus);
     }
@@ -1116,9 +1149,16 @@ export class ArcadeAudio {
   public playBlaster(): void {
     if (!this.ctx || !this.sfxGain || this.muted) return;
     const now = this.ctx.currentTime;
-    // Prompt h: Twin Plasma Guns — HRTF stereo-panned alternating left/right shots with subtle random pitch variation
+    // Rapid-fire voice throttle: prevents WebAudio audio-thread lag during sustained rapid fire
+    if (now - this.lastBlasterSfxTime < 0.055) return;
+    this.lastBlasterSfxTime = now;
+
+    // Alternating left/right stereo-panned shots using pre-allocated StereoPannerNodes (zero node leak!)
     this.blasterSideSign = -this.blasterSideSign;
-    const panner = this.createHrtfPanner(this.blasterSideSign * 1.4, 0, -1.8) ?? this.sfxGain;
+    const dest =
+      this.blasterSideSign < 0
+        ? (this.sharedBlasterLeftPan ?? this.sfxGain)
+        : (this.sharedBlasterRightPan ?? this.sfxGain);
     const pitchJitter = 0.94 + Math.random() * 0.14;
     const osc = this.ctx.createOscillator();
     const g = this.ctx.createGain();
@@ -1134,7 +1174,16 @@ export class ArcadeAudio {
     g.gain.setValueAtTime(0.17, now);
     g.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
 
-    osc.connect(filter).connect(g).connect(panner);
+    osc.connect(filter).connect(g).connect(dest);
+    osc.onended = () => {
+      try {
+        osc.disconnect();
+        filter.disconnect();
+        g.disconnect();
+      } catch {
+        /* ignore */
+      }
+    };
     osc.start(now);
     osc.stop(now + 0.095);
   }
@@ -1142,6 +1191,8 @@ export class ArcadeAudio {
   public playSpreadBlaster(heatRatio = 0): void {
     if (!this.ctx || !this.sfxGain || this.muted) return;
     const now = this.ctx.currentTime;
+    if (now - this.lastSpreadSfxTime < 0.08) return;
+    this.lastSpreadSfxTime = now;
     const clampedHeat = Math.max(0, Math.min(1, heatRatio));
 
     // Layered wide-scatter synth pulse whose pitch climbs with heat
@@ -1374,7 +1425,7 @@ export class ArcadeAudio {
       if (!this.ctx || !this.sfxGain) return;
       const tail = this.ctx.createOscillator();
       const tg = this.ctx.createGain();
-      const panner = this.createHrtfPanner((idx % 2 === 0 ? -1 : 1) * 2.2, 0.3, -4) ?? this.sfxGain;
+      const panner = this.createSpatialPanner((idx % 2 === 0 ? -1 : 1) * 2.2, 0.3, -4, 0.7) ?? this.sfxGain;
       tail.type = 'triangle';
       tail.frequency.setValueAtTime(980 - idx * 180, now + delaySec);
       tail.frequency.exponentialRampToValueAtTime(340, now + delaySec + 0.24);
@@ -1440,6 +1491,8 @@ export class ArcadeAudio {
   public playEnemyHit(shieldBlocked = false): void {
     if (!this.ctx || !this.sfxGain || this.muted) return;
     const now = this.ctx.currentTime;
+    if (now - this.lastEnemyHitSfxTime < 0.048) return;
+    this.lastEnemyHitSfxTime = now;
     const osc = this.ctx.createOscillator();
     const g = this.ctx.createGain();
     osc.type = shieldBlocked ? 'sine' : 'square';
@@ -1489,6 +1542,8 @@ export class ArcadeAudio {
   public playEnemyDestroy(heavy = false): void {
     if (!this.ctx || !this.sfxGain || this.muted) return;
     const now = this.ctx.currentTime;
+    if (now - this.lastEnemyDestroySfxTime < 0.05) return;
+    this.lastEnemyDestroySfxTime = now;
     const dur = heavy ? 0.42 : 0.24;
 
     const osc = this.ctx.createOscillator();
@@ -1636,6 +1691,8 @@ export class ArcadeAudio {
   public playArmorDeflect(): void {
     if (!this.ctx || !this.sfxGain || this.muted) return;
     const now = this.ctx.currentTime;
+    if (now - this.lastArmorDeflectSfxTime < 0.065) return;
+    this.lastArmorDeflectSfxTime = now;
     // Prompt e: Sharp, distinct metallic clang when hitting forward-tilted invulnerable armor!
     const partials = [
       { f0: 1420, f1: 1180, type: 'triangle' as OscillatorType, gain: 0.22, dur: 0.17 },
@@ -1761,10 +1818,8 @@ export class ArcadeAudio {
     if (!this.ctx || !this.sfxGain || this.muted) return;
     const now = this.ctx.currentTime;
     const dur = 0.42;
-    const bufLen = Math.floor(this.ctx.sampleRate * dur);
-    const buf = this.ctx.createBuffer(1, bufLen, this.ctx.sampleRate);
-    const d = buf.getChannelData(0);
-    for (let i = 0; i < bufLen; i++) d[i] = Math.random() * 2 - 1;
+    const buf = this.getNoiseBuffer(dur);
+    if (!buf) return;
     const src = this.ctx.createBufferSource();
     src.buffer = buf;
     const bp = this.ctx.createBiquadFilter();
@@ -1778,18 +1833,17 @@ export class ArcadeAudio {
     g.gain.linearRampToValueAtTime(0.24, now + 0.12);
     g.gain.exponentialRampToValueAtTime(0.001, now + dur);
     src.connect(bp).connect(g).connect(this.sfxGain);
-    src.start(now);
-    src.stop(now + dur + 0.02);
+    src.start(now, 0, dur + 0.02);
   }
 
   /**
-   * Prompt h: 3D HRTF positional Doppler "zzzhwoom" whoosh as laser hurdles & pinch gates whip past each ear.
+   * Prompt h: 3D spatial positional Doppler "zzzhwoom" whoosh as laser hurdles & pinch gates whip past each ear.
    */
   public playDopplerFlyBy(xRel = 0): void {
     if (!this.ctx || !this.sfxGain || this.muted) return;
     const now = this.ctx.currentTime;
     const dur = 0.45;
-    const panner = this.createHrtfPanner(xRel, 0.2, -9.0) ?? this.sfxGain;
+    const panner = this.createSpatialPanner(xRel, 0.2, -9.0, dur) ?? this.sfxGain;
     if (panner instanceof PannerNode) {
       panner.positionZ.linearRampToValueAtTime(6.0, now + dur);
     }
@@ -1830,7 +1884,7 @@ export class ArcadeAudio {
     if (!this.ctx || !this.sfxGain || this.muted) return;
     const now = this.ctx.currentTime;
     const dur = 1.05;
-    const panner = this.createHrtfPanner(xRel, 0.5, -5.0) ?? this.sfxGain;
+    const panner = this.createSpatialPanner(xRel, 0.5, -5.0, dur) ?? this.sfxGain;
     const osc = this.ctx.createOscillator();
     const g = this.ctx.createGain();
     osc.type = 'sawtooth';
@@ -1855,7 +1909,7 @@ export class ArcadeAudio {
     if (!this.ctx || !this.sfxGain || this.muted) return;
     const now = this.ctx.currentTime;
     const dur = 0.85;
-    const panner = this.createHrtfPanner(xRel, 1.2, -10.0) ?? this.sfxGain;
+    const panner = this.createSpatialPanner(xRel, 1.2, -10.0, dur) ?? this.sfxGain;
     [58, 88, 176].forEach((f, idx) => {
       if (!this.ctx) return;
       const osc = this.ctx.createOscillator();

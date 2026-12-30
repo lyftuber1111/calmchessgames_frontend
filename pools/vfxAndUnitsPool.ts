@@ -75,6 +75,8 @@ const HEX_RING_POOL_CAPACITY = 24;
 const DODGE_GHOST_CAPACITY = 10;
 const RAIL_BEAM_CAPACITY = 4;
 const VENT_CONE_CAPACITY = 3;
+const RIBBON_SEGMENTS = 26;
+const RIBBON_HALF_WIDTH = 0.24;
 
 /**
  * Zero-allocation, zero-VRAM-leak VFX Pool parked at y = -10000 when inactive.
@@ -92,6 +94,19 @@ export class VfxPool {
   private readonly dodgeGhostSlots: DodgeGhostSlot[] = [];
   private readonly railBeamSlots: RailBeamSlot[] = [];
   private readonly ventConeSlots: VentConeSlot[] = [];
+
+  // Prompt a: Twin Glowing Cyan Ion-Ribbon Trails (modeled from FLUX.2 plasma_drift_ion_ribbon_trails_0.png)
+  // with subtle ~2px neon-white electricity arcs (never blowing out the rich cyan ribbon!)
+  private readonly ribbonMeshes: THREE.Mesh[] = [];
+  private readonly ribbonPositions: Float32Array[] = [];
+  private readonly ribbonCenters: Float32Array[] = [];
+  private readonly ribbonArcLines: THREE.Line[] = [];
+  private readonly ribbonArcPositions: Float32Array[] = [];
+  private readonly ribbonMat: THREE.ShaderMaterial;
+  private readonly ribbonArcMat: THREE.LineBasicMaterial;
+  private ribbonFade = 0;
+  private ribbonSeeded = false;
+  private ribbonElapsed = 0;
 
   private readonly sharedSparkGeo: THREE.OctahedronGeometry;
   private readonly sharedSparkMat: THREE.MeshBasicMaterial;
@@ -295,6 +310,110 @@ export class VfxPool {
         moveZ: -16,
       });
     }
+
+    // 7. Twin Cyan Ion-Ribbon Trails + Subtle ~2px Neon-White Electricity Filaments (Zero-GC)
+    this.ribbonMat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      uniforms: {
+        uTime: { value: 0 },
+        uOpacity: { value: 0 },
+      },
+      vertexShader: /* glsl */ `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform float uTime;
+        uniform float uOpacity;
+        varying vec2 vUv;
+
+        float hash1(float n) {
+          return fract(sin(n) * 43758.5453123);
+        }
+
+        void main() {
+          // vUv.x: 0 = emitter nose, 1 = trailing tail; vUv.y: 0..1 across ribbon width
+          float edgeDist = abs(vUv.y - 0.5) * 2.0;
+          float coreMask = smoothstep(1.0, 0.15, edgeDist);
+          float tailFade = pow(1.0 - vUv.x, 1.35) * smoothstep(0.0, 0.06, vUv.x);
+
+          // Rich electric cyan outer ribbon + luminous turquoise-cyan core (preserves saturation!)
+          vec3 outerCyan = vec3(0.0, 0.72, 0.96);
+          vec3 innerCyan = vec3(0.22, 0.95, 1.0);
+          vec3 col = mix(outerCyan, innerCyan, pow(coreMask, 1.8));
+
+          // Subtle ~2px hairline neon-white electricity filament weaving along the ribbon without blowing it out
+          float seg = floor(vUv.x * 22.0 - uTime * 28.0);
+          float jitter = (hash1(seg) - 0.5) * 0.42 + sin(vUv.x * 38.0 - uTime * 34.0) * 0.14;
+          float arcDist = abs((vUv.y - 0.5) - jitter);
+          float hairlineArc = smoothstep(0.055, 0.008, arcDist) * (0.45 + 0.55 * hash1(seg + 13.7));
+          // Keep white electricity crisp & subtle (never washes out the cyan ribbon)
+          col = mix(col, vec3(0.90, 0.99, 1.0), hairlineArc * 0.52);
+
+          float alpha = (coreMask * 0.78 + hairlineArc * 0.24) * tailFade * uOpacity;
+          gl_FragColor = vec4(col, alpha);
+        }
+      `,
+    });
+
+    this.ribbonArcMat = new THREE.LineBasicMaterial({
+      color: 0xeafaff,
+      transparent: true,
+      opacity: 0.0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+
+    for (let r = 0; r < 2; r++) {
+      const geo = new THREE.BufferGeometry();
+      const verts = new Float32Array(RIBBON_SEGMENTS * 2 * 3);
+      const uvs = new Float32Array(RIBBON_SEGMENTS * 2 * 2);
+      const indices: number[] = [];
+      for (let i = 0; i < RIBBON_SEGMENTS; i++) {
+        const u = i / (RIBBON_SEGMENTS - 1);
+        uvs[i * 4 + 0] = u;
+        uvs[i * 4 + 1] = 0;
+        uvs[i * 4 + 2] = u;
+        uvs[i * 4 + 3] = 1;
+        if (i < RIBBON_SEGMENTS - 1) {
+          const a = i * 2;
+          const b = a + 1;
+          const c = a + 2;
+          const d = a + 3;
+          indices.push(a, b, c, b, d, c);
+        }
+      }
+      geo.setAttribute('position', new THREE.BufferAttribute(verts, 3));
+      geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+      geo.setIndex(indices);
+
+      const mesh = new THREE.Mesh(geo, this.ribbonMat);
+      mesh.frustumCulled = false;
+      mesh.visible = false;
+      mesh.position.set(0, POOL_PARK_Y, 0);
+      scene.add(mesh);
+
+      const arcGeo = new THREE.BufferGeometry();
+      const arcVerts = new Float32Array(RIBBON_SEGMENTS * 3);
+      arcGeo.setAttribute('position', new THREE.BufferAttribute(arcVerts, 3));
+      const arcLine = new THREE.Line(arcGeo, this.ribbonArcMat);
+      arcLine.frustumCulled = false;
+      arcLine.visible = false;
+      arcLine.position.set(0, POOL_PARK_Y, 0);
+      scene.add(arcLine);
+
+      this.ribbonMeshes.push(mesh);
+      this.ribbonPositions.push(verts);
+      this.ribbonCenters.push(new Float32Array(RIBBON_SEGMENTS * 3));
+      this.ribbonArcLines.push(arcLine);
+      this.ribbonArcPositions.push(arcVerts);
+    }
   }
 
   public spawnSpark(x: number, y: number, z: number, colorHex: number, life: number, speed: number): void {
@@ -428,6 +547,105 @@ export class VfxPool {
         return;
       }
     }
+  }
+
+  public spawnGrazeFlash(x: number, y: number, z: number): void {
+    this.spawnBurst(x, y, z, 0x00f5ff, 12, 13.5);
+    this.spawnBurst(x, y, z, 0xe8ffff, 4, 9.5);
+    this.spawnHexDisintegration(x, y, z, 0x00f5ff);
+  }
+
+  public updatePlasmaDriftRibbons(
+    dt: number,
+    active: boolean,
+    leftEmitter: THREE.Vector3,
+    rightEmitter: THREE.Vector3,
+    forwardScrollSpeed = 34.0,
+  ): void {
+    this.ribbonElapsed += dt;
+    if (active) {
+      this.ribbonFade = Math.min(1, this.ribbonFade + dt * 11.0);
+    } else {
+      this.ribbonFade = Math.max(0, this.ribbonFade - dt * 4.5);
+    }
+
+    if (this.ribbonFade <= 0.005) {
+      if (this.ribbonSeeded) {
+        this.ribbonSeeded = false;
+        for (let r = 0; r < 2; r++) {
+          this.ribbonMeshes[r].visible = false;
+          this.ribbonMeshes[r].position.set(0, POOL_PARK_Y, 0);
+          this.ribbonArcLines[r].visible = false;
+          this.ribbonArcLines[r].position.set(0, POOL_PARK_Y, 0);
+        }
+      }
+      return;
+    }
+
+    const emitters = [leftEmitter, rightEmitter];
+    this.ribbonMat.uniforms.uTime.value = this.ribbonElapsed;
+    this.ribbonMat.uniforms.uOpacity.value = this.ribbonFade * 0.92;
+    // Subtle hairline neon-white electric crackle (~1-2px) capped at 0.58 opacity so cyan stays dominant
+    this.ribbonArcMat.opacity = this.ribbonFade * 0.58;
+
+    for (let r = 0; r < 2; r++) {
+      const centers = this.ribbonCenters[r];
+      const verts = this.ribbonPositions[r];
+      const arcVerts = this.ribbonArcPositions[r];
+      const em = emitters[r];
+
+      if (!this.ribbonSeeded) {
+        for (let i = 0; i < RIBBON_SEGMENTS; i++) {
+          centers[i * 3 + 0] = em.x;
+          centers[i * 3 + 1] = em.y;
+          centers[i * 3 + 2] = em.z + i * 0.12;
+        }
+      } else {
+        // Shift trail history backward and drift past camera along +Z highway speed
+        for (let i = RIBBON_SEGMENTS - 1; i > 0; i--) {
+          centers[i * 3 + 0] = centers[(i - 1) * 3 + 0];
+          centers[i * 3 + 1] = centers[(i - 1) * 3 + 1];
+          centers[i * 3 + 2] = centers[(i - 1) * 3 + 2] + forwardScrollSpeed * dt;
+        }
+        centers[0] = em.x;
+        centers[1] = em.y;
+        centers[2] = em.z;
+      }
+
+      for (let i = 0; i < RIBBON_SEGMENTS; i++) {
+        const cx = centers[i * 3 + 0];
+        const cy = centers[i * 3 + 1];
+        const cz = centers[i * 3 + 2];
+        const taper = 1.0 - (i / (RIBBON_SEGMENTS - 1)) * 0.65;
+        const hw = RIBBON_HALF_WIDTH * taper;
+
+        // Twin ribbon vertical-angled cross-section for crisp 3D visibility from chase cam
+        const vi = i * 6;
+        verts[vi + 0] = cx - hw * 0.45;
+        verts[vi + 1] = cy - hw;
+        verts[vi + 2] = cz;
+        verts[vi + 3] = cx + hw * 0.45;
+        verts[vi + 4] = cy + hw;
+        verts[vi + 5] = cz;
+
+        // Subtle ~2px neon-white electric crackle line dancing lightly around the ribbon centerline
+        const phase = this.ribbonElapsed * 36.0 + i * 1.9 + r * 4.3;
+        const crackleX = Math.sin(phase) * 0.14 * taper;
+        const crackleY = Math.cos(phase * 1.37) * 0.12 * taper;
+        arcVerts[i * 3 + 0] = cx + crackleX;
+        arcVerts[i * 3 + 1] = cy + crackleY;
+        arcVerts[i * 3 + 2] = cz;
+      }
+
+      this.ribbonMeshes[r].position.set(0, 0, 0);
+      this.ribbonMeshes[r].visible = true;
+      (this.ribbonMeshes[r].geometry.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
+
+      this.ribbonArcLines[r].position.set(0, 0, 0);
+      this.ribbonArcLines[r].visible = true;
+      (this.ribbonArcLines[r].geometry.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
+    }
+    this.ribbonSeeded = true;
   }
 
   public update(dt: number): void {
@@ -577,6 +795,14 @@ export class VfxPool {
       v.active = false;
       v.mesh.visible = false;
       v.mesh.position.set(0, POOL_PARK_Y, 0);
+    }
+    this.ribbonFade = 0;
+    this.ribbonSeeded = false;
+    for (let r = 0; r < 2; r++) {
+      this.ribbonMeshes[r].visible = false;
+      this.ribbonMeshes[r].position.set(0, POOL_PARK_Y, 0);
+      this.ribbonArcLines[r].visible = false;
+      this.ribbonArcLines[r].position.set(0, POOL_PARK_Y, 0);
     }
   }
 }

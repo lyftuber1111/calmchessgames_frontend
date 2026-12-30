@@ -8073,6 +8073,8 @@ var HEX_RING_POOL_CAPACITY = 24;
 var DODGE_GHOST_CAPACITY = 10;
 var RAIL_BEAM_CAPACITY = 4;
 var VENT_CONE_CAPACITY = 3;
+var RIBBON_SEGMENTS = 26;
+var RIBBON_HALF_WIDTH = 0.24;
 var VfxPool = class {
   sparkMesh;
   sparkSlots = [];
@@ -8083,6 +8085,18 @@ var VfxPool = class {
   dodgeGhostSlots = [];
   railBeamSlots = [];
   ventConeSlots = [];
+  // Prompt a: Twin Glowing Cyan Ion-Ribbon Trails (modeled from FLUX.2 plasma_drift_ion_ribbon_trails_0.png)
+  // with subtle ~2px neon-white electricity arcs (never blowing out the rich cyan ribbon!)
+  ribbonMeshes = [];
+  ribbonPositions = [];
+  ribbonCenters = [];
+  ribbonArcLines = [];
+  ribbonArcPositions = [];
+  ribbonMat;
+  ribbonArcMat;
+  ribbonFade = 0;
+  ribbonSeeded = false;
+  ribbonElapsed = 0;
   sharedSparkGeo;
   sharedSparkMat;
   sharedShockGeo;
@@ -8268,6 +8282,109 @@ var VfxPool = class {
         moveZ: -16
       });
     }
+    this.ribbonMat = new THREE9.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      side: THREE9.DoubleSide,
+      blending: THREE9.AdditiveBlending,
+      uniforms: {
+        uTime: { value: 0 },
+        uOpacity: { value: 0 }
+      },
+      vertexShader: (
+        /* glsl */
+        `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `
+      ),
+      fragmentShader: (
+        /* glsl */
+        `
+        uniform float uTime;
+        uniform float uOpacity;
+        varying vec2 vUv;
+
+        float hash1(float n) {
+          return fract(sin(n) * 43758.5453123);
+        }
+
+        void main() {
+          // vUv.x: 0 = emitter nose, 1 = trailing tail; vUv.y: 0..1 across ribbon width
+          float edgeDist = abs(vUv.y - 0.5) * 2.0;
+          float coreMask = smoothstep(1.0, 0.15, edgeDist);
+          float tailFade = pow(1.0 - vUv.x, 1.35) * smoothstep(0.0, 0.06, vUv.x);
+
+          // Rich electric cyan outer ribbon + luminous turquoise-cyan core (preserves saturation!)
+          vec3 outerCyan = vec3(0.0, 0.72, 0.96);
+          vec3 innerCyan = vec3(0.22, 0.95, 1.0);
+          vec3 col = mix(outerCyan, innerCyan, pow(coreMask, 1.8));
+
+          // Subtle ~2px hairline neon-white electricity filament weaving along the ribbon without blowing it out
+          float seg = floor(vUv.x * 22.0 - uTime * 28.0);
+          float jitter = (hash1(seg) - 0.5) * 0.42 + sin(vUv.x * 38.0 - uTime * 34.0) * 0.14;
+          float arcDist = abs((vUv.y - 0.5) - jitter);
+          float hairlineArc = smoothstep(0.055, 0.008, arcDist) * (0.45 + 0.55 * hash1(seg + 13.7));
+          // Keep white electricity crisp & subtle (never washes out the cyan ribbon)
+          col = mix(col, vec3(0.90, 0.99, 1.0), hairlineArc * 0.52);
+
+          float alpha = (coreMask * 0.78 + hairlineArc * 0.24) * tailFade * uOpacity;
+          gl_FragColor = vec4(col, alpha);
+        }
+      `
+      )
+    });
+    this.ribbonArcMat = new THREE9.LineBasicMaterial({
+      color: 15399679,
+      transparent: true,
+      opacity: 0,
+      blending: THREE9.AdditiveBlending,
+      depthWrite: false
+    });
+    for (let r = 0; r < 2; r++) {
+      const geo = new THREE9.BufferGeometry();
+      const verts = new Float32Array(RIBBON_SEGMENTS * 2 * 3);
+      const uvs = new Float32Array(RIBBON_SEGMENTS * 2 * 2);
+      const indices = [];
+      for (let i = 0; i < RIBBON_SEGMENTS; i++) {
+        const u = i / (RIBBON_SEGMENTS - 1);
+        uvs[i * 4 + 0] = u;
+        uvs[i * 4 + 1] = 0;
+        uvs[i * 4 + 2] = u;
+        uvs[i * 4 + 3] = 1;
+        if (i < RIBBON_SEGMENTS - 1) {
+          const a = i * 2;
+          const b = a + 1;
+          const c = a + 2;
+          const d = a + 3;
+          indices.push(a, b, c, b, d, c);
+        }
+      }
+      geo.setAttribute("position", new THREE9.BufferAttribute(verts, 3));
+      geo.setAttribute("uv", new THREE9.BufferAttribute(uvs, 2));
+      geo.setIndex(indices);
+      const mesh = new THREE9.Mesh(geo, this.ribbonMat);
+      mesh.frustumCulled = false;
+      mesh.visible = false;
+      mesh.position.set(0, POOL_PARK_Y, 0);
+      scene.add(mesh);
+      const arcGeo = new THREE9.BufferGeometry();
+      const arcVerts = new Float32Array(RIBBON_SEGMENTS * 3);
+      arcGeo.setAttribute("position", new THREE9.BufferAttribute(arcVerts, 3));
+      const arcLine = new THREE9.Line(arcGeo, this.ribbonArcMat);
+      arcLine.frustumCulled = false;
+      arcLine.visible = false;
+      arcLine.position.set(0, POOL_PARK_Y, 0);
+      scene.add(arcLine);
+      this.ribbonMeshes.push(mesh);
+      this.ribbonPositions.push(verts);
+      this.ribbonCenters.push(new Float32Array(RIBBON_SEGMENTS * 3));
+      this.ribbonArcLines.push(arcLine);
+      this.ribbonArcPositions.push(arcVerts);
+    }
   }
   spawnSpark(x, y, z, colorHex, life, speed) {
     let chosenIdx = -1;
@@ -8389,6 +8506,84 @@ var VfxPool = class {
         return;
       }
     }
+  }
+  spawnGrazeFlash(x, y, z) {
+    this.spawnBurst(x, y, z, 62975, 12, 13.5);
+    this.spawnBurst(x, y, z, 15269887, 4, 9.5);
+    this.spawnHexDisintegration(x, y, z, 62975);
+  }
+  updatePlasmaDriftRibbons(dt, active, leftEmitter, rightEmitter, forwardScrollSpeed = 34) {
+    this.ribbonElapsed += dt;
+    if (active) {
+      this.ribbonFade = Math.min(1, this.ribbonFade + dt * 11);
+    } else {
+      this.ribbonFade = Math.max(0, this.ribbonFade - dt * 4.5);
+    }
+    if (this.ribbonFade <= 5e-3) {
+      if (this.ribbonSeeded) {
+        this.ribbonSeeded = false;
+        for (let r = 0; r < 2; r++) {
+          this.ribbonMeshes[r].visible = false;
+          this.ribbonMeshes[r].position.set(0, POOL_PARK_Y, 0);
+          this.ribbonArcLines[r].visible = false;
+          this.ribbonArcLines[r].position.set(0, POOL_PARK_Y, 0);
+        }
+      }
+      return;
+    }
+    const emitters = [leftEmitter, rightEmitter];
+    this.ribbonMat.uniforms.uTime.value = this.ribbonElapsed;
+    this.ribbonMat.uniforms.uOpacity.value = this.ribbonFade * 0.92;
+    this.ribbonArcMat.opacity = this.ribbonFade * 0.58;
+    for (let r = 0; r < 2; r++) {
+      const centers = this.ribbonCenters[r];
+      const verts = this.ribbonPositions[r];
+      const arcVerts = this.ribbonArcPositions[r];
+      const em = emitters[r];
+      if (!this.ribbonSeeded) {
+        for (let i = 0; i < RIBBON_SEGMENTS; i++) {
+          centers[i * 3 + 0] = em.x;
+          centers[i * 3 + 1] = em.y;
+          centers[i * 3 + 2] = em.z + i * 0.12;
+        }
+      } else {
+        for (let i = RIBBON_SEGMENTS - 1; i > 0; i--) {
+          centers[i * 3 + 0] = centers[(i - 1) * 3 + 0];
+          centers[i * 3 + 1] = centers[(i - 1) * 3 + 1];
+          centers[i * 3 + 2] = centers[(i - 1) * 3 + 2] + forwardScrollSpeed * dt;
+        }
+        centers[0] = em.x;
+        centers[1] = em.y;
+        centers[2] = em.z;
+      }
+      for (let i = 0; i < RIBBON_SEGMENTS; i++) {
+        const cx = centers[i * 3 + 0];
+        const cy = centers[i * 3 + 1];
+        const cz = centers[i * 3 + 2];
+        const taper = 1 - i / (RIBBON_SEGMENTS - 1) * 0.65;
+        const hw = RIBBON_HALF_WIDTH * taper;
+        const vi = i * 6;
+        verts[vi + 0] = cx - hw * 0.45;
+        verts[vi + 1] = cy - hw;
+        verts[vi + 2] = cz;
+        verts[vi + 3] = cx + hw * 0.45;
+        verts[vi + 4] = cy + hw;
+        verts[vi + 5] = cz;
+        const phase = this.ribbonElapsed * 36 + i * 1.9 + r * 4.3;
+        const crackleX = Math.sin(phase) * 0.14 * taper;
+        const crackleY = Math.cos(phase * 1.37) * 0.12 * taper;
+        arcVerts[i * 3 + 0] = cx + crackleX;
+        arcVerts[i * 3 + 1] = cy + crackleY;
+        arcVerts[i * 3 + 2] = cz;
+      }
+      this.ribbonMeshes[r].position.set(0, 0, 0);
+      this.ribbonMeshes[r].visible = true;
+      this.ribbonMeshes[r].geometry.getAttribute("position").needsUpdate = true;
+      this.ribbonArcLines[r].position.set(0, 0, 0);
+      this.ribbonArcLines[r].visible = true;
+      this.ribbonArcLines[r].geometry.getAttribute("position").needsUpdate = true;
+    }
+    this.ribbonSeeded = true;
   }
   update(dt) {
     if (this.sparkActiveCount > 0) {
@@ -8525,6 +8720,14 @@ var VfxPool = class {
       v.active = false;
       v.mesh.visible = false;
       v.mesh.position.set(0, POOL_PARK_Y, 0);
+    }
+    this.ribbonFade = 0;
+    this.ribbonSeeded = false;
+    for (let r = 0; r < 2; r++) {
+      this.ribbonMeshes[r].visible = false;
+      this.ribbonMeshes[r].position.set(0, POOL_PARK_Y, 0);
+      this.ribbonArcLines[r].visible = false;
+      this.ribbonArcLines[r].position.set(0, POOL_PARK_Y, 0);
     }
   }
 };
@@ -8755,9 +8958,11 @@ var PLAYER_HEIGHT_DUCKING = 1.8 * 0.55;
 var PLAYER_MOVE_SPEED = 18.5;
 var PLAYER_VERTICAL_SPEED = 15;
 var PLAYER_DEPTH_SPEED = 16;
-var DODGE_SPEED = 42;
-var DODGE_DURATION = 0.28;
-var DODGE_COOLDOWN = 0.62;
+var DODGE_SPEED = 36;
+var DODGE_DURATION = 0.45;
+var DODGE_COOLDOWN = 0.68;
+var GRAZE_DISTANCE_METERS = 0.8;
+var MAX_COMBO_MULTIPLIER = 24;
 var SHIELD_RECHARGE_TIME = 5.5;
 var SHIELD_BASE_MAX_CHARGES = 2;
 var SHIELD_PULSE_DURATION = 0.28;
@@ -8799,7 +9004,7 @@ var PITCH_TILT_TABLE = {
 };
 var BANK_TILT_TABLE = {
   strafeMaxDeg: 22,
-  driftDeg: 26
+  driftDeg: 24
 };
 var RAIL_RECOIL_DURATION = 0.25;
 var ChromaticAberrationShader = {
@@ -8944,6 +9149,11 @@ var TitanDriftGame = class {
   ducking = false;
   dodgeTimer = 0;
   dodgeCooldown = 0;
+  grazeWindowTimer = 0;
+  grazedObjects = /* @__PURE__ */ new WeakSet();
+  railCapacitor = 0;
+  driftLeftEmitterWorld = new THREE10.Vector3();
+  driftRightEmitterWorld = new THREE10.Vector3();
   dodgeVec = new THREE10.Vector3(1, 0, 0);
   invulnTimer = 0;
   shieldReady = true;
@@ -9749,6 +9959,9 @@ var TitanDriftGame = class {
     this.ducking = false;
     this.dodgeTimer = 0;
     this.dodgeCooldown = 0;
+    this.grazeWindowTimer = 0;
+    this.grazedObjects = /* @__PURE__ */ new WeakSet();
+    this.railCapacitor = 0;
     this.invulnTimer = 0.8;
     this.shieldMaxCharges = SHIELD_BASE_MAX_CHARGES;
     this.shieldReady = true;
@@ -9992,6 +10205,7 @@ var TitanDriftGame = class {
     }
     this.dodgeTimer = DODGE_DURATION;
     this.dodgeCooldown = DODGE_COOLDOWN;
+    this.grazeWindowTimer = DODGE_DURATION + 0.16;
     this.invulnTimer = Math.max(this.invulnTimer, DODGE_DURATION + 0.08);
     if (this.activeUpgrades.has("cryo_drift") && !this.spreadOverheated && this.spreadHeat > 0) {
       this.spreadHeat = Math.max(0, this.spreadHeat * 0.25);
@@ -10201,6 +10415,7 @@ var TitanDriftGame = class {
   }
   updatePlayer(dt) {
     if (this.dodgeCooldown > 0) this.dodgeCooldown = Math.max(0, this.dodgeCooldown - dt);
+    if (this.grazeWindowTimer > 0) this.grazeWindowTimer = Math.max(0, this.grazeWindowTimer - dt);
     if (this.invulnTimer > 0) this.invulnTimer = Math.max(0, this.invulnTimer - dt);
     if (this.shieldPulseTimer > 0) this.shieldPulseTimer = Math.max(0, this.shieldPulseTimer - dt);
     if (this.shieldPulseCooldown > 0) this.shieldPulseCooldown = Math.max(0, this.shieldPulseCooldown - dt);
@@ -10269,6 +10484,15 @@ var TitanDriftGame = class {
     this.playerTargetQuat.setFromEuler(this.playerTargetEuler);
     const slerpAlpha = 1 - Math.exp(-(recoilT > 0.72 ? 28 : 14) * dt);
     this.playerGroup.quaternion.slerp(this.playerTargetQuat, slerpAlpha);
+    this.driftLeftEmitterWorld.set(-1.12, 0.72, 0.55).applyQuaternion(this.playerGroup.quaternion).add(this.playerGroup.position);
+    this.driftRightEmitterWorld.set(1.12, 0.72, 0.55).applyQuaternion(this.playerGroup.quaternion).add(this.playerGroup.position);
+    this.vfxPool.updatePlasmaDriftRibbons(
+      dt,
+      this.dodgeTimer > 0,
+      this.driftLeftEmitterWorld,
+      this.driftRightEmitterWorld,
+      36
+    );
     const latSpeed = this.playerVel.x;
     if (this.lateralThrusterFlares.length === 2) {
       const leftMat = this.lateralThrusterFlares[0].material;
@@ -10490,7 +10714,7 @@ var TitanDriftGame = class {
     const wantRail = this.mouseRightDown || this.keys.has("KeyE") || this.keys.has("KeyF") || this.touchRailHeld;
     if (wantRail) {
       this.railCharging = true;
-      this.railCharge = Math.min(1, this.railCharge + dt / RAIL_CHARGE_TIME);
+      this.railCharge = Math.min(1, Math.max(this.railCharge, this.railCapacitor) + dt / RAIL_CHARGE_TIME);
       this.audio.updateRailCharge(this.railCharge);
       const mat = this.railChargeRing.material;
       mat.opacity = 0.25 + this.railCharge * 0.75;
@@ -10500,12 +10724,15 @@ var TitanDriftGame = class {
     } else if (this.railCharging) {
       if (this.railCharge >= RAIL_MIN_FIRE_CHARGE) {
         this.fireRailGun();
+        this.railCapacitor = 0;
       } else {
         this.audio.stopRailCharge();
       }
       this.railCharging = false;
-      this.railCharge = 0;
+      this.railCharge = this.railCapacitor;
       this.railChargeRing.material.opacity = 0;
+    } else {
+      this.railCharge = this.railCapacitor;
     }
     const spreadInputHeld = this.touchAimActive || this.mouseLeftDown;
     if (this.spreadOverheated) {
@@ -11497,8 +11724,15 @@ var TitanDriftGame = class {
             this.dopplerPlayedHazards.add(h);
             this.audio.playDopplerFlyBy(-this.playerPos.x * 0.45);
           }
-          if (Math.abs(h.zPos - this.playerPos.z) < 0.76 && this.playerPos.y < 2) {
-            this.hitPlayer(new THREE10.Vector3(this.playerPos.x, 1.25, h.zPos - 0.8), "obstacle");
+          const dzHurdle = Math.abs(h.zPos - this.playerPos.z);
+          if (dzHurdle < 0.76 && this.playerPos.y < 2) {
+            if (this.dodgeTimer > 0) {
+              this.tryTriggerNearMissGraze(h, this.playerPos.x, this.playerPos.y + 1, h.zPos);
+            } else {
+              this.hitPlayer(new THREE10.Vector3(this.playerPos.x, 1.25, h.zPos - 0.8), "obstacle");
+            }
+          } else if (this.grazeWindowTimer > 0 && dzHurdle < 0.76 + GRAZE_DISTANCE_METERS && this.playerPos.y < 2 + GRAZE_DISTANCE_METERS) {
+            this.tryTriggerNearMissGraze(h, this.playerPos.x, this.playerPos.y + 1, h.zPos);
           }
           if (h.zPos > 16 || h.timer >= h.activeDur) {
             this.levelPools.releaseLaserHazard(h);
@@ -11514,8 +11748,15 @@ var TitanDriftGame = class {
             this.audio.playDopplerFlyBy(-this.playerPos.x * 0.45);
           }
           const playerTop = this.playerPos.y + (this.ducking ? PLAYER_HEIGHT_DUCKING : PLAYER_HEIGHT_STANDING);
-          if (Math.abs(h.zPos - this.playerPos.z) < 0.9 && playerTop > 2.15) {
-            this.hitPlayer(new THREE10.Vector3(this.playerPos.x, this.playerPos.y + 1.4, h.zPos - 0.8), "obstacle");
+          const dzGate = Math.abs(h.zPos - this.playerPos.z);
+          if (dzGate < 0.9 && playerTop > 2.15) {
+            if (this.dodgeTimer > 0) {
+              this.tryTriggerNearMissGraze(h, this.playerPos.x, this.playerPos.y + 1.2, h.zPos);
+            } else {
+              this.hitPlayer(new THREE10.Vector3(this.playerPos.x, this.playerPos.y + 1.4, h.zPos - 0.8), "obstacle");
+            }
+          } else if (this.grazeWindowTimer > 0 && dzGate < 0.9 + GRAZE_DISTANCE_METERS && playerTop > 2.15 - GRAZE_DISTANCE_METERS) {
+            this.tryTriggerNearMissGraze(h, this.playerPos.x, this.playerPos.y + 1.2, h.zPos);
           }
           if (h.zPos > 16 || h.timer >= h.activeDur) {
             this.levelPools.releaseLaserHazard(h);
@@ -11523,8 +11764,16 @@ var TitanDriftGame = class {
           }
         } else {
           for (const lx of h.laneXs) {
-            if (Math.abs(lx - this.playerPos.x) < 0.88) {
-              this.hitPlayer(new THREE10.Vector3(lx, this.playerPos.y + 1.1, this.playerPos.z - 0.6), "obstacle");
+            const dxLane = Math.abs(lx - this.playerPos.x);
+            if (dxLane < 0.88) {
+              if (this.dodgeTimer > 0) {
+                this.tryTriggerNearMissGraze(h, lx, this.playerPos.y + 1.1, this.playerPos.z - 0.4);
+              } else {
+                this.hitPlayer(new THREE10.Vector3(lx, this.playerPos.y + 1.1, this.playerPos.z - 0.6), "obstacle");
+              }
+              break;
+            } else if (this.grazeWindowTimer > 0 && dxLane < 0.88 + GRAZE_DISTANCE_METERS) {
+              this.tryTriggerNearMissGraze(h, lx, this.playerPos.y + 1.1, this.playerPos.z - 0.4);
               break;
             }
           }
@@ -11946,6 +12195,8 @@ var TitanDriftGame = class {
         this.levelPools.enemyBoltPool.release(b);
         this.enemyBolts.splice(i, 1);
         continue;
+      } else if (this.grazeWindowTimer > 0 && dist <= b.radius + 0.65 + GRAZE_DISTANCE_METERS) {
+        this.tryTriggerNearMissGraze(b, b.group.position.x, b.group.position.y, b.group.position.z);
       }
       if (b.life <= 0 || b.group.position.z > 20) {
         this.levelPools.enemyBoltPool.release(b);
@@ -12126,9 +12377,35 @@ var TitanDriftGame = class {
     this.saveProgress();
     this.emitState();
   }
+  tryTriggerNearMissGraze(sourceObj, x, y, z) {
+    if (this.screen !== "playing" || this.grazedObjects.has(sourceObj)) return;
+    this.grazedObjects.add(sourceObj);
+    this.vfxPool.spawnGrazeFlash(x, y, z);
+    if (this.spreadOverheated) {
+      this.spreadCooldownTimer = Math.max(0, this.spreadCooldownTimer - SPREAD_COOLDOWN_DURATION * 0.45);
+      if (this.spreadCooldownTimer <= 0) {
+        this.spreadOverheated = false;
+        this.spreadHeat = 0;
+        this.audio.playSpreadReady();
+      } else {
+        this.spreadHeat = THREE10.MathUtils.clamp(this.spreadCooldownTimer / SPREAD_COOLDOWN_DURATION, 0, 1);
+      }
+    } else {
+      this.spreadHeat = Math.max(0, this.spreadHeat - 0.45);
+    }
+    this.railCapacitor = Math.min(1, this.railCapacitor + 0.25);
+    this.railCharge = Math.max(this.railCharge, this.railCapacitor);
+    this.combo = this.combo < 2 ? 2 : Math.min(MAX_COMBO_MULTIPLIER, this.combo + 2);
+    this.comboTimer = 5.5;
+    this.addScore(350);
+    this.audio.playShieldDeflect();
+    this.shakeIntensity = Math.max(this.shakeIntensity, 0.22);
+    if (navigator.vibrate) navigator.vibrate(14);
+    this.emitState();
+  }
   incrementCombo() {
-    this.combo = Math.min(12, this.combo + 1);
-    this.comboTimer = 4.2;
+    this.combo = Math.min(MAX_COMBO_MULTIPLIER, this.combo + 1);
+    this.comboTimer = 4.6;
   }
   addScore(base) {
     this.score += Math.floor(base * this.combo);

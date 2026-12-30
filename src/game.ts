@@ -58,9 +58,11 @@ const PLAYER_HEIGHT_DUCKING = 1.8 * 0.55; // 45% vertical hitbox reduction when 
 const PLAYER_MOVE_SPEED = 18.5;
 const PLAYER_VERTICAL_SPEED = 15.0;
 const PLAYER_DEPTH_SPEED = 16.0;
-const DODGE_SPEED = 42.0;
-const DODGE_DURATION = 0.28;
-const DODGE_COOLDOWN = 0.62;
+const DODGE_SPEED = 36.0;
+const DODGE_DURATION = 0.45;
+const DODGE_COOLDOWN = 0.68;
+const GRAZE_DISTANCE_METERS = 0.8;
+const MAX_COMBO_MULTIPLIER = 24;
 const SHIELD_RECHARGE_TIME = 5.5;
 const SHIELD_BASE_MAX_CHARGES = 2;
 const SHIELD_PULSE_DURATION = 0.28;
@@ -104,7 +106,7 @@ const PITCH_TILT_TABLE = {
 
 const BANK_TILT_TABLE = {
   strafeMaxDeg: 22,
-  driftDeg: 26,
+  driftDeg: 24,
 } as const;
 
 const RAIL_RECOIL_DURATION = 0.25; // Smooth 0.25s spring return after -12° kickback
@@ -288,6 +290,11 @@ export class TitanDriftGame {
   private ducking = false;
   private dodgeTimer = 0;
   private dodgeCooldown = 0;
+  private grazeWindowTimer = 0;
+  private grazedObjects = new WeakSet<object>();
+  private railCapacitor = 0;
+  private driftLeftEmitterWorld = new THREE.Vector3();
+  private driftRightEmitterWorld = new THREE.Vector3();
   private dodgeVec = new THREE.Vector3(1, 0, 0);
   private invulnTimer = 0;
   private shieldReady = true;
@@ -1210,6 +1217,9 @@ export class TitanDriftGame {
     this.ducking = false;
     this.dodgeTimer = 0;
     this.dodgeCooldown = 0;
+    this.grazeWindowTimer = 0;
+    this.grazedObjects = new WeakSet<object>();
+    this.railCapacitor = 0;
     this.invulnTimer = 0.8;
     this.shieldMaxCharges = SHIELD_BASE_MAX_CHARGES;
     this.shieldReady = true;
@@ -1484,6 +1494,7 @@ export class TitanDriftGame {
     }
     this.dodgeTimer = DODGE_DURATION;
     this.dodgeCooldown = DODGE_COOLDOWN;
+    this.grazeWindowTimer = DODGE_DURATION + 0.16;
     this.invulnTimer = Math.max(this.invulnTimer, DODGE_DURATION + 0.08);
 
     // Cryo-Drift Vents overclock: dodging cools 75% of Spread heat
@@ -1735,6 +1746,7 @@ export class TitanDriftGame {
 
   private updatePlayer(dt: number): void {
     if (this.dodgeCooldown > 0) this.dodgeCooldown = Math.max(0, this.dodgeCooldown - dt);
+    if (this.grazeWindowTimer > 0) this.grazeWindowTimer = Math.max(0, this.grazeWindowTimer - dt);
     if (this.invulnTimer > 0) this.invulnTimer = Math.max(0, this.invulnTimer - dt);
     if (this.shieldPulseTimer > 0) this.shieldPulseTimer = Math.max(0, this.shieldPulseTimer - dt);
     if (this.shieldPulseCooldown > 0) this.shieldPulseCooldown = Math.max(0, this.shieldPulseCooldown - dt);
@@ -1824,6 +1836,17 @@ export class TitanDriftGame {
     // Frame-rate-independent damped spherical interpolation (Slerp): identical feel at 30 / 60 / 144 FPS
     const slerpAlpha = 1 - Math.exp(-(recoilT > 0.72 ? 28 : 14) * dt);
     this.playerGroup.quaternion.slerp(this.playerTargetQuat, slerpAlpha);
+
+    // Prompt a: Twin glowing cyan ion-ribbon trails with subtle ~2px neon-white electricity arcs during 0.45s Plasma Drift
+    this.driftLeftEmitterWorld.set(-1.12, 0.72, 0.55).applyQuaternion(this.playerGroup.quaternion).add(this.playerGroup.position);
+    this.driftRightEmitterWorld.set(1.12, 0.72, 0.55).applyQuaternion(this.playerGroup.quaternion).add(this.playerGroup.position);
+    this.vfxPool.updatePlasmaDriftRibbons(
+      dt,
+      this.dodgeTimer > 0,
+      this.driftLeftEmitterWorld,
+      this.driftRightEmitterWorld,
+      36.0,
+    );
 
     // Outer-turn lateral thruster flares ignite hot white-cyan during lateral drift/strafe
     const latSpeed = this.playerVel.x;
@@ -2107,7 +2130,7 @@ export class TitanDriftGame {
 
     if (wantRail) {
       this.railCharging = true;
-      this.railCharge = Math.min(1, this.railCharge + dt / RAIL_CHARGE_TIME);
+      this.railCharge = Math.min(1, Math.max(this.railCharge, this.railCapacitor) + dt / RAIL_CHARGE_TIME);
       this.audio.updateRailCharge(this.railCharge);
 
       const mat = this.railChargeRing.material as THREE.MeshBasicMaterial;
@@ -2119,12 +2142,15 @@ export class TitanDriftGame {
       // Released! Fire piercing rail beam if sufficiently charged
       if (this.railCharge >= RAIL_MIN_FIRE_CHARGE) {
         this.fireRailGun();
+        this.railCapacitor = 0;
       } else {
         this.audio.stopRailCharge();
       }
       this.railCharging = false;
-      this.railCharge = 0;
+      this.railCharge = this.railCapacitor;
       (this.railChargeRing.material as THREE.MeshBasicMaterial).opacity = 0;
+    } else {
+      this.railCharge = this.railCapacitor;
     }
 
     // Wide-spread heat buildup (5s continuous use -> overheat) & 10s lockout cooldown
@@ -3278,8 +3304,19 @@ export class TitanDriftGame {
             this.audio.playDopplerFlyBy(-this.playerPos.x * 0.45);
           }
           // Low laser hurdle blocks y = 0..2.0; fly UP over it (playerPos.y >= 2.0) or Thruster Dodge!
-          if (Math.abs(h.zPos - this.playerPos.z) < 0.76 && this.playerPos.y < 2.0) {
-            this.hitPlayer(new THREE.Vector3(this.playerPos.x, 1.25, h.zPos - 0.8), 'obstacle');
+          const dzHurdle = Math.abs(h.zPos - this.playerPos.z);
+          if (dzHurdle < 0.76 && this.playerPos.y < 2.0) {
+            if (this.dodgeTimer > 0) {
+              this.tryTriggerNearMissGraze(h, this.playerPos.x, this.playerPos.y + 1.0, h.zPos);
+            } else {
+              this.hitPlayer(new THREE.Vector3(this.playerPos.x, 1.25, h.zPos - 0.8), 'obstacle');
+            }
+          } else if (
+            this.grazeWindowTimer > 0 &&
+            dzHurdle < 0.76 + GRAZE_DISTANCE_METERS &&
+            this.playerPos.y < 2.0 + GRAZE_DISTANCE_METERS
+          ) {
+            this.tryTriggerNearMissGraze(h, this.playerPos.x, this.playerPos.y + 1.0, h.zPos);
           }
           if (h.zPos > 16 || h.timer >= h.activeDur) {
             this.levelPools.releaseLaserHazard(h);
@@ -3296,8 +3333,19 @@ export class TitanDriftGame {
           }
           // Overhead amber beam blocks y >= 2.15; player standing = 1.8m, ducking (+24° crouch-tuck) flattens vertical hitbox by 45% to 0.99m!
           const playerTop = this.playerPos.y + (this.ducking ? PLAYER_HEIGHT_DUCKING : PLAYER_HEIGHT_STANDING);
-          if (Math.abs(h.zPos - this.playerPos.z) < 0.9 && playerTop > 2.15) {
-            this.hitPlayer(new THREE.Vector3(this.playerPos.x, this.playerPos.y + 1.4, h.zPos - 0.8), 'obstacle');
+          const dzGate = Math.abs(h.zPos - this.playerPos.z);
+          if (dzGate < 0.9 && playerTop > 2.15) {
+            if (this.dodgeTimer > 0) {
+              this.tryTriggerNearMissGraze(h, this.playerPos.x, this.playerPos.y + 1.2, h.zPos);
+            } else {
+              this.hitPlayer(new THREE.Vector3(this.playerPos.x, this.playerPos.y + 1.4, h.zPos - 0.8), 'obstacle');
+            }
+          } else if (
+            this.grazeWindowTimer > 0 &&
+            dzGate < 0.9 + GRAZE_DISTANCE_METERS &&
+            playerTop > 2.15 - GRAZE_DISTANCE_METERS
+          ) {
+            this.tryTriggerNearMissGraze(h, this.playerPos.x, this.playerPos.y + 1.2, h.zPos);
           }
           if (h.zPos > 16 || h.timer >= h.activeDur) {
             this.levelPools.releaseLaserHazard(h);
@@ -3305,8 +3353,16 @@ export class TitanDriftGame {
           }
         } else {
           for (const lx of h.laneXs) {
-            if (Math.abs(lx - this.playerPos.x) < 0.88) {
-              this.hitPlayer(new THREE.Vector3(lx, this.playerPos.y + 1.1, this.playerPos.z - 0.6), 'obstacle');
+            const dxLane = Math.abs(lx - this.playerPos.x);
+            if (dxLane < 0.88) {
+              if (this.dodgeTimer > 0) {
+                this.tryTriggerNearMissGraze(h, lx, this.playerPos.y + 1.1, this.playerPos.z - 0.4);
+              } else {
+                this.hitPlayer(new THREE.Vector3(lx, this.playerPos.y + 1.1, this.playerPos.z - 0.6), 'obstacle');
+              }
+              break;
+            } else if (this.grazeWindowTimer > 0 && dxLane < 0.88 + GRAZE_DISTANCE_METERS) {
+              this.tryTriggerNearMissGraze(h, lx, this.playerPos.y + 1.1, this.playerPos.z - 0.4);
               break;
             }
           }
@@ -3789,6 +3845,8 @@ export class TitanDriftGame {
         this.levelPools.enemyBoltPool.release(b);
         this.enemyBolts.splice(i, 1);
         continue;
+      } else if (this.grazeWindowTimer > 0 && dist <= b.radius + 0.65 + GRAZE_DISTANCE_METERS) {
+        this.tryTriggerNearMissGraze(b, b.group.position.x, b.group.position.y, b.group.position.z);
       }
 
       if (b.life <= 0 || b.group.position.z > 20) {
@@ -4006,9 +4064,45 @@ export class TitanDriftGame {
     this.emitState();
   }
 
+  private tryTriggerNearMissGraze(sourceObj: object, x: number, y: number, z: number): void {
+    if (this.screen !== 'playing' || this.grazedObjects.has(sourceObj)) return;
+    this.grazedObjects.add(sourceObj);
+
+    // 1. Crisp cyan spark flash on every Near-Miss Graze
+    this.vfxPool.spawnGrazeFlash(x, y, z);
+
+    // 2. Instantly cool Spread weapon heat by 45%
+    if (this.spreadOverheated) {
+      this.spreadCooldownTimer = Math.max(0, this.spreadCooldownTimer - SPREAD_COOLDOWN_DURATION * 0.45);
+      if (this.spreadCooldownTimer <= 0) {
+        this.spreadOverheated = false;
+        this.spreadHeat = 0;
+        this.audio.playSpreadReady();
+      } else {
+        this.spreadHeat = THREE.MathUtils.clamp(this.spreadCooldownTimer / SPREAD_COOLDOWN_DURATION, 0, 1);
+      }
+    } else {
+      this.spreadHeat = Math.max(0, this.spreadHeat - 0.45);
+    }
+
+    // 3. Add 25% charge to the Rail Gun capacitor
+    this.railCapacitor = Math.min(1, this.railCapacitor + 0.25);
+    this.railCharge = Math.max(this.railCharge, this.railCapacitor);
+
+    // 4. Extend score multiplier from 2x up to 24x
+    this.combo = this.combo < 2 ? 2 : Math.min(MAX_COMBO_MULTIPLIER, this.combo + 2);
+    this.comboTimer = 5.5;
+    this.addScore(350);
+
+    this.audio.playShieldDeflect();
+    this.shakeIntensity = Math.max(this.shakeIntensity, 0.22);
+    if (navigator.vibrate) navigator.vibrate(14);
+    this.emitState();
+  }
+
   private incrementCombo(): void {
-    this.combo = Math.min(12, this.combo + 1);
-    this.comboTimer = 4.2;
+    this.combo = Math.min(MAX_COMBO_MULTIPLIER, this.combo + 1);
+    this.comboTimer = 4.6;
   }
 
   private addScore(base: number): void {

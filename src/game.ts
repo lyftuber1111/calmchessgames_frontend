@@ -2401,21 +2401,28 @@ export class TitanDriftGame {
     }
 
     // 2. Shatter cracked boss armor plates & thermal ports with heavy tungsten bursts
+    let bossArmorShattered = false;
     if (this.boss && !this.boss.dying) {
       for (const port of this.boss.ports) {
         if (port.destroyed) continue;
         const wp = port.group.getWorldPosition(this.tmpVec);
         const dist = this.pointToSegmentDist(wp, origin, end);
-        if (dist <= (hasTriBeam ? 4.2 : 3.3)) {
+        if (dist <= (hasTriBeam ? 4.4 : 3.5)) {
           hitCount++;
-          this.spawnBurst(wp, 0xffaa22, 12, 14);
+          bossArmorShattered = true;
+          this.spawnBurst(wp, 0xffaa22, 16, 15);
+          this.spawnBurst(wp, 0xe8ffff, 8, 13);
           this.spawnHexDisintegration(wp, 0xffd426);
-          this.damageBossPort(port, hasTriBeam ? 16 : 13);
+          this.damageBossPort(port, hasTriBeam ? 17 : 14);
         }
+      }
+      if (bossArmorShattered) {
+        this.audio.playBossHullGroan(this.boss.group.position.x - this.playerPos.x);
       }
     }
 
     // 3. Punch temporary glowing hexagonal breach holes straight through hazard gates!
+    let breachedGate = false;
     for (const h of this.laserHazards) {
       if (!h.active || h.state !== 'active') continue;
       if (h.kind === 'horizontal_sweep' || h.kind === 'overhead_gate') {
@@ -2430,6 +2437,7 @@ export class TitanDriftGame {
             h.breachRadius = 2.6;
             h.breachTimer = 2.8;
             this.vfxPool.spawnHexBreachHole(bx, by, h.zPos, h.zSpeed, false);
+            breachedGate = true;
             hitCount++;
             this.addScore(400);
           }
@@ -2444,6 +2452,7 @@ export class TitanDriftGame {
             h.breachRadius = 2.8;
             h.breachTimer = 2.8;
             this.vfxPool.spawnHexBreachHole(lx, 1.45, this.playerPos.z - 6, 0, true);
+            breachedGate = true;
             hitCount++;
             this.addScore(400);
             break;
@@ -2453,6 +2462,8 @@ export class TitanDriftGame {
     }
 
     this.audio.playRailFire();
+    if (hitCount > 0) this.audio.playRailOverdrivePierce(hitCount);
+    if (breachedGate) this.audio.playHexBreachShatter();
     // Snap Flight Suit backward with -12° pitch kick, springing back smoothly over 0.25s
     this.railRecoilTimer = RAIL_RECOIL_DURATION;
     this.chromaTimer = 0.08;

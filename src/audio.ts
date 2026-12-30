@@ -1437,6 +1437,80 @@ export class ArcadeAudio {
     });
   }
 
+  /**
+   * Prompt b: Heavy Rail Gun Overdrive multi-pierce & boss armor shatter SFX.
+   */
+  public playRailOverdrivePierce(hitCount = 1): void {
+    if (!this.ctx || !this.sfxGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const layers = Math.min(4, Math.max(1, hitCount));
+    for (let i = 0; i < layers; i++) {
+      const t0 = now + i * 0.035;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(520 + i * 190, t0);
+      osc.frequency.exponentialRampToValueAtTime(110, t0 + 0.2);
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.Q.setValueAtTime(2.6, t0);
+      bp.frequency.setValueAtTime(1400 + i * 320, t0);
+      g.gain.setValueAtTime(0.24, t0);
+      g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.22);
+      osc.connect(bp).connect(g).connect(this.sfxGain);
+      osc.start(t0);
+      osc.stop(t0 + 0.24);
+    }
+    // Tungsten sub-punch impact thud
+    const sub = this.ctx.createOscillator();
+    const sg = this.ctx.createGain();
+    sub.type = 'triangle';
+    sub.frequency.setValueAtTime(118, now);
+    sub.frequency.exponentialRampToValueAtTime(28, now + 0.34);
+    sg.gain.setValueAtTime(0.42, now);
+    sg.gain.exponentialRampToValueAtTime(0.001, now + 0.36);
+    sub.connect(sg).connect(this.sfxGain);
+    sub.start(now);
+    sub.stop(now + 0.38);
+  }
+
+  /**
+   * Prompt b: Crystalline plasma shatter + ionized ring hum when Rail Gun punches a hexagonal breach hole through a hazard gate.
+   */
+  public playHexBreachShatter(): void {
+    if (!this.ctx || !this.sfxGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    [1640, 2380, 3120, 4180].forEach((freq, idx) => {
+      if (!this.ctx || !this.sfxGain) return;
+      const t0 = now + idx * 0.016;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = idx % 2 === 0 ? 'triangle' : 'sine';
+      osc.frequency.setValueAtTime(freq, t0);
+      osc.frequency.exponentialRampToValueAtTime(freq * 0.62, t0 + 0.26);
+      g.gain.setValueAtTime(0.18 - idx * 0.025, t0);
+      g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.28);
+      osc.connect(g).connect(this.sfxGain);
+      osc.start(t0);
+      osc.stop(t0 + 0.3);
+    });
+    const buf = this.getNoiseBuffer(0.28);
+    if (buf) {
+      const src = this.ctx.createBufferSource();
+      src.buffer = buf;
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(3400, now);
+      bp.frequency.exponentialRampToValueAtTime(680, now + 0.26);
+      bp.Q.setValueAtTime(1.8, now);
+      const ng = this.ctx.createGain();
+      ng.gain.setValueAtTime(0.26, now);
+      ng.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
+      src.connect(bp).connect(ng).connect(this.sfxGain);
+      src.start(now, 0, 0.28);
+    }
+  }
+
   public playShieldHit(): void {
     if (!this.ctx || !this.sfxGain || this.muted) return;
     const now = this.ctx.currentTime;

@@ -422,13 +422,115 @@
 
     .title-frame {
       text-align: center;
-      max-width: 620px;
+      max-width: min(820px, 94vw);
       width: 100%;
-      padding: 26px 28px;
-      background: rgba(7, 13, 28, 0.76);
+      padding: 24px 28px;
+      background: linear-gradient(180deg, rgba(8, 16, 36, 0.86) 0%, rgba(5, 10, 24, 0.92) 100%);
       border: 2px solid var(--cyan);
       clip-path: polygon(0 0, calc(100% - 22px) 0, 100% 22px, 100% 100%, 22px 100%, 0 calc(100% - 22px));
-      box-shadow: 0 0 40px rgba(0, 240, 255, 0.22);
+      box-shadow: 0 0 44px rgba(0, 240, 255, 0.28), inset 0 0 28px rgba(0, 240, 255, 0.08);
+    }
+
+    .title-subtitle {
+      font-family: sans-serif;
+      font-size: clamp(13px, 1.8vw, 16px);
+      line-height: 1.4;
+      color: rgba(215, 238, 255, 0.92);
+      max-width: 640px;
+      margin: 0 auto 14px;
+    }
+
+    .title-best-pill {
+      display: inline-block;
+      font-family: 'Audiowide', sans-serif;
+      font-size: 13px;
+      letter-spacing: 0.14em;
+      color: var(--gold);
+      border: 1.5px solid rgba(255, 212, 38, 0.65);
+      background: rgba(255, 212, 38, 0.12);
+      padding: 5px 14px;
+      margin-bottom: 14px;
+    }
+
+    .title-controls-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+      margin: 0 auto 18px;
+      text-align: left;
+    }
+
+    .title-ctrl-chip {
+      background: rgba(0, 240, 255, 0.08);
+      border: 1px solid rgba(0, 240, 255, 0.35);
+      padding: 7px 11px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      font-family: sans-serif;
+    }
+
+    .title-ctrl-chip strong {
+      font-size: 11px;
+      letter-spacing: 0.1em;
+      color: var(--cyan);
+    }
+
+    .title-ctrl-chip span {
+      font-size: 12px;
+      color: #e6f4ff;
+    }
+
+    .title-cta-row {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .cta-btn.secondary {
+      background: rgba(8, 18, 38, 0.9);
+      color: var(--cyan);
+      border: 2px solid var(--cyan);
+      box-shadow: 0 0 16px rgba(0, 240, 255, 0.25);
+      padding: 12px 22px;
+      font-size: 14px;
+    }
+
+    /* Mobile Fullscreen Toast & Immersive Body State */
+    body.mobile-fullscreen-active,
+    body.mobile-immersive-fullscreen {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100dvh;
+      overflow: hidden;
+    }
+
+    #fs-toast {
+      position: absolute;
+      top: max(14px, env(safe-area-inset-top));
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 60;
+      pointer-events: none;
+      font-family: sans-serif;
+      font-weight: 700;
+      font-size: 14px;
+      letter-spacing: 0.08em;
+      color: #070c1a;
+      background: rgba(0, 240, 255, 0.94);
+      padding: 7px 18px;
+      border-radius: 4px;
+      box-shadow: 0 0 22px rgba(0, 240, 255, 0.7);
+      white-space: nowrap;
+      opacity: 0;
+      transition: opacity 0.22s ease;
+    }
+
+    #fs-toast.visible {
+      opacity: 1;
     }
 
     .eyebrow {
@@ -827,15 +929,47 @@
         font-size: 16px;
       }
       .meter-card {
-        width: 124px;
-        padding: 4px 8px;
+        width: 108px;
+        padding: 4px 7px;
+      }
+      .hud-bottom-row.touch-active {
+        max-width: calc(100vw - 380px);
+        margin-left: 148px;
+        gap: 6px;
       }
       .dodge-badge {
         padding: 6px 9px;
         font-size: 11px;
       }
       .title-frame {
-        padding: 16px 20px;
+        padding: 12px 16px;
+        max-height: 94dvh;
+        overflow-y: auto;
+      }
+      .title-subtitle {
+        font-size: 12px;
+        margin-bottom: 8px;
+      }
+      .title-best-pill {
+        margin-bottom: 8px;
+        padding: 3px 10px;
+        font-size: 11px;
+      }
+      .title-controls-grid {
+        gap: 5px;
+        margin-bottom: 10px;
+      }
+      .title-ctrl-chip {
+        padding: 4px 8px;
+      }
+      .title-ctrl-chip strong {
+        font-size: 10px;
+      }
+      .title-ctrl-chip span {
+        font-size: 11px;
+      }
+      .game-title {
+        margin-bottom: 8px;
       }
       #touch-joypad-zone {
         width: 156px;
@@ -911,14 +1045,11 @@
       box-shadow: 0 0 14px rgba(124, 255, 59, 0.35);
     }
 
-    /* --- Between-Sector Overclock Upgrade Overlay (Sans-Serif Flight Suit Cards: all 3 fit on screen simultaneously across mobile, desktop, VR & AR) --- */
+    /* --- Between-Sector Overclock Upgrade Overlay: PAUSED, 3 Cards Across, 63px Sans-Serif --- */
     #upgrade-overlay {
+      z-index: 40;
       --suit-card-font: sans-serif;
-      --suit-card-eyebrow-size: clamp(0.6875rem, 0.58rem + 0.5vw, 0.875rem);
-      --suit-card-title-size: clamp(1.125rem, 0.85rem + 1.4vw, 1.625rem);
-      --suit-card-tag-size: clamp(0.6875rem, 0.6rem + 0.4vw, 0.8125rem);
-      --suit-card-name-size: clamp(0.95rem, 0.82rem + 0.65vw, 1.1875rem);
-      --suit-card-desc-size: clamp(0.8125rem, 0.72rem + 0.45vw, 0.95rem);
+      --suit-card-size: 63px;
       overflow-y: auto;
       -webkit-overflow-scrolling: touch;
       justify-content: safe center;
@@ -927,50 +1058,44 @@
     }
 
     .upgrade-frame {
-      container: upgrade-frame / inline-size;
-      max-width: min(1080px, 95vw);
+      max-width: min(1760px, 98vw);
       width: 100%;
       margin: auto;
-      padding: 14px 16px;
-      background: rgba(6, 12, 26, 0.92);
-      border: 2px solid var(--cyan);
+      padding: clamp(10px, 2vw, 22px);
+      background: rgba(6, 12, 26, 0.96);
+      border: 2.5px solid var(--cyan);
       clip-path: polygon(0 0, calc(100% - 16px) 0, 100% 16px, 100% 100%, 16px 100%, 0 calc(100% - 16px));
-      box-shadow: 0 0 42px rgba(0, 240, 255, 0.25);
+      box-shadow: 0 0 46px rgba(0, 240, 255, 0.34);
       text-align: center;
-      font-family: var(--suit-card-font, sans-serif);
+      font-family: sans-serif;
     }
 
     .upgrade-frame .eyebrow {
-      font-family: var(--suit-card-font, sans-serif);
-      font-size: var(--suit-card-eyebrow-size);
-      line-height: 1.2;
-      letter-spacing: 0.14em;
+      font-family: sans-serif;
+      font-size: clamp(14px, 2vw, 28px);
+      line-height: 1.15;
+      letter-spacing: 0.12em;
       margin-bottom: 4px;
       overflow-wrap: break-word;
     }
 
     .upgrade-frame .game-title {
-      font-family: var(--suit-card-font, sans-serif);
-      font-size: var(--suit-card-title-size);
-      line-height: 1.1;
-      letter-spacing: 0.05em;
-      margin-bottom: 10px;
+      font-family: sans-serif;
+      font-size: clamp(24px, 4.2vw, 63px);
+      line-height: 1.08;
+      letter-spacing: 0.04em;
+      margin-bottom: 12px;
       text-wrap: balance;
       overflow-wrap: break-word;
     }
 
+    /* Always 3 cards across on desktop & mobile! */
     .upgrade-grid {
       display: grid;
-      grid-template-columns: 1fr;
-      gap: 10px;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: clamp(8px, 1.4vw, 18px);
       margin-top: 8px;
-    }
-
-    @container upgrade-frame (inline-size >= 34rem) {
-      .upgrade-grid {
-        grid-template-columns: repeat(3, minmax(0, 1fr));
-        gap: 12px;
-      }
+      align-items: stretch;
     }
 
     .upgrade-card {
@@ -980,62 +1105,61 @@
       align-items: flex-start;
       justify-content: flex-start;
       text-align: left;
-      gap: 6px;
-      min-block-size: 44px;
-      padding: 10px 14px;
-      background: rgba(12, 22, 46, 0.88);
-      border: 2px solid rgba(0, 240, 255, 0.6);
-      color: var(--text-main);
-      font-family: var(--suit-card-font, sans-serif);
-      font-size: var(--suit-card-desc-size);
-      line-height: 1.25;
+      gap: clamp(6px, 1vw, 14px);
+      min-block-size: 96px;
+      padding: clamp(10px, 1.8vw, 24px);
+      background: rgba(12, 24, 52, 0.94);
+      border: 2.5px solid rgba(0, 240, 255, 0.78);
+      color: #ffffff;
+      font-family: sans-serif;
+      font-size: min(63px, 4.2vw, 7.6vh);
+      line-height: 1.15;
       overflow-wrap: break-word;
+      word-break: break-word;
       cursor: pointer;
       clip-path: polygon(0 0, calc(100% - 12px) 0, 100% 12px, 100% 100%, 12px 100%, 0 calc(100% - 12px));
       transition: transform 0.12s, border-color 0.12s, box-shadow 0.12s, background 0.12s;
     }
 
-    .upgrade-card:hover, .upgrade-card:focus-visible {
+    .upgrade-card:hover, .upgrade-card:focus-visible, .upgrade-card:active {
       transform: translateY(-2px);
       border-color: var(--gold);
-      background: rgba(20, 36, 70, 0.94);
-      box-shadow: 0 0 22px rgba(255, 212, 38, 0.35);
+      background: rgba(22, 42, 82, 0.98);
+      box-shadow: 0 0 26px rgba(255, 212, 38, 0.45);
       outline: none;
     }
 
     .upgrade-tag {
-      font-family: var(--suit-card-font, sans-serif);
-      font-size: var(--suit-card-tag-size);
+      font-family: sans-serif;
+      font-size: min(36px, 2.5vw, 4.4vh);
       font-weight: 700;
-      line-height: 1.15;
-      letter-spacing: 0.05em;
+      line-height: 1.12;
+      letter-spacing: 0.04em;
       color: #070c1a;
       background: var(--cyan);
-      padding: 2px 8px;
+      padding: 3px 10px;
       max-width: 100%;
       overflow-wrap: break-word;
     }
 
     .upgrade-name {
-      font-family: var(--suit-card-font, sans-serif);
-      font-size: var(--suit-card-name-size);
+      font-family: sans-serif;
+      font-size: min(63px, 4.2vw, 7.6vh);
       font-weight: 700;
-      line-height: 1.15;
-      letter-spacing: 0.02em;
+      line-height: 1.08;
+      letter-spacing: 0.01em;
       color: #ffffff;
       max-width: 100%;
-      text-wrap: balance;
       overflow-wrap: break-word;
     }
 
     .upgrade-desc {
-      font-family: var(--suit-card-font, sans-serif);
-      font-size: var(--suit-card-desc-size);
-      font-weight: 400;
-      line-height: 1.3;
-      color: rgba(210, 234, 255, 0.94);
+      font-family: sans-serif;
+      font-size: min(36px, 2.6vw, 4.8vh);
+      font-weight: 500;
+      line-height: 1.22;
+      color: #e6f6ff;
       max-width: 100%;
-      text-wrap: pretty;
       overflow-wrap: break-word;
     }
 
@@ -1172,12 +1296,27 @@
       </div>
     </div>
 
+    <div id="fs-toast" role="status" aria-live="polite"></div>
+
     <!-- Title Overlay over live 3D Dreadnought -->
     <div id="title-overlay" class="screen-overlay">
       <div class="title-frame">
-        <div id="title-best" class="eyebrow">DREADNOUGHT ASSAULT</div>
+        <div class="eyebrow">ORBITAL HIGHWAY INTERCEPT // 5 SECTORS</div>
         <h1 class="game-title">TITAN DRIFT</h1>
-        <button id="btn-start" class="cta-btn" type="button">LAUNCH SORTIE</button>
+        <p class="title-subtitle">
+          Plasma-drift across neon orbital highways, graze laser hazards to supercharge your Rail Gun, and shatter towering Sector Bosses.
+        </p>
+        <div id="title-best" class="title-best-pill">DREADNOUGHT ASSAULT</div>
+        <div class="title-controls-grid">
+          <div class="title-ctrl-chip"><strong>JOYPAD / WASD</strong><span>4-Way Flight &amp; Lane Weave</span></div>
+          <div class="title-ctrl-chip"><strong>AUTO-AIM + AIM PAD</strong><span>Lock-On Blasters &amp; Wide Spread</span></div>
+          <div class="title-ctrl-chip"><strong>DODGE / SHIFT</strong><span>Plasma Drift &amp; Near-Miss Graze</span></div>
+          <div class="title-ctrl-chip"><strong>RAIL / PULSE · SWIPE LEFT</strong><span>Overdrive Beam · Fullscreen Toggle</span></div>
+        </div>
+        <div class="title-cta-row">
+          <button id="btn-start" class="cta-btn" type="button">LAUNCH SORTIE</button>
+          <button id="btn-title-mute" class="cta-btn secondary" type="button">AUDIO: ON</button>
+        </div>
       </div>
     </div>
 

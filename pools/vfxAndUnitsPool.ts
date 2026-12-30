@@ -726,14 +726,14 @@ export class VfxPool {
       this.dummyObj.position.copy(b.mesh.position);
       this.dummyObj.quaternion.copy(b.mesh.quaternion);
       if (b.isDeflectedLance) {
-        this.dummyObj.scale.set(1.3, 1.3, 1.55);
+        this.dummyObj.scale.set(1.65, 1.55, 1.85);
         this.tmpColor.setHex(0x9cfcff);
       } else if (b.isSpread) {
-        this.dummyObj.scale.set(1.0, 1.0, 1.0);
+        this.dummyObj.scale.set(1.35, 1.25, 1.35);
         this.tmpColor.setHex(spreadHexColor);
       } else {
-        this.dummyObj.scale.set(0.85, 0.85, 0.88);
-        this.tmpColor.setHex(0x00f5ff);
+        this.dummyObj.scale.set(1.35, 1.25, 1.45);
+        this.tmpColor.setHex(0x00f8ff);
       }
       this.dummyObj.updateMatrix();
       this.boltInstancedMesh.setMatrixAt(i, this.dummyObj.matrix);

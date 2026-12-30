@@ -1,6 +1,7 @@
 import { detectDeviceType, loadDeviceLevelPack } from '../levels/deviceLoader';
 import { ArcadeAudio } from './audio';
 import { TitanDriftGame } from './game';
+import { MobileFullscreenController } from './mobileFullscreen';
 import { loadGameAssets } from './models';
 import type { GameStateSnapshot } from './types';
 
@@ -20,6 +21,8 @@ async function boot(): Promise<void> {
   const hudRoot = $('hud-root');
 
   const btnStart = $('btn-start') as HTMLButtonElement;
+  const btnTitleMute = document.getElementById('btn-title-mute') as HTMLButtonElement | null;
+  const fsToastEl = document.getElementById('fs-toast');
   const btnResume = $('btn-resume') as HTMLButtonElement;
   const btnRestart = $('btn-restart') as HTMLButtonElement;
   const btnPause = $('btn-pause') as HTMLButtonElement;
@@ -159,15 +162,10 @@ async function boot(): Promise<void> {
     if (sectorNumber === lastStyledSector) return;
     lastStyledSector = sectorNumber;
     const levelDef = deviceLevelPack.getLevel(Math.max(1, sectorNumber));
-    const cards = levelDef.tuning.flightSuitCards;
     upgradeOverlay.dataset.deviceType = levelDef.deviceType;
     upgradeOverlay.dataset.sector = String(sectorNumber);
-    upgradeOverlay.style.setProperty('--suit-card-font', cards.fontFamily);
-    upgradeOverlay.style.setProperty('--suit-card-eyebrow-size', cards.eyebrowSize);
-    upgradeOverlay.style.setProperty('--suit-card-title-size', cards.titleSize);
-    upgradeOverlay.style.setProperty('--suit-card-tag-size', cards.tagSize);
-    upgradeOverlay.style.setProperty('--suit-card-name-size', cards.nameSize);
-    upgradeOverlay.style.setProperty('--suit-card-desc-size', cards.descSize);
+    // Keep 3-across 63px sans-serif Flight Suit Overclock cards crisp across all sectors & devices
+    upgradeOverlay.style.setProperty('--suit-card-font', 'sans-serif');
   };
   applyFlightSuitCardStyle(1);
 
@@ -514,14 +512,49 @@ async function boot(): Promise<void> {
     },
   };
 
+  // Mobile Fullscreen: auto-enter fullscreen when starting from splash + swipe-left toggles fullscreen on/off
+  let fsToastTimer: number | null = null;
+  const showFsToast = (msg: string): void => {
+    if (!fsToastEl) return;
+    fsToastEl.textContent = msg;
+    fsToastEl.classList.add('visible');
+    if (fsToastTimer !== null) window.clearTimeout(fsToastTimer);
+    fsToastTimer = window.setTimeout(() => {
+      fsToastEl.classList.remove('visible');
+      fsToastTimer = null;
+    }, 1800);
+  };
+
+  const mobileFullscreen = new MobileFullscreenController({
+    deviceType,
+    onResize: () => {
+      game.handleResize();
+      invalidatePadMetrics();
+    },
+    onToast: showFsToast,
+  });
+
   // Ready to play!
   btnStart.disabled = false;
   btnStart.textContent = 'LAUNCH SORTIE';
 
   // --- UI Button Listeners ---
-  btnStart.addEventListener('click', () => game.startGame());
+  btnStart.addEventListener('click', () => {
+    audio.unlock();
+    void mobileFullscreen.enter(false);
+    game.startGame();
+  });
+  btnTitleMute?.addEventListener('click', () => {
+    audio.unlock();
+    const muted = game.toggleMute();
+    btnTitleMute.textContent = muted ? 'AUDIO: OFF' : 'AUDIO: ON';
+  });
   btnResume.addEventListener('click', () => game.resume());
-  btnRestart.addEventListener('click', () => game.startGame());
+  btnRestart.addEventListener('click', () => {
+    audio.unlock();
+    void mobileFullscreen.enter(false);
+    game.startGame();
+  });
   btnPause.addEventListener('click', () => {
     const st = game.getSnapshot().screen;
     if (st === 'playing') game.pause();

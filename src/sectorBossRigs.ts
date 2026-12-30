@@ -241,10 +241,10 @@ export interface HyperionCitadelRig {
 export function buildHyperionCitadelRig(): HyperionCitadelRig {
   const root = new THREE.Group();
 
-  // Outer 22-meter diameter rotating fortress ring (radius 11m = 22m diameter!)
+  // Outer rotating fortress ring elevated cleanly above the highway deck (zero floor clipping!)
   const outerRing = new THREE.Group();
-  outerRing.position.set(0, 8.2, 0);
-  const outerTorus = new THREE.Mesh(new THREE.TorusGeometry(11.0, 1.15, 6, 18), bossObsidianMat);
+  outerRing.position.set(0, 11.4, 0);
+  const outerTorus = new THREE.Mesh(new THREE.TorusGeometry(9.6, 1.05, 6, 18), bossObsidianMat);
   addRimEdges(outerTorus, 0x5ceeff);
   outerRing.add(outerTorus);
 
@@ -252,14 +252,14 @@ export function buildHyperionCitadelRig(): HyperionCitadelRig {
   const outerLocks: THREE.Mesh[] = [];
   for (let i = 0; i < 6; i++) {
     const ang = (i / 6) * Math.PI * 2;
-    const pylon = new THREE.Mesh(new THREE.BoxGeometry(2.4, 2.8, 3.2), bossTitaniumMat);
-    pylon.position.set(Math.cos(ang) * 11.0, Math.sin(ang) * 11.0, 0);
+    const pylon = new THREE.Mesh(new THREE.BoxGeometry(2.2, 2.4, 3.0), bossTitaniumMat);
+    pylon.position.set(Math.cos(ang) * 9.6, Math.sin(ang) * 9.6, 0);
     pylon.rotation.z = ang;
     addRimEdges(pylon, 0x5ceeff);
     outerRing.add(pylon);
     if (i < 3) {
       const lock = new THREE.Mesh(new THREE.OctahedronGeometry(1.15, 0), weakAmberMat.clone());
-      lock.position.set(Math.cos(ang) * 9.5, Math.sin(ang) * 9.5, 1.4);
+      lock.position.set(Math.cos(ang) * 8.4, Math.sin(ang) * 8.4, 1.4);
       outerRing.add(lock);
       outerLocks.push(lock);
     }
@@ -268,16 +268,16 @@ export function buildHyperionCitadelRig(): HyperionCitadelRig {
 
   // Middle counter-rotating fortress ring with 5 shifting blast shutters
   const midRing = new THREE.Group();
-  midRing.position.set(0, 8.2, 0.8);
-  const midTorus = new THREE.Mesh(new THREE.TorusGeometry(6.8, 0.85, 6, 12), bossTitaniumMat);
+  midRing.position.set(0, 11.4, 0.8);
+  const midTorus = new THREE.Mesh(new THREE.TorusGeometry(6.2, 0.8, 6, 12), bossTitaniumMat);
   addRimEdges(midTorus, 0xff1e8e);
   midRing.add(midTorus);
 
   const shutters: THREE.Mesh[] = [];
   for (let i = 0; i < 5; i++) {
     const ang = (i / 5) * Math.PI * 2;
-    const shutter = new THREE.Mesh(new THREE.BoxGeometry(2.3, 1.4, 0.9), bossObsidianMat);
-    shutter.position.set(Math.cos(ang) * 6.8, Math.sin(ang) * 6.8, 1.1);
+    const shutter = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.3, 0.9), bossObsidianMat);
+    shutter.position.set(Math.cos(ang) * 6.2, Math.sin(ang) * 6.2, 1.1);
     shutter.rotation.z = ang;
     addRimEdges(shutter, 0xffaa18);
     midRing.add(shutter);
@@ -287,9 +287,9 @@ export function buildHyperionCitadelRig(): HyperionCitadelRig {
 
   // Central canyon trench flanking walls leading into the glowing orbital cannon core!
   const canyonWalls = new THREE.Group();
-  canyonWalls.position.set(0, 4.6, 2.2);
+  canyonWalls.position.set(0, 6.2, 2.2);
   for (const s of [-1, 1]) {
-    const wall = new THREE.Mesh(new THREE.BoxGeometry(1.8, 6.2, 7.5), bossObsidianMat);
+    const wall = new THREE.Mesh(new THREE.BoxGeometry(1.8, 5.8, 7.2), bossObsidianMat);
     wall.position.set(s * 3.8, 0, 0);
     addRimEdges(wall, 0xff1e8e);
     canyonWalls.add(wall);
@@ -297,7 +297,7 @@ export function buildHyperionCitadelRig(): HyperionCitadelRig {
   root.add(canyonWalls);
 
   const coreMesh = new THREE.Mesh(new THREE.IcosahedronGeometry(2.4, 1), weakAmberMat.clone());
-  coreMesh.position.set(0, 7.4, -0.5);
+  coreMesh.position.set(0, 10.6, -0.5);
   root.add(coreMesh);
 
   return { root, outerRing, midRing, shutters, outerLocks, coreMesh, canyonWalls, rotationHalted: false };

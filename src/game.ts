@@ -996,29 +996,64 @@ export class TitanDriftGame {
     this.altitudeTether.visible = false;
     this.scene.add(this.altitudeTether);
 
-    // 3D Vector Aim Reticle downrange
+    // 3D Vector Aim Reticle downrange (always rendered crisp on top of enemies/hazards!)
     this.aimReticleGroup = new THREE.Group();
+    this.aimReticleGroup.renderOrder = 999;
     this.aimReticleOuter = new THREE.Mesh(
-      new THREE.RingGeometry(0.85, 0.98, 6),
-      new THREE.MeshBasicMaterial({ color: 0x00f5ff, side: THREE.DoubleSide, transparent: true, opacity: 0.85 }),
+      new THREE.RingGeometry(1.08, 1.32, 6),
+      new THREE.MeshBasicMaterial({
+        color: 0x00f5ff,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.96,
+        depthTest: false,
+        depthWrite: false,
+      }),
     );
+    this.aimReticleOuter.renderOrder = 999;
     const innerR = new THREE.Mesh(
-      new THREE.RingGeometry(0.18, 0.26, 4),
-      new THREE.MeshBasicMaterial({ color: 0xffd426, side: THREE.DoubleSide }),
+      new THREE.RingGeometry(0.24, 0.38, 4),
+      new THREE.MeshBasicMaterial({
+        color: 0xffd426,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.98,
+        depthTest: false,
+        depthWrite: false,
+      }),
     );
-    this.aimReticleGroup.add(this.aimReticleOuter, innerR);
+    innerR.renderOrder = 1000;
+    const tickMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.92,
+      depthTest: false,
+      depthWrite: false,
+    });
+    const tickH = new THREE.Mesh(new THREE.PlaneGeometry(2.9, 0.08), tickMat);
+    const tickV = new THREE.Mesh(new THREE.PlaneGeometry(0.08, 2.9), tickMat);
+    tickH.renderOrder = 999;
+    tickV.renderOrder = 999;
+    this.aimReticleGroup.add(this.aimReticleOuter, innerR, tickH, tickV);
     this.aimReticleGroup.position.copy(this.aimWorld);
     this.scene.add(this.aimReticleGroup);
 
-    // Subtle laser sightline from mech to reticle
+    // Crisp laser sightline from flight suit to aim reticle (always visible on mobile & desktop)
     const lineGeo = new THREE.BufferGeometry().setFromPoints([
       new THREE.Vector3(0, 1.1, PLAYER_DEFAULT_Z),
       new THREE.Vector3(0, 1.5, -24),
     ]);
     this.aimLine = new THREE.Line(
       lineGeo,
-      new THREE.LineBasicMaterial({ color: 0x00f0ff, transparent: true, opacity: 0.22 }),
+      new THREE.LineBasicMaterial({
+        color: 0x00f5ff,
+        transparent: true,
+        opacity: 0.42,
+        depthTest: false,
+        depthWrite: false,
+      }),
     );
+    this.aimLine.renderOrder = 998;
     this.scene.add(this.aimLine);
   }
 
@@ -2091,6 +2126,10 @@ export class TitanDriftGame {
       this.aimFineOffset.set(0, 0);
     }
 
+    if (this.isMobileViewport) {
+      this.pointerActive = false;
+    }
+
     if (this.pointerActive && !mouseSpreadActive) {
       this.raycaster.setFromCamera(this.aimNdc, this.camera);
       if (this.raycaster.ray.intersectPlane(this.aimPlane, this.tmpVec3)) {
@@ -2099,12 +2138,12 @@ export class TitanDriftGame {
         this.aimWorld.lerp(this.tmpVec3, 0.42);
       }
     } else {
-      // Smart forward auto-aim lane assist (zero per-frame Vector3 allocations)
+      // Smart forward auto-aim lock across ALL enemy archetypes, bosses, and procedural units!
       let hasBestTarget = false;
       let bestDist = Infinity;
       const searchX = this.playerPos.x + this.aimFineOffset.x * 1.65;
-      const searchY = this.playerPos.y + 1.4 + this.aimFineOffset.y * 0.9;
-      const maxSearchDx = aimPadActive || mouseSpreadActive ? 16.5 : 8.5;
+      const searchY = this.playerPos.y + 1.5 + this.aimFineOffset.y * 0.9;
+      const maxSearchDx = aimPadActive || mouseSpreadActive ? 18.0 : 14.5;
 
       if (this.boss && !this.boss.dying) {
         for (const p of this.boss.ports) {
@@ -2121,30 +2160,48 @@ export class TitanDriftGame {
         }
       }
       if (!hasBestTarget) {
-        for (const e of this.enemies) {
-          if (e.kind === 'missile') continue;
-          const dx = Math.abs(e.group.position.x - searchX);
-          if (dx < maxSearchDx && e.group.position.z < this.playerPos.z - 2) {
-            const dy = Math.abs(e.group.position.y + 1.1 - searchY) * 0.45;
-            const score = dx + dy + Math.abs(e.group.position.z) * 0.12;
-            if (score < bestDist) {
-              bestDist = score;
-              this.tmpVec3.set(e.group.position.x, e.group.position.y + 1.1, e.group.position.z);
-              hasBestTarget = true;
-            }
+        const considerTarget = (tx: number, ty: number, tz: number): void => {
+          if (tz >= this.playerPos.z - 2.5) return;
+          const dx = Math.abs(tx - searchX);
+          if (dx >= maxSearchDx) return;
+          const dy = Math.abs(ty - searchY) * 0.45;
+          const score = dx + dy + Math.abs(tz - this.playerPos.z) * 0.12;
+          if (score < bestDist) {
+            bestDist = score;
+            this.tmpVec3.set(tx, ty, tz);
+            hasBestTarget = true;
           }
+        };
+
+        for (const e of this.enemies) {
+          if (e.kind === 'missile' || !e.active || e.physicsSuspended) continue;
+          considerTarget(e.group.position.x, e.group.position.y + 1.1, e.group.position.z);
+        }
+        if (this.modularEnemies) {
+          for (const m of this.modularEnemies.getActiveTargets()) {
+            considerTarget(m.x, m.y, m.z);
+          }
+        }
+        for (const rs of this.railStriders) {
+          considerTarget(rs.group.position.x, rs.group.position.y, rs.group.position.z);
+        }
+        for (const tk of this.aegisTanks) {
+          considerTarget(tk.group.position.x, tk.group.position.y + 1.35, tk.group.position.z);
+        }
+        for (const ha of this.heliosArtilleries) {
+          considerTarget(ha.group.position.x, ha.group.position.y + 1.55, ha.group.position.z);
         }
       }
 
       if (!hasBestTarget) {
-        this.tmpVec3.set(this.playerPos.x, this.playerPos.y + 1.8, -24);
+        this.tmpVec3.set(this.playerPos.x, this.playerPos.y + 1.9, -22);
       }
       // When locked onto an enemy/port, keep auto-aim strongly magnetized with subtle pad fine-tuning
       const offsetScale = hasBestTarget ? 0.42 : 1.0;
       this.tmpVec3.x = THREE.MathUtils.clamp(this.tmpVec3.x + this.aimFineOffset.x * offsetScale, -15.5, 15.5);
-      this.tmpVec3.y = THREE.MathUtils.clamp(this.tmpVec3.y + this.aimFineOffset.y * offsetScale, 0.5, 11.5);
+      this.tmpVec3.y = THREE.MathUtils.clamp(this.tmpVec3.y + this.aimFineOffset.y * offsetScale, 0.7, 11.5);
 
-      const aimBlend = Math.min(1, dt * (aimPadActive || mouseSpreadActive ? 18 : 13));
+      const aimBlend = Math.min(1, dt * (aimPadActive || mouseSpreadActive ? 18 : 14));
       this.aimWorld.lerp(this.tmpVec3, aimBlend);
     }
 
@@ -2339,6 +2396,18 @@ export class TitanDriftGame {
       const dot = this.spreadToTarget.dot(dir) / dist;
       if (dot > 0.52) {
         coneTargets.push({ x: ex, y: ey, z: ez, enemyId: e.id, score: (1 - dot) * 40 + dist * 0.14 });
+      }
+    }
+    if (this.modularEnemies) {
+      for (const m of this.modularEnemies.getActiveTargets()) {
+        if (m.z >= this.playerPos.z - 0.5) continue;
+        this.spreadToTarget.set(m.x - origin.x, m.y - origin.y, m.z - origin.z);
+        const dist = this.spreadToTarget.length();
+        if (dist < 0.5) continue;
+        const dot = this.spreadToTarget.dot(dir) / dist;
+        if (dot > 0.45) {
+          coneTargets.push({ x: m.x, y: m.y, z: m.z, score: (1 - dot) * 40 + dist * 0.14 });
+        }
       }
     }
 
@@ -3106,10 +3175,14 @@ export class TitanDriftGame {
 
       if (e.kind === 'turret') {
         const forwardZ = THREE.MathUtils.clamp(e.vel.z + e.sepVel.z * 0.55, 6.8, 17.5);
-        e.group.position.z += forwardZ * dt;
+        // Stop turrets cleanly at safe combat distance instead of sliding into the player's face!
+        const maxTurretZ = this.playerPos.z - 12.5;
+        if (e.group.position.z < maxTurretZ) {
+          e.group.position.z = Math.min(maxTurretZ, e.group.position.z + forwardZ * dt);
+        }
         e.group.position.x += e.sepVel.x * dt;
         e.group.position.x = THREE.MathUtils.clamp(e.group.position.x, -DECK_HALF_WIDTH + 1.3, DECK_HALF_WIDTH - 1.3);
-        e.group.position.y = 0;
+        e.group.position.y = 0.22; // Elevated cleanly above highway surface (zero floor clipping!)
 
         // Aim towards player
         const dx = this.playerPos.x - e.group.position.x;
@@ -3118,7 +3191,7 @@ export class TitanDriftGame {
 
         e.fireTimer -= dt;
         if (e.fireTimer <= 0 && e.group.position.z > -48 && e.group.position.z < this.playerPos.z - 7) {
-          this.fireEnemyBolt(e.group.position.clone().add(new THREE.Vector3(0, 1.15, 0)), 18.0, ENEMY_BOLT_TURN_RATE);
+          this.fireEnemyBolt(e.group.position.clone().add(new THREE.Vector3(0, 1.35, 0)), 18.0, ENEMY_BOLT_TURN_RATE);
           e.fireTimer = Math.max(1.2, 2.1 - this.wave * 0.06);
         }
       } else if (e.kind === 'drone') {
@@ -3127,18 +3200,18 @@ export class TitanDriftGame {
         }
         const isVulnerable = (e.vulnerableTimer ?? 0) > 0;
 
-        // Hover & strafe cleanly in calibrated 12m-28m combat band
+        // Hover & strafe cleanly in calibrated 14m-32m combat band (never too close, never clips floor!)
         if (e.group.position.z < e.targetZ) {
           e.group.position.z += Math.min(e.targetZ - e.group.position.z, 15 * dt);
         }
-        e.group.position.z = THREE.MathUtils.clamp(e.group.position.z + e.sepVel.z * 0.65 * dt, -48, -3.5);
+        e.group.position.z = THREE.MathUtils.clamp(e.group.position.z + e.sepVel.z * 0.65 * dt, -48, this.playerPos.z - 13.0);
         const strafeVx = Math.sin(e.age * 1.9 + e.phase) * (isVulnerable ? 2.4 : 6.4);
         e.group.position.x += (strafeVx + e.sepVel.x) * dt;
         e.group.position.x = THREE.MathUtils.clamp(e.group.position.x, -DECK_HALF_WIDTH + 1.5, DECK_HALF_WIDTH - 1.5);
 
-        const targetY = e.baseY + Math.sin(e.age * 3.0 + e.phase) * 0.42;
+        const targetY = Math.max(2.6, e.baseY + 0.5) + Math.sin(e.age * 3.0 + e.phase) * 0.42;
         e.group.position.y = THREE.MathUtils.lerp(e.group.position.y, targetY, Math.min(1, dt * 6));
-        e.group.position.y = THREE.MathUtils.clamp(e.group.position.y + e.sepVel.y * 0.42 * dt, 1.5, 5.2);
+        e.group.position.y = THREE.MathUtils.clamp(e.group.position.y + e.sepVel.y * 0.42 * dt, 2.4, 5.6);
 
         // Dynamic scale boost as gunships approach
         const distToCam = Math.max(8, this.camera.position.z - e.group.position.z);
@@ -3646,13 +3719,12 @@ export class TitanDriftGame {
         this.audio.setBossIntensity(false);
         this.audio.playWaveClear();
 
-        // Prompt h: Immediately deploy 3 floating 3D holographic Overclock Cards directly over the 3 highway lanes
-        // so the player literally drifts into the lane of the upgrade they want without opening a menu or breaking flow!
+        // Pause gameplay cleanly and display the 3 Overclock upgrade cards 3-across in crisp sans-serif!
         this.hologramPool.releaseActive();
+        this.floatingOverclockCards?.clear();
         this.sectorBannerTimer = 0;
-        const choices = pickUpgradeChoices(this.activeUpgrades, 3);
-        this.pendingUpgrades = choices;
-        this.floatingOverclockCards?.deploy(choices);
+        this.pendingUpgrades = pickUpgradeChoices(this.activeUpgrades, 3);
+        this.screen = 'upgrade';
         this.audio.playOverclockCardDeploy();
         this.emitState();
       }
@@ -3716,9 +3788,9 @@ export class TitanDriftGame {
       const activeInnerNode = Math.floor(this.elapsed * 1.8) % 10 + 1;
       for (let si = 0; si < lev.segments.length; si++) {
         const phase = t - si * 0.38;
-        const sx = Math.sin(phase) * 9.8;
-        const sy = 4.2 + Math.cos(phase * 1.5) * 2.8 + (si * 0.14);
-        const sz = 4.0 - si * 2.55; // 30-meter-long serpent spanning z = +4 to -26
+        const sx = Math.sin(phase) * 9.5;
+        const sy = 5.4 + Math.cos(phase * 1.5) * 2.2 + si * 0.14; // Keeps every segment >= 3.2m clear above floor!
+        const sz = -2.0 - si * 2.5; // 30m serpent kept safely ahead of player!
         const seg = lev.segments[si];
         seg.position.set(sx, sy, sz);
         seg.rotation.z = -Math.cos(phase) * 0.45;
@@ -4713,12 +4785,12 @@ export class TitanDriftGame {
   }
 
   private updateProceduralUnits(dt: number): void {
-    // 1. Rail-Strider-Skimmers latched flush to guardrails at ±70°
+    // 1. Rail-Strider-Skimmers latched flush to guardrails at ±70° (high clearance above floor, never too close)
     for (let i = this.railStriders.length - 1; i >= 0; i--) {
       const rs = this.railStriders[i];
-      const targetZ = this.playerPos.z - 13.5;
+      const targetZ = this.playerPos.z - 16.5;
       rs.z = THREE.MathUtils.lerp(rs.z, targetZ, Math.min(1, dt * 1.9));
-      rs.group.position.set(rs.side * 12.2, 1.65 + Math.sin(this.elapsed * 5 + i) * 0.12, rs.z);
+      rs.group.position.set(rs.side * 12.2, 2.55 + Math.sin(this.elapsed * 5 + i) * 0.12, rs.z);
       for (let li = 0; li < rs.legs.length; li++) {
         rs.legs[li].rotation.x = Math.sin(this.elapsed * 18 + li * Math.PI * 0.5) * 0.25;
       }
@@ -4749,7 +4821,7 @@ export class TitanDriftGame {
         if (tk.laneX < -7.2) tk.lateralDir = 1;
         tk.group.position.x = tk.laneX;
       }
-      tk.group.position.y = 0.0; // Always sits flush on the deck!
+      tk.group.position.y = 0.18; // Elevated cleanly above highway deck (zero tread floor clipping!)
       const dx = this.playerPos.x - tk.group.position.x;
       const dz = this.playerPos.z - tk.group.position.z;
       tk.turretPivot.rotation.y = THREE.MathUtils.clamp(Math.atan2(dx, Math.max(2, dz)), -0.75, 0.75);
@@ -4772,7 +4844,7 @@ export class TitanDriftGame {
       if (ha.z < -21.0) {
         ha.z = Math.min(-21.0, ha.z + deckScroll * dt);
       }
-      ha.group.position.set(ha.x, 0.0, ha.z); // Stationary artillery pedestal bolted strictly at y = 0.0!
+      ha.group.position.set(ha.x, 0.18, ha.z); // Pedestal elevated cleanly above highway deck (zero floor clipping!)
       const dx = this.playerPos.x - ha.x;
       const dz = this.playerPos.z - ha.z;
       ha.turretPivot.rotation.y = THREE.MathUtils.clamp(Math.atan2(dx, Math.max(2, dz)), -0.85, 0.85);

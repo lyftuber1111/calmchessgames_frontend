@@ -211,29 +211,29 @@ export class ModularEnemyManager {
     const hpScale = 1 + (sector - 1) * 0.22;
     if (archetype === 'vanguard_rusher') {
       slot.hp = Math.round(5 * hpScale);
-      slot.targetZ = -1.0;
-      slot.rig.group.position.set(lane, 1.45, zStart);
+      slot.targetZ = -6.5;
+      slot.rig.group.position.set(lane, 2.35, zStart);
       slot.rig.group.scale.setScalar(0.75);
     } else if (archetype === 'aegis_bastion') {
       slot.hp = Math.round(10 * hpScale);
-      slot.targetZ = -19.5;
-      slot.rig.group.position.set(lane, 2.25, zStart);
+      slot.targetZ = -21.5;
+      slot.rig.group.position.set(lane, 3.45, zStart);
       slot.rig.group.scale.setScalar(1.0);
     } else if (archetype === 'prism_splitter') {
       slot.hp = Math.round(4 * hpScale);
-      slot.targetZ = -16.5;
-      slot.rig.group.position.set(lane, 2.3, zStart);
+      slot.targetZ = -18.5;
+      slot.rig.group.position.set(lane, 3.1, zStart);
       slot.rig.group.scale.setScalar(1.0);
     } else if (archetype === 'siphon_wraith') {
       slot.hp = Math.round(6 * hpScale);
-      slot.targetZ = -18.0;
-      slot.rig.group.position.set(lane, 2.1, zStart);
+      slot.targetZ = -20.0;
+      slot.rig.group.position.set(lane, 3.0, zStart);
       slot.rig.group.scale.setScalar(1.0);
     } else {
-      // artillery_mortar_cruiser flies 5m above the highway!
+      // artillery_mortar_cruiser flies high above the highway (zero floor clipping!)
       slot.hp = Math.round(9 * hpScale);
-      slot.targetZ = -24.0;
-      slot.rig.group.position.set(lane, 5.0, zStart);
+      slot.targetZ = -25.0;
+      slot.rig.group.position.set(lane, 5.6, zStart);
       slot.rig.group.scale.setScalar(1.0);
     }
     slot.maxHp = slot.hp;
@@ -478,24 +478,26 @@ export class ModularEnemyManager {
       }
 
       if (u.archetype === 'vanguard_rusher') {
-        const rushStopZ = playerPos.z - 1.0;
-        const retreatStopZ = playerPos.z - 2.0;
+        // Safe close-quarters clearance: stops cleanly 6.8m ahead (never overlaps player craft or clips floor!)
+        const rushStopZ = playerPos.z - 6.8;
+        const retreatStopZ = playerPos.z - 10.5;
 
         if (u.rusherStage === 'rush') {
           u.invulnerable = true;
-          g.position.z = Math.min(rushStopZ, g.position.z + 34.0 * dt);
+          g.position.z = Math.min(rushStopZ, g.position.z + 30.0 * dt);
           g.position.x = THREE.MathUtils.lerp(g.position.x, u.laneX, Math.min(1, dt * 6));
-          g.position.y = THREE.MathUtils.lerp(g.position.y, 1.35, Math.min(1, dt * 6));
+          g.position.y = THREE.MathUtils.lerp(g.position.y, 2.25, Math.min(1, dt * 6));
           const progress = THREE.MathUtils.clamp((g.position.z + 44) / (rushStopZ + 44), 0, 1);
-          g.scale.setScalar(THREE.MathUtils.lerp(0.75, 1.22, progress));
+          g.scale.setScalar(THREE.MathUtils.lerp(0.75, 1.05, progress));
           g.rotation.x = THREE.MathUtils.lerp(g.rotation.x, THREE.MathUtils.degToRad(10), Math.min(1, dt * 10));
           if (g.position.z >= rushStopZ - 0.12) {
             u.rusherStage = 'hover';
-            u.rusherTimer = 1.0; // Exact 1.0-second invulnerable hover at 1.0m
+            u.rusherTimer = 1.0; // Exact 1.0-second invulnerable hover
           }
         } else if (u.rusherStage === 'hover') {
           u.invulnerable = true;
           g.position.z = rushStopZ;
+          g.position.y = 2.25;
           g.rotation.x = THREE.MathUtils.degToRad(10);
           u.rusherTimer -= dt;
           if (u.rusherTimer <= 0) {
@@ -504,29 +506,37 @@ export class ModularEnemyManager {
           }
         } else if (u.rusherStage === 'retreat') {
           u.invulnerable = false;
-          g.position.z = Math.max(retreatStopZ, g.position.z - 6.5 * dt);
-          g.position.y = THREE.MathUtils.lerp(g.position.y, 1.95, Math.min(1, dt * 8));
+          g.position.z = Math.max(retreatStopZ, g.position.z - 8.0 * dt);
+          g.position.y = THREE.MathUtils.lerp(g.position.y, 2.85, Math.min(1, dt * 8));
           g.rotation.x = THREE.MathUtils.lerp(g.rotation.x, THREE.MathUtils.degToRad(-18), Math.min(1, dt * 10));
           if (g.position.z <= retreatStopZ + 0.08) {
             u.rusherStage = 'vulnerable';
             u.rusherTimer = 3.2;
           }
         } else {
-          // Exposed bright amber-gold underside core (-18° backward tilt)
+          // Exposed bright amber-gold underside core (-18° backward tilt, high above floor)
           u.invulnerable = false;
           g.position.z = retreatStopZ;
+          g.position.y = 2.85;
           g.rotation.x = THREE.MathUtils.degToRad(-18);
           u.rig.coreMesh.scale.setScalar(1.15 + 0.25 * Math.sin(elapsed * 22));
           u.rusherTimer -= dt;
           if (u.rusherTimer <= 0) {
-            // Retreat past camera and recycle
-            g.position.z += 28 * dt;
+            // Peel away smoothly upward and recycle (never flies through player face)
+            g.position.y += 14 * dt;
+            g.position.z -= 18 * dt;
+            if (g.position.y > 14) {
+              this.parkUnit(u);
+              continue;
+            }
           }
         }
       } else if (u.archetype === 'aegis_bastion') {
         if (g.position.z < u.targetZ) g.position.z = Math.min(u.targetZ, g.position.z + 16 * dt);
+        g.position.z = Math.min(g.position.z, playerPos.z - 15.0);
         g.position.x = THREE.MathUtils.clamp(u.laneX + Math.sin(u.age * 1.1 + u.phase) * 3.2, -7.8, 7.8);
-        g.position.y = 2.25 + Math.sin(u.age * 2.2 + u.phase) * 0.3;
+        // 2.05m rotating shield wings need y >= 3.45m so bottom wing tip stays >1.2m clear of floor!
+        g.position.y = 3.55 + Math.sin(u.age * 2.2 + u.phase) * 0.28;
         u.shieldAngle += dt * 1.75;
         if (u.rig.shieldPivot) {
           u.rig.shieldPivot.rotation.z = u.shieldAngle;
@@ -538,8 +548,9 @@ export class ModularEnemyManager {
         }
       } else if (u.archetype === 'prism_splitter') {
         if (g.position.z < u.targetZ) g.position.z = Math.min(u.targetZ, g.position.z + 18 * dt);
+        g.position.z = Math.min(g.position.z, playerPos.z - 13.5);
         g.position.x = THREE.MathUtils.clamp(u.laneX + Math.cos(u.age * 1.6 + u.phase) * 3.8, -8.0, 8.0);
-        g.position.y = 2.2 + Math.sin(u.age * 2.8 + u.phase) * 0.45;
+        g.position.y = 3.1 + Math.sin(u.age * 2.8 + u.phase) * 0.4;
         g.rotation.y += dt * 1.4;
         g.rotation.x = Math.sin(u.age * 1.8) * 0.25;
         u.rig.coreMesh.scale.setScalar(0.95 + 0.22 * Math.sin(elapsed * 14));
@@ -550,7 +561,8 @@ export class ModularEnemyManager {
         }
       } else if (u.archetype === 'siphon_wraith') {
         if (g.position.z < u.targetZ) g.position.z = Math.min(u.targetZ, g.position.z + 20 * dt);
-        g.position.y = 2.1 + Math.sin(u.age * 3.2 + u.phase) * 0.32;
+        g.position.z = Math.min(g.position.z, playerPos.z - 14.5);
+        g.position.y = 3.0 + Math.sin(u.age * 3.2 + u.phase) * 0.3;
 
         // Phase-blink between lanes with 0.35s wireframe cyan ghost at destination before turning solid
         if (u.blinkGhostTimer > 0) {

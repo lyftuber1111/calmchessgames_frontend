@@ -81,7 +81,20 @@ interface HexBreachSlot {
   followZSpeed: number;
 }
 
+interface HexShardSlot {
+  active: boolean;
+  pos: THREE.Vector3;
+  vel: THREE.Vector3;
+  rot: THREE.Euler;
+  rotVel: THREE.Vector3;
+  life: number;
+  maxLife: number;
+  scale: number;
+}
+
 const SPARK_POOL_CAPACITY = 144;
+const HEX_SHARD_CAPACITY = 96;
+const BOLT_INSTANCE_CAPACITY = 128;
 const SHOCK_POOL_CAPACITY = 12;
 const HEX_RING_POOL_CAPACITY = 24;
 const DODGE_GHOST_CAPACITY = 10;
@@ -101,6 +114,16 @@ export class VfxPool {
   private readonly sparkSlots: SparkSlot[] = [];
   private sparkCursor = 0;
   private sparkActiveCount = 0;
+
+  // Prompt c: Hexagonal Visual-Effect Explosion Shards (batched THREE.InstancedMesh -> 1 draw call!)
+  private readonly hexShardMesh: THREE.InstancedMesh;
+  private readonly hexShardSlots: HexShardSlot[] = [];
+  private hexShardCursor = 0;
+  private hexShardActiveCount = 0;
+
+  // Prompt c: Batched THREE.InstancedMesh for Player Projectile Bolts (1 draw call for up to 128 bolts!)
+  private readonly boltInstancedMesh: THREE.InstancedMesh;
+  private boltInstancePrevCount = 0;
 
   private readonly shockSlots: ShockSlot[] = [];
   private readonly hexRingSlots: HexRingSlot[] = [];
@@ -174,6 +197,55 @@ export class VfxPool {
     if (this.sparkMesh.instanceColor) this.sparkMesh.instanceColor.needsUpdate = true;
     this.sparkMesh.visible = false;
     scene.add(this.sparkMesh);
+
+    // 1b. Instanced Hexagonal VFX Explosion Shards Pool (1 draw call for all 96 hex shards!)
+    const hexShardGeo = new THREE.CylinderGeometry(0.32, 0.32, 0.08, 6);
+    const hexShardMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.9,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.hexShardMesh = new THREE.InstancedMesh(hexShardGeo, hexShardMat, HEX_SHARD_CAPACITY);
+    this.hexShardMesh.frustumCulled = false;
+    this.hexShardMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    for (let i = 0; i < HEX_SHARD_CAPACITY; i++) {
+      this.hexShardMesh.setMatrixAt(i, this.dummyObj.matrix);
+      this.hexShardMesh.setColorAt(i, this.tmpColor.setHex(0x00f5ff));
+      this.hexShardSlots.push({
+        active: false,
+        pos: new THREE.Vector3(0, POOL_PARK_Y, 0),
+        vel: new THREE.Vector3(),
+        rot: new THREE.Euler(),
+        rotVel: new THREE.Vector3(),
+        life: 0,
+        maxLife: 0.55,
+        scale: 1.0,
+      });
+    }
+    this.hexShardMesh.instanceMatrix.needsUpdate = true;
+    if (this.hexShardMesh.instanceColor) this.hexShardMesh.instanceColor.needsUpdate = true;
+    this.hexShardMesh.visible = false;
+    scene.add(this.hexShardMesh);
+
+    // 1c. Batched THREE.InstancedMesh for repeating Projectile Bolts (1 draw call!)
+    const instBoltGeo = new THREE.BoxGeometry(0.22, 0.18, 1.85);
+    const instBoltMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      toneMapped: false,
+    });
+    this.boltInstancedMesh = new THREE.InstancedMesh(instBoltGeo, instBoltMat, BOLT_INSTANCE_CAPACITY);
+    this.boltInstancedMesh.frustumCulled = false;
+    this.boltInstancedMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    for (let i = 0; i < BOLT_INSTANCE_CAPACITY; i++) {
+      this.boltInstancedMesh.setMatrixAt(i, this.dummyObj.matrix);
+      this.boltInstancedMesh.setColorAt(i, this.tmpColor.setHex(0x00f5ff));
+    }
+    this.boltInstancedMesh.instanceMatrix.needsUpdate = true;
+    if (this.boltInstancedMesh.instanceColor) this.boltInstancedMesh.instanceColor.needsUpdate = true;
+    this.boltInstancedMesh.visible = false;
+    scene.add(this.boltInstancedMesh);
 
     // 2. Explosion Shockwave Pool
     this.sharedShockGeo = new THREE.SphereGeometry(1, 14, 10);
@@ -528,6 +600,20 @@ export class VfxPool {
   }
 
   public spawnExplosion(x: number, y: number, z: number, colorHex: number, radius: number): void {
+    if (this.hexShardActiveCount > 0) {
+      this.dummyObj.position.set(0, POOL_PARK_Y, 0);
+      this.dummyObj.scale.set(0, 0, 0);
+      this.dummyObj.updateMatrix();
+      for (let i = 0; i < HEX_SHARD_CAPACITY; i++) {
+        this.hexShardSlots[i].active = false;
+        this.hexShardSlots[i].pos.set(0, POOL_PARK_Y, 0);
+        this.hexShardMesh.setMatrixAt(i, this.dummyObj.matrix);
+      }
+      this.hexShardMesh.instanceMatrix.needsUpdate = true;
+      this.hexShardActiveCount = 0;
+      this.hexShardMesh.visible = false;
+    }
+    this.syncInstancedBolts([], 0x00f5ff);
     for (const s of this.shockSlots) {
       if (!s.active) {
         s.active = true;
@@ -563,6 +649,77 @@ export class VfxPool {
       r.mesh.visible = true;
       spawned++;
       if (spawned >= 2) break;
+    }
+
+    // Spawn 6 tumbling hexagonal explosion shards into the single InstancedMesh draw call
+    for (let k = 0; k < 6; k++) {
+      let idx = -1;
+      for (let n = 0; n < HEX_SHARD_CAPACITY; n++) {
+        const cand = (this.hexShardCursor + n) % HEX_SHARD_CAPACITY;
+        if (!this.hexShardSlots[cand].active) {
+          idx = cand;
+          this.hexShardCursor = (cand + 1) % HEX_SHARD_CAPACITY;
+          break;
+        }
+      }
+      if (idx < 0) break;
+      const sh = this.hexShardSlots[idx];
+      sh.active = true;
+      sh.pos.set(x, y, z);
+      const ang = (k / 6) * Math.PI * 2 + Math.random() * 0.4;
+      const spd = 6.5 + Math.random() * 7.5;
+      sh.vel.set(Math.cos(ang) * spd, 2.5 + Math.random() * 5.0, Math.sin(ang) * spd);
+      sh.rot.set(Math.random() * Math.PI, Math.random() * Math.PI, Math.random() * Math.PI);
+      sh.rotVel.set(5 + Math.random() * 6, 4 + Math.random() * 6, 5 + Math.random() * 6);
+      sh.life = 0.52;
+      sh.maxLife = 0.52;
+      sh.scale = 0.85 + Math.random() * 0.55;
+      this.tmpColor.setHex(k % 2 === 0 ? colorHex : 0x00f5ff);
+      this.hexShardMesh.setColorAt(idx, this.tmpColor);
+      if (this.hexShardMesh.instanceColor) this.hexShardMesh.instanceColor.needsUpdate = true;
+      this.hexShardActiveCount++;
+      this.hexShardMesh.visible = true;
+    }
+  }
+
+  public syncInstancedBolts(
+    bolts: ReadonlyArray<{ mesh: THREE.Mesh; isSpread?: boolean; isDeflectedLance?: boolean }>,
+    spreadHexColor: number,
+  ): void {
+    const count = Math.min(bolts.length, BOLT_INSTANCE_CAPACITY);
+    for (let i = 0; i < count; i++) {
+      const b = bolts[i];
+      b.mesh.visible = false; // Rendered inside this single batched InstancedMesh instead of per-bolt draw calls!
+      this.dummyObj.position.copy(b.mesh.position);
+      this.dummyObj.quaternion.copy(b.mesh.quaternion);
+      if (b.isDeflectedLance) {
+        this.dummyObj.scale.set(1.3, 1.3, 1.55);
+        this.tmpColor.setHex(0x9cfcff);
+      } else if (b.isSpread) {
+        this.dummyObj.scale.set(1.0, 1.0, 1.0);
+        this.tmpColor.setHex(spreadHexColor);
+      } else {
+        this.dummyObj.scale.set(0.85, 0.85, 0.88);
+        this.tmpColor.setHex(0x00f5ff);
+      }
+      this.dummyObj.updateMatrix();
+      this.boltInstancedMesh.setMatrixAt(i, this.dummyObj.matrix);
+      this.boltInstancedMesh.setColorAt(i, this.tmpColor);
+    }
+    // Park unused slots at y = -10000 with zero scale
+    if (this.boltInstancePrevCount > count) {
+      this.dummyObj.position.set(0, POOL_PARK_Y, 0);
+      this.dummyObj.scale.set(0, 0, 0);
+      this.dummyObj.updateMatrix();
+      for (let i = count; i < this.boltInstancePrevCount; i++) {
+        this.boltInstancedMesh.setMatrixAt(i, this.dummyObj.matrix);
+      }
+    }
+    this.boltInstancePrevCount = count;
+    this.boltInstancedMesh.visible = count > 0;
+    if (count > 0 || this.boltInstancePrevCount > 0) {
+      this.boltInstancedMesh.instanceMatrix.needsUpdate = true;
+      if (this.boltInstancedMesh.instanceColor) this.boltInstancedMesh.instanceColor.needsUpdate = true;
     }
   }
 
@@ -767,7 +924,57 @@ export class VfxPool {
       }
     }
 
+    // 1b. Update Instanced Hexagonal VFX Explosion Shards
+    if (this.hexShardActiveCount > 0) {
+      let remShards = 0;
+      for (let i = 0; i < HEX_SHARD_CAPACITY; i++) {
+        const sh = this.hexShardSlots[i];
+        if (!sh.active) continue;
+        sh.life -= dt;
+        if (sh.life <= 0) {
+          sh.active = false;
+          sh.pos.set(0, POOL_PARK_Y, 0);
+          this.dummyObj.position.set(0, POOL_PARK_Y, 0);
+          this.dummyObj.scale.set(0, 0, 0);
+          this.dummyObj.updateMatrix();
+          this.hexShardMesh.setMatrixAt(i, this.dummyObj.matrix);
+          continue;
+        }
+        remShards++;
+        const ratio = sh.life / sh.maxLife;
+        sh.vel.y -= 11.5 * dt;
+        sh.pos.addScaledVector(sh.vel, dt);
+        sh.rot.x += sh.rotVel.x * dt;
+        sh.rot.y += sh.rotVel.y * dt;
+        sh.rot.z += sh.rotVel.z * dt;
+        this.dummyObj.position.copy(sh.pos);
+        this.dummyObj.rotation.copy(sh.rot);
+        this.dummyObj.scale.setScalar(sh.scale * ratio);
+        this.dummyObj.updateMatrix();
+        this.hexShardMesh.setMatrixAt(i, this.dummyObj.matrix);
+      }
+      this.hexShardActiveCount = remShards;
+      this.hexShardMesh.instanceMatrix.needsUpdate = true;
+      if (remShards === 0) {
+        this.hexShardMesh.visible = false;
+      }
+    }
+
     // 2. Shockwaves
+    if (this.hexShardActiveCount > 0) {
+      this.dummyObj.position.set(0, POOL_PARK_Y, 0);
+      this.dummyObj.scale.set(0, 0, 0);
+      this.dummyObj.updateMatrix();
+      for (let i = 0; i < HEX_SHARD_CAPACITY; i++) {
+        this.hexShardSlots[i].active = false;
+        this.hexShardSlots[i].pos.set(0, POOL_PARK_Y, 0);
+        this.hexShardMesh.setMatrixAt(i, this.dummyObj.matrix);
+      }
+      this.hexShardMesh.instanceMatrix.needsUpdate = true;
+      this.hexShardActiveCount = 0;
+      this.hexShardMesh.visible = false;
+    }
+    this.syncInstancedBolts([], 0x00f5ff);
     for (const s of this.shockSlots) {
       if (!s.active) continue;
       s.life -= dt;
@@ -876,6 +1083,20 @@ export class VfxPool {
       this.sparkActiveCount = 0;
       this.sparkMesh.visible = false;
     }
+    if (this.hexShardActiveCount > 0) {
+      this.dummyObj.position.set(0, POOL_PARK_Y, 0);
+      this.dummyObj.scale.set(0, 0, 0);
+      this.dummyObj.updateMatrix();
+      for (let i = 0; i < HEX_SHARD_CAPACITY; i++) {
+        this.hexShardSlots[i].active = false;
+        this.hexShardSlots[i].pos.set(0, POOL_PARK_Y, 0);
+        this.hexShardMesh.setMatrixAt(i, this.dummyObj.matrix);
+      }
+      this.hexShardMesh.instanceMatrix.needsUpdate = true;
+      this.hexShardActiveCount = 0;
+      this.hexShardMesh.visible = false;
+    }
+    this.syncInstancedBolts([], 0x00f5ff);
     for (const s of this.shockSlots) {
       s.active = false;
       s.mesh.visible = false;

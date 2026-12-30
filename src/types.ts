@@ -259,6 +259,7 @@ export interface GameHandle {
   setTouchAimOffset(nx: number, ny: number, active: boolean): void;
   getTelemetry(): TelemetrySnapshot;
   getPoolStats(): LevelPoolStats;
+  getDrawCalls?(): number;
   getHologramPoolStats(): HologramPoolStats;
   getDeviceType(): DeviceType;
 }

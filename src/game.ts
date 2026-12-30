@@ -8,6 +8,7 @@ import type { DeviceLevelDefinition, DeviceLevelPack } from '../levels/levelType
 import {
   createHologramPoolForDevice,
   createLevelPoolForDevice,
+  EnvironmentPools,
   HologramAnimationPool,
   LevelPoolBundle,
   ProceduralUnitPool,
@@ -195,6 +196,7 @@ export class TitanDriftGame {
   private deviceLevelPack: DeviceLevelPack;
   private activeLevelDef: DeviceLevelDefinition;
   private levelPools!: LevelPoolBundle;
+  private environmentPools!: EnvironmentPools;
   private vfxPool!: VfxPool;
   private unitPool!: ProceduralUnitPool;
 
@@ -507,25 +509,17 @@ export class TitanDriftGame {
     }
     this.levelPools.setActiveSector(levelDef.levelName, levelDef.poolFile);
 
-    // Pull environment props from the device's environment pool
+    // Pull lightweight trackside props from device pool (skyline spires & lane dividers are batched in EnvironmentPools InstancedMesh -> strictly <80 draw calls!)
     const envCfg = levelDef.images.proceduralEnvironment;
-    for (let i = 0; i < envCfg.flankCount; i++) {
+    const flankCap = Math.min(envCfg.flankCount, 5);
+    for (let i = 0; i < flankCap; i++) {
       const prop = this.levelPools.flankPropPool.acquire();
-      prop.group.position.set(0, 0, 14 - i * 14);
+      prop.group.position.set(0, 0, 14 - i * 24);
       this.flankProps.push(prop);
     }
 
-    for (let i = 0; i < envCfg.towerCount; i++) {
-      const z = 10 - i * 19;
-      for (const side of [-1, 1]) {
-        const tower = this.levelPools.towerPropPool.acquire();
-        const xDist = 30 + ((i * 5 + (side > 0 ? 2 : 0)) % 4) * 5.5;
-        tower.group.position.set(side * xDist, 0, z);
-        this.midgroundTowers.push(tower);
-      }
-    }
-
-    for (let i = 0; i < envCfg.bargeCount; i++) {
+    const bargeCap = Math.min(envCfg.bargeCount, 2);
+    for (let i = 0; i < bargeCap; i++) {
       const barge = this.levelPools.bargePropPool.acquire();
       const side = i % 2 === 0 ? -1 : 1;
       barge.group.position.set(side * (23 + i * 3.5), 11 + i * 3.2, -25 - i * 32);
@@ -814,6 +808,9 @@ export class TitanDriftGame {
     });
     this.ionStreaks = new THREE.LineSegments(streakGeo, streakMat);
     this.scene.add(this.ionStreaks);
+    // Pre-build separate EnvironmentPools (curved road sections, overhead arches, hazard emitters,
+    // plus THREE.InstancedMesh skyline spires & highway lane dividers keeping draw calls < 80)
+    this.environmentPools = new EnvironmentPools(this.scene, pbr, this.sectorAccentMats);
   }
 
   private buildPlayer(): void {
@@ -1575,13 +1572,17 @@ export class TitanDriftGame {
       this.deckRoughTex.offset.y = this.deckColorTex.offset.y;
       this.hexCircuitTex.offset.y = this.deckColorTex.offset.y;
 
-      // Layer 1: Foreground trackside pylons & energy arches (park at y=-10000 when out of FOV, pull replacement from pool)
-      const flankSpan = this.flankProps.length * 14;
+      // Prompt c: Separate EnvironmentPools update with strict >4m behind-camera frustum culling
+      const camCullZ = this.camera.position.z + 4.0;
+      this.environmentPools.update(dt, scrollSpeed, this.camera.position.z);
+
+      // Layer 1: Foreground trackside pylons & energy arches (recycle >4m behind camera to y=-10000)
+      const flankSpan = Math.max(1, this.flankProps.length) * 24;
       for (let i = 0; i < this.flankProps.length; i++) {
         const prop = this.flankProps[i];
         if (!prop.active || prop.physicsSuspended) continue;
         prop.group.position.z += scrollSpeed * dt;
-        if (prop.group.position.z > 24) {
+        if (prop.group.position.z > camCullZ) {
           const nextZ = prop.group.position.z - flankSpan;
           this.levelPools.flankPropPool.release(prop);
           const fresh = this.levelPools.flankPropPool.acquire();
@@ -1590,27 +1591,12 @@ export class TitanDriftGame {
         }
       }
 
-      // Layer 2: Midground arcology towers (0.48x parallax) & slow cargo barges
-      const towerPairSpan = Math.max(1, Math.floor(this.midgroundTowers.length / 2)) * 19;
-      for (let i = 0; i < this.midgroundTowers.length; i++) {
-        const tower = this.midgroundTowers[i];
-        if (!tower.active || tower.physicsSuspended) continue;
-        tower.group.position.z += scrollSpeed * 0.48 * dt;
-        if (tower.group.position.z > 26) {
-          const nextX = tower.group.position.x;
-          const nextZ = tower.group.position.z - towerPairSpan;
-          this.levelPools.towerPropPool.release(tower);
-          const fresh = this.levelPools.towerPropPool.acquire();
-          fresh.group.position.set(nextX, 0, nextZ);
-          this.midgroundTowers[i] = fresh;
-        }
-      }
       for (let i = 0; i < this.cargoBarges.length; i++) {
         const barge = this.cargoBarges[i];
         if (!barge.active || barge.physicsSuspended) continue;
         barge.group.position.z += scrollSpeed * (0.22 + (i % 2) * 0.08) * dt;
         barge.group.position.y += Math.sin(this.elapsed * 0.8 + i) * dt * 0.25;
-        if (barge.group.position.z > 24) {
+        if (barge.group.position.z > camCullZ) {
           const nextX = barge.group.position.x;
           const nextY = 11 + i * 3.2;
           this.levelPools.bargePropPool.release(barge);
@@ -3288,8 +3274,8 @@ export class TitanDriftGame {
         }
       }
 
-      // Cull behind camera -> park in character pool at y = -10000 with physics suspended
-      if (e.group.position.z > 18) {
+      // Cull > 4 meters behind camera -> park in character pool at y = -10000 with physics/AI paused
+      if (e.group.position.z > this.camera.position.z + 4.0) {
         this.levelPools.releaseEnemy(e);
         this.enemies.splice(i, 1);
       }
@@ -3813,11 +3799,13 @@ export class TitanDriftGame {
         }
       }
 
-      if (hit || b.life <= 0 || b.mesh.position.z < -120 || b.mesh.position.z > 24) {
+      if (hit || b.life <= 0 || b.mesh.position.z < -120 || b.mesh.position.z > this.camera.position.z + 4.0) {
         this.levelPools.releasePlayerBolt(b);
         this.playerBolts.splice(i, 1);
       }
     }
+    // Prompt c: Batch all active player projectile bolts into ONE THREE.InstancedMesh draw call!
+    this.vfxPool.syncInstancedBolts(this.playerBolts, this.getSpreadHeatColorHex(this.spreadHeat));
 
     // Enemy homing seeker bolts
     const playerTarget = this.tmpVec.set(this.playerPos.x, this.playerPos.y + 1.0, this.playerPos.z);
@@ -3900,7 +3888,7 @@ export class TitanDriftGame {
         this.tryTriggerNearMissGraze(b, b.group.position.x, b.group.position.y, b.group.position.z);
       }
 
-      if (b.life <= 0 || b.group.position.z > 20) {
+      if (b.life <= 0 || b.group.position.z > this.camera.position.z + 4.0) {
         this.levelPools.enemyBoltPool.release(b);
         this.enemyBolts.splice(i, 1);
       }
@@ -4399,7 +4387,19 @@ export class TitanDriftGame {
   }
 
   public getPoolStats(): LevelPoolStats {
-    return this.levelPools.getStats();
+    const base = this.levelPools.getStats();
+    if (this.environmentPools) {
+      const ep = this.environmentPools.getStats();
+      base.environment.total += ep.total;
+      base.environment.active += ep.active;
+      base.environment.parked += ep.parked;
+      base.environment.parkedAtYMinus10000 += ep.parkedAtYMinus10000;
+    }
+    return base;
+  }
+
+  public getDrawCalls(): number {
+    return this.renderer.info.render.calls;
   }
 
   public getHologramPoolStats(): HologramPoolStats {

@@ -23,6 +23,12 @@ import { createPool_sector5_ar } from './pool_sector5_ar';
 
 export { LevelPoolBundle, ObjectPool, POOL_PARK_Y } from './poolCore';
 export {
+  EnvironmentPools,
+  type PooledHazardEmitter,
+  type PooledOverheadArch,
+  type PooledRoadSection,
+} from './environmentPools';
+export {
   createHologramPoolConfig,
   createHologramPoolForDevice,
   DEFAULT_SECTOR_HOLOGRAM_LABELS,

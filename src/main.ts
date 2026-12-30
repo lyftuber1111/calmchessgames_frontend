@@ -494,6 +494,9 @@ async function boot(): Promise<void> {
     getPoolStats() {
       return game.getPoolStats();
     },
+    getDrawCalls() {
+      return game.getDrawCalls();
+    },
     getHologramPoolStats() {
       return game.getHologramPoolStats();
     },

@@ -254,6 +254,7 @@ export interface GameHandle {
   triggerThermalVent(): boolean;
   spawnHazard(kind: HazardKind): void;
   spawnRusher(): void;
+  chargeRailFull?(): void;
   selectUpgrade(id: OverclockUpgradeId): void;
   setTouchAimOffset(nx: number, ny: number, active: boolean): void;
   getTelemetry(): TelemetrySnapshot;

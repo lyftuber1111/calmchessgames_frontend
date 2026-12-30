@@ -3117,6 +3117,8 @@ var init_poolCore = __esm({
           h.state = "telegraph";
           h.timer = 0;
           h.zSpeed = 0;
+          h.breached = false;
+          h.breachTimer = 0;
           if (h.movingRoot) h.movingRoot.visible = false;
           for (const w of h.warnLines) w.visible = false;
           for (const b of h.beams) b.visible = h.movingRoot ? true : false;
@@ -8073,6 +8075,7 @@ var HEX_RING_POOL_CAPACITY = 24;
 var DODGE_GHOST_CAPACITY = 10;
 var RAIL_BEAM_CAPACITY = 4;
 var VENT_CONE_CAPACITY = 3;
+var HEX_BREACH_CAPACITY = 6;
 var RIBBON_SEGMENTS = 26;
 var RIBBON_HALF_WIDTH = 0.24;
 var VfxPool = class {
@@ -8085,6 +8088,7 @@ var VfxPool = class {
   dodgeGhostSlots = [];
   railBeamSlots = [];
   ventConeSlots = [];
+  hexBreachSlots = [];
   // Prompt a: Twin Glowing Cyan Ion-Ribbon Trails (modeled from FLUX.2 plasma_drift_ion_ribbon_trails_0.png)
   // with subtle ~2px neon-white electricity arcs (never blowing out the rich cyan ribbon!)
   ribbonMeshes = [];
@@ -8211,26 +8215,35 @@ var VfxPool = class {
         maxLife: 0.24
       });
     }
-    const beamLen = 95;
-    this.sharedRailCoreGeo = new THREE9.CylinderGeometry(0.28, 0.28, beamLen, 10);
-    this.sharedRailHaloGeo = new THREE9.CylinderGeometry(0.76, 0.76, beamLen, 12);
+    const beamLen = 115;
+    this.sharedRailCoreGeo = new THREE9.CylinderGeometry(0.32, 0.32, beamLen, 10);
+    this.sharedRailHaloGeo = new THREE9.CylinderGeometry(0.92, 0.92, beamLen, 12);
     this.sharedRailCoreMat = new THREE9.MeshBasicMaterial({
-      color: new THREE9.Color(16777215).multiplyScalar(2.1),
+      color: new THREE9.Color(15793919).multiplyScalar(2.35),
       toneMapped: false,
       transparent: true,
-      opacity: 0.98
+      opacity: 0.99
     });
     this.sharedRailHaloMat = new THREE9.MeshBasicMaterial({
-      color: new THREE9.Color(62975).multiplyScalar(1.6),
+      color: new THREE9.Color(62975).multiplyScalar(1.75),
       toneMapped: false,
       transparent: true,
-      opacity: 0.55
+      opacity: 0.62,
+      blending: THREE9.AdditiveBlending,
+      depthWrite: false
     });
+    const shockRingGeo = new THREE9.TorusGeometry(1.15, 0.08, 6, 6);
+    shockRingGeo.rotateX(Math.PI / 2);
     for (let i = 0; i < RAIL_BEAM_CAPACITY; i++) {
       const group = new THREE9.Group();
       const centerCore = new THREE9.Mesh(this.sharedRailCoreGeo, this.sharedRailCoreMat);
       const centerHalo = new THREE9.Mesh(this.sharedRailHaloGeo, this.sharedRailHaloMat);
       group.add(centerCore, centerHalo);
+      for (const ry of [-44, -28, -12, 4, 20, 36]) {
+        const ring = new THREE9.Mesh(shockRingGeo, this.sharedRailHaloMat);
+        ring.position.y = ry;
+        group.add(ring);
+      }
       const sideCores = [];
       const sideHalos = [];
       for (const ox of [-1.15, 1.15]) {
@@ -8385,6 +8398,44 @@ var VfxPool = class {
       this.ribbonArcLines.push(arcLine);
       this.ribbonArcPositions.push(arcVerts);
     }
+    const breachOuterGeo = new THREE9.RingGeometry(1.85, 2.55, 6);
+    const breachInnerGeo = new THREE9.CircleGeometry(1.85, 6);
+    for (let i = 0; i < HEX_BREACH_CAPACITY; i++) {
+      const group = new THREE9.Group();
+      const outerMat = new THREE9.MeshBasicMaterial({
+        color: new THREE9.Color(62975).multiplyScalar(1.8),
+        toneMapped: false,
+        transparent: true,
+        opacity: 0.95,
+        side: THREE9.DoubleSide,
+        blending: THREE9.AdditiveBlending,
+        depthWrite: false
+      });
+      const innerMat = new THREE9.MeshBasicMaterial({
+        color: 334379,
+        transparent: true,
+        opacity: 0.65,
+        side: THREE9.DoubleSide,
+        depthWrite: false
+      });
+      const outerRing = new THREE9.Mesh(breachOuterGeo, outerMat);
+      const innerCore = new THREE9.Mesh(breachInnerGeo, innerMat);
+      group.add(innerCore, outerRing);
+      group.position.set(0, POOL_PARK_Y, 0);
+      group.visible = false;
+      scene.add(group);
+      this.hexBreachSlots.push({
+        active: false,
+        group,
+        outerRing,
+        innerCore,
+        outerMat,
+        innerMat,
+        life: 0,
+        maxLife: 2.8,
+        followZSpeed: 0
+      });
+    }
   }
   spawnSpark(x, y, z, colorHex, life, speed) {
     let chosenIdx = -1;
@@ -8506,6 +8557,22 @@ var VfxPool = class {
         return;
       }
     }
+  }
+  spawnHexBreachHole(x, y, z, followZSpeed = 0, orientVerticalLane = false) {
+    let slot = this.hexBreachSlots.find((s) => !s.active);
+    if (!slot) slot = this.hexBreachSlots[0];
+    slot.active = true;
+    slot.life = 2.8;
+    slot.maxLife = 2.8;
+    slot.followZSpeed = followZSpeed;
+    slot.group.position.set(x, y, z);
+    slot.group.rotation.set(0, orientVerticalLane ? Math.PI / 2 : 0, 0);
+    slot.group.scale.setScalar(1);
+    slot.outerMat.opacity = 0.95;
+    slot.innerMat.opacity = 0.65;
+    slot.group.visible = true;
+    this.spawnBurst(x, y, z, 62975, 14, 14);
+    this.spawnBurst(x, y, z, 16777215, 6, 11);
   }
   spawnGrazeFlash(x, y, z) {
     this.spawnBurst(x, y, z, 62975, 12, 13.5);
@@ -8681,6 +8748,22 @@ var VfxPool = class {
       v.mesh.position.z += v.moveZ * dt;
       v.mat.opacity = (1 - t) * 0.72;
     }
+    for (const hb of this.hexBreachSlots) {
+      if (!hb.active) continue;
+      hb.life -= dt;
+      if (hb.life <= 0 || hb.group.position.z > 18) {
+        hb.active = false;
+        hb.group.visible = false;
+        hb.group.position.set(0, POOL_PARK_Y, 0);
+        continue;
+      }
+      hb.group.position.z += hb.followZSpeed * dt;
+      hb.outerRing.rotation.z += dt * 1.4;
+      const ratio = hb.life / hb.maxLife;
+      const fade = ratio < 0.25 ? ratio / 0.25 : 1;
+      hb.outerMat.opacity = 0.95 * fade;
+      hb.innerMat.opacity = 0.65 * fade;
+    }
   }
   clearAll() {
     if (this.sparkActiveCount > 0) {
@@ -8720,6 +8803,11 @@ var VfxPool = class {
       v.active = false;
       v.mesh.visible = false;
       v.mesh.position.set(0, POOL_PARK_Y, 0);
+    }
+    for (const hb of this.hexBreachSlots) {
+      hb.active = false;
+      hb.group.visible = false;
+      hb.group.position.set(0, POOL_PARK_Y, 0);
     }
     this.ribbonFade = 0;
     this.ribbonSeeded = false;
@@ -10867,13 +10955,13 @@ var TitanDriftGame = class {
   fireRailGun() {
     const origin = this.tmpVec3.set(this.playerPos.x, this.playerPos.y + 1.1, this.playerPos.z - 1);
     const dir = this.tmpVec4.subVectors(this.aimWorld, origin).normalize();
-    const beamLen = 95;
+    const beamLen = 115;
     const end = this.tmpVec5.copy(origin).addScaledVector(dir, beamLen);
     const hasTriBeam = this.activeUpgrades.has("tri_beam");
     this.vfxPool.spawnRailBeam(origin, end, dir, hasTriBeam);
     let hitCount = 0;
-    const beamRadius = hasTriBeam ? 4 : 2.35;
-    const railDmg = hasTriBeam ? 15.6 : 12;
+    const beamRadius = hasTriBeam ? 4.2 : 2.65;
+    const railDmg = hasTriBeam ? 18 : 14.5;
     for (let i = this.enemies.length - 1; i >= 0; i--) {
       const e = this.enemies[i];
       if (e.kind === "missile") continue;
@@ -10881,18 +10969,19 @@ var TitanDriftGame = class {
       const dist = this.pointToSegmentDist(pos, origin, end);
       if (dist <= e.radius + beamRadius) {
         if (e.invulnerable) {
-          this.spawnBurst(pos.clone().add(new THREE10.Vector3(0, 0, 0.9)), 9103615, 8, 10);
+          this.spawnBurst(pos.clone().add(new THREE10.Vector3(0, 0, 0.9)), 15269887, 10, 12);
           this.audio.playArmorDeflect();
           continue;
         }
         hitCount++;
         e.shieldHp = 0;
+        this.spawnBurst(pos, 62975, 8, 12);
         this.damageEnemy(i, railDmg, true);
       }
     }
     for (let i = this.railStriders.length - 1; i >= 0; i--) {
       const rs = this.railStriders[i];
-      if (this.pointToSegmentDist(rs.group.position, origin, end) <= 2.2 + beamRadius) {
+      if (this.pointToSegmentDist(rs.group.position, origin, end) <= 2.3 + beamRadius) {
         hitCount++;
         rs.hp -= railDmg;
         if (rs.hp <= 0) this.destroyRailStrider(i, true);
@@ -10900,7 +10989,7 @@ var TitanDriftGame = class {
     }
     for (let i = this.aegisTanks.length - 1; i >= 0; i--) {
       const tk = this.aegisTanks[i];
-      if (this.pointToSegmentDist(tk.group.position.clone().add(new THREE10.Vector3(0, 1.3, 0)), origin, end) <= 2.8 + beamRadius) {
+      if (this.pointToSegmentDist(tk.group.position.clone().add(new THREE10.Vector3(0, 1.3, 0)), origin, end) <= 2.9 + beamRadius) {
         hitCount++;
         tk.shieldCharges = 0;
         tk.hp -= railDmg;
@@ -10909,7 +10998,7 @@ var TitanDriftGame = class {
     }
     for (let i = this.heliosArtilleries.length - 1; i >= 0; i--) {
       const ha = this.heliosArtilleries[i];
-      if (this.pointToSegmentDist(ha.group.position.clone().add(new THREE10.Vector3(0, 1.5, 0)), origin, end) <= 2.4 + beamRadius) {
+      if (this.pointToSegmentDist(ha.group.position.clone().add(new THREE10.Vector3(0, 1.5, 0)), origin, end) <= 2.5 + beamRadius) {
         hitCount++;
         ha.hp = 0;
         this.destroyHeliosArtillery(i, true);
@@ -10920,23 +11009,63 @@ var TitanDriftGame = class {
         if (port.destroyed) continue;
         const wp = port.group.getWorldPosition(this.tmpVec);
         const dist = this.pointToSegmentDist(wp, origin, end);
-        if (dist <= (hasTriBeam ? 3.8 : 2.9)) {
+        if (dist <= (hasTriBeam ? 4.2 : 3.3)) {
           hitCount++;
-          this.damageBossPort(port, hasTriBeam ? 13 : 10);
+          this.spawnBurst(wp, 16755234, 12, 14);
+          this.spawnHexDisintegration(wp, 16765990);
+          this.damageBossPort(port, hasTriBeam ? 16 : 13);
+        }
+      }
+    }
+    for (const h of this.laserHazards) {
+      if (!h.active || h.state !== "active") continue;
+      if (h.kind === "horizontal_sweep" || h.kind === "overhead_gate") {
+        if (Math.abs(dir.z) > 0.05) {
+          const t = (h.zPos - origin.z) / dir.z;
+          if (t > 0 && t < beamLen) {
+            const bx = THREE10.MathUtils.clamp(origin.x + dir.x * t, -DECK_HALF_WIDTH + 1.5, DECK_HALF_WIDTH - 1.5);
+            const by = h.kind === "horizontal_sweep" ? 1.25 : 2.85;
+            h.breached = true;
+            h.breachX = bx;
+            h.breachY = by;
+            h.breachRadius = 2.6;
+            h.breachTimer = 2.8;
+            this.vfxPool.spawnHexBreachHole(bx, by, h.zPos, h.zSpeed, false);
+            hitCount++;
+            this.addScore(400);
+          }
+        }
+      } else if (h.kind === "vertical_lanes") {
+        for (const lx of h.laneXs) {
+          const gatePt = this.tmpVec.set(lx, this.playerPos.y + 1.2, this.playerPos.z - 8);
+          if (this.pointToSegmentDist(gatePt, origin, end) <= beamRadius + 1.8) {
+            h.breached = true;
+            h.breachX = lx;
+            h.breachY = 1.45;
+            h.breachRadius = 2.8;
+            h.breachTimer = 2.8;
+            this.vfxPool.spawnHexBreachHole(lx, 1.45, this.playerPos.z - 6, 0, true);
+            hitCount++;
+            this.addScore(400);
+            break;
+          }
         }
       }
     }
     this.audio.playRailFire();
     this.railRecoilTimer = RAIL_RECOIL_DURATION;
     this.chromaTimer = 0.08;
-    this.shakeIntensity = Math.max(this.shakeIntensity, hitCount > 0 ? 0.85 : 0.45);
-    if (hitCount > 0) {
-      this.hitstopTimer = 0.085;
-      if (hitCount >= 2) {
-        this.addScore(hitCount * 350);
-      }
+    this.shakeIntensity = Math.max(this.shakeIntensity, hitCount > 0 ? 0.92 : 0.52);
+    this.hitstopTimer = 0.04;
+    if (hitCount >= 2) {
+      this.addScore(hitCount * 400);
     }
     if (navigator.vibrate) navigator.vibrate([25, 20, 35]);
+    this.emitState();
+  }
+  chargeRailFull() {
+    this.railCapacitor = 1;
+    this.railCharge = 1;
     this.emitState();
   }
   pointToSegmentDist(p, a, b) {
@@ -11725,7 +11854,8 @@ var TitanDriftGame = class {
             this.audio.playDopplerFlyBy(-this.playerPos.x * 0.45);
           }
           const dzHurdle = Math.abs(h.zPos - this.playerPos.z);
-          if (dzHurdle < 0.76 && this.playerPos.y < 2) {
+          const inBreachHurdle = Boolean(h.breached && Math.abs(this.playerPos.x - (h.breachX ?? 0)) < (h.breachRadius ?? 2.6));
+          if (dzHurdle < 0.76 && this.playerPos.y < 2 && !inBreachHurdle) {
             if (this.dodgeTimer > 0) {
               this.tryTriggerNearMissGraze(h, this.playerPos.x, this.playerPos.y + 1, h.zPos);
             } else {
@@ -11749,7 +11879,8 @@ var TitanDriftGame = class {
           }
           const playerTop = this.playerPos.y + (this.ducking ? PLAYER_HEIGHT_DUCKING : PLAYER_HEIGHT_STANDING);
           const dzGate = Math.abs(h.zPos - this.playerPos.z);
-          if (dzGate < 0.9 && playerTop > 2.15) {
+          const inBreachGate = Boolean(h.breached && Math.abs(this.playerPos.x - (h.breachX ?? 0)) < (h.breachRadius ?? 2.6));
+          if (dzGate < 0.9 && playerTop > 2.15 && !inBreachGate) {
             if (this.dodgeTimer > 0) {
               this.tryTriggerNearMissGraze(h, this.playerPos.x, this.playerPos.y + 1.2, h.zPos);
             } else {
@@ -11765,7 +11896,8 @@ var TitanDriftGame = class {
         } else {
           for (const lx of h.laneXs) {
             const dxLane = Math.abs(lx - this.playerPos.x);
-            if (dxLane < 0.88) {
+            const inBreachLane = Boolean(h.breached && Math.abs(lx - (h.breachX ?? 999)) < 1.5);
+            if (dxLane < 0.88 && !inBreachLane) {
               if (this.dodgeTimer > 0) {
                 this.tryTriggerNearMissGraze(h, lx, this.playerPos.y + 1.1, this.playerPos.z - 0.4);
               } else {
@@ -13165,6 +13297,9 @@ async function boot() {
     },
     spawnRusher() {
       game.spawnRusher();
+    },
+    chargeRailFull() {
+      game.chargeRailFull();
     },
     selectUpgrade(id) {
       game.selectUpgrade(id);

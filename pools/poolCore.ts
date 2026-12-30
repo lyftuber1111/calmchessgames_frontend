@@ -208,6 +208,11 @@ export interface PooledLaserHazard extends PoolableRecord {
   laneXs: number[];
   beams: THREE.Mesh[];
   warnLines: THREE.Mesh[];
+  breached?: boolean;
+  breachX?: number;
+  breachY?: number;
+  breachRadius?: number;
+  breachTimer?: number;
 }
 
 export interface PoolBuildContext {
@@ -828,6 +833,8 @@ export class LevelPoolBundle {
       h.state = 'telegraph';
       h.timer = 0;
       h.zSpeed = 0;
+      h.breached = false;
+      h.breachTimer = 0;
       if (h.movingRoot) h.movingRoot.visible = false;
       for (const w of h.warnLines) w.visible = false;
       for (const b of h.beams) b.visible = h.movingRoot ? true : false;

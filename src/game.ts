@@ -2324,17 +2324,18 @@ export class TitanDriftGame {
   private fireRailGun(): void {
     const origin = this.tmpVec3.set(this.playerPos.x, this.playerPos.y + 1.1, this.playerPos.z - 1.0);
     const dir = this.tmpVec4.subVectors(this.aimWorld, origin).normalize();
-    const beamLen = 95;
+    const beamLen = 115;
     const end = this.tmpVec5.copy(origin).addScaledVector(dir, beamLen);
     const hasTriBeam = this.activeUpgrades.has('tri_beam');
 
-    // HDR-boosted Rail Gun tungsten core from VfxPool (zero allocations, zero VRAM leaks)
+    // Prompt b: Ultra-fast piercing cyan-white tungsten energy beam from VfxPool (zero allocations)
     this.vfxPool.spawnRailBeam(origin, end, dir, hasTriBeam);
 
     let hitCount = 0;
-    const beamRadius = hasTriBeam ? 4.0 : 2.35;
-    const railDmg = hasTriBeam ? 15.6 : 12;
+    const beamRadius = hasTriBeam ? 4.2 : 2.65;
+    const railDmg = hasTriBeam ? 18.0 : 14.5;
 
+    // 1. Rip straight through entire lined-up columns of enemies (piercing armor & shields)
     for (let i = this.enemies.length - 1; i >= 0; i--) {
       const e = this.enemies[i];
       if (e.kind === 'missile') continue;
@@ -2342,20 +2343,22 @@ export class TitanDriftGame {
       const dist = this.pointToSegmentDist(pos, origin, end);
       if (dist <= e.radius + beamRadius) {
         if (e.invulnerable) {
-          this.spawnBurst(pos.clone().add(new THREE.Vector3(0, 0, 0.9)), 0x8ae8ff, 8, 10);
+          // Shatter carapace flash and stagger Rusher!
+          this.spawnBurst(pos.clone().add(new THREE.Vector3(0, 0, 0.9)), 0xe8ffff, 10, 12);
           this.audio.playArmorDeflect();
           continue;
         }
         hitCount++;
         e.shieldHp = 0;
+        this.spawnBurst(pos, 0x00f5ff, 8, 12);
         this.damageEnemy(i, railDmg, true);
       }
     }
 
-    // Rail Gun pierces Prompt d procedural units (Rail-Strider-Skimmers, AEGIS-04 Ground Tanks, HELIOS-09 Artillery)
+    // Rail Gun pierces procedural showcase units
     for (let i = this.railStriders.length - 1; i >= 0; i--) {
       const rs = this.railStriders[i];
-      if (this.pointToSegmentDist(rs.group.position, origin, end) <= 2.2 + beamRadius) {
+      if (this.pointToSegmentDist(rs.group.position, origin, end) <= 2.3 + beamRadius) {
         hitCount++;
         rs.hp -= railDmg;
         if (rs.hp <= 0) this.destroyRailStrider(i, true);
@@ -2363,7 +2366,7 @@ export class TitanDriftGame {
     }
     for (let i = this.aegisTanks.length - 1; i >= 0; i--) {
       const tk = this.aegisTanks[i];
-      if (this.pointToSegmentDist(tk.group.position.clone().add(new THREE.Vector3(0, 1.3, 0)), origin, end) <= 2.8 + beamRadius) {
+      if (this.pointToSegmentDist(tk.group.position.clone().add(new THREE.Vector3(0, 1.3, 0)), origin, end) <= 2.9 + beamRadius) {
         hitCount++;
         tk.shieldCharges = 0;
         tk.hp -= railDmg;
@@ -2372,37 +2375,82 @@ export class TitanDriftGame {
     }
     for (let i = this.heliosArtilleries.length - 1; i >= 0; i--) {
       const ha = this.heliosArtilleries[i];
-      if (this.pointToSegmentDist(ha.group.position.clone().add(new THREE.Vector3(0, 1.5, 0)), origin, end) <= 2.4 + beamRadius) {
+      if (this.pointToSegmentDist(ha.group.position.clone().add(new THREE.Vector3(0, 1.5, 0)), origin, end) <= 2.5 + beamRadius) {
         hitCount++;
         ha.hp = 0;
         this.destroyHeliosArtillery(i, true);
       }
     }
 
+    // 2. Shatter cracked boss armor plates & thermal ports with heavy tungsten bursts
     if (this.boss && !this.boss.dying) {
       for (const port of this.boss.ports) {
         if (port.destroyed) continue;
         const wp = port.group.getWorldPosition(this.tmpVec);
         const dist = this.pointToSegmentDist(wp, origin, end);
-        if (dist <= (hasTriBeam ? 3.8 : 2.9)) {
+        if (dist <= (hasTriBeam ? 4.2 : 3.3)) {
           hitCount++;
-          this.damageBossPort(port, hasTriBeam ? 13 : 10);
+          this.spawnBurst(wp, 0xffaa22, 12, 14);
+          this.spawnHexDisintegration(wp, 0xffd426);
+          this.damageBossPort(port, hasTriBeam ? 16 : 13);
+        }
+      }
+    }
+
+    // 3. Punch temporary glowing hexagonal breach holes straight through hazard gates!
+    for (const h of this.laserHazards) {
+      if (!h.active || h.state !== 'active') continue;
+      if (h.kind === 'horizontal_sweep' || h.kind === 'overhead_gate') {
+        if (Math.abs(dir.z) > 0.05) {
+          const t = (h.zPos - origin.z) / dir.z;
+          if (t > 0 && t < beamLen) {
+            const bx = THREE.MathUtils.clamp(origin.x + dir.x * t, -DECK_HALF_WIDTH + 1.5, DECK_HALF_WIDTH - 1.5);
+            const by = h.kind === 'horizontal_sweep' ? 1.25 : 2.85;
+            h.breached = true;
+            h.breachX = bx;
+            h.breachY = by;
+            h.breachRadius = 2.6;
+            h.breachTimer = 2.8;
+            this.vfxPool.spawnHexBreachHole(bx, by, h.zPos, h.zSpeed, false);
+            hitCount++;
+            this.addScore(400);
+          }
+        }
+      } else if (h.kind === 'vertical_lanes') {
+        for (const lx of h.laneXs) {
+          const gatePt = this.tmpVec.set(lx, this.playerPos.y + 1.2, this.playerPos.z - 8);
+          if (this.pointToSegmentDist(gatePt, origin, end) <= beamRadius + 1.8) {
+            h.breached = true;
+            h.breachX = lx;
+            h.breachY = 1.45;
+            h.breachRadius = 2.8;
+            h.breachTimer = 2.8;
+            this.vfxPool.spawnHexBreachHole(lx, 1.45, this.playerPos.z - 6, 0, true);
+            hitCount++;
+            this.addScore(400);
+            break;
+          }
         }
       }
     }
 
     this.audio.playRailFire();
-    // Prompt c: Snap Flight Suit backward with -12° pitch kick, springing back smoothly over 0.25s
+    // Snap Flight Suit backward with -12° pitch kick, springing back smoothly over 0.25s
     this.railRecoilTimer = RAIL_RECOIL_DURATION;
     this.chromaTimer = 0.08;
-    this.shakeIntensity = Math.max(this.shakeIntensity, hitCount > 0 ? 0.85 : 0.45);
-    if (hitCount > 0) {
-      this.hitstopTimer = 0.085;
-      if (hitCount >= 2) {
-        this.addScore(hitCount * 350);
-      }
+    this.shakeIntensity = Math.max(this.shakeIntensity, hitCount > 0 ? 0.92 : 0.52);
+    // Prompt b: Crisp 40-millisecond micro hit-stop so every Rail Gun shot feels weighty and decisive
+    this.hitstopTimer = 0.04;
+    if (hitCount >= 2) {
+      this.addScore(hitCount * 400);
     }
     if (navigator.vibrate) navigator.vibrate([25, 20, 35]);
+    this.emitState();
+  }
+
+  public chargeRailFull(): void {
+    this.railCapacitor = 1.0;
+    this.railCharge = 1.0;
     this.emitState();
   }
 
@@ -3303,9 +3351,10 @@ export class TitanDriftGame {
             this.dopplerPlayedHazards.add(h);
             this.audio.playDopplerFlyBy(-this.playerPos.x * 0.45);
           }
-          // Low laser hurdle blocks y = 0..2.0; fly UP over it (playerPos.y >= 2.0) or Thruster Dodge!
+          // Low laser hurdle blocks y = 0..2.0; fly UP over it, pass through a Rail Gun hex breach hole, or Thruster Dodge!
           const dzHurdle = Math.abs(h.zPos - this.playerPos.z);
-          if (dzHurdle < 0.76 && this.playerPos.y < 2.0) {
+          const inBreachHurdle = Boolean(h.breached && Math.abs(this.playerPos.x - (h.breachX ?? 0)) < (h.breachRadius ?? 2.6));
+          if (dzHurdle < 0.76 && this.playerPos.y < 2.0 && !inBreachHurdle) {
             if (this.dodgeTimer > 0) {
               this.tryTriggerNearMissGraze(h, this.playerPos.x, this.playerPos.y + 1.0, h.zPos);
             } else {
@@ -3331,10 +3380,11 @@ export class TitanDriftGame {
             this.dopplerPlayedHazards.add(h);
             this.audio.playDopplerFlyBy(-this.playerPos.x * 0.45);
           }
-          // Overhead amber beam blocks y >= 2.15; player standing = 1.8m, ducking (+24° crouch-tuck) flattens vertical hitbox by 45% to 0.99m!
+          // Overhead amber beam blocks y >= 2.15 unless ducking or flying through a Rail Gun hexagonal breach hole!
           const playerTop = this.playerPos.y + (this.ducking ? PLAYER_HEIGHT_DUCKING : PLAYER_HEIGHT_STANDING);
           const dzGate = Math.abs(h.zPos - this.playerPos.z);
-          if (dzGate < 0.9 && playerTop > 2.15) {
+          const inBreachGate = Boolean(h.breached && Math.abs(this.playerPos.x - (h.breachX ?? 0)) < (h.breachRadius ?? 2.6));
+          if (dzGate < 0.9 && playerTop > 2.15 && !inBreachGate) {
             if (this.dodgeTimer > 0) {
               this.tryTriggerNearMissGraze(h, this.playerPos.x, this.playerPos.y + 1.2, h.zPos);
             } else {
@@ -3354,7 +3404,8 @@ export class TitanDriftGame {
         } else {
           for (const lx of h.laneXs) {
             const dxLane = Math.abs(lx - this.playerPos.x);
-            if (dxLane < 0.88) {
+            const inBreachLane = Boolean(h.breached && Math.abs(lx - (h.breachX ?? 999)) < 1.5);
+            if (dxLane < 0.88 && !inBreachLane) {
               if (this.dodgeTimer > 0) {
                 this.tryTriggerNearMissGraze(h, lx, this.playerPos.y + 1.1, this.playerPos.z - 0.4);
               } else {

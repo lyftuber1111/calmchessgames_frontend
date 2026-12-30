@@ -69,12 +69,25 @@ interface VentConeSlot {
   moveZ: number;
 }
 
+interface HexBreachSlot {
+  active: boolean;
+  group: THREE.Group;
+  outerRing: THREE.Mesh;
+  innerCore: THREE.Mesh;
+  outerMat: THREE.MeshBasicMaterial;
+  innerMat: THREE.MeshBasicMaterial;
+  life: number;
+  maxLife: number;
+  followZSpeed: number;
+}
+
 const SPARK_POOL_CAPACITY = 144;
 const SHOCK_POOL_CAPACITY = 12;
 const HEX_RING_POOL_CAPACITY = 24;
 const DODGE_GHOST_CAPACITY = 10;
 const RAIL_BEAM_CAPACITY = 4;
 const VENT_CONE_CAPACITY = 3;
+const HEX_BREACH_CAPACITY = 6;
 const RIBBON_SEGMENTS = 26;
 const RIBBON_HALF_WIDTH = 0.24;
 
@@ -94,6 +107,7 @@ export class VfxPool {
   private readonly dodgeGhostSlots: DodgeGhostSlot[] = [];
   private readonly railBeamSlots: RailBeamSlot[] = [];
   private readonly ventConeSlots: VentConeSlot[] = [];
+  private readonly hexBreachSlots: HexBreachSlot[] = [];
 
   // Prompt a: Twin Glowing Cyan Ion-Ribbon Trails (modeled from FLUX.2 plasma_drift_ion_ribbon_trails_0.png)
   // with subtle ~2px neon-white electricity arcs (never blowing out the rich cyan ribbon!)
@@ -234,27 +248,37 @@ export class VfxPool {
       });
     }
 
-    // 5. Rail Beam Pool (shared HDR materials & geometries; supports single & Tri-Beam)
-    const beamLen = 95;
-    this.sharedRailCoreGeo = new THREE.CylinderGeometry(0.28, 0.28, beamLen, 10);
-    this.sharedRailHaloGeo = new THREE.CylinderGeometry(0.76, 0.76, beamLen, 12);
+    // 5. Rail Beam Pool (ultra-fast cyan-white tungsten energy beam with concentric shock rings; supports single & Tri-Beam)
+    const beamLen = 115;
+    this.sharedRailCoreGeo = new THREE.CylinderGeometry(0.32, 0.32, beamLen, 10);
+    this.sharedRailHaloGeo = new THREE.CylinderGeometry(0.92, 0.92, beamLen, 12);
     this.sharedRailCoreMat = new THREE.MeshBasicMaterial({
-      color: new THREE.Color(0xffffff).multiplyScalar(2.1),
+      color: new THREE.Color(0xf0feff).multiplyScalar(2.35),
       toneMapped: false,
       transparent: true,
-      opacity: 0.98,
+      opacity: 0.99,
     });
     this.sharedRailHaloMat = new THREE.MeshBasicMaterial({
-      color: new THREE.Color(0x00f5ff).multiplyScalar(1.6),
+      color: new THREE.Color(0x00f5ff).multiplyScalar(1.75),
       toneMapped: false,
       transparent: true,
-      opacity: 0.55,
+      opacity: 0.62,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
     });
+    const shockRingGeo = new THREE.TorusGeometry(1.15, 0.08, 6, 6);
+    shockRingGeo.rotateX(Math.PI / 2);
     for (let i = 0; i < RAIL_BEAM_CAPACITY; i++) {
       const group = new THREE.Group();
       const centerCore = new THREE.Mesh(this.sharedRailCoreGeo, this.sharedRailCoreMat);
       const centerHalo = new THREE.Mesh(this.sharedRailHaloGeo, this.sharedRailHaloMat);
       group.add(centerCore, centerHalo);
+      // Concentric hexagonal tungsten shock rings spaced down the rail beam
+      for (const ry of [-44, -28, -12, 4, 20, 36]) {
+        const ring = new THREE.Mesh(shockRingGeo, this.sharedRailHaloMat);
+        ring.position.y = ry;
+        group.add(ring);
+      }
 
       const sideCores: THREE.Mesh[] = [];
       const sideHalos: THREE.Mesh[] = [];
@@ -414,6 +438,46 @@ export class VfxPool {
       this.ribbonArcLines.push(arcLine);
       this.ribbonArcPositions.push(arcVerts);
     }
+
+    // 8. Temporary Glowing Hexagonal Breach Holes (punched through hazard gates by Rail Gun Overdrive)
+    const breachOuterGeo = new THREE.RingGeometry(1.85, 2.55, 6);
+    const breachInnerGeo = new THREE.CircleGeometry(1.85, 6);
+    for (let i = 0; i < HEX_BREACH_CAPACITY; i++) {
+      const group = new THREE.Group();
+      const outerMat = new THREE.MeshBasicMaterial({
+        color: new THREE.Color(0x00f5ff).multiplyScalar(1.8),
+        toneMapped: false,
+        transparent: true,
+        opacity: 0.95,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const innerMat = new THREE.MeshBasicMaterial({
+        color: 0x051a2b,
+        transparent: true,
+        opacity: 0.65,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const outerRing = new THREE.Mesh(breachOuterGeo, outerMat);
+      const innerCore = new THREE.Mesh(breachInnerGeo, innerMat);
+      group.add(innerCore, outerRing);
+      group.position.set(0, POOL_PARK_Y, 0);
+      group.visible = false;
+      scene.add(group);
+      this.hexBreachSlots.push({
+        active: false,
+        group,
+        outerRing,
+        innerCore,
+        outerMat,
+        innerMat,
+        life: 0,
+        maxLife: 2.8,
+        followZSpeed: 0,
+      });
+    }
   }
 
   public spawnSpark(x: number, y: number, z: number, colorHex: number, life: number, speed: number): void {
@@ -547,6 +611,29 @@ export class VfxPool {
         return;
       }
     }
+  }
+
+  public spawnHexBreachHole(
+    x: number,
+    y: number,
+    z: number,
+    followZSpeed = 0,
+    orientVerticalLane = false,
+  ): void {
+    let slot = this.hexBreachSlots.find((s) => !s.active);
+    if (!slot) slot = this.hexBreachSlots[0];
+    slot.active = true;
+    slot.life = 2.8;
+    slot.maxLife = 2.8;
+    slot.followZSpeed = followZSpeed;
+    slot.group.position.set(x, y, z);
+    slot.group.rotation.set(0, orientVerticalLane ? Math.PI / 2 : 0, 0);
+    slot.group.scale.setScalar(1.0);
+    slot.outerMat.opacity = 0.95;
+    slot.innerMat.opacity = 0.65;
+    slot.group.visible = true;
+    this.spawnBurst(x, y, z, 0x00f5ff, 14, 14);
+    this.spawnBurst(x, y, z, 0xffffff, 6, 11);
   }
 
   public spawnGrazeFlash(x: number, y: number, z: number): void {
@@ -755,6 +842,24 @@ export class VfxPool {
       v.mesh.position.z += v.moveZ * dt;
       v.mat.opacity = (1 - t) * 0.72;
     }
+
+    // 7. Hexagonal Hazard Gate Breach Holes
+    for (const hb of this.hexBreachSlots) {
+      if (!hb.active) continue;
+      hb.life -= dt;
+      if (hb.life <= 0 || hb.group.position.z > 18) {
+        hb.active = false;
+        hb.group.visible = false;
+        hb.group.position.set(0, POOL_PARK_Y, 0);
+        continue;
+      }
+      hb.group.position.z += hb.followZSpeed * dt;
+      hb.outerRing.rotation.z += dt * 1.4;
+      const ratio = hb.life / hb.maxLife;
+      const fade = ratio < 0.25 ? ratio / 0.25 : 1.0;
+      hb.outerMat.opacity = 0.95 * fade;
+      hb.innerMat.opacity = 0.65 * fade;
+    }
   }
 
   public clearAll(): void {
@@ -795,6 +900,11 @@ export class VfxPool {
       v.active = false;
       v.mesh.visible = false;
       v.mesh.position.set(0, POOL_PARK_Y, 0);
+    }
+    for (const hb of this.hexBreachSlots) {
+      hb.active = false;
+      hb.group.visible = false;
+      hb.group.position.set(0, POOL_PARK_Y, 0);
     }
     this.ribbonFade = 0;
     this.ribbonSeeded = false;

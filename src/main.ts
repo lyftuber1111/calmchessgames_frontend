@@ -479,6 +479,9 @@ async function boot(): Promise<void> {
     spawnRusher() {
       game.spawnRusher();
     },
+    spawnArchetypeShowcase() {
+      game.spawnArchetypeShowcase();
+    },
     chargeRailFull() {
       game.chargeRailFull();
     },

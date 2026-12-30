@@ -2112,4 +2112,206 @@ export class ArcadeAudio {
       osc.stop(now + dur + 0.03);
     });
   }
+
+  /**
+   * Prompt d: Awesome sci-fi SFX suite for all 5 modular enemy archetypes!
+   */
+  public playBastionShieldBlock(): void {
+    if (!this.ctx || !this.sfxGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    // Resonant magenta hex-energy deflection pulse
+    [540, 810, 1215].forEach((freq, idx) => {
+      if (!this.ctx || !this.sfxGain) return;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = idx === 0 ? 'sawtooth' : 'triangle';
+      osc.frequency.setValueAtTime(freq, now);
+      osc.frequency.exponentialRampToValueAtTime(freq * 0.52, now + 0.19);
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.Q.setValueAtTime(4.5, now);
+      bp.frequency.setValueAtTime(freq * 1.4, now);
+      g.gain.setValueAtTime(0.16 - idx * 0.03, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
+      osc.connect(bp).connect(g).connect(this.sfxGain);
+      osc.start(now);
+      osc.stop(now + 0.22);
+    });
+  }
+
+  public playPrismVaporize(): void {
+    if (!this.ctx || !this.sfxGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    // Shimmering crystalline core implosion chime
+    [1320, 1980, 2640, 3960].forEach((f, i) => {
+      if (!this.ctx || !this.sfxGain) return;
+      const t0 = now + i * 0.025;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(f, t0);
+      osc.frequency.exponentialRampToValueAtTime(f * 1.35, t0 + 0.22);
+      g.gain.setValueAtTime(0.17 - i * 0.025, t0);
+      g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.26);
+      osc.connect(g).connect(this.sfxGain);
+      osc.start(t0);
+      osc.stop(t0 + 0.28);
+    });
+  }
+
+  public playPrismSplit(): void {
+    if (!this.ctx || !this.sfxGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    // 3 rapid crystalline scatter pings for 3 micro-shards
+    [1680, 2120, 2580].forEach((f, i) => {
+      if (!this.ctx || !this.sfxGain) return;
+      const t0 = now + i * 0.04;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(f, t0);
+      osc.frequency.exponentialRampToValueAtTime(f * 0.72, t0 + 0.14);
+      g.gain.setValueAtTime(0.18, t0);
+      g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.16);
+      osc.connect(g).connect(this.sfxGain);
+      osc.start(t0);
+      osc.stop(t0 + 0.18);
+    });
+  }
+
+  public playWraithPhaseBlink(xRel = 0): void {
+    if (!this.ctx || !this.sfxGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const panner = this.createSpatialPanner(xRel, 0.4, -6, 0.4) ?? this.sfxGain;
+    // Quantum teleport sweep + cyan digital glitch pop
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(280, now);
+    osc.frequency.exponentialRampToValueAtTime(2400, now + 0.12);
+    osc.frequency.exponentialRampToValueAtTime(520, now + 0.28);
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.Q.setValueAtTime(3.8, now);
+    bp.frequency.setValueAtTime(1400, now);
+    g.gain.setValueAtTime(0.22, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
+    osc.connect(bp).connect(g).connect(panner);
+    osc.start(now);
+    osc.stop(now + 0.32);
+  }
+
+  public playWraithTetherSnap(): void {
+    if (!this.ctx || !this.sfxGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    // High-voltage violet beam severed by Plasma Drift!
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'square';
+    osc.frequency.setValueAtTime(1920, now);
+    osc.frequency.exponentialRampToValueAtTime(160, now + 0.2);
+    g.gain.setValueAtTime(0.24, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+    osc.connect(g).connect(this.sfxGain);
+    osc.start(now);
+    osc.stop(now + 0.24);
+  }
+
+  public playOrbitalMortarDrop(xRel = 0): void {
+    if (!this.ctx || !this.sfxGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const panner = this.createSpatialPanner(xRel, 0.2, -6, 0.65) ?? this.sfxGain;
+    // Heavy orbital plasma column thunder drop
+    const sub = this.ctx.createOscillator();
+    const sg = this.ctx.createGain();
+    sub.type = 'sawtooth';
+    sub.frequency.setValueAtTime(220, now);
+    sub.frequency.exponentialRampToValueAtTime(30, now + 0.52);
+    sg.gain.setValueAtTime(0.42, now);
+    sg.gain.exponentialRampToValueAtTime(0.001, now + 0.55);
+    sub.connect(sg).connect(panner);
+    sub.start(now);
+    sub.stop(now + 0.58);
+
+    const buf = this.getNoiseBuffer(0.48);
+    if (buf) {
+      const src = this.ctx.createBufferSource();
+      src.buffer = buf;
+      const lp = this.ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(2600, now);
+      lp.frequency.exponentialRampToValueAtTime(180, now + 0.46);
+      const ng = this.ctx.createGain();
+      ng.gain.setValueAtTime(0.32, now);
+      ng.gain.exponentialRampToValueAtTime(0.001, now + 0.46);
+      src.connect(lp).connect(ng).connect(panner);
+      src.start(now, 0, 0.48);
+    }
+  }
+
+  /**
+   * Prompts e-h: Sci-fi boss morphing, subsystem shatter, tether hum, and 3D Overclock card pickup SFX!
+   */
+  public playBossSubsystemBreak(xRel = 0): void {
+    if (!this.ctx || !this.sfxGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const panner = this.createSpatialPanner(xRel, 1.5, -12, 0.7) ?? this.sfxGain;
+    this.playBossHullGroan(xRel);
+    [760, 1140, 1710].forEach((f, idx) => {
+      if (!this.ctx) return;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(f, now + idx * 0.03);
+      osc.frequency.exponentialRampToValueAtTime(f * 0.35, now + idx * 0.03 + 0.32);
+      g.gain.setValueAtTime(0.2 - idx * 0.04, now + idx * 0.03);
+      g.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.03 + 0.34);
+      osc.connect(g).connect(panner);
+      osc.start(now + idx * 0.03);
+      osc.stop(now + idx * 0.03 + 0.36);
+    });
+  }
+
+  public playBossFormMorph(): void {
+    if (!this.ctx || !this.sfxGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    // Deep Dyson polyhedron harmonic shift + crystalline resonance
+    [110, 165, 330, 660].forEach((f, idx) => {
+      if (!this.ctx || !this.sfxGain) return;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = idx < 2 ? 'sawtooth' : 'triangle';
+      osc.frequency.setValueAtTime(f, now);
+      osc.frequency.exponentialRampToValueAtTime(f * (idx % 2 === 0 ? 1.5 : 0.75), now + 0.65);
+      const lp = this.ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(600, now);
+      lp.frequency.exponentialRampToValueAtTime(3200, now + 0.35);
+      lp.frequency.exponentialRampToValueAtTime(800, now + 0.65);
+      g.gain.setValueAtTime(0.02, now);
+      g.gain.linearRampToValueAtTime(idx === 0 ? 0.24 : 0.14, now + 0.18);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.68);
+      osc.connect(lp).connect(g).connect(this.sfxGain);
+      osc.start(now);
+      osc.stop(now + 0.7);
+    });
+  }
+
+  public playOverclockCardDeploy(): void {
+    if (!this.ctx || !this.sfxGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    [392, 523.25, 659.25, 783.99, 1046.5].forEach((f, i) => {
+      if (!this.ctx || !this.sfxGain) return;
+      const t0 = now + i * 0.055;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(f, t0);
+      g.gain.setValueAtTime(0.18, t0);
+      g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.35);
+      osc.connect(g).connect(this.sfxGain);
+      osc.start(t0);
+      osc.stop(t0 + 0.38);
+    });
+  }
 }

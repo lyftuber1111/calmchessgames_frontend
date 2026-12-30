@@ -34,6 +34,7 @@ import {
   buildObsidianTwinValkyriesBoss,
   type TwinValkyriesBossRig,
 } from './proceduralCharacters';
+import { ModularEnemyManager } from './modularEnemyManager';
 import { pickUpgradeChoices, type SectorConfig } from './sectors';
 import { HOLOGRAM_TOTAL_SECONDS } from './sectorHologram';
 import type {
@@ -200,6 +201,9 @@ export class TitanDriftGame {
   private environmentPools!: EnvironmentPools;
   private vfxPool!: VfxPool;
   private unitPool!: ProceduralUnitPool;
+  private modularEnemies!: ModularEnemyManager;
+  private modularSpawnTimer = 2.6;
+  private modularCycleIdx = 0;
 
   // World environment
   private deckMesh!: THREE.Mesh;
@@ -460,6 +464,23 @@ export class TitanDriftGame {
     this.activateLevelPool(1);
     this.vfxPool = new VfxPool(this.scene);
     this.unitPool = new ProceduralUnitPool(this.scene);
+    this.modularEnemies = new ModularEnemyManager(this.scene, this.audio, {
+      spawnBurst: (x, y, z, color, count, speed) => this.vfxPool.spawnBurst(x, y, z, color, count, speed),
+      spawnExplosion: (x, y, z, color, radius) => this.vfxPool.spawnExplosion(x, y, z, color, radius),
+      spawnHexDisintegration: (x, y, z, color) => this.vfxPool.spawnHexDisintegration(x, y, z, color),
+      addScore: (base) => this.addScore(base),
+      onKill: () => {
+        this.waveKills++;
+        this.incrementCombo();
+      },
+      damagePlayer: (pos, source) => this.hitPlayer(pos, source),
+      addSpreadHeat: (amount) => {
+        if (!this.spreadOverheated) {
+          this.spreadHeat = Math.min(0.98, this.spreadHeat + amount);
+        }
+      },
+      fireEnemyBolt: (origin, speed, turnRate) => this.fireEnemyBolt(origin, speed, turnRate),
+    });
     this.buildHologramPool();
     this.buildPlayer();
 
@@ -1517,6 +1538,7 @@ export class TitanDriftGame {
 
     this.audio.playDodge();
     this.audio.playKineticDriftWhoosh(this.dodgeVec.x);
+    this.modularEnemies?.onPlayerPlasmaDrift();
     this.spawnBurst(this.playerPos.clone().add(new THREE.Vector3(0, 1.0, 0)), 0x00f5ff, 8, 9);
     if (navigator.vibrate) navigator.vibrate(15);
   }
@@ -1699,6 +1721,7 @@ export class TitanDriftGame {
     this.updateWaveSpawner(dt);
     this.updateEnemies(dt);
     this.updateProceduralUnits(dt);
+    this.modularEnemies?.update(dt, this.elapsed, this.playerPos, this.camera.position.z, this.dodgeTimer > 0);
     this.updateLaserHazards(dt);
     this.updateBoss(dt);
     this.updateProjectiles(dt);
@@ -2399,6 +2422,9 @@ export class TitanDriftGame {
         this.destroyHeliosArtillery(i, true);
       }
     }
+    if (this.modularEnemies) {
+      hitCount += this.modularEnemies.hitWithRailSegment(origin, end, beamRadius, railDmg);
+    }
 
     // 2. Shatter cracked boss armor plates & thermal ports with heavy tungsten bursts
     let bossArmorShattered = false;
@@ -2498,10 +2524,23 @@ export class TitanDriftGame {
 
     this.waveElapsed += dt;
 
-    // Spawn exactly ONE Special Vanguard Rusher once per wave (early-mid wave so player learns tilt-vulnerability!)
+    // Spawn Vanguard Rusher once per wave (scales up to staggered pairs in Sector 3+!)
     if (!this.rusherSpawnedThisWave && (this.waveElapsed >= 2.2 || this.waveKills >= 2)) {
       this.rusherSpawnedThisWave = true;
-      this.spawnRusher();
+      this.modularEnemies?.spawn('vanguard_rusher', 1, -38, this.sector);
+      if (this.sector >= 3) {
+        this.modularEnemies?.spawn('vanguard_rusher', 0, -48, this.sector);
+      }
+    }
+
+    // Spawn Prompt d FLUX.2-modeled modular archetypes across waves (Aegis Bastion, Prism Splitter, Siphon Wraith, Artillery Mortar Cruiser)
+    this.modularSpawnTimer -= dt;
+    if (this.modularSpawnTimer <= 0 && this.modularEnemies) {
+      const roster = ['aegis_bastion', 'prism_splitter', 'siphon_wraith', 'artillery_mortar_cruiser'] as const;
+      const pick = roster[this.modularCycleIdx % roster.length];
+      this.modularCycleIdx++;
+      this.modularEnemies.spawn(pick, this.modularCycleIdx % 3, -46, this.sector);
+      this.modularSpawnTimer = 3.2;
     }
 
     // Spawn Prompt d procedural Nano Banana 3 units: Rail-Strider-Skimmer, AEGIS-04 Ground Tank, HELIOS-09 Stationary Artillery
@@ -3843,6 +3882,12 @@ export class TitanDriftGame {
         }
       }
 
+      if (!hit && this.modularEnemies) {
+        if (this.modularEnemies.hitWithBolt(b.mesh.position, b.damage, this.playerPos.x, Boolean(b.isDeflectedLance))) {
+          hit = true;
+        }
+      }
+
       if (hit || b.life <= 0 || b.mesh.position.z < -120 || b.mesh.position.z > this.camera.position.z + 4.0) {
         this.levelPools.releasePlayerBolt(b);
         this.playerBolts.splice(i, 1);
@@ -4430,7 +4475,13 @@ export class TitanDriftGame {
     for (let i = this.railStriders.length - 1; i >= 0; i--) this.destroyRailStrider(i, false);
     for (let i = this.aegisTanks.length - 1; i >= 0; i--) this.destroyAegisTank(i, false);
     for (let i = this.heliosArtilleries.length - 1; i >= 0; i--) this.destroyHeliosArtillery(i, false);
+    this.modularEnemies?.clearAll();
     this.vfxPool?.clearAll();
+  }
+
+  public spawnArchetypeShowcase(): void {
+    if (this.screen !== 'playing') this.startGame();
+    this.modularEnemies?.spawnShowcase(Math.max(3, this.sector));
   }
 
   public getPoolStats(): LevelPoolStats {

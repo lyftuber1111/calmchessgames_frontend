@@ -35,6 +35,18 @@ import {
   type TwinValkyriesBossRig,
 } from './proceduralCharacters';
 import { ModularEnemyManager } from './modularEnemyManager';
+import {
+  buildBossRimLightRig,
+  buildDreadnoughtMk1Rig,
+  buildHyperionCitadelRig,
+  buildLeviathanSerpentRig,
+  buildSingularityOmegaRig,
+  type BossRimLightRig,
+  type DreadnoughtMk1Rig,
+  type HyperionCitadelRig,
+  type LeviathanSerpentRig,
+  type SingularityOmegaRig,
+} from './sectorBossRigs';
 import { pickUpgradeChoices, type SectorConfig } from './sectors';
 import { HOLOGRAM_TOTAL_SECONDS } from './sectorHologram';
 import type {
@@ -226,6 +238,8 @@ export class TitanDriftGame {
   private playerSpotTarget!: THREE.Object3D;
   private hoverBounceLight!: THREE.PointLight;
   private closeRangeRimLight!: THREE.PointLight;
+  private bossRimLights!: BossRimLightRig;
+  private bossRecoilTilt = 0;
 
   // Player rig & visual FX
   private playerGroup!: THREE.Group;
@@ -460,6 +474,9 @@ export class TitanDriftGame {
     this.composer.addPass(new OutputPass());
 
     this.buildLights();
+    this.bossRimLights = buildBossRimLightRig(this.scene);
+    this.bossRimLights.leftRim.intensity = 0;
+    this.bossRimLights.rightRim.intensity = 0;
     this.buildEnvironment();
     this.activateLevelPool(1);
     this.vfxPool = new VfxPool(this.scene);
@@ -2889,8 +2906,9 @@ export class TitanDriftGame {
     b.group.position.set(0, 0.4, -68);
     b.group.rotation.set(0, 0, 0);
     const sectorMod = ((Math.max(1, tier) - 1) % 5) + 1;
-    // Calibrated scale (1.18) & distance (-18.5) keep the entire boss inside 1920x1080 with ZERO clipping!
-    b.group.scale.setScalar(sectorMod === 3 ? 1.0 : 1.18);
+    // Prompt e: Monumental 10-22m wide boss scale spanning 2-3 lanes (45-70% upper viewport width)
+    // Fighting distance 18-32m, showcase 18-26m, diving as close as 14m during sweeps!
+    b.group.scale.setScalar(sectorMod === 3 ? 1.15 : 1.48);
 
     const activePortCount = tier >= 2 ? 5 : 4;
     const portHp = 22 + tier * 6;
@@ -2908,7 +2926,7 @@ export class TitanDriftGame {
     const cfg = this.deviceLevelPack.getLevel(tier).sector;
     b.tier = tier;
     b.name = sectorMod === 3 ? 'OBSIDIAN TWIN-VALKYRIES' : `${cfg.bossName} MK-${tier}`;
-    b.targetZ = sectorMod === 3 ? -16.5 : -18.5;
+    b.targetZ = sectorMod === 3 ? -18.0 : -22.0;
     b.timeLeft = BOSS_TIME_LIMIT;
     b.maxTime = BOSS_TIME_LIMIT;
     b.attackTimer = 1.4;
@@ -3575,7 +3593,26 @@ export class TitanDriftGame {
     } else if (b.group.position.z < b.targetZ) {
       b.group.position.z = Math.min(b.targetZ, b.group.position.z + 34 * dt);
     } else {
-      b.group.position.x = Math.sin(this.elapsed * 0.55) * 3.4;
+      // Prompt e: Showcase 18-26m range + dramatic close dive to 14m during attack sweeps, with physically tilting hull!
+      const sweepWave = Math.sin(this.elapsed * 0.65);
+      const diveFactor = Math.max(0, Math.sin(this.elapsed * 0.42));
+      const dynamicZ = THREE.MathUtils.lerp(-24.0, -14.0, diveFactor * diveFactor);
+      b.group.position.x = sweepWave * 3.8;
+      b.group.position.z = THREE.MathUtils.lerp(b.group.position.z, dynamicZ, Math.min(1, dt * 2.5));
+      if (this.bossRecoilTilt > 0) this.bossRecoilTilt = Math.max(0, this.bossRecoilTilt - dt * 2.4);
+      const targetPitch = THREE.MathUtils.degToRad(diveFactor * 12.0 - this.bossRecoilTilt * 16.0);
+      const targetRoll = -sweepWave * THREE.MathUtils.degToRad(14.0);
+      b.group.rotation.x = THREE.MathUtils.lerp(b.group.rotation.x, targetPitch, Math.min(1, dt * 6));
+      b.group.rotation.z = THREE.MathUtils.lerp(b.group.rotation.z, targetRoll, Math.min(1, dt * 6));
+    }
+
+    // Prompt e: Dedicated edge rim spotlights tracking the active Sector Boss
+    if (this.bossRimLights) {
+      this.bossRimLights.leftRim.intensity = 7.2;
+      this.bossRimLights.rightRim.intensity = 6.2;
+      this.bossRimLights.target.position.set(b.group.position.x, b.group.position.y + 4.8, b.group.position.z);
+      this.bossRimLights.leftRim.position.set(b.group.position.x - 15, 13, b.group.position.z + 9);
+      this.bossRimLights.rightRim.position.set(b.group.position.x + 15, 12, b.group.position.z + 9);
     }
 
     // Countdown timer
@@ -3643,8 +3680,10 @@ export class TitanDriftGame {
     if (port.hp <= 0) {
       port.destroyed = true;
       port.group.visible = false;
-      this.spawnExplosion(wp, 0xffaa18, 3.6);
-      this.audio.playBossHullGroan(wp.x - this.playerPos.x);
+      this.bossRecoilTilt = 1.0;
+      this.spawnExplosion(wp, 0xffaa18, 4.2);
+      this.spawnHexDisintegration(wp, 0xff9e18);
+      this.audio.playBossSubsystemBreak(wp.x - this.playerPos.x);
       this.audio.playEnemyDestroy(true);
       this.shakeIntensity = Math.max(this.shakeIntensity, 0.55);
       this.incrementCombo();

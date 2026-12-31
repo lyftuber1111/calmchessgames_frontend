@@ -234,22 +234,22 @@ export class VfxPool {
     this.hexShardMesh.visible = false;
     scene.add(this.hexShardMesh);
 
-    // 1c. Dual-Layer HDR Glowing Player Projectile Bolts (white-hot core + wide additive neon plasma halo!)
-    const instBoltGeo = new THREE.BoxGeometry(0.28, 0.24, 3.6);
+    // 1c. Dual-Layer Crisp Laser Player Bolts (sleek, short, distinct darts — zero bright blobbing!)
+    const instBoltGeo = new THREE.BoxGeometry(0.11, 0.09, 1.55);
     const instBoltMat = new THREE.MeshBasicMaterial({
-      color: new THREE.Color(0xffffff).multiplyScalar(1.45),
+      color: new THREE.Color(0xffffff).multiplyScalar(1.12),
       toneMapped: false,
     });
     this.boltInstancedMesh = new THREE.InstancedMesh(instBoltGeo, instBoltMat, BOLT_INSTANCE_CAPACITY);
     this.boltInstancedMesh.frustumCulled = false;
     this.boltInstancedMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
 
-    const haloBoltGeo = new THREE.BoxGeometry(0.68, 0.52, 4.4);
+    const haloBoltGeo = new THREE.BoxGeometry(0.24, 0.2, 1.95);
     const haloBoltMat = new THREE.MeshBasicMaterial({
       color: 0xffffff,
       toneMapped: false,
       transparent: true,
-      opacity: 0.72,
+      opacity: 0.36,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
@@ -733,14 +733,14 @@ export class VfxPool {
       this.dummyObj.position.copy(b.mesh.position);
       this.dummyObj.quaternion.copy(b.mesh.quaternion);
       if (b.isDeflectedLance) {
-        this.dummyObj.scale.set(1.35, 1.35, 1.55);
+        this.dummyObj.scale.set(1.25, 1.25, 1.45);
         this.tmpColor.setHex(0x88ffff);
       } else if (b.isSpread) {
-        this.dummyObj.scale.set(1.15, 1.15, 1.15);
+        this.dummyObj.scale.set(0.92, 0.92, 0.95);
         this.tmpColor.setHex(spreadHexColor);
       } else {
-        this.dummyObj.scale.set(1.0, 1.0, 1.0);
-        this.tmpColor.setHex(0x00f5ff);
+        this.dummyObj.scale.set(0.95, 0.95, 0.92);
+        this.tmpColor.setHex(0x00e8ff);
       }
       this.dummyObj.updateMatrix();
       this.boltHaloInstancedMesh.setMatrixAt(i, this.dummyObj.matrix);

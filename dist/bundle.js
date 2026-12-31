@@ -9083,20 +9083,20 @@ var VfxPool = class {
     if (this.hexShardMesh.instanceColor) this.hexShardMesh.instanceColor.needsUpdate = true;
     this.hexShardMesh.visible = false;
     scene.add(this.hexShardMesh);
-    const instBoltGeo = new THREE10.BoxGeometry(0.28, 0.24, 3.6);
+    const instBoltGeo = new THREE10.BoxGeometry(0.11, 0.09, 1.55);
     const instBoltMat = new THREE10.MeshBasicMaterial({
-      color: new THREE10.Color(16777215).multiplyScalar(1.45),
+      color: new THREE10.Color(16777215).multiplyScalar(1.12),
       toneMapped: false
     });
     this.boltInstancedMesh = new THREE10.InstancedMesh(instBoltGeo, instBoltMat, BOLT_INSTANCE_CAPACITY);
     this.boltInstancedMesh.frustumCulled = false;
     this.boltInstancedMesh.instanceMatrix.setUsage(THREE10.DynamicDrawUsage);
-    const haloBoltGeo = new THREE10.BoxGeometry(0.68, 0.52, 4.4);
+    const haloBoltGeo = new THREE10.BoxGeometry(0.24, 0.2, 1.95);
     const haloBoltMat = new THREE10.MeshBasicMaterial({
       color: 16777215,
       toneMapped: false,
       transparent: true,
-      opacity: 0.72,
+      opacity: 0.36,
       blending: THREE10.AdditiveBlending,
       depthWrite: false
     });
@@ -9544,14 +9544,14 @@ var VfxPool = class {
       this.dummyObj.position.copy(b.mesh.position);
       this.dummyObj.quaternion.copy(b.mesh.quaternion);
       if (b.isDeflectedLance) {
-        this.dummyObj.scale.set(1.35, 1.35, 1.55);
+        this.dummyObj.scale.set(1.25, 1.25, 1.45);
         this.tmpColor.setHex(8978431);
       } else if (b.isSpread) {
-        this.dummyObj.scale.set(1.15, 1.15, 1.15);
+        this.dummyObj.scale.set(0.92, 0.92, 0.95);
         this.tmpColor.setHex(spreadHexColor);
       } else {
-        this.dummyObj.scale.set(1, 1, 1);
-        this.tmpColor.setHex(62975);
+        this.dummyObj.scale.set(0.95, 0.95, 0.92);
+        this.tmpColor.setHex(59647);
       }
       this.dummyObj.updateMatrix();
       this.boltHaloInstancedMesh.setMatrixAt(i, this.dummyObj.matrix);
@@ -11510,8 +11510,8 @@ var SHIELD_PULSE_DURATION = 0.28;
 var SHIELD_PULSE_COOLDOWN = 1.15;
 var RAIL_CHARGE_TIME = 0.92;
 var RAIL_MIN_FIRE_CHARGE = 0.85;
-var BLASTER_COOLDOWN = 0.115;
-var SPREAD_COOLDOWN = 0.13;
+var BLASTER_COOLDOWN = 0.155;
+var SPREAD_COOLDOWN = 0.15;
 var SPREAD_HEAT_DURATION = 5;
 var SPREAD_COOLDOWN_DURATION = 10;
 var SPREAD_PASSIVE_COOL_RATE = 0.35;
@@ -13429,18 +13429,18 @@ var TitanDriftGame = class {
     const dir = this.tmpVec4.subVectors(this.aimWorld, origin).normalize();
     for (const side of [-1, 1]) {
       const bolt = this.levelPools.blasterBoltPool.acquire();
-      const mx = origin.x + side * 1.12;
+      const mx = origin.x + side * 1.32;
       const my = origin.y;
       const mz = origin.z;
       bolt.mesh.position.set(mx, my, mz);
       bolt.mesh.lookAt(mx + dir.x, my + dir.y, mz + dir.z);
-      bolt.vel.copy(dir).multiplyScalar(68);
-      bolt.life = 1.65;
+      bolt.vel.copy(dir).multiplyScalar(78);
+      bolt.life = 1.5;
       bolt.damage = 1;
       bolt.isSpread = false;
       bolt.isDeflectedLance = false;
       this.playerBolts.push(bolt);
-      this.vfxPool.spawnSpark(mx, my, mz - 0.3, 7405567, 0.08, 3);
+      this.vfxPool.spawnSpark(mx, my, mz - 0.25, 7405567, 0.06, 2.2);
     }
     this.audio.playBlaster();
   }
@@ -13532,8 +13532,8 @@ var TitanDriftGame = class {
         bolt.mesh.position.y + boltDir.y,
         bolt.mesh.position.z + boltDir.z
       );
-      bolt.vel.copy(boltDir).multiplyScalar(68);
-      bolt.life = 1.6;
+      bolt.vel.copy(boltDir).multiplyScalar(76);
+      bolt.life = 1.5;
       bolt.damage = SPREAD_BOLT_DAMAGE;
       bolt.isSpread = true;
       bolt.isDeflectedLance = false;

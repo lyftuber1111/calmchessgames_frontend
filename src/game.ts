@@ -85,8 +85,8 @@ const SHIELD_PULSE_DURATION = 0.28;
 const SHIELD_PULSE_COOLDOWN = 1.15;
 const RAIL_CHARGE_TIME = 0.92;
 const RAIL_MIN_FIRE_CHARGE = 0.85;
-const BLASTER_COOLDOWN = 0.115;
-const SPREAD_COOLDOWN = 0.13;
+const BLASTER_COOLDOWN = 0.155;
+const SPREAD_COOLDOWN = 0.15;
 const SPREAD_HEAT_DURATION = 5.0;
 const SPREAD_COOLDOWN_DURATION = 10.0;
 const SPREAD_PASSIVE_COOL_RATE = 0.35;
@@ -2342,24 +2342,24 @@ export class TitanDriftGame {
   }
 
   private fireBlaster(): void {
-    // Spawn twin glowing laser bolts cleanly outside wingtip cannons so they streak boldly into view!
+    // Spawn crisp, well-spaced twin laser bolts from outer wingtip cannons (zero bright blobbing!)
     const origin = this.tmpVec3.set(this.playerPos.x, this.playerPos.y + 1.25, this.playerPos.z - 1.35);
     const dir = this.tmpVec4.subVectors(this.aimWorld, origin).normalize();
 
     for (const side of [-1, 1]) {
       const bolt = this.levelPools.blasterBoltPool.acquire();
-      const mx = origin.x + side * 1.12;
+      const mx = origin.x + side * 1.32;
       const my = origin.y;
       const mz = origin.z;
       bolt.mesh.position.set(mx, my, mz);
       bolt.mesh.lookAt(mx + dir.x, my + dir.y, mz + dir.z);
-      bolt.vel.copy(dir).multiplyScalar(68);
-      bolt.life = 1.65;
+      bolt.vel.copy(dir).multiplyScalar(78);
+      bolt.life = 1.5;
       bolt.damage = 1;
       bolt.isSpread = false;
       bolt.isDeflectedLance = false;
       this.playerBolts.push(bolt);
-      this.vfxPool.spawnSpark(mx, my, mz - 0.3, 0x70ffff, 0.08, 3.0);
+      this.vfxPool.spawnSpark(mx, my, mz - 0.25, 0x70ffff, 0.06, 2.2);
     }
     this.audio.playBlaster();
   }
@@ -2470,8 +2470,8 @@ export class TitanDriftGame {
         bolt.mesh.position.y + boltDir.y,
         bolt.mesh.position.z + boltDir.z,
       );
-      bolt.vel.copy(boltDir).multiplyScalar(68);
-      bolt.life = 1.6;
+      bolt.vel.copy(boltDir).multiplyScalar(76);
+      bolt.life = 1.5;
       bolt.damage = SPREAD_BOLT_DAMAGE;
       bolt.isSpread = true;
       bolt.isDeflectedLance = false;

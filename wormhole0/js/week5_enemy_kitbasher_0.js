@@ -57,28 +57,35 @@ function makeSharedMaterials() {
   };
 }
 
+const sharedFireDecalTexCache = new Map();
+const sharedFireDecalGeo = new THREE.PlaneGeometry(1.4, 1.4);
+
 function createWeaponFireDecalOverlay(colorHex) {
-  const c = document.createElement('canvas');
-  c.width = 128;
-  c.height = 128;
-  const ctx = c.getContext('2d');
-  const g = ctx.createRadialGradient(64, 64, 4, 64, 64, 60);
-  const css = '#' + colorHex.toString(16).padStart(6, '0');
-  g.addColorStop(0.0, '#ffffff');
-  g.addColorStop(0.35, css);
-  g.addColorStop(1.0, 'rgba(0,0,0,0)');
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, 128, 128);
-  const tex = new THREE.CanvasTexture(c);
+  let tex = sharedFireDecalTexCache.get(colorHex);
+  if (!tex) {
+    const c = document.createElement('canvas');
+    c.width = 64;
+    c.height = 64;
+    const ctx = c.getContext('2d');
+    const g = ctx.createRadialGradient(32, 32, 2, 32, 32, 30);
+    const css = '#' + colorHex.toString(16).padStart(6, '0');
+    g.addColorStop(0.0, '#ffffff');
+    g.addColorStop(0.35, css);
+    g.addColorStop(1.0, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 64, 64);
+    tex = new THREE.CanvasTexture(c);
+    sharedFireDecalTexCache.set(colorHex, tex);
+  }
   const mat = new THREE.MeshBasicMaterial({
     map: tex,
     transparent: true,
-    opacity: 0.95,
+    opacity: 0.92,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
     side: THREE.DoubleSide
   });
-  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1.4, 1.4), mat);
+  const mesh = new THREE.Mesh(sharedFireDecalGeo, mat);
   mesh.name = 'Decal_EnemyWeaponFire_0';
   mesh.visible = false;
   mesh.userData.isDecal = true;
@@ -374,6 +381,9 @@ export function createWeek5EnemyKitbasher(options = {}) {
       : ENEMY_ARCHETYPES[idx];
 
     const kitMesh = buildArchetypeMesh(def.id);
+    // Normalize relative to parent mesh scale so kitbashed ships keep crisp proportions and zero overdraw
+    const parentScale = Math.max(0.5, Number(enemy.mesh.scale && enemy.mesh.scale.x) || 1.0);
+    kitMesh.scale.multiplyScalar(1.0 / parentScale);
     // Hide legacy child geometry and attach crisp procedural kitbash model cleanly
     enemy.mesh.children.forEach(ch => {
       if (ch && ch.name && !ch.name.toLowerCase().includes('shield')) {

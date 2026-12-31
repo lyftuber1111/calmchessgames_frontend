@@ -65,6 +65,9 @@ import {
   createWeek5FormationDirector
 } from './week5_formation_director_0.js';
 import {
+  createWeek5EnemyKitbasher
+} from './week5_enemy_kitbasher_0.js';
+import {
   ensureEnemyShieldDecals,
   syncEnemyShieldDecals,
   triggerEnemyShieldDecalHit,
@@ -18134,6 +18137,9 @@ if (renderer) {
     if (typeof week5Formations !== 'undefined' && week5Formations && typeof week5Formations.update === 'function') {
       week5Formations.update(delta, state.time);
     }
+    if (typeof week5EnemyKitbasher !== 'undefined' && week5EnemyKitbasher && typeof week5EnemyKitbasher.update === 'function') {
+      week5EnemyKitbasher.update(delta, state.time);
+    }
   }
 
   // Dynamic Celestial Starfield: Keep stars tiny and push them more distant as ship approaches the wormhole
@@ -18844,6 +18850,23 @@ try {
   }
 } catch (w5cErr) {
   console.warn('[Wormhole XR] Week 5 Formation Director init warning:', w5cErr);
+}
+
+// Week 5 Prompt d: Procedural Modular Enemy Kitbasher & 8 Distinct Sci-Fi Archetypes
+let week5EnemyKitbasher = null;
+try {
+  week5EnemyKitbasher = createWeek5EnemyKitbasher({
+    scene,
+    state,
+    getActiveEnemies: () => active3DEnemies,
+    getPlayerPosition: () => getActivePlayerPosition(),
+    onToast: (msg, ms) => { if (typeof showToast === 'function') showToast(msg, ms); }
+  });
+  if (typeof window !== 'undefined') {
+    window.week5EnemyKitbasher = week5EnemyKitbasher;
+  }
+} catch (w5dErr) {
+  console.warn('[Wormhole XR] Week 5 Enemy Kitbasher init warning:', w5dErr);
 }
 
 // Quick Red X Exit buttons (HUD, Countdown, and Splash)

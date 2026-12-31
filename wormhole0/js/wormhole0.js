@@ -56,6 +56,9 @@ import {
   createOverclockAndEndgameSuite
 } from './overclock_endgame_0.js';
 import {
+  createWeek5CombatSynergy
+} from './week5_combat_synergy_0.js';
+import {
   ensureEnemyShieldDecals,
   syncEnemyShieldDecals,
   triggerEnemyShieldDecalHit,
@@ -8909,9 +8912,10 @@ function fireLaserBeam(options = {}) {
     return false;
   }
 
-  const minShotIntervalMs = (options && options.rapidFire)
-    ? DESKTOP_RMB_RAPID_FIRE_INTERVAL_MS
-    : 110;
+  const baseShotIntervalMs = (activeWpn && activeWpn.rapidFireIntervalMs)
+    ? activeWpn.rapidFireIntervalMs
+    : ((options && options.rapidFire) ? DESKTOP_RMB_RAPID_FIRE_INTERVAL_MS : 110);
+  const minShotIntervalMs = baseShotIntervalMs;
   if (now - state.lastLaserShotTime < minShotIntervalMs) return false; // Shot rate throttling
   state.lastLaserShotTime = now;
 
@@ -9075,6 +9079,9 @@ function fireLaserBeam(options = {}) {
     spawnTime: now,
     lifetime: activeWpn.bulletLifetime || 2.2 // seconds
   });
+  if (typeof week5Synergy !== 'undefined' && week5Synergy && typeof week5Synergy.onWeaponFired === 'function') {
+    week5Synergy.onWeaponFired(activeWpn, spawnOrigin, direction);
+  }
   return true;
 }
 
@@ -14079,13 +14086,16 @@ function updateEnemiesCombat(delta) {
 
       if (dist < hitThreshold || insideCrosshair) {
         // Laser impact!
-        // Rule: ONLY Tachyon Lance can damage/destroy an active enemy shield.
+        // Rule: ONLY Tachyon Lance (or Nebula Rail-Arc overdrive) can damage/destroy an active enemy shield.
         // Once the shield is destroyed (or absent), ANY weapon damages and destroys the enemy.
-        boltConsumed = true;
+        const isPiercingBolt = (bolt.weaponId === 'nebula_rail_arc');
+        if (!isPiercingBolt) {
+          boltConsumed = true;
+        }
         const curShield = Math.max(0, Number(e.currentShieldHits) || 0);
         if (curShield > 0) {
           const impactDir = new THREE.Vector3().subVectors(boltCurrPos, e.mesh.position);
-          if (isTachyonLanceWeapon(bolt.weaponId)) {
+          if (isTachyonLanceWeapon(bolt.weaponId) || isPiercingBolt) {
             e.currentShieldHits = curShield - 1;
             if (e.mesh && e.mesh.userData) {
               e.mesh.userData.currentShieldHits = e.currentShieldHits;
@@ -14100,6 +14110,9 @@ function updateEnemiesCombat(delta) {
               syncEnemyShieldDecals(e.mesh, 0, e.maxShieldHits || curShield);
               triggerEnemyShieldDecimationPooled(e, impactDir, { loop: false });
               rollCombatPowerupDrop(e.config || {}, e.mesh.position.clone(), SHIELD_BREAK_DROP_CHANCE_PCT, 'shield_destroyed');
+            }
+            if (typeof week5Synergy !== 'undefined' && week5Synergy && typeof week5Synergy.onWeaponHitEnemy === 'function') {
+              week5Synergy.onWeaponHitEnemy(bolt, e, ei);
             }
             if (audioMgr && typeof audioMgr.playObjectiveTone === 'function') {
               audioMgr.playObjectiveTone(e.currentShieldHits === 0 ? 'action_complete' : 'click');
@@ -14124,13 +14137,16 @@ function updateEnemiesCombat(delta) {
           if (e.mesh && e.mesh.userData) {
             e.mesh.userData.currentHits = remainingHits;
           }
+          if (typeof week5Synergy !== 'undefined' && week5Synergy && typeof week5Synergy.onWeaponHitEnemy === 'function') {
+            week5Synergy.onWeaponHitEnemy(bolt, e, ei);
+          }
           if (remainingHits <= 0) {
             destroyEnemyInstance(e, ei);
           } else {
             triggerEnemyHitSpark(e.mesh.position, false);
           }
         }
-        break;
+        if (!isPiercingBolt) break;
       }
     }
 
@@ -17743,7 +17759,23 @@ function updateFlight(delta) {
       state.velocity.addScaledVector(accel, speed * delta * 4.0 * mag);
     }
     state.velocity.multiplyScalar(0.92);
+    const prevRadialDist = state.position.length();
+    // Constraint: Only fly toward the wormhole after the required number of enemies has been destroyed
+    const killsNeeded = Math.max(0, Number(state.stageRequiredKills) || 0);
+    if (killsNeeded > 0 && (state.stageKills || 0) < killsNeeded && prevRadialDist > 1e-3) {
+      const radialOutDir = state.position.clone().normalize();
+      const radialVel = state.velocity.dot(radialOutDir);
+      if (radialVel < 0) {
+        state.velocity.addScaledVector(radialOutDir, -radialVel);
+      }
+    }
     state.position.addScaledVector(state.velocity, delta);
+    if (killsNeeded > 0 && (state.stageKills || 0) < killsNeeded && prevRadialDist > 1e-3) {
+      const newRadialDist = state.position.length();
+      if (newRadialDist < prevRadialDist) {
+        state.position.normalize().multiplyScalar(prevRadialDist);
+      }
+    }
 
     // Sublight navigation: allow flying right up to the accretion disk and event horizon
     // Hold safe standoff radius outside event horizon so the player can orbit and look around
@@ -18077,6 +18109,9 @@ if (renderer) {
     }
     if (overclockEndgame && typeof overclockEndgame.update === 'function') {
       overclockEndgame.update(delta, state.time);
+    }
+    if (typeof week5Synergy !== 'undefined' && week5Synergy && typeof week5Synergy.update === 'function') {
+      week5Synergy.update(delta);
     }
   }
 
@@ -18715,6 +18750,34 @@ try {
   }
 } catch (ocErr) {
   console.warn('[Wormhole XR] Overclock & Endgame suite init warning:', ocErr);
+}
+
+// Week 5 Prompt a: Frequency-Matched Weapon Synergy, 0.42s ±34° Thruster Evade, Gravity Graze & [Q] Aegis Shield Pulse
+let week5Synergy = null;
+try {
+  week5Synergy = createWeek5CombatSynergy({
+    scene,
+    camera,
+    state,
+    weaponsSystem,
+    getActiveEnemies: () => active3DEnemies,
+    getEnemyBolts: () => enemyBolts,
+    getLaserBolts: () => laserBolts,
+    getPlayerPosition: () => getActivePlayerPosition(),
+    canDestroyEnemy: (e, pPos) => canPlayerDestroyEnemy(e, pPos),
+    destroyEnemy: (e, idx, ignoreRange) => destroyEnemyInstance(e, idx, ignoreRange),
+    triggerHitSpark: (pos, isShield) => triggerEnemyHitSpark(pos, isShield),
+    triggerShieldDecalHit: (mesh, dir) => triggerEnemyShieldDecalHit(mesh, dir),
+    triggerShieldDecimation: (e, dir, opts) => triggerEnemyShieldDecimationPooled(e, dir, opts),
+    syncShieldDecals: (mesh, cur, max) => syncEnemyShieldDecals(mesh, cur, max),
+    onToast: (msg, ms) => { if (typeof showToast === 'function') showToast(msg, ms); },
+    audioMgr
+  });
+  if (typeof window !== 'undefined') {
+    window.week5Synergy = week5Synergy;
+  }
+} catch (w5aErr) {
+  console.warn('[Wormhole XR] Week 5 Combat Synergy init warning:', w5aErr);
 }
 
 // Quick Red X Exit buttons (HUD, Countdown, and Splash)

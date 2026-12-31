@@ -62,6 +62,9 @@ import {
   createWeek5StagePacing
 } from './week5_stage_pacing_0.js';
 import {
+  createWeek5FormationDirector
+} from './week5_formation_director_0.js';
+import {
   ensureEnemyShieldDecals,
   syncEnemyShieldDecals,
   triggerEnemyShieldDecalHit,
@@ -12784,13 +12787,19 @@ function spawnEnemyWaveFromPool(forcedCount = null, waveConfig = null, enemyPool
     state.waveCompleted = false;
     state.wavePlanConsumed = true;
 
-    const swarmCount = (!isReinforcementWave && Number(waveNum) === STAGE_TOTAL_WAVES)
+    const rawSwarmCount = (!isReinforcementWave && Number(waveNum) === STAGE_TOTAL_WAVES)
       ? FINAL_WAVE_ENEMY_COUNT
       : (forcedCount !== null && forcedCount !== undefined
           ? forcedCount
           : (waveConfig && waveConfig.enemy_count !== undefined
               ? waveConfig.enemy_count
               : rollRandomIntInclusive(WAVE_ENEMY_COUNT_MIN, WAVE_ENEMY_COUNT_MAX)));
+    const swarmCount = (typeof week5Formations !== 'undefined' && week5Formations && typeof week5Formations.getRemainingSpawnBudget === 'function')
+      ? week5Formations.getRemainingSpawnBudget(rawSwarmCount)
+      : rawSwarmCount;
+    if (swarmCount <= 0) {
+      return [];
+    }
 
     const isStage6 = Number(currentActiveStage) === 6;
     const isStage6Wave4Front = isStage6 && !isReinforcementWave && Number(waveNum) === 4;
@@ -13130,6 +13139,9 @@ function spawnEnemyWaveFromPool(forcedCount = null, waveConfig = null, enemyPool
       renderStageObjectivesUI();
     } else if (typeof evaluateWarpReadiness === 'function') {
       evaluateWarpReadiness();
+    }
+    if (typeof week5Formations !== 'undefined' && week5Formations && spawnedList.length > 0) {
+      week5Formations.assignFormationToSquad(spawnedList, (waveConfig && waveConfig.formationId) || null);
     }
     return spawnedList;
   } finally {
@@ -18119,6 +18131,9 @@ if (renderer) {
     if (typeof week5StagePacing !== 'undefined' && week5StagePacing && typeof week5StagePacing.update === 'function') {
       week5StagePacing.update(delta, state.time);
     }
+    if (typeof week5Formations !== 'undefined' && week5Formations && typeof week5Formations.update === 'function') {
+      week5Formations.update(delta, state.time);
+    }
   }
 
   // Dynamic Celestial Starfield: Keep stars tiny and push them more distant as ship approaches the wormhole
@@ -18811,6 +18826,24 @@ try {
   }
 } catch (w5bErr) {
   console.warn('[Wormhole XR] Week 5 Stage Pacing init warning:', w5bErr);
+}
+
+// Week 5 Prompt c: Platform-Aware Enemy Caps & Choreographed 3D Squad Formation Director
+let week5Formations = null;
+try {
+  week5Formations = createWeek5FormationDirector({
+    state,
+    getDeviceType: () => currentActiveDeviceType,
+    getActiveEnemies: () => active3DEnemies,
+    getPlayerPosition: () => getActivePlayerPosition(),
+    syncShieldDecals: (mesh, cur, max) => syncEnemyShieldDecals(mesh, cur, max),
+    onToast: (msg, ms) => { if (typeof showToast === 'function') showToast(msg, ms); }
+  });
+  if (typeof window !== 'undefined') {
+    window.week5Formations = week5Formations;
+  }
+} catch (w5cErr) {
+  console.warn('[Wormhole XR] Week 5 Formation Director init warning:', w5cErr);
 }
 
 // Quick Red X Exit buttons (HUD, Countdown, and Splash)

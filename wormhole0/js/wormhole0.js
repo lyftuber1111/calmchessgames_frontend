@@ -59,6 +59,9 @@ import {
   createWeek5CombatSynergy
 } from './week5_combat_synergy_0.js';
 import {
+  createWeek5StagePacing
+} from './week5_stage_pacing_0.js';
+import {
   ensureEnemyShieldDecals,
   syncEnemyShieldDecals,
   triggerEnemyShieldDecalHit,
@@ -17205,7 +17208,7 @@ function triggerWarpJump() {
 
   // Objectives satisfied: Authorize and launch seamless 3D curving CatmullRomCurve3 warp tunnel transit!
   if (typeof window !== 'undefined' && typeof window.enterCurvingWarpTunnel === 'function') {
-    window.enterCurvingWarpTunnel({ durationSec: 6.2 });
+    window.enterCurvingWarpTunnel({ durationSec: 3.5 });
     renderStageObjectivesUI();
     return;
   }
@@ -18113,6 +18116,9 @@ if (renderer) {
     if (typeof week5Synergy !== 'undefined' && week5Synergy && typeof week5Synergy.update === 'function') {
       week5Synergy.update(delta);
     }
+    if (typeof week5StagePacing !== 'undefined' && week5StagePacing && typeof week5StagePacing.update === 'function') {
+      week5StagePacing.update(delta, state.time);
+    }
   }
 
   // Dynamic Celestial Starfield: Keep stars tiny and push them more distant as ship approaches the wormhole
@@ -18778,6 +18784,33 @@ try {
   }
 } catch (w5aErr) {
   console.warn('[Wormhole XR] Week 5 Combat Synergy init warning:', w5aErr);
+}
+
+// Week 5 Prompt b: Escalating 6-Stage Difficulty Rebalance & Zero-Dead-Zone < 5,000 KM 3.5s Warp Transitions
+let week5StagePacing = null;
+try {
+  week5StagePacing = createWeek5StagePacing({
+    scene,
+    state,
+    CONFIG,
+    getCurrentStage: () => currentActiveStage,
+    getActiveEnemies: () => active3DEnemies,
+    getWormholeDistanceKm: () => getWormholeDistanceKm(),
+    spawnReinforcementWave: (count, cfg) => spawnEnemyWaveFromPool(count, cfg),
+    triggerWarpTunnel: (opts) => {
+      if (typeof window !== 'undefined' && typeof window.enterCurvingWarpTunnel === 'function') {
+        window.enterCurvingWarpTunnel({ durationSec: (opts && opts.durationSec) || 3.5 });
+      } else {
+        state.isHyperWarping = true;
+      }
+    },
+    onToast: (msg, ms) => { if (typeof showToast === 'function') showToast(msg, ms); }
+  });
+  if (typeof window !== 'undefined') {
+    window.week5StagePacing = week5StagePacing;
+  }
+} catch (w5bErr) {
+  console.warn('[Wormhole XR] Week 5 Stage Pacing init warning:', w5bErr);
 }
 
 // Quick Red X Exit buttons (HUD, Countdown, and Splash)

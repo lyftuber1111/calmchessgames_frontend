@@ -77,6 +77,9 @@ import {
   createWeek5HeroStarfighters
 } from './week5_hero_starfighters_0.js';
 import {
+  createWeek5InstancedExplosions
+} from './week5_instanced_explosions_0.js';
+import {
   ensureEnemyShieldDecals,
   syncEnemyShieldDecals,
   triggerEnemyShieldDecalHit,
@@ -8762,6 +8765,9 @@ function destroyEnemyInstance(e, enemyIndex = -1, forceIgnoreRange = false) {
     triggerEnemyShieldDecimationPooled(e, null, { loop: false, followEnemy: false });
   }
   triggerEnemyDestructDecal(e, deathCfg, { loop: false });
+  if (typeof week5Explosions !== 'undefined' && week5Explosions && typeof week5Explosions.burst === 'function') {
+    week5Explosions.burst(deathPos, { scale: Math.max(0.85, (e.baseScale || 1.0) * 1.15), colorHex: e.weaponColor || 0x00f0ff });
+  }
 
   e.isActive = false;
   disableEnemySmoothMotion(e);
@@ -11915,6 +11921,10 @@ function applyPowerupEffect(powerupInstance) {
 function triggerPowerupCollectFx(position, colorHexStr) {
   if (!scene) return;
   const colorHexInt = parseInt((colorHexStr || '#00f0ff').replace('#', '0x'), 16) || 0x00f0ff;
+  if (typeof week5Explosions !== 'undefined' && week5Explosions && typeof week5Explosions.burst === 'function') {
+    week5Explosions.burst(position, { scale: 0.72, colorHex: colorHexInt });
+    return;
+  }
   const count = 30;
   const geom = new THREE.BufferGeometry();
   const positions = new Float32Array(count * 3);
@@ -15879,6 +15889,10 @@ function spawnGLTFDebrisExplosion(position, url, count, scale, colorHex, colorSt
 }
 
 function spawnPlasmaShatterExplosion(position, count, scale, colorHex) {
+  if (typeof week5Explosions !== 'undefined' && week5Explosions && typeof week5Explosions.burst === 'function') {
+    week5Explosions.burst(position, { scale: scale || 1.15, colorHex });
+    return;
+  }
   // Expanding Shockwave Ring
   const ringGeom = new THREE.RingGeometry(0.3 * scale, 1.2 * scale, 32);
   const ringMat = new THREE.MeshBasicMaterial({
@@ -15956,6 +15970,10 @@ function spawnPlasmaShatterExplosion(position, count, scale, colorHex) {
 }
 
 function spawnQuantumImplosionExplosion(position, count, scale, colorHex) {
+  if (typeof week5Explosions !== 'undefined' && week5Explosions && typeof week5Explosions.burst === 'function') {
+    week5Explosions.burst(position, { scale: (scale || 1.0) * 1.25, colorHex });
+    return;
+  }
   const geom = new THREE.BufferGeometry();
   const positions = new Float32Array(count * 3);
   const targetVelocities = [];
@@ -16033,6 +16051,10 @@ function spawnQuantumImplosionExplosion(position, count, scale, colorHex) {
 }
 
 function spawnDebrisCloudExplosion(position, count, scale, colorHex) {
+  if (typeof week5Explosions !== 'undefined' && week5Explosions && typeof week5Explosions.burst === 'function') {
+    week5Explosions.burst(position, { scale: scale || 1.0, colorHex });
+    return;
+  }
   const debrisGroup = new THREE.Group();
   debrisGroup.name = 'debris_cloud_group';
   registerExplosionObject(debrisGroup);
@@ -16099,6 +16121,10 @@ function spawnDebrisCloudExplosion(position, count, scale, colorHex) {
 }
 
 function spawnSparksBurstExplosion(position, count, scale, colorHex) {
+  if (typeof week5Explosions !== 'undefined' && week5Explosions && typeof week5Explosions.burst === 'function') {
+    week5Explosions.burst(position, { scale: (scale || 1.0) * 0.9, colorHex });
+    return;
+  }
   const geom = new THREE.BufferGeometry();
   const positions = new Float32Array(count * 3);
   const velocities = [];
@@ -18158,6 +18184,9 @@ if (renderer) {
     if (typeof week5HeroStarfighters !== 'undefined' && week5HeroStarfighters && typeof week5HeroStarfighters.update === 'function') {
       week5HeroStarfighters.update(delta, state.time);
     }
+    if (typeof week5Explosions !== 'undefined' && week5Explosions && typeof week5Explosions.update === 'function') {
+      week5Explosions.update(delta);
+    }
   }
 
   // Dynamic Celestial Starfield: Keep stars tiny and push them more distant as ship approaches the wormhole
@@ -18944,6 +18973,20 @@ try {
   }
 } catch (w5gErr) {
   console.warn('[Wormhole XR] Week 5 Hero Starfighters init warning:', w5gErr);
+}
+
+// Week 5 Prompt h: Pooled 3D Instanced Explosion VFX Overhaul (Hex Shards, Shockwave Rings, Spark Ribbons, Size-Limited Core Flashes)
+let week5Explosions = null;
+try {
+  week5Explosions = createWeek5InstancedExplosions({
+    scene,
+    camera
+  });
+  if (typeof window !== 'undefined') {
+    window.week5Explosions = week5Explosions;
+  }
+} catch (w5hErr) {
+  console.warn('[Wormhole XR] Week 5 Instanced Explosions init warning:', w5hErr);
 }
 
 // Quick Red X Exit buttons (HUD, Countdown, and Splash)

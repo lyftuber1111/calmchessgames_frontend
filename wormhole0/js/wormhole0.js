@@ -71,6 +71,9 @@ import {
   createWeek5StageBosses
 } from './week5_stage_bosses_0.js';
 import {
+  createWeek5OverlordTitan
+} from './week5_overlord_titan_0.js';
+import {
   ensureEnemyShieldDecals,
   syncEnemyShieldDecals,
   triggerEnemyShieldDecalHit,
@@ -18146,6 +18149,9 @@ if (renderer) {
     if (typeof week5StageBosses !== 'undefined' && week5StageBosses && typeof week5StageBosses.update === 'function') {
       week5StageBosses.update(delta, state.time);
     }
+    if (typeof week5OverlordTitan !== 'undefined' && week5OverlordTitan && typeof week5OverlordTitan.update === 'function') {
+      week5OverlordTitan.update(delta, state.time);
+    }
   }
 
   // Dynamic Celestial Starfield: Keep stars tiny and push them more distant as ship approaches the wormhole
@@ -18894,6 +18900,27 @@ try {
   }
 } catch (w5eErr) {
   console.warn('[Wormhole XR] Week 5 Stage Bosses init warning:', w5eErr);
+}
+
+// Week 5 Prompt f: Stage 5 Final Boss Complete Rework — 34m 4-Phase SINGULARITY OVERLORD TITAN
+let week5OverlordTitan = null;
+try {
+  week5OverlordTitan = createWeek5OverlordTitan({
+    scene,
+    camera,
+    state,
+    getActiveEnemies: () => active3DEnemies,
+    getPlayerPosition: () => getActivePlayerPosition(),
+    getCurrentStage: () => currentActiveStage,
+    destroyEnemy: (e, idx, ignoreRange) => destroyEnemyInstance(e, idx, ignoreRange),
+    fireEnemyBolt: (e, wpn) => fireEnemyWeaponBolt(e, wpn),
+    onToast: (msg, ms) => { if (typeof showToast === 'function') showToast(msg, ms); }
+  });
+  if (typeof window !== 'undefined') {
+    window.week5OverlordTitan = week5OverlordTitan;
+  }
+} catch (w5fErr) {
+  console.warn('[Wormhole XR] Week 5 Overlord Titan init warning:', w5fErr);
 }
 
 // Quick Red X Exit buttons (HUD, Countdown, and Splash)

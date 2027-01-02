@@ -777,6 +777,20 @@ export function createWeek5StageBosses(options = {}) {
       return;
     }
 
+    // Keep the boss arena sightline clean: park non-boss regular spawns outside the direct camera-to-boss duel corridor
+    const pPosPre = getPlayerPosition();
+    const allEnemies = getActiveEnemies();
+    for (let i = allEnemies.length - 1; i >= 0; i--) {
+      const other = allEnemies[i];
+      if (!other || other === e || other._w5Boss || other._w5Titan || other._w5RoyalGuard || !other.mesh) continue;
+      const distCam = other.mesh.position.distanceTo(pPosPre);
+      if (distCam < BOSS_ANCHOR_DIST * 1.15) {
+        other.mesh.position.y = -10000;
+        other.isActive = false;
+        allEnemies.splice(i, 1);
+      }
+    }
+
     b.t += dt;
     const dropped = Math.max(0, 9999 - e.currentHits);
     e.currentHits = 9999;

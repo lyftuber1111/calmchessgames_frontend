@@ -599,6 +599,11 @@ export function createWeek5OverlordTitan(options = {}) {
     if (nextPhase === 2) {
       t.phase = 2;
       t.lanceTimer = 0;
+      for (const p of t.built.pylons) {
+        p.alive = false;
+        p.group.visible = false;
+        p.tether.visible = false;
+      }
       spawnRoyalGuards(t);
       setCrimsonLanceDecals(t, true);
       burstAt(t.enemy.mesh.position.clone(), 2.6, 0xff1e4d);

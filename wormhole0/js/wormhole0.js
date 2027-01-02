@@ -74,6 +74,9 @@ import {
   createWeek5OverlordTitan
 } from './week5_overlord_titan_0.js';
 import {
+  createWeek5HeroStarfighters
+} from './week5_hero_starfighters_0.js';
+import {
   ensureEnemyShieldDecals,
   syncEnemyShieldDecals,
   triggerEnemyShieldDecalHit,
@@ -18152,6 +18155,9 @@ if (renderer) {
     if (typeof week5OverlordTitan !== 'undefined' && week5OverlordTitan && typeof week5OverlordTitan.update === 'function') {
       week5OverlordTitan.update(delta, state.time);
     }
+    if (typeof week5HeroStarfighters !== 'undefined' && week5HeroStarfighters && typeof week5HeroStarfighters.update === 'function') {
+      week5HeroStarfighters.update(delta, state.time);
+    }
   }
 
   // Dynamic Celestial Starfield: Keep stars tiny and push them more distant as ship approaches the wormhole
@@ -18921,6 +18927,23 @@ try {
   }
 } catch (w5fErr) {
   console.warn('[Wormhole XR] Week 5 Overlord Titan init warning:', w5fErr);
+}
+
+// Week 5 Prompt g: 4 Unlockable Playable Hero Starfighters + Combo-Earned Wingman Micro-Drones
+let week5HeroStarfighters = null;
+try {
+  week5HeroStarfighters = createWeek5HeroStarfighters({
+    scene,
+    camera,
+    state,
+    getActiveEnemies: () => active3DEnemies,
+    onToast: (msg, ms) => { if (typeof showToast === 'function') showToast(msg, ms); }
+  });
+  if (typeof window !== 'undefined') {
+    window.week5HeroStarfighters = week5HeroStarfighters;
+  }
+} catch (w5gErr) {
+  console.warn('[Wormhole XR] Week 5 Hero Starfighters init warning:', w5gErr);
 }
 
 // Quick Red X Exit buttons (HUD, Countdown, and Splash)

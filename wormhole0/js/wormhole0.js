@@ -68,6 +68,9 @@ import {
   createWeek5EnemyKitbasher
 } from './week5_enemy_kitbasher_0.js';
 import {
+  createWeek5StageBosses
+} from './week5_stage_bosses_0.js';
+import {
   ensureEnemyShieldDecals,
   syncEnemyShieldDecals,
   triggerEnemyShieldDecalHit,
@@ -18140,6 +18143,9 @@ if (renderer) {
     if (typeof week5EnemyKitbasher !== 'undefined' && week5EnemyKitbasher && typeof week5EnemyKitbasher.update === 'function') {
       week5EnemyKitbasher.update(delta, state.time);
     }
+    if (typeof week5StageBosses !== 'undefined' && week5StageBosses && typeof week5StageBosses.update === 'function') {
+      week5StageBosses.update(delta, state.time);
+    }
   }
 
   // Dynamic Celestial Starfield: Keep stars tiny and push them more distant as ship approaches the wormhole
@@ -18867,6 +18873,27 @@ try {
   }
 } catch (w5dErr) {
   console.warn('[Wormhole XR] Week 5 Enemy Kitbasher init warning:', w5dErr);
+}
+
+// Week 5 Prompt e: Multi-Phase Stage Bosses for Stages 1-4 and 6
+let week5StageBosses = null;
+try {
+  week5StageBosses = createWeek5StageBosses({
+    scene,
+    camera,
+    state,
+    getActiveEnemies: () => active3DEnemies,
+    getPlayerPosition: () => getActivePlayerPosition(),
+    getCurrentStage: () => currentActiveStage,
+    destroyEnemy: (e, idx, ignoreRange) => destroyEnemyInstance(e, idx, ignoreRange),
+    fireEnemyBolt: (e, wpn) => fireEnemyWeaponBolt(e, wpn),
+    onToast: (msg, ms) => { if (typeof showToast === 'function') showToast(msg, ms); }
+  });
+  if (typeof window !== 'undefined') {
+    window.week5StageBosses = week5StageBosses;
+  }
+} catch (w5eErr) {
+  console.warn('[Wormhole XR] Week 5 Stage Bosses init warning:', w5eErr);
 }
 
 // Quick Red X Exit buttons (HUD, Countdown, and Splash)

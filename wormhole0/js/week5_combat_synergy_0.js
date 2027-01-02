@@ -342,138 +342,22 @@ export function createWeek5CombatSynergy(options = {}) {
   let calloutTimer = null;
 
   function ensureHud() {
+    // Informational banners disabled per user directive (only WARP AVAILABLE banner is shown)
     if (typeof document === 'undefined') return;
-    if (!document.getElementById('w5-synergy-hud')) {
-      hudEl = document.createElement('div');
-      hudEl.id = 'w5-synergy-hud';
-      hudEl.style.cssText = [
-        'position:fixed',
-        'bottom:16px',
-        'left:50%',
-        'transform:translateX(-50%)',
-        'z-index:88',
-        'pointer-events:none',
-        'display:flex',
-        'align-items:center',
-        'gap:10px',
-        'padding:7px 14px',
-        'border-radius:10px',
-        'background:rgba(2,14,28,0.84)',
-        'border:1px solid rgba(0,240,255,0.42)',
-        'box-shadow:0 0 18px rgba(0,240,255,0.18)',
-        'font-family:"Segoe UI",Arial,sans-serif',
-        'font-size:13px',
-        'font-weight:700',
-        'letter-spacing:0.6px',
-        'color:#e0f9ff',
-        'white-space:nowrap'
-      ].join(';');
-      hudEl.innerHTML = `
-        <span id="w5-hud-weapon" style="color:#00f0ff;">WEAPON</span>
-        <span style="opacity:0.35;">|</span>
-        <span id="w5-hud-combo" style="color:#ffd166;">COMBO 1x</span>
-        <span style="opacity:0.35;">|</span>
-        <span id="w5-hud-evade" style="color:#38bdf8;">EVADE [SHIFT/V]: READY</span>
-        <span style="opacity:0.35;">|</span>
-        <span id="w5-hud-aegis" style="color:#00ffff;">AEGIS PARRY [Q]: READY</span>
-        <span style="opacity:0.35;">|</span>
-        <span id="w5-hud-decal" style="color:#94a3b8;">FIRE DECAL: OFF</span>
-      `;
-      document.body.appendChild(hudEl);
-    } else {
-      hudEl = document.getElementById('w5-synergy-hud');
-    }
-
-    if (!document.getElementById('w5-synergy-callout')) {
-      calloutEl = document.createElement('div');
-      calloutEl.id = 'w5-synergy-callout';
-      calloutEl.style.cssText = [
-        'position:fixed',
-        'top:13%',
-        'left:50%',
-        'transform:translateX(-50%)',
-        'z-index:130',
-        'pointer-events:none',
-        'padding:8px 18px',
-        'border-radius:8px',
-        'background:rgba(0,20,38,0.88)',
-        'border:1.5px solid #00ffff',
-        'color:#ffffff',
-        'font-family:"Segoe UI",Arial,sans-serif',
-        'font-size:17px',
-        'font-weight:800',
-        'letter-spacing:1.1px',
-        'text-shadow:0 0 10px rgba(0,255,255,0.85)',
-        'opacity:0',
-        'transition:opacity 0.16s ease'
-      ].join(';');
-      document.body.appendChild(calloutEl);
-    } else {
-      calloutEl = document.getElementById('w5-synergy-callout');
-    }
+    const oldH = document.getElementById('w5-synergy-hud');
+    if (oldH) oldH.remove();
+    const oldC = document.getElementById('w5-synergy-callout');
+    if (oldC) oldC.remove();
+    hudEl = null;
+    calloutEl = null;
   }
 
-  function showCallout(text, accentColor = '#00ffff', durationMs = 1500) {
-    ensureHud();
-    if (!calloutEl) return;
-    calloutEl.textContent = text;
-    calloutEl.style.borderColor = accentColor;
-    calloutEl.style.color = accentColor;
-    calloutEl.style.boxShadow = `0 0 20px ${accentColor}66`;
-    calloutEl.style.opacity = '1';
-    clearTimeout(calloutTimer);
-    calloutTimer = setTimeout(() => {
-      if (calloutEl) calloutEl.style.opacity = '0';
-    }, durationMs);
+  function showCallout() {
+    // Suppressed: no informational callout banners during gameplay
   }
 
   function updateHud() {
-    ensureHud();
-    if (!hudEl) return;
-    const w = weaponsSystem ? weaponsSystem.getActiveWeapon() : null;
-    const roleInfo = (w && WEAPON_TACTICAL_ROLES[w.id]) || WEAPON_TACTICAL_ROLES.red_laser;
-    const wEl = document.getElementById('w5-hud-weapon');
-    const cEl = document.getElementById('w5-hud-combo');
-    const eEl = document.getElementById('w5-hud-evade');
-    const aEl = document.getElementById('w5-hud-aegis');
-    const dEl = document.getElementById('w5-hud-decal');
-
-    if (wEl && w) {
-      wEl.textContent = `${w.shortName}: ${roleInfo.role}`;
-      wEl.style.color = roleInfo.badgeColor;
-    }
-    if (cEl) {
-      cEl.textContent = `COMBO ${synergyState.comboMultiplier}x (GRAZE ${synergyState.grazeCount})`;
-      cEl.style.color = synergyState.comboMultiplier >= 6 ? '#00ffcc' : '#ffd166';
-    }
-    if (eEl) {
-      if (synergyState.evadeActive) {
-        eEl.textContent = `EVADE ROLL ${synergyState.evadeDir > 0 ? '+34°' : '-34°'} [I-FRAMES]`;
-        eEl.style.color = '#4ade80';
-      } else if (synergyState.evadeCooldown > 0) {
-        eEl.textContent = `EVADE ${synergyState.evadeCooldown.toFixed(1)}s`;
-        eEl.style.color = '#94a3b8';
-      } else {
-        eEl.textContent = 'EVADE [SHIFT/V]: READY';
-        eEl.style.color = '#38bdf8';
-      }
-    }
-    if (aEl) {
-      if (synergyState.aegisActive) {
-        aEl.textContent = 'AEGIS PULSE ACTIVE [PARRY!]';
-        aEl.style.color = '#00ffff';
-      } else if (synergyState.aegisCooldown > 0) {
-        aEl.textContent = `AEGIS [Q]: ${synergyState.aegisCooldown.toFixed(1)}s`;
-        aEl.style.color = '#94a3b8';
-      } else {
-        aEl.textContent = `AEGIS PARRY [Q]: READY (${synergyState.parryCount})`;
-        aEl.style.color = '#00ffff';
-      }
-    }
-    if (dEl) {
-      dEl.textContent = synergyState.fireDecalActive ? 'FIRE DECAL: ON' : 'FIRE DECAL: OFF';
-      dEl.style.color = synergyState.fireDecalActive ? '#10b981' : '#94a3b8';
-    }
+    // Suppressed: no informational bottom synergy strip during gameplay
   }
 
   // 5. Programmatic Spinning Fire Decal Toggle (Quantum Phaser / Disruptor)

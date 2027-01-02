@@ -549,22 +549,13 @@ export function createWeek5StageBosses(options = {}) {
   let lastArmoredToastAt = 0;
 
   function ensureHud() {
-    if (hudEl || typeof document === 'undefined') return hudEl;
-    hudEl = document.createElement('div');
-    hudEl.id = 'w5-stage-boss-hud';
-    hudEl.style.cssText =
-      'position:fixed;top:92px;left:50%;transform:translateX(-50%);z-index:135;min-width:520px;max-width:80vw;' +
-      'padding:10px 22px 12px;background:rgba(2,10,20,0.80);border:1px solid rgba(0,240,255,0.45);border-radius:10px;' +
-      'pointer-events:none;display:none;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;' +
-      'color:#e0f9ff;text-align:center;box-shadow:0 0 24px rgba(0,240,255,0.25);';
-    hudEl.innerHTML =
-      '<div id="w5-sb-name" style="font-weight:800;letter-spacing:3px;font-size:21px"></div>' +
-      '<div id="w5-sb-state" style="font-size:13px;letter-spacing:2px;margin:3px 0 6px"></div>' +
-      '<div style="height:10px;background:rgba(255,255,255,0.12);border-radius:5px;overflow:hidden">' +
-      '<div id="w5-sb-bar" style="height:100%;width:100%;background:linear-gradient(90deg,#ffa31a,#ffd166)"></div></div>' +
-      '<div id="w5-sb-pips" style="margin-top:6px;font-size:13px;letter-spacing:4px"></div>';
-    document.body.appendChild(hudEl);
-    return hudEl;
+    // Informational boss banner disabled (only WARP AVAILABLE banner is shown)
+    if (typeof document !== 'undefined') {
+      const old = document.getElementById('w5-stage-boss-hud');
+      if (old) old.remove();
+    }
+    hudEl = null;
+    return null;
   }
 
   function updateHud(b) {
@@ -807,8 +798,14 @@ export function createWeek5StageBosses(options = {}) {
     if (dropped > 0 && !b.dying) applyHits(b, Math.min(4, Math.round(dropped)));
     e.currentShieldHits = 0;
 
-    // Frame wormhole aperture cleanly in front of player
+    // Short 0.25s elastic pursuit lag behind player movement so boss trails briefly then catches up to frame wormhole
     const pPos = getPlayerPosition();
+    const tgtFwd = new THREE.Vector3(-pPos.x, 0, -pPos.z);
+    if (tgtFwd.lengthSq() > 1e-4) b.fwd.copy(tgtFwd.normalize());
+    const desiredAnchor = pPos.clone().addScaledVector(b.fwd, BOSS_ANCHOR_DIST);
+    desiredAnchor.y = pPos.y + 0.35;
+    const lagAlpha = 1 - Math.exp(-4.0 * dt); // tau = 0.25s
+    b.anchor.lerp(desiredAnchor, lagAlpha);
     const right = new THREE.Vector3(-b.fwd.z, 0, b.fwd.x);
     mesh.position.copy(b.anchor).addScaledVector(right, Math.sin(elapsedSec * 0.45) * 1.7);
     mesh.position.y = b.anchor.y + Math.sin(elapsedSec * 0.72) * 0.55;

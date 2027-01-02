@@ -401,25 +401,10 @@ export function createWeek5HeroStarfighters(options = {}) {
 
   function ensureOverlays() {
     if (typeof document === 'undefined') return;
-    if (!hangarHud) {
-      hangarHud = document.createElement('div');
-      hangarHud.id = 'w5-hero-starfighter-hud';
-      hangarHud.style.cssText =
-        'position:fixed;bottom:74px;left:18px;z-index:132;padding:9px 14px;border-radius:10px;' +
-        'background:rgba(3,10,20,0.82);border:1.5px solid rgba(0,240,255,0.5);color:#dff8ff;' +
-        'font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;pointer-events:auto;' +
-        'min-width:295px;box-shadow:0 0 20px rgba(0,240,255,0.22);';
-      hangarHud.innerHTML =
-        '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px">' +
-        '<span id="w5-hs-name" style="font-weight:900;letter-spacing:2px;font-size:15px"></span>' +
-        '<button id="w5-hs-cycle" type="button" style="background:rgba(255,255,255,0.1);border:1px solid rgba(255,255,255,0.35);color:#fff;font-size:11px;padding:3px 8px;border-radius:5px;cursor:pointer;letter-spacing:1px">SWITCH [H]</button>' +
-        '</div>' +
-        '<div id="w5-hs-perk" style="font-size:11px;opacity:0.9;margin-top:3px;letter-spacing:0.8px"></div>' +
-        '<div id="w5-hs-drones" style="font-size:11px;margin-top:4px;letter-spacing:1px;color:#8ef9ff"></div>';
-      document.body.appendChild(hangarHud);
-      const btn = document.getElementById('w5-hs-cycle');
-      if (btn) btn.addEventListener('click', () => cycleShip());
-    }
+    // Remove informational starfighter HUD banner (only WARP AVAILABLE banner is shown)
+    const oldH = document.getElementById('w5-hero-starfighter-hud');
+    if (oldH) oldH.remove();
+    hangarHud = null;
     if (!strutOverlay) {
       // Matching cockpit windshield frame strut trim accents along left/right screen edges
       strutOverlay = document.createElement('div');
@@ -430,14 +415,12 @@ export function createWeek5HeroStarfighters(options = {}) {
       document.body.appendChild(strutOverlay);
     }
     if (!bracketOverlay) {
-      // Glowing weak-point lock-on bracket painted by deployed Wingman Micro-Drones
+      // Clean glowing weak-point lock-on bracket (no text instruction clutter) painted by deployed Wingman Micro-Drones
       bracketOverlay = document.createElement('div');
       bracketOverlay.id = 'w5-wingman-lock-bracket';
       bracketOverlay.style.cssText =
-        'position:fixed;width:64px;height:64px;margin-left:-32px;margin-top:-32px;pointer-events:none;z-index:126;display:none;' +
+        'position:fixed;width:60px;height:60px;margin-left:-30px;margin-top:-30px;pointer-events:none;z-index:126;display:none;' +
         'border:2.5px solid #00f0ff;border-radius:6px;box-shadow:0 0 18px rgba(0,240,255,0.85), inset 0 0 10px rgba(0,240,255,0.45);';
-      bracketOverlay.innerHTML =
-        '<div style="position:absolute;top:-18px;left:50%;transform:translateX(-50%);white-space:nowrap;font:700 10px monospace;color:#8ef9ff;letter-spacing:1.2px;text-shadow:0 0 6px #000">WEAK-POINT LOCK</div>';
       document.body.appendChild(bracketOverlay);
     }
   }

@@ -53,33 +53,13 @@ export function createWeek5FormationDirector(options = {}) {
   }
 
   function ensureBadge() {
-    if (typeof document === 'undefined') return null;
-    if (!badgeEl) {
-      badgeEl = document.getElementById('w5-formation-badge');
-      if (!badgeEl) {
-        badgeEl = document.createElement('div');
-        badgeEl.id = 'w5-formation-badge';
-        badgeEl.style.cssText = [
-          'position:fixed',
-          'top:116px',
-          'right:18px',
-          'z-index:86',
-          'pointer-events:none',
-          'padding:6px 12px',
-          'border-radius:8px',
-          'background:rgba(2,14,28,0.82)',
-          'border:1px solid rgba(56,189,248,0.42)',
-          'font-family:"Segoe UI",Arial,sans-serif',
-          'font-size:12px',
-          'font-weight:700',
-          'letter-spacing:0.6px',
-          'color:#e0f9ff',
-          'text-align:right'
-        ].join(';');
-        document.body.appendChild(badgeEl);
-      }
+    // Informational top-right formation/squad cap banner disabled (only WARP AVAILABLE banner is shown)
+    if (typeof document !== 'undefined') {
+      const old = document.getElementById('w5-formation-badge');
+      if (old) old.remove();
     }
-    return badgeEl;
+    badgeEl = null;
+    return null;
   }
 
   /**

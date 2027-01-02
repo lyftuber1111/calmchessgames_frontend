@@ -121,33 +121,13 @@ export function createWeek5StagePacing(options = {}) {
   let badgeEl = null;
 
   function ensureBadge() {
-    if (typeof document === 'undefined') return null;
-    if (!badgeEl) {
-      badgeEl = document.getElementById('w5-stage-pacing-badge');
-      if (!badgeEl) {
-        badgeEl = document.createElement('div');
-        badgeEl.id = 'w5-stage-pacing-badge';
-        badgeEl.style.cssText = [
-          'position:fixed',
-          'top:68px',
-          'right:18px',
-          'z-index:86',
-          'pointer-events:none',
-          'padding:6px 12px',
-          'border-radius:8px',
-          'background:rgba(2,14,28,0.82)',
-          'border:1px solid rgba(0,240,255,0.4)',
-          'font-family:"Segoe UI",Arial,sans-serif',
-          'font-size:12px',
-          'font-weight:700',
-          'letter-spacing:0.6px',
-          'color:#e0f9ff',
-          'text-align:right'
-        ].join(';');
-        document.body.appendChild(badgeEl);
-      }
+    // Informational top-right stage pacing banner disabled (only WARP AVAILABLE banner is shown)
+    if (typeof document !== 'undefined') {
+      const old = document.getElementById('w5-stage-pacing-badge');
+      if (old) old.remove();
     }
-    return badgeEl;
+    badgeEl = null;
+    return null;
   }
 
   function clearHazards() {

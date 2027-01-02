@@ -388,22 +388,13 @@ export function createWeek5OverlordTitan(options = {}) {
   let hudEl = null;
 
   function ensureHud() {
-    if (hudEl || typeof document === 'undefined') return hudEl;
-    hudEl = document.createElement('div');
-    hudEl.id = 'w5-overlord-titan-hud';
-    hudEl.style.cssText =
-      'position:fixed;top:92px;left:50%;transform:translateX(-50%);z-index:138;min-width:560px;max-width:84vw;' +
-      'padding:10px 24px 12px;background:rgba(18,2,8,0.84);border:1.5px solid rgba(255,30,77,0.72);border-radius:10px;' +
-      'pointer-events:none;display:none;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;' +
-      'color:#ffe6ec;text-align:center;box-shadow:0 0 30px rgba(255,20,60,0.40);';
-    hudEl.innerHTML =
-      '<div id="w5-ot-name" style="font-weight:900;letter-spacing:3.5px;font-size:21px;color:#ff335c">STAGE 5 FINAL BOSS — SINGULARITY OVERLORD TITAN (34M)</div>' +
-      '<div id="w5-ot-phase" style="font-size:13px;letter-spacing:2px;margin:3px 0 6px;color:#ffd2a6"></div>' +
-      '<div style="height:10px;background:rgba(255,255,255,0.14);border-radius:5px;overflow:hidden">' +
-      '<div id="w5-ot-bar" style="height:100%;width:100%;background:linear-gradient(90deg,#ff1e4d,#ff9e2c)"></div></div>' +
-      '<div id="w5-ot-meta" style="margin-top:6px;font-size:12.5px;letter-spacing:2px;color:#ff9bb2"></div>';
-    document.body.appendChild(hudEl);
-    return hudEl;
+    // Informational Titan HUD banner disabled (only WARP AVAILABLE banner is shown)
+    if (typeof document !== 'undefined') {
+      const old = document.getElementById('w5-overlord-titan-hud');
+      if (old) old.remove();
+    }
+    hudEl = null;
+    return null;
   }
 
   function updateHud(t) {
@@ -743,8 +734,13 @@ export function createWeek5OverlordTitan(options = {}) {
     if (dropped > 0 && t.phase < 4) applyHits(t, Math.min(4, Math.round(dropped)));
     e.currentShieldHits = 0;
 
-    // Hover heroically framing the blood-red singularity
+    // Short 0.25s elastic pursuit lag behind player flight so Titan trails briefly then catches up
     const pPos = getPlayerPosition();
+    const tgtFwd = new THREE.Vector3(-pPos.x, 0, -pPos.z);
+    if (tgtFwd.lengthSq() > 1e-4) t.fwd.copy(tgtFwd.normalize());
+    const desiredAnchor = pPos.clone().addScaledVector(t.fwd, TITAN_DIST);
+    desiredAnchor.y = pPos.y + 0.6;
+    t.anchor.lerp(desiredAnchor, 1 - Math.exp(-4.0 * dt));
     const right = new THREE.Vector3(-t.fwd.z, 0, t.fwd.x);
     mesh.position.copy(t.anchor).addScaledVector(right, Math.sin(elapsedSec * 0.36) * 1.4);
     mesh.position.y = t.anchor.y + Math.sin(elapsedSec * 0.62) * 0.55;

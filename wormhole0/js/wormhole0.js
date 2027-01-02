@@ -11350,19 +11350,9 @@ const objTotalProgressEl = document.getElementById('obj-total-progress');
 
 let toastTimer = null;
 function showToast(msg, duration = 2500) {
-  if (!toastEl || !msg) return;
-  const str = String(msg).toUpperCase();
-  // Strictly enforce: No messages except WARP UNAVAILABLE
-  if (!str.includes('WARP') || !str.includes('UNAVAILABLE')) {
-    return;
-  }
-  if (toastTimer) clearTimeout(toastTimer);
-  toastEl.textContent = 'WARP UNAVAILABLE';
-  toastEl.style.display = 'block';
-  toastTimer = setTimeout(() => {
-    toastEl.style.display = 'none';
-    toastTimer = null;
-  }, duration);
+  // Strictly suppress all informational toasts/banners; only the dedicated WARP AVAILABLE banner is shown when warp is ready.
+  if (toastEl) toastEl.style.display = 'none';
+  if (toastTimer) { clearTimeout(toastTimer); toastTimer = null; }
 }
 
 // =============================================================================
@@ -13467,13 +13457,24 @@ function defaultEnemyMovement(e, delta, context) {
     e.maneuverState === 'LEVEL_FIRING_5K' ||
     e.maneuverState === 'HOLD_5K'
   );
+  // Short 0.25s elastic pursuit lag behind player flight so enemies trail briefly when player moves,
+  // then smoothly catch up to combat distance and continue attacking
+  const pursuitLagRate = 4.0; // tau = 0.25s
+  if (!sm.pursuitAnchor) {
+    sm.pursuitAnchor = playerPos.clone();
+  } else {
+    const lagAlpha = 1.0 - Math.exp(-pursuitLagRate * safeDt);
+    sm.pursuitAnchor.lerp(playerPos, lagAlpha);
+  }
+  const anchorPos = sm.pursuitAnchor;
+
   const activeShellRadius = isAt5kPhase ? dist5k : shellRadius10k;
   const rawTargetLat = (rawScatterX / scatterDirLen) * activeShellRadius;
-  const rawTargetY = playerPos.y + (rawScatterY / scatterDirLen) * activeShellRadius;
+  const rawTargetY = anchorPos.y + (rawScatterY / scatterDirLen) * activeShellRadius;
   const targetDepth10k = (dist10k / scatterDirLen) * shellRadius10k;
   const targetDepth5k = (dist10k / scatterDirLen) * dist5k;
-  const curRelX = e.mesh.position.x - playerPos.x;
-  const curRelZ = e.mesh.position.z - playerPos.z;
+  const curRelX = e.mesh.position.x - anchorPos.x;
+  const curRelZ = e.mesh.position.z - anchorPos.z;
   const curLatOffset = curRelX * cRightX + curRelZ * cRightZ;
   let curDepthOffset = curRelX * cDirX + curRelZ * cDirZ;
 
@@ -13496,19 +13497,19 @@ function defaultEnemyMovement(e, delta, context) {
 
   const nextLatOffset = dampValue(curLatOffset, sm.smoothTargetLat, 2.3, safeDt) + (evaVx + sm.jukeVx) * safeDt;
   e.mesh.position.y = dampValue(e.mesh.position.y, sm.smoothTargetY, 2.3, safeDt) + (evaVy + sm.jukeVy) * safeDt;
-  e.mesh.position.x = playerPos.x + cDirX * curDepthOffset + cRightX * nextLatOffset;
-  e.mesh.position.z = playerPos.z + cDirZ * curDepthOffset + cRightZ * nextLatOffset;
+  e.mesh.position.x = anchorPos.x + cDirX * curDepthOffset + cRightX * nextLatOffset;
+  e.mesh.position.z = anchorPos.z + cDirZ * curDepthOffset + cRightZ * nextLatOffset;
 
   // Damped reactive dodging of incoming player laser fire (zero allocations)
   updateSmoothLaserDodge(e, sm, safeDt, laserBolts, 7.2, 18.0, combatDirVec);
 
   const syncDepthToMesh = (newDepth) => {
-    const latNow = (e.mesh.position.x - playerPos.x) * cRightX + (e.mesh.position.z - playerPos.z) * cRightZ;
+    const latNow = (e.mesh.position.x - anchorPos.x) * cRightX + (e.mesh.position.z - anchorPos.z) * cRightZ;
     curDepthOffset = newDepth;
-    e.mesh.position.x = playerPos.x + cDirX * newDepth + cRightX * latNow;
-    e.mesh.position.z = playerPos.z + cDirZ * newDepth + cRightZ * latNow;
+    e.mesh.position.x = anchorPos.x + cDirX * newDepth + cRightX * latNow;
+    e.mesh.position.z = anchorPos.z + cDirZ * newDepth + cRightZ * latNow;
   };
-  curDepthOffset = (e.mesh.position.x - playerPos.x) * cDirX + (e.mesh.position.z - playerPos.z) * cDirZ;
+  curDepthOffset = (e.mesh.position.x - anchorPos.x) * cDirX + (e.mesh.position.z - anchorPos.z) * cDirZ;
 
   let desiredScale = baseScale;
 
@@ -17188,11 +17189,29 @@ function evaluateWarpReadiness(distKm) {
     }
   }
 
-  // Update bold yellow WARP AVAILABLE badges
+  // Update bold yellow WARP AVAILABLE badges & dedicated top WARP AVAILABLE banner (only banner shown during gameplay)
   const warpBadges = document.querySelectorAll('.badge-warp-available');
   warpBadges.forEach(b => {
     b.style.display = isReady ? 'inline-flex' : 'none';
   });
+
+  if (typeof document !== 'undefined') {
+    let warpBanner = document.getElementById('warp-available-banner');
+    if (!warpBanner && isReady) {
+      warpBanner = document.createElement('div');
+      warpBanner.id = 'warp-available-banner';
+      warpBanner.style.cssText =
+        'position:fixed;top:62px;left:50%;transform:translateX(-50%);z-index:140;pointer-events:none;' +
+        'padding:8px 22px;border-radius:10px;background:rgba(16,12,0,0.88);border:2px solid #ffd700;' +
+        'color:#ffd700;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;' +
+        'font-size:17px;font-weight:900;letter-spacing:2.4px;box-shadow:0 0 24px rgba(255,215,0,0.55);';
+      warpBanner.textContent = '⚡ WARP AVAILABLE';
+      document.body.appendChild(warpBanner);
+    }
+    if (warpBanner) {
+      warpBanner.style.display = isReady ? 'block' : 'none';
+    }
+  }
 
   const authStatusText = document.getElementById('warp-auth-status-text');
   const authSubtext = document.getElementById('warp-auth-subtext');
@@ -17644,12 +17663,30 @@ function updateFlight(delta) {
   const accel = new THREE.Vector3(0, 0, 0);
   const speed = CONFIG.flightSpeed * (keys['ShiftLeft'] || keys['ShiftRight'] ? CONFIG.boostMultiplier : 1.0);
 
-  if (keys['KeyW'] || keys['ArrowUp']) accel.add(forward);
-  if (keys['KeyS'] || keys['ArrowDown']) accel.sub(forward);
-  if (keys['KeyD'] || keys['ArrowRight']) accel.add(right);
-  if (keys['KeyA'] || keys['ArrowLeft']) accel.sub(right);
-  if (keys['Space']) accel.add(up);
-  if (keys['ControlLeft'] || keys['KeyC']) accel.sub(up);
+  // Momentum-gated flight model:
+  // - Desktop: Up/Down/Left/Right movement ONLY engages while W (KeyW) is held AND the ship has forward momentum.
+  // - Mobile: Up/Down/Left/Right steering ONLY engages while the FWD button / forward throttle is activated.
+  // - Without forward thrust, the ship floats cleanly in zero-G space.
+  const isMobileRuntime = (typeof isMobileDeviceActive === 'function' && isMobileDeviceActive()) || currentActiveDeviceType === 'mobile' || state.xrMode === 'mobile-xr';
+  const isDesktopFwdPressed = !isMobileRuntime && Boolean(keys['KeyW']);
+  const isMobileFwdActivated = Boolean(
+    state.throttleValue > 0.05 ||
+    (btnThrottleFwd && btnThrottleFwd.classList.contains('active'))
+  );
+
+  if (isDesktopFwdPressed) accel.add(forward);
+  if (!isMobileRuntime && keys['KeyS']) accel.sub(forward);
+
+  const hasActiveForwardMomentum = isMobileRuntime
+    ? isMobileFwdActivated
+    : (isDesktopFwdPressed && (state.velocity.length() > 0.05 || isDesktopFwdPressed));
+
+  if (isDesktopFwdPressed && hasActiveForwardMomentum) {
+    if (keys['KeyD'] || keys['ArrowRight']) accel.add(right);
+    if (keys['KeyA'] || keys['ArrowLeft']) accel.sub(right);
+    if (keys['Space'] || keys['ArrowUp']) accel.add(up);
+    if (keys['ControlLeft'] || keys['KeyC'] || keys['ArrowDown']) accel.sub(up);
+  }
 
   if (keys['KeyQ'] && !isDesktopDeviceActive()) state.yaw += 0.02;
   if (keys['KeyE']) state.yaw -= 0.02;
@@ -17664,17 +17701,17 @@ function updateFlight(delta) {
     }
   }
 
-  // Lock out throttle slider whenever right-hand flight joystick is active
-  setThrottleLockout(state.touchActive);
+  // Keep throttle unlocked so mobile players can engage FWD while steering up/down/left/right
+  setThrottleLockout(false);
 
-  // 1. Custom Cruise Throttle Slider (Forward / Reverse speed cruise)
+  // 1. Custom Cruise Throttle Slider / Mobile FWD button (Forward / Reverse speed cruise)
   if (Math.abs(state.throttleValue) > 0.005) {
     accel.addScaledVector(forward, state.throttleValue);
     state.laserEngineHaltNotified = false; // Engines are actively thrusting
   }
 
-  // 2. Right Joystick Flight: Up & Down Elevation + 360-degree Yaw Steering
-  if (state.touchActive && !isFlightLockedOut) {
+  // 2. Right Joystick Flight: Up/Down/Left/Right ONLY when FWD is activated on mobile (otherwise float in space)
+  if (state.touchActive && !isFlightLockedOut && isMobileFwdActivated) {
     // Pushing stick up (-y): flies ship UP (ascend / climb)
     // Pulling stick down (+y): flies ship DOWN (descend / dive)
     accel.addScaledVector(up, -state.touchMove.y);
@@ -17811,29 +17848,18 @@ function updateFlight(delta) {
       accel.normalize();
       state.velocity.addScaledVector(accel, speed * delta * 4.0 * mag);
     }
-    state.velocity.multiplyScalar(0.92);
-    const prevRadialDist = state.position.length();
-    // Constraint: Only fly toward the wormhole after the required number of enemies has been destroyed
-    const killsNeeded = Math.max(0, Number(state.stageRequiredKills) || 0);
-    if (killsNeeded > 0 && (state.stageKills || 0) < killsNeeded && prevRadialDist > 1e-3) {
-      const radialOutDir = state.position.clone().normalize();
-      const radialVel = state.velocity.dot(radialOutDir);
-      if (radialVel < 0) {
-        state.velocity.addScaledVector(radialOutDir, -radialVel);
-      }
-    }
+    // Smooth zero-G damping (coasts gently to a halt when no forward thrust is held)
+    state.velocity.multiplyScalar(Math.pow(0.92, delta * 60));
     state.position.addScaledVector(state.velocity, delta);
-    if (killsNeeded > 0 && (state.stageKills || 0) < killsNeeded && prevRadialDist > 1e-3) {
-      const newRadialDist = state.position.length();
-      if (newRadialDist < prevRadialDist) {
-        state.position.normalize().multiplyScalar(prevRadialDist);
-      }
-    }
 
-    // Sublight navigation: allow flying right up to the accretion disk and event horizon
-    // Hold safe standoff radius outside event horizon so the player can orbit and look around
+    // Free 3D space flight everywhere outside the wormhole event horizon;
+    // hold safe standoff outside the warp entry threshold until required kills are met
+    const killsNeeded = Math.max(0, Number(state.stageRequiredKills) || 0);
+    const killsDone = killsNeeded <= 0 || (state.stageKills || 0) >= killsNeeded;
     const distToCenter = state.position.length();
-    const minSafeDist = CONFIG.eventHorizonRadius * 1.35;
+    const minSafeDist = killsDone
+      ? (CONFIG.eventHorizonRadius * 1.35)
+      : Math.max(CONFIG.eventHorizonRadius * 1.85, 16.0);
     if (distToCenter < minSafeDist) {
       state.position.normalize().multiplyScalar(minSafeDist);
       state.velocity.multiplyScalar(0.5);

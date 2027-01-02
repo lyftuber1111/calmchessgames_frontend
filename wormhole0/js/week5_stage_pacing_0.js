@@ -140,6 +140,8 @@ export function createWeek5StagePacing(options = {}) {
   function buildHazardsForStage(stageNum) {
     clearHazards();
     builtStage = stageNum;
+    // Stage 1: removed drifting staff/orb/ring navigation beacons to keep Stage 1 space clean and uncluttered
+    if (stageNum === 1) return;
     const prof = STAGE_PACING_PROFILES[stageNum] || STAGE_PACING_PROFILES[1];
     const pPos = (state && state.position) ? state.position.clone() : new THREE.Vector3(0, 0, 220);
 

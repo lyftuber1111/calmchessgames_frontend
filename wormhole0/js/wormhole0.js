@@ -80,6 +80,9 @@ import {
   createWeek5InstancedExplosions
 } from './week5_instanced_explosions_0.js';
 import {
+  createWeek5MagneticMines
+} from './week5_magnetic_mines_0.js';
+import {
   ensureEnemyShieldDecals,
   syncEnemyShieldDecals,
   triggerEnemyShieldDecalHit,
@@ -17616,7 +17619,7 @@ function renderPostProcessing() {
 }
 
 function updateFlight(delta) {
-  if (state.isPaused || state.isGameOver || !state.hasStarted || state.isInWarpTunnel) return;
+  if (state.isPaused || state.isGameOver || !state.hasStarted || state.isInWarpTunnel || state._mineDying) return;
   if (state.isAligningToWormhole) {
     const yawStep = state.targetYaw - state.yaw;
     const pitchStep = state.targetPitch - state.pitch;
@@ -18254,6 +18257,9 @@ if (renderer) {
     }
     if (typeof week5Explosions !== 'undefined' && week5Explosions && typeof week5Explosions.update === 'function') {
       week5Explosions.update(delta);
+    }
+    if (typeof week5MagneticMines !== 'undefined' && week5MagneticMines && typeof week5MagneticMines.update === 'function') {
+      week5MagneticMines.update(delta, state.time);
     }
   }
 
@@ -19055,6 +19061,24 @@ try {
   }
 } catch (w5hErr) {
   console.warn('[Wormhole XR] Week 5 Instanced Explosions init warning:', w5hErr);
+}
+
+// Week 5 Magnetic Proximity Mines (8.5m magnetic pull, outrun & drift, 2.0m lethal explosion -> Game Over) + Roam-to-Clear Mission Incentive
+let week5MagneticMines = null;
+try {
+  week5MagneticMines = createWeek5MagneticMines({
+    scene,
+    camera,
+    state,
+    getActiveEnemies: () => active3DEnemies,
+    getPlayerPosition: () => getActivePlayerPosition(),
+    triggerGameOver: () => { if (typeof triggerGameOver === 'function') triggerGameOver(); }
+  });
+  if (typeof window !== 'undefined') {
+    window.week5MagneticMines = week5MagneticMines;
+  }
+} catch (w5mErr) {
+  console.warn('[Wormhole XR] Week 5 Magnetic Mines init warning:', w5mErr);
 }
 
 // Quick Red X Exit buttons (HUD, Countdown, and Splash)

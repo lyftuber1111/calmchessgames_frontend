@@ -727,7 +727,12 @@ export function createWeek5EnemyKitbasher(options = {}) {
   }
 
   function deployProximityGravMine(originPos) {
-    if (!scene || !originPos || activeMines.length >= 12) return;
+    if (!originPos) return;
+    if (typeof window !== 'undefined' && window.week5MagneticMines && typeof window.week5MagneticMines.spawnMine === 'function') {
+      window.week5MagneticMines.spawnMine(originPos);
+      return;
+    }
+    if (!scene || activeMines.length >= 12) return;
     const mine = buildSpikyGravityMine(0.62);
     mine.position.copy(originPos);
     mine.name = 'ProximityGravMine_0';

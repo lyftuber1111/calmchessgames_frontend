@@ -625,8 +625,8 @@ export function createWeek5HeroStarfighters(options = {}) {
       state.playerHealth = Math.max(35, state.playerHealth);
     }
 
-    // 2. Lethal-hit interception: Wingman drone sacrifices itself to save the player!
-    if ((state.playerHealth || 0) <= 4 && !state.isGameOver) {
+    // 2. Lethal-hit interception: Wingman drone sacrifices itself to save the player (except direct mine detonation!)
+    if ((state.playerHealth || 0) <= 4 && !state.isGameOver && !state._mineInstantKill) {
       if (drones.starboard.active) sacrificeDrone('starboard');
       else if (drones.port.active) sacrificeDrone('port');
     }
@@ -728,6 +728,23 @@ export function createWeek5HeroStarfighters(options = {}) {
     setBankDemo: (rad) => { currentBank = Math.max(-MAX_BANK_RAD, Math.min(MAX_BANK_RAD, rad)); },
     getActiveShip: () => HERO_STARFIGHTERS[currentShipIdx],
     getDronesState: () => ({ port: drones.port.active, starboard: drones.starboard.active }),
+    setShipVisible: (vis) => {
+      if (shipRig && shipRig.root) shipRig.root.visible = Boolean(vis);
+      for (const k of ['port', 'starboard']) {
+        if (drones[k] && drones[k].mesh && !vis) drones[k].mesh.visible = false;
+      }
+    },
+    getShipWorldPosition: (out = new THREE.Vector3()) => {
+      if (shipRig && shipRig.root) {
+        shipRig.root.updateMatrixWorld(true);
+        return shipRig.root.getWorldPosition(out);
+      }
+      if (shipHolder) {
+        shipHolder.updateMatrixWorld(true);
+        return shipHolder.getWorldPosition(out);
+      }
+      return null;
+    },
     update
   };
 }

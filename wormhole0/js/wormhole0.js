@@ -2255,6 +2255,8 @@ const postScene = new THREE.Scene();
 class AudioManager {
   constructor() {
     this.ctx = null;
+    this.masterBus = null;
+    this.compressor = null;
     this.droneAudio = null;
     this.warpAudio = null;
     this.scanAudio = null;
@@ -2263,13 +2265,70 @@ class AudioManager {
     this.synthOsc = null;
     this.synthGain = null;
     this.spinAudioEnabled = true;
+    this._activeVoices = 0;
+    this._lastEventAt = Object.create(null);
+    this._lastDroneVol = -1;
+  }
+
+  _getMaxVoices() {
+    const dev = String(typeof currentActiveDeviceType !== 'undefined' ? currentActiveDeviceType : 'desktop').toLowerCase();
+    if (dev === 'mobile' || dev === 'arcore') return 6;
+    if (dev === 'vr') return 10;
+    return 12;
+  }
+
+  _canPlayVoice(eventKey, minGapMs = 50) {
+    if (CONFIG.audioMuted) return false;
+    const nowMs = performance.now();
+    const prev = this._lastEventAt[eventKey] || 0;
+    if (nowMs - prev < minGapMs) return false;
+    if (this._activeVoices >= this._getMaxVoices()) return false;
+    this._lastEventAt[eventKey] = nowMs;
+    return true;
+  }
+
+  _spawnOscVoice(type, fStart, fEnd, durSec, peakGain, delaySec = 0) {
+    if (!this.ctx || !this.masterBus) return;
+    if (this._activeVoices >= this._getMaxVoices()) return;
+    this._activeVoices++;
+    const now = this.ctx.currentTime + delaySec;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(Math.max(20, fStart), now);
+    if (fEnd && fEnd !== fStart) {
+      osc.frequency.exponentialRampToValueAtTime(Math.max(20, fEnd), now + Math.max(0.02, durSec - 0.02));
+    }
+    gain.gain.setValueAtTime(peakGain, now);
+    gain.gain.exponentialRampToValueAtTime(0.0005, now + durSec);
+    osc.connect(gain);
+    gain.connect(this.masterBus);
+    osc.onended = () => {
+      try { osc.disconnect(); } catch (_) {}
+      try { gain.disconnect(); } catch (_) {}
+      this._activeVoices = Math.max(0, this._activeVoices - 1);
+    };
+    osc.start(now);
+    osc.stop(now + durSec + 0.01);
   }
 
   init() {
     if (this.isInitialized) return;
     try {
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
-      this.ctx = new AudioCtx();
+      this.ctx = new AudioCtx({ latencyHint: 'interactive' });
+
+      // Master compressor + gain bus prevents clipping & reduces audio thread overhead during rapid fire
+      this.compressor = this.ctx.createDynamicsCompressor();
+      this.compressor.threshold.setValueAtTime(-16, this.ctx.currentTime);
+      this.compressor.knee.setValueAtTime(18, this.ctx.currentTime);
+      this.compressor.ratio.setValueAtTime(8, this.ctx.currentTime);
+      this.compressor.attack.setValueAtTime(0.003, this.ctx.currentTime);
+      this.compressor.release.setValueAtTime(0.12, this.ctx.currentTime);
+      this.masterBus = this.ctx.createGain();
+      this.masterBus.gain.setValueAtTime(0.85, this.ctx.currentTime);
+      this.masterBus.connect(this.compressor);
+      this.compressor.connect(this.ctx.destination);
 
       this.droneAudio = new Audio('audio/wormhole_drone.wav');
       this.droneAudio.loop = true;
@@ -2296,7 +2355,7 @@ class AudioManager {
 
       this.synthOsc.connect(filter);
       filter.connect(this.synthGain);
-      this.synthGain.connect(this.ctx.destination);
+      this.synthGain.connect(this.masterBus);
       this.synthOsc.start();
 
       this.isInitialized = true;
@@ -2412,261 +2471,99 @@ class AudioManager {
   }
 
   playLaser(weaponType = 'red_laser') {
-    if (CONFIG.audioMuted) return;
-    if (!this.ctx) {
-      this.init();
-    }
-    if (!this.ctx) return;
-    try {
-      if (this.ctx.state === 'suspended') {
-        this.ctx.resume().catch(() => {});
-      }
-      const now = this.ctx.currentTime;
-      if (weaponType === 'tachyon_lance') {
-        // Piercing tachyon singularity lance: high resonant sweep
-        const osc = this.ctx.createOscillator();
-        const gain = this.ctx.createGain();
-        osc.type = 'triangle';
-        osc.frequency.setValueAtTime(1650, now);
-        osc.frequency.exponentialRampToValueAtTime(240, now + 0.25);
-        gain.gain.setValueAtTime(0.45, now);
-        gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.27);
-        osc.connect(gain);
-        gain.connect(this.ctx.destination);
-        osc.start(now);
-        osc.stop(now + 0.27);
-      } else if (weaponType === 'blue_laser') {
-        // High-energy quantum blue laser: dual resonant sweep with heavy snap
-        const osc1 = this.ctx.createOscillator();
-        const osc2 = this.ctx.createOscillator();
-        const gain = this.ctx.createGain();
-        osc1.type = 'sawtooth';
-        osc1.frequency.setValueAtTime(1380, now);
-        osc1.frequency.exponentialRampToValueAtTime(130, now + 0.22);
-        osc2.type = 'sine';
-        osc2.frequency.setValueAtTime(690, now);
-        osc2.frequency.exponentialRampToValueAtTime(65, now + 0.22);
-        gain.gain.setValueAtTime(0.42, now);
-        gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.24);
-        osc1.connect(gain);
-        osc2.connect(gain);
-        gain.connect(this.ctx.destination);
-        osc1.start(now);
-        osc2.start(now);
-        osc1.stop(now + 0.24);
-        osc2.stop(now + 0.24);
-      } else {
-        // Neon Red Laser: punchy sci-fi laser blast frequency drop
-        const osc = this.ctx.createOscillator();
-        const gain = this.ctx.createGain();
-        osc.type = 'sine';
-        osc.frequency.setValueAtTime(980, now);
-        osc.frequency.exponentialRampToValueAtTime(110, now + 0.16);
-        gain.gain.setValueAtTime(0.38, now);
-        gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.18);
-        osc.connect(gain);
-        gain.connect(this.ctx.destination);
-        osc.start(now);
-        osc.stop(now + 0.18);
-      }
-    } catch (e) {
-      console.warn('[Audio] Laser sound error:', e);
-    }
-  }
-
-  playOverheatAlert() {
-    if (CONFIG.audioMuted) return;
+    if (!this._canPlayVoice('player_laser', 50)) return;
     if (!this.ctx) this.init();
     if (!this.ctx) return;
     try {
       if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
-      const now = this.ctx.currentTime;
-      const osc = this.ctx.createOscillator();
-      const gain = this.ctx.createGain();
-      osc.type = 'square';
-      osc.frequency.setValueAtTime(360, now);
-      osc.frequency.setValueAtTime(240, now + 0.08);
-      gain.gain.setValueAtTime(0.25, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
-      osc.connect(gain);
-      gain.connect(this.ctx.destination);
-      osc.start(now);
-      osc.stop(now + 0.2);
+      if (weaponType === 'tachyon_lance') {
+        this._spawnOscVoice('triangle', 1650, 240, 0.24, 0.40);
+      } else if (weaponType === 'blue_laser') {
+        this._spawnOscVoice('sawtooth', 1380, 130, 0.19, 0.34);
+      } else {
+        this._spawnOscVoice('sine', 980, 110, 0.15, 0.34);
+      }
+    } catch (e) {}
+  }
+
+  playOverheatAlert() {
+    if (!this._canPlayVoice('overheat', 350)) return;
+    if (!this.ctx) this.init();
+    if (!this.ctx) return;
+    try {
+      if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
+      this._spawnOscVoice('square', 360, 220, 0.18, 0.22);
     } catch (e) {}
   }
 
   playWeaponSwitch() {
-    if (CONFIG.audioMuted) return;
+    if (!this._canPlayVoice('weapon_switch', 60)) return;
     if (!this.ctx) this.init();
     if (!this.ctx) return;
     try {
       if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
-      const now = this.ctx.currentTime;
-      const osc = this.ctx.createOscillator();
-      const gain = this.ctx.createGain();
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(750, now);
-      osc.frequency.exponentialRampToValueAtTime(1300, now + 0.09);
-      gain.gain.setValueAtTime(0.25, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
-      osc.connect(gain);
-      gain.connect(this.ctx.destination);
-      osc.start(now);
-      osc.stop(now + 0.1);
+      this._spawnOscVoice('triangle', 750, 1300, 0.09, 0.22);
     } catch (e) {}
   }
 
   playHit() {
-    if (!state.hasStarted || CONFIG.audioMuted) return;
+    if (!state.hasStarted || !this._canPlayVoice('hit', 65)) return;
     if (!this.ctx) this.init();
     if (!this.ctx) return;
     try {
       if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
-      const now = this.ctx.currentTime;
-      const osc = this.ctx.createOscillator();
-      const gain = this.ctx.createGain();
-      osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime(140, now);
-      osc.frequency.exponentialRampToValueAtTime(35, now + 0.22);
-      gain.gain.setValueAtTime(0.48, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
-      osc.connect(gain);
-      gain.connect(this.ctx.destination);
-      osc.start(now);
-      osc.stop(now + 0.24);
+      this._spawnOscVoice('sawtooth', 140, 35, 0.20, 0.40);
     } catch (e) {}
   }
 
   playExplosion() {
-    if (!state.hasStarted || CONFIG.audioMuted) return;
+    if (!state.hasStarted || !this._canPlayVoice('explosion', 85)) return;
     if (!this.ctx) this.init();
     if (!this.ctx) return;
     try {
       if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
-      const now = this.ctx.currentTime;
-      const osc = this.ctx.createOscillator();
-      const gain = this.ctx.createGain();
-      osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime(120, now);
-      osc.frequency.exponentialRampToValueAtTime(20, now + 0.45);
-      gain.gain.setValueAtTime(0.55, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.5);
-      osc.connect(gain);
-      gain.connect(this.ctx.destination);
-      osc.start(now);
-      osc.stop(now + 0.5);
+      this._spawnOscVoice('sawtooth', 120, 24, 0.38, 0.46);
     } catch (e) {}
   }
 
   playEnemyLaser() {
-    if (!state.hasStarted || CONFIG.audioMuted) return;
+    if (!state.hasStarted || !this._canPlayVoice('enemy_laser', 85)) return;
     if (!this.ctx) this.init();
     if (!this.ctx) return;
     try {
       if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
-      const now = this.ctx.currentTime;
-      const osc = this.ctx.createOscillator();
-      const gain = this.ctx.createGain();
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(700, now);
-      osc.frequency.exponentialRampToValueAtTime(160, now + 0.14);
-      gain.gain.setValueAtTime(0.22, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
-      osc.connect(gain);
-      gain.connect(this.ctx.destination);
-      osc.start(now);
-      osc.stop(now + 0.16);
+      this._spawnOscVoice('triangle', 700, 160, 0.14, 0.18);
     } catch (e) {}
   }
 
   playEnemyMissile() {
-    if (!state.hasStarted || CONFIG.audioMuted) return;
+    if (!state.hasStarted || !this._canPlayVoice('enemy_missile', 120)) return;
     if (!this.ctx) this.init();
     if (!this.ctx) return;
     try {
       if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
-      const now = this.ctx.currentTime;
-      const osc = this.ctx.createOscillator();
-      const gain = this.ctx.createGain();
-      osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime(280, now);
-      osc.frequency.exponentialRampToValueAtTime(75, now + 0.38);
-      gain.gain.setValueAtTime(0.36, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.4);
-      osc.connect(gain);
-      gain.connect(this.ctx.destination);
-      osc.start(now);
-      osc.stop(now + 0.4);
+      this._spawnOscVoice('sawtooth', 280, 75, 0.32, 0.30);
     } catch (e) {}
   }
 
   playObjectiveTone(type = 'click') {
-    if (CONFIG.audioMuted) return;
+    if (!this._canPlayVoice(`obj_${type}`, 75)) return;
     if (!this.ctx) this.init();
     if (!this.ctx) return;
     try {
       if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
-      const now = this.ctx.currentTime;
       if (type === 'target_lock') {
-        const osc = this.ctx.createOscillator();
-        const gain = this.ctx.createGain();
-        osc.type = 'sine';
-        osc.frequency.setValueAtTime(880, now);
-        osc.frequency.setValueAtTime(1760, now + 0.06);
-        gain.gain.setValueAtTime(0.3, now);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
-        osc.connect(gain);
-        gain.connect(this.ctx.destination);
-        osc.start(now);
-        osc.stop(now + 0.14);
+        this._spawnOscVoice('sine', 880, 1760, 0.12, 0.24);
       } else if (type === 'vector_lock') {
-        const osc = this.ctx.createOscillator();
-        const gain = this.ctx.createGain();
-        osc.type = 'triangle';
-        osc.frequency.setValueAtTime(260, now);
-        osc.frequency.exponentialRampToValueAtTime(650, now + 0.22);
-        gain.gain.setValueAtTime(0.35, now);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.25);
-        osc.connect(gain);
-        gain.connect(this.ctx.destination);
-        osc.start(now);
-        osc.stop(now + 0.25);
+        this._spawnOscVoice('triangle', 260, 650, 0.22, 0.28);
       } else if (type === 'action_start') {
-        const osc = this.ctx.createOscillator();
-        const gain = this.ctx.createGain();
-        osc.type = 'sine';
-        osc.frequency.setValueAtTime(380, now);
-        osc.frequency.exponentialRampToValueAtTime(760, now + 0.18);
-        gain.gain.setValueAtTime(0.28, now);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
-        osc.connect(gain);
-        gain.connect(this.ctx.destination);
-        osc.start(now);
-        osc.stop(now + 0.2);
+        this._spawnOscVoice('sine', 380, 760, 0.18, 0.24);
       } else if (type === 'action_complete') {
         [523.25, 659.25, 783.99, 1046.5].forEach((freq, idx) => {
-          const osc = this.ctx.createOscillator();
-          const gain = this.ctx.createGain();
-          osc.type = 'triangle';
-          osc.frequency.setValueAtTime(freq, now + idx * 0.05);
-          gain.gain.setValueAtTime(0.25, now + idx * 0.05);
-          gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.05 + 0.28);
-          osc.connect(gain);
-          gain.connect(this.ctx.destination);
-          osc.start(now + idx * 0.05);
-          osc.stop(now + idx * 0.05 + 0.28);
+          this._spawnOscVoice('triangle', freq, freq, 0.24, 0.20, idx * 0.05);
         });
       } else {
-        const osc = this.ctx.createOscillator();
-        const gain = this.ctx.createGain();
-        osc.type = 'sine';
-        osc.frequency.setValueAtTime(1100, now);
-        gain.gain.setValueAtTime(0.2, now);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.04);
-        osc.connect(gain);
-        gain.connect(this.ctx.destination);
-        osc.start(now);
-        osc.stop(now + 0.04);
+        this._spawnOscVoice('sine', 1100, 1100, 0.04, 0.18);
       }
     } catch (e) {}
   }
@@ -2674,7 +2571,11 @@ class AudioManager {
   updateProximity(distKm) {
     if (!this.droneAudio || CONFIG.audioMuted) return;
     const norm = Math.max(0.0, Math.min(1.0, 1.0 - (distKm / 90000)));
-    this.droneAudio.volume = 0.35 + norm * 0.45;
+    const nextVol = 0.35 + norm * 0.45;
+    if (Math.abs(nextVol - this._lastDroneVol) >= 0.02) {
+      this._lastDroneVol = nextVol;
+      this.droneAudio.volume = nextVol;
+    }
   }
 }
 
@@ -6913,6 +6814,18 @@ async function abortCurrentStageAndStartFresh(targetStage = 1, options = {}) {
     state.hasStarted = false;
     state.isCountdownActive = !launchImmediately;
     state.currentWave = 0;
+    state._mineInstantKill = false;
+    state._mineDying = false;
+    // Strictly recycle all pooled mines, ship debris shards & instanced explosion particles back to y = -10000!
+    if (typeof week5MagneticMines !== 'undefined' && week5MagneticMines && typeof week5MagneticMines.clearAllMines === 'function') {
+      week5MagneticMines.clearAllMines();
+    }
+    if (typeof week5Explosions !== 'undefined' && week5Explosions && typeof week5Explosions.clearAll === 'function') {
+      week5Explosions.clearAll();
+    }
+    if (typeof week5HeroStarfighters !== 'undefined' && week5HeroStarfighters && typeof week5HeroStarfighters.setShipVisible === 'function') {
+      week5HeroStarfighters.setShipVisible(true);
+    }
     state.waveStartTime = 0;
     state.waveCompleted = false;
     state.waveEnemiesSpawned = 0;
@@ -8971,35 +8884,37 @@ function fireLaserBeam(options = {}) {
   if (!audioMgr.isInitialized) audioMgr.init();
   audioMgr.playLaser(activeWpn.id);
 
-  // Crosshair visual blast animation
+  // Crosshair visual blast animation (ZERO synchronous offsetWidth layout reflow during rapid fire!)
   const crosshairEl = document.getElementById('center-crosshair');
   if (crosshairEl) {
     let fireClass = 'laser-firing';
     if (activeWpn.id === 'blue_laser') fireClass = 'laser-firing-blue';
     else if (activeWpn.id === 'tachyon_lance') fireClass = 'laser-firing-amber';
-    crosshairEl.classList.remove('laser-firing', 'laser-firing-blue', 'laser-firing-amber');
-    void crosshairEl.offsetWidth; // Reflow
-    crosshairEl.classList.add(fireClass);
+    if (!crosshairEl.classList.contains(fireClass)) {
+      crosshairEl.classList.remove('laser-firing', 'laser-firing-blue', 'laser-firing-amber');
+      crosshairEl.classList.add(fireClass);
+    }
     if (fireLaserBeam._flashTimeout) {
       clearTimeout(fireLaserBeam._flashTimeout);
     }
     fireLaserBeam._flashTimeout = setTimeout(() => {
       crosshairEl.classList.remove('laser-firing', 'laser-firing-blue', 'laser-firing-amber');
       fireLaserBeam._flashTimeout = null;
-    }, 180);
+    }, 140);
   }
 
-  // 3D Direction raycast from dynamic crosshair screen coordinates
+  // Zero-allocation reusable raycaster & scratch vectors for zero-lag rapid fire
+  const _rc = fireLaserBeam._rc || (fireLaserBeam._rc = new THREE.Raycaster());
+  const _ndc = fireLaserBeam._ndc || (fireLaserBeam._ndc = new THREE.Vector2());
+  const camWorldPos = fireLaserBeam._camPos || (fireLaserBeam._camPos = new THREE.Vector3());
+  const camWorldQuat = fireLaserBeam._camQuat || (fireLaserBeam._camQuat = new THREE.Quaternion());
   camera.updateMatrixWorld(true);
-  const camWorldPos = new THREE.Vector3();
-  const camWorldQuat = new THREE.Quaternion();
   camera.getWorldPosition(camWorldPos);
   camera.getWorldQuaternion(camWorldQuat);
 
-  const ndcX = (state.crosshair.x / window.innerWidth) * 2 - 1;
-  const ndcY = -(state.crosshair.y / window.innerHeight) * 2 + 1;
-  const raycaster = new THREE.Raycaster();
-  raycaster.setFromCamera(new THREE.Vector2(ndcX, ndcY), camera);
+  _ndc.set((state.crosshair.x / window.innerWidth) * 2 - 1, -(state.crosshair.y / window.innerHeight) * 2 + 1);
+  _rc.setFromCamera(_ndc, camera);
+  const raycaster = _rc;
 
   // Target prioritization: If an enemy (within <= 10,000 KM weapon range) or powerup
   // is inside the crosshair outside circle, aim the blaster bolt straight into the target!
@@ -11578,14 +11493,10 @@ function create3DPowerupMesh(pConfig) {
 
   const isDual = pConfig.restore_both == 1 || pConfig.restoreBoth == 1;
 
-  // 2D Billboard Sprite showing the Power Up Icon and boost percentage
+  // 2D Billboard Sprite showing the Power Up Icon and boost percentage (no dynamic PointLight shader recompile!)
   const sprite = createPowerupSprite(icon, boostPct, colorHexStr, isDual);
   sprite.position.y = (modelType === 'icon_sprite') ? 0 : (userRadius * 1.35 + 1.2);
   group.add(sprite);
-
-  // Point light for spatial glow
-  const light = new THREE.PointLight(colorHexInt, 2.5, 28);
-  group.add(light);
 
   return {
     group,
@@ -14787,8 +14698,6 @@ function fireEnemyWeaponBolt(enemyObj, weaponOverride = null) {
     weaponGroup.userData.isWeapon = true;
     weaponGroup.userData.isCombatGraphic = true;
 
-    const light = new THREE.PointLight(boltColorHex, 4.0 * boltScale, 36 * boltScale);
-    weaponGroup.add(light);
     weaponGroup.scale.set(wScale * wScaleX * wSizeX, wScale * wScaleY * wSizeY, wScale * wScaleZ * wSizeZ);
     weaponGroup.position.copy(spawnOrigin);
     weaponGroup.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, -1), direction);
@@ -14862,11 +14771,6 @@ function fireEnemyWeaponBolt(enemyObj, weaponOverride = null) {
     const plumeMesh = new THREE.Mesh(plumeGeom, plumeMat);
     missileGroup.add(plumeMesh);
 
-    // Radiant point light
-    const light = new THREE.PointLight(boltColorHex, 4.0 * boltScale, 32 * boltScale);
-    light.position.set(0, 0, 0);
-    missileGroup.add(light);
-
     missileGroup.scale.set(wScale * wScaleX * wSizeX, wScale * wScaleY * wSizeY, wScale * wScaleZ * wSizeZ);
     missileGroup.position.copy(spawnOrigin);
     missileGroup.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, -1), direction);
@@ -14915,11 +14819,6 @@ function fireEnemyWeaponBolt(enemyObj, weaponOverride = null) {
     });
     const coreMesh = new THREE.Mesh(coreGeom, coreMat);
     beamGroup.add(coreMesh);
-
-    // Radiant point light
-    const light = new THREE.PointLight(boltColorHex, 4.0 * boltScale, 36 * boltScale);
-    light.position.set(0, 0, 0);
-    beamGroup.add(light);
 
     beamGroup.scale.set(wScale * wScaleX * wSizeX, wScale * wScaleY * wSizeY, wScale * wScaleZ * wSizeZ);
     beamGroup.position.copy(spawnOrigin);
@@ -15163,6 +15062,12 @@ function triggerGameOver() {
   despawnAllActivePowerups();
   cleanupAllWeaponsAndCombatGraphics();
   clearActiveSpecialEffects();
+  if (typeof week5MagneticMines !== 'undefined' && week5MagneticMines && typeof week5MagneticMines.clearAllMines === 'function') {
+    week5MagneticMines.clearAllMines();
+  }
+  if (typeof week5Explosions !== 'undefined' && week5Explosions && typeof week5Explosions.clearAll === 'function') {
+    week5Explosions.clearAll();
+  }
 
   // Requirement: when the game over screen appears if the crosshair has captured the mouse pointer automatically un capture it
   releaseCrosshairCapture('game-over');
@@ -15687,6 +15592,17 @@ async function restartGame() {
     state.isPaused = false;
     state.hasStarted = false;
     state.isCountdownActive = true;
+    state._mineInstantKill = false;
+    state._mineDying = false;
+    if (typeof week5MagneticMines !== 'undefined' && week5MagneticMines && typeof week5MagneticMines.clearAllMines === 'function') {
+      week5MagneticMines.clearAllMines();
+    }
+    if (typeof week5Explosions !== 'undefined' && week5Explosions && typeof week5Explosions.clearAll === 'function') {
+      week5Explosions.clearAll();
+    }
+    if (typeof week5HeroStarfighters !== 'undefined' && week5HeroStarfighters && typeof week5HeroStarfighters.setShipVisible === 'function') {
+      week5HeroStarfighters.setShipVisible(true);
+    }
 
     // Show countdown overlay immediately for instant visual feedback while stage resets
     const stageName = (STAGE_REGISTRY[targetStage] && STAGE_REGISTRY[targetStage].name) || `Stage ${targetStage}`;
@@ -18260,6 +18176,11 @@ if (renderer) {
     }
     if (typeof week5MagneticMines !== 'undefined' && week5MagneticMines && typeof week5MagneticMines.update === 'function') {
       week5MagneticMines.update(delta, state.time);
+    }
+    // Periodic camera FOV frustum culling on active stage object pools (suspends out-of-FOV physics/movement/decals)
+    if (currentStageObjectPool && typeof currentStageObjectPool.cullByCameraFrustum === 'function' && (Math.floor(state.time * 15) !== (state._lastFovCullTick || -1))) {
+      state._lastFovCullTick = Math.floor(state.time * 15);
+      currentStageObjectPool.cullByCameraFrustum(camera);
     }
   }
 

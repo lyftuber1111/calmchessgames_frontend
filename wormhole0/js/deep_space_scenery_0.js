@@ -824,20 +824,46 @@ export function createDeepSpaceScenery(options = {}) {
       twinkleStars.rotation.y = time * 0.003;
     }
 
-    // Layer 2 megastructures slow orbital rotation + parallax drift
+    // Reusable camera FOV frustum for environment culling (skips off-screen megastructures & asteroids!)
+    const _envFrustum = update._frustum || (update._frustum = new THREE.Frustum());
+    const _envProj = update._proj || (update._proj = new THREE.Matrix4());
+    const _envSphere = update._sphere || (update._sphere = new THREE.Sphere(new THREE.Vector3(), 45));
+    let hasCamFov = false;
+    if (camera) {
+      camera.updateMatrixWorld();
+      _envProj.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+      _envFrustum.setFromProjectionMatrix(_envProj);
+      hasCamFov = true;
+    }
+
+    // Layer 2 megastructures slow orbital rotation + parallax drift + FOV culling
     for (let i = 0; i < megastructures.length; i++) {
       const ms = megastructures[i];
-      ms.rotation.y += (ms.userData.spinRate || 0.03) * dt;
       if (state && state.position && ms.userData.basePos) {
         const pDepth = ms.userData.parallaxDepth || 0.25;
         ms.position.x = ms.userData.basePos.x + state.position.x * (1.0 - pDepth) * 0.12;
         ms.position.y = ms.userData.basePos.y + state.position.y * (1.0 - pDepth) * 0.12;
       }
+      if (hasCamFov) {
+        _envSphere.center.copy(ms.position);
+        _envSphere.radius = 52.0;
+        const inFov = _envFrustum.intersectsSphere(_envSphere);
+        ms.visible = inFov;
+        if (!inFov) continue;
+      }
+      ms.rotation.y += (ms.userData.spinRate || 0.03) * dt;
     }
 
-    // Layer 2 slow-tumbling instanced metallic asteroids
+    // Layer 2 slow-tumbling instanced metallic asteroids (skip matrix updates for out-of-FOV asteroids!)
+    let asteroidsDirty = false;
     for (let i = 0; i < asteroidCount; i++) {
       const a = asteroidData[i];
+      if (hasCamFov) {
+        _envSphere.center.copy(a.basePos);
+        _envSphere.radius = a.scale * 2.4;
+        if (!_envFrustum.intersectsSphere(_envSphere)) continue;
+      }
+      asteroidsDirty = true;
       a.rot.x += a.rotVel.x * dt;
       a.rot.y += a.rotVel.y * dt;
       a.rot.z += a.rotVel.z * dt;
@@ -847,7 +873,7 @@ export function createDeepSpaceScenery(options = {}) {
       dummy.updateMatrix();
       asteroidMesh.setMatrixAt(i, dummy.matrix);
     }
-    asteroidMesh.instanceMatrix.needsUpdate = true;
+    if (asteroidsDirty) asteroidMesh.instanceMatrix.needsUpdate = true;
 
     // Layer 2 blinking nav-beacons (single InstancedMesh update)
     let bIdx = 0;

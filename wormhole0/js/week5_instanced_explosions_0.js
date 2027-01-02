@@ -442,11 +442,44 @@ export function createWeek5InstancedExplosions(options = {}) {
     }
   }
 
+  function clearAll() {
+    for (let i = 0; i < HEX_POOL_SIZE; i++) {
+      hexItems[i].active = false;
+      hexItems[i].pos.set(0, PARK_Y, 0);
+      hexMesh.setMatrixAt(i, pm);
+    }
+    for (let i = 0; i < RING_POOL_SIZE; i++) {
+      ringItems[i].active = false;
+      ringItems[i].pos.set(0, PARK_Y, 0);
+      ringMesh.setMatrixAt(i, pm);
+    }
+    for (let i = 0; i < RIBBON_POOL_SIZE; i++) {
+      ribbonItems[i].active = false;
+      ribbonItems[i].pos.set(0, PARK_Y, 0);
+      ribbonMesh.setMatrixAt(i, pm);
+    }
+    for (let i = 0; i < FLASH_POOL_SIZE; i++) {
+      flashItems[i].active = false;
+      flashItems[i].pos.set(0, PARK_Y, 0);
+      flashMesh.setMatrixAt(i, pm);
+    }
+    hexMesh.instanceMatrix.needsUpdate = true;
+    ringMesh.instanceMatrix.needsUpdate = true;
+    ribbonMesh.instanceMatrix.needsUpdate = true;
+    flashMesh.instanceMatrix.needsUpdate = true;
+  }
+
   function getStats() {
     return {
       isInstancedMesh: true,
       drawCalls: 4,
       capacities: { hexShards: HEX_POOL_SIZE, shockwaveRings: RING_POOL_SIZE, sparkRibbons: RIBBON_POOL_SIZE, coreFlashes: FLASH_POOL_SIZE },
+      activeCounts: {
+        hexShards: hexItems.filter(x => x.active).length,
+        shockwaveRings: ringItems.filter(x => x.active).length,
+        sparkRibbons: ribbonItems.filter(x => x.active).length,
+        coreFlashes: flashItems.filter(x => x.active).length
+      },
       maxCoreFlashRadius: MAX_CORE_FLASH_RADIUS,
       totalBursts,
       strippedLegacyCount
@@ -455,6 +488,7 @@ export function createWeek5InstancedExplosions(options = {}) {
 
   return {
     burst,
+    clearAll,
     update,
     sanitizeSceneLegacyBlasts,
     getStats,

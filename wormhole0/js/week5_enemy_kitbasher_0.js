@@ -273,7 +273,7 @@ export function createWeek5EnemyKitbasher(options = {}) {
       eye.position.z = s * radius * 0.88;
       g.add(bez, eye);
     }
-    // 14 conical metallic spikes arranged cleanly around the sphere
+    // 14 conical metallic spikes batched into a single InstancedMesh (1 draw call instead of 14!)
     const spikeGeo = cachedGeo(`mine_spk_${radius}`, () => new THREE.ConeGeometry(radius * 0.14, radius * 0.48, 6));
     const dirs = [
       [1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0],
@@ -281,14 +281,20 @@ export function createWeek5EnemyKitbasher(options = {}) {
       [0.6, 0.5, -0.6], [-0.6, 0.5, -0.6], [0.6, -0.5, -0.6], [-0.6, -0.5, -0.6],
       [0.5, 0.6, 0.6], [-0.5, -0.6, 0.6]
     ];
+    const spikesInst = new THREE.InstancedMesh(spikeGeo, mats.armorPlate, dirs.length);
     const up = new THREE.Vector3(0, 1, 0);
-    for (const [dx, dy, dz] of dirs) {
+    const tmpObj = new THREE.Object3D();
+    for (let i = 0; i < dirs.length; i++) {
+      const [dx, dy, dz] = dirs[i];
       const d = new THREE.Vector3(dx, dy, dz).normalize();
-      const sp = new THREE.Mesh(spikeGeo, mats.armorPlate);
-      sp.position.copy(d).multiplyScalar(radius * 1.05);
-      sp.quaternion.setFromUnitVectors(up, d);
-      g.add(sp);
+      tmpObj.position.copy(d).multiplyScalar(radius * 1.05);
+      tmpObj.quaternion.setFromUnitVectors(up, d);
+      tmpObj.scale.set(1, 1, 1);
+      tmpObj.updateMatrix();
+      spikesInst.setMatrixAt(i, tmpObj.matrix);
     }
+    spikesInst.instanceMatrix.needsUpdate = true;
+    g.add(spikesInst);
     return g;
   }
 

@@ -527,6 +527,29 @@ export async function loadCockpitCracksGlbAsset(glbUrl = COCKPIT_CRACKS_GLB_URL,
   return loadCockpitCracksAsset(glbUrl, onAssetLoaded);
 }
 
+const _poolFrustum = new THREE.Frustum();
+const _poolProjScreen = new THREE.Matrix4();
+const _poolSphere = new THREE.Sphere(new THREE.Vector3(), 4.5);
+
+function setMeshDecalsActive(mesh, active) {
+  if (!mesh) return;
+  mesh.userData = mesh.userData || {};
+  mesh.userData.decalsActive = Boolean(active);
+  if (mesh.userData.weaponFireDecal) {
+    mesh.userData.weaponFireDecal.visible = false; // always starts OFF on wake/park
+  }
+  if (!active && mesh.children && mesh.children.length > 0) {
+    for (let i = 0; i < mesh.children.length; i++) {
+      const ch = mesh.children[i];
+      if (!ch) continue;
+      const n = String(ch.name || '').toLowerCase();
+      if (n.includes('decal') || ch.userData?.isDecal || ch.userData?.isDestructDecal || ch.userData?.isDecimateDecal) {
+        ch.visible = false;
+      }
+    }
+  }
+}
+
 export class MeshPool {
   constructor(scene, geometry, material, initialSize = 50, createFn = null, lifecycleHooks = null) {
     this.scene = scene;
@@ -636,6 +659,7 @@ export class MeshPool {
     mesh.userData.movementActive = true;
     mesh.userData.physicsActive = true;
     mesh.userData.weaponsActive = true;
+    setMeshDecalsActive(mesh, true);
     enableEnemySmoothMotion(mesh, position || mesh.position, quaternion, scale);
 
     if (typeof this.onSpawn === 'function') {
@@ -653,6 +677,7 @@ export class MeshPool {
       try { this.onDespawn(mesh); } catch (_) {}
     }
 
+    setMeshDecalsActive(mesh, false);
     mesh.position.set(0, -10000, 0);
     mesh.visible = false;
     mesh.updateMatrix();
@@ -663,6 +688,7 @@ export class MeshPool {
     mesh.userData.movementActive = false;
     mesh.userData.physicsActive = false;
     mesh.userData.weaponsActive = false;
+    mesh.userData.decalsActive = false;
     disableEnemySmoothMotion(mesh);
 
     this.active.delete(mesh);
@@ -671,11 +697,45 @@ export class MeshPool {
     }
   }
 
+  /**
+   * Camera FOV frustum culling: suspends physics/movement/decals/rendering when an active pooled
+   * object exits the player's field of view, and restores them smoothly upon re-entering FOV.
+   */
+  cullByCameraFrustum(camera, cullRadius = 4.5) {
+    if (!camera || this.active.size === 0) return 0;
+    camera.updateMatrixWorld();
+    _poolProjScreen.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    _poolFrustum.setFromProjectionMatrix(_poolProjScreen);
+    let culled = 0;
+    for (const mesh of this.active) {
+      if (!mesh || mesh.userData?.inPool) continue;
+      _poolSphere.center.copy(mesh.position);
+      _poolSphere.radius = Math.max(cullRadius, (mesh.scale ? mesh.scale.x : 1) * 3.5);
+      const inView = _poolFrustum.intersectsSphere(_poolSphere);
+      if (!inView) {
+        if (mesh.visible) {
+          mesh.visible = false;
+          mesh.userData.movementActive = false;
+          mesh.userData.physicsActive = false;
+          setMeshDecalsActive(mesh, false);
+        }
+        culled++;
+      } else if (!mesh.visible) {
+        mesh.visible = true;
+        mesh.userData.movementActive = true;
+        mesh.userData.physicsActive = true;
+        setMeshDecalsActive(mesh, true);
+      }
+    }
+    return culled;
+  }
+
   despawnAll() {
     for (const mesh of this.active) {
       if (typeof this.onDespawn === 'function') {
         try { this.onDespawn(mesh); } catch (_) {}
       }
+      setMeshDecalsActive(mesh, false);
       mesh.position.set(0, -10000, 0);
       mesh.visible = false;
       mesh.updateMatrix();
@@ -683,6 +743,10 @@ export class MeshPool {
       mesh.userData = mesh.userData || {};
       mesh.userData.inPool = true;
       mesh.userData.isActive = false;
+      mesh.userData.movementActive = false;
+      mesh.userData.physicsActive = false;
+      mesh.userData.weaponsActive = false;
+      mesh.userData.decalsActive = false;
       mesh.userData.movementActive = false;
       mesh.userData.physicsActive = false;
       mesh.userData.weaponsActive = false;
@@ -1366,7 +1430,32 @@ export class StageObjectPool {
     return this.decalPoolsManager ? this.decalPoolsManager.getStats() : null;
   }
 
-  // --- CLEANUP METHODS ---
+  // --- CLEANUP & FOV FRUSTUM CULLING METHODS ---
+
+  cullByCameraFrustum(camera) {
+    if (!camera) return 0;
+    let total = 0;
+    const seen = new Set();
+    for (const pool of this.enemyPools.values()) {
+      if (pool && !seen.has(pool) && typeof pool.cullByCameraFrustum === 'function') {
+        seen.add(pool);
+        total += pool.cullByCameraFrustum(camera, 5.5);
+      }
+    }
+    for (const pool of this.playerWeaponPools.values()) {
+      if (pool && !seen.has(pool) && typeof pool.cullByCameraFrustum === 'function') {
+        seen.add(pool);
+        total += pool.cullByCameraFrustum(camera, 3.0);
+      }
+    }
+    for (const pool of this.enemyWeaponPools.values()) {
+      if (pool && !seen.has(pool) && typeof pool.cullByCameraFrustum === 'function') {
+        seen.add(pool);
+        total += pool.cullByCameraFrustum(camera, 3.0);
+      }
+    }
+    return total;
+  }
 
   despawnAllEnemies() {
     for (const pool of this.enemyPools.values()) {

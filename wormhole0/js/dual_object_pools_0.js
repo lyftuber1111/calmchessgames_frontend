@@ -56,8 +56,12 @@ export class BaseRecyclingPool {
       const it = this.items[i];
       if (!it.userData.poolActive && (!category || it.userData.poolCategory === category)) {
         it.userData.poolActive = true;
+        it.userData.inPool = false;
         it.userData.movementActive = true;
         it.userData.physicsActive = true;
+        it.userData.weaponsActive = true;
+        it.userData.decalsActive = true;
+        it.matrixAutoUpdate = true;
         enableEnemySmoothMotion(it, it.position, null, it.scale);
         it.visible = true;
         this.activeCount++;
@@ -70,17 +74,49 @@ export class BaseRecyclingPool {
   release(obj) {
     if (!obj || !obj.userData || !obj.userData.poolActive) return false;
     obj.userData.poolActive = false;
+    obj.userData.inPool = true;
     obj.userData.movementActive = false;
     obj.userData.physicsActive = false;
+    obj.userData.weaponsActive = false;
+    obj.userData.decalsActive = false;
     disableEnemySmoothMotion(obj);
     obj.visible = false;
     obj.position.set(0, POOL_PARK_Y, 0);
+    obj.updateMatrix();
+    obj.matrixAutoUpdate = false;
     if (obj.userData.velocity && obj.userData.velocity.set) {
       obj.userData.velocity.set(0, 0, 0);
     }
     this.activeCount = Math.max(0, this.activeCount - 1);
     this.recycledTotal++;
     return true;
+  }
+
+  updateFrustumCulling(camera, frustum, scratchSphere) {
+    if (!camera || !frustum || this.items.length === 0) return 0;
+    let culled = 0;
+    for (let i = 0; i < this.items.length; i++) {
+      const it = this.items[i];
+      if (!it.userData.poolActive) continue;
+      scratchSphere.center.copy(it.position);
+      scratchSphere.radius = 6.0;
+      const inFov = frustum.intersectsSphere(scratchSphere);
+      if (!inFov) {
+        if (it.visible) {
+          it.visible = false;
+          it.userData.physicsActive = false;
+          it.userData.movementActive = false;
+          it.userData.decalsActive = false;
+        }
+        culled++;
+      } else if (!it.visible) {
+        it.visible = true;
+        it.userData.physicsActive = true;
+        it.userData.movementActive = true;
+        it.userData.decalsActive = true;
+      }
+    }
+    return culled;
   }
 
   releaseAll() {
@@ -318,6 +354,9 @@ export function createDualPoolSystem(options = {}) {
   let lastDrawCalls = 0;
   let lastTriangles = 0;
   const _scratchLocal = new THREE.Vector3();
+  const _dpFrustum = new THREE.Frustum();
+  const _dpProjScreen = new THREE.Matrix4();
+  const _dpSphere = new THREE.Sphere(new THREE.Vector3(), 6.0);
 
   function getDrawCallAudit() {
     const sceneCalls = (typeof window !== 'undefined' && typeof window.__WORMHOLE_SCENE_DRAW_CALLS__ === 'number')
@@ -343,13 +382,29 @@ export function createDualPoolSystem(options = {}) {
     const dt = Math.min(0.05, Math.max(0.001, delta || 0.016));
     const cam = activeCam || camera;
 
-    // Recycle behind-camera pooled objects (z > camera.z + 4m)
+    // Recycle behind-camera pooled objects (z > camera.z + 4m) & suspend out-of-FOV objects cleanly
     environmentPool.recycleBehindCamera(cam, _scratchLocal);
     characterPool.recycleBehindCamera(cam, _scratchLocal);
+    let hasCamFrustum = false;
+    if (cam) {
+      cam.updateMatrixWorld();
+      _dpProjScreen.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
+      _dpFrustum.setFromProjectionMatrix(_dpProjScreen);
+      hasCamFrustum = true;
+      environmentPool.updateFrustumCulling(cam, _dpFrustum, _dpSphere);
+      characterPool.updateFrustumCulling(cam, _dpFrustum, _dpSphere);
+    }
 
-    // Update Instanced Orbital Debris
+    // Update Instanced Orbital Debris (skip matrix rebuild for instances outside camera FOV!)
+    let debrisDirty = false;
     for (let i = 0; i < debrisCount; i++) {
       const d = debrisSlots[i];
+      if (hasCamFrustum) {
+        _dpSphere.center.copy(d.pos);
+        _dpSphere.radius = d.scale * 2.2;
+        if (!_dpFrustum.intersectsSphere(_dpSphere)) continue;
+      }
+      debrisDirty = true;
       d.rot.x += 0.35 * dt;
       d.rot.y += 0.42 * dt;
       dummy.position.copy(d.pos);
@@ -358,7 +413,7 @@ export function createDualPoolSystem(options = {}) {
       dummy.updateMatrix();
       debrisInstanced.setMatrixAt(i, dummy.matrix);
     }
-    debrisInstanced.instanceMatrix.needsUpdate = true;
+    if (debrisDirty) debrisInstanced.instanceMatrix.needsUpdate = true;
 
     // Update Instanced Hex-Shards (inactive slots remain parked at y = -10000!)
     let shardsDirty = false;

@@ -295,6 +295,7 @@ export class WarpOriginProceduralEnemyPool extends MeshPool {
     this.enemyKind = resolvedKind;
     this.enemyType = normalizedEnemyConfig.enemy_id || (isInterceptor ? 'phase_interceptor' : 'void_recon_drone');
     this.defaultScale = defaultScale;
+    this.device = (options && options.device) || null;
     this.poolName = poolName;
     this.poolCategory = 'procedural_enemy';
     this.isProceduralEnemyPool = true;

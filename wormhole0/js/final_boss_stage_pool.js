@@ -165,6 +165,7 @@ export class SingularityOverlordProceduralEnemyPool extends MeshPool {
     this.enemyKind = 'singularity_overlord_00';
     this.enemyType = 'final_boss_titan';
     this.defaultScale = defaultScale;
+    this.device = (options && options.device) || null;
     this.poolName = poolName;
     this.poolCategory = 'procedural_enemy';
     this.isProceduralEnemyPool = true;

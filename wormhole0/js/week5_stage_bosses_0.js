@@ -21,13 +21,14 @@
  */
 
 import * as THREE from 'three';
+import { normalizeToSceneScale } from './scene_scale_helper_0.js';
 
 export const STAGE_BOSS_DEFS = [
-  { id: 'warp_gate_warden',             stage: 1, name: 'WARP GATE WARDEN',             phases: 2, width: 18, rim: 0x00f5d4, accent: '#00f5d4', hpPerSub: 4 },
-  { id: 'event_horizon_leviathan',      stage: 2, name: 'EVENT HORIZON LEVIATHAN',      phases: 3, width: 26, rim: 0xff9436, accent: '#ff9436', hpPerSub: 5 },
-  { id: 'singularity_core_architect',   stage: 3, name: 'SINGULARITY CORE ARCHITECT',   phases: 3, width: 22, rim: 0xb86bff, accent: '#b86bff', hpPerSub: 5 },
-  { id: 'quantum_omega_dreadnought',    stage: 4, name: 'QUANTUM OMEGA DREADNOUGHT',    phases: 3, width: 30, rim: 0x38e0ff, accent: '#ff42a6', hpPerSub: 6 },
-  { id: 'nebula_outpost_dread_citadel', stage: 6, name: 'NEBULA OUTPOST DREAD-CITADEL', phases: 3, width: 28, rim: 0x22ff88, accent: '#22ff88', hpPerSub: 6 }
+  { id: 'warp_gate_warden',             stage: 1, name: 'WARP GATE WARDEN',             phases: 2, width: 18, targetMaxMeters: 14.0, rim: 0x00f5d4, accent: '#00f5d4', hpPerSub: 4 },
+  { id: 'event_horizon_leviathan',      stage: 2, name: 'EVENT HORIZON LEVIATHAN',      phases: 3, width: 26, targetMaxMeters: 16.5, rim: 0xff9436, accent: '#ff9436', hpPerSub: 5 },
+  { id: 'singularity_core_architect',   stage: 3, name: 'SINGULARITY CORE ARCHITECT',   phases: 3, width: 22, targetMaxMeters: 15.0, rim: 0xb86bff, accent: '#b86bff', hpPerSub: 5 },
+  { id: 'quantum_omega_dreadnought',    stage: 4, name: 'QUANTUM OMEGA DREADNOUGHT',    phases: 3, width: 30, targetMaxMeters: 18.0, rim: 0x38e0ff, accent: '#ff42a6', hpPerSub: 6 },
+  { id: 'nebula_outpost_dread_citadel', stage: 6, name: 'NEBULA OUTPOST DREAD-CITADEL', phases: 3, width: 28, targetMaxMeters: 17.0, rim: 0x22ff88, accent: '#22ff88', hpPerSub: 6 }
 ];
 
 const BOSS_ANCHOR_DIST = 23.0; // <= 23.81 units (10,000 km) for clean heroic framing of 18-30m bosses
@@ -497,6 +498,14 @@ export function buildStageBossMesh(def, M = makeBossMaterials()) {
   root.add(pivot);
   const ctx = { M, root: pivot, subs: [], spinners: [], muzzles: [], dims: { length: 20, height: 10, depth: 10 }, petals: null };
   BUILDERS[def.id](ctx);
+
+  // Cohesive Box3 scene & device scale normalization (desktop=1.0, mobile=0.88, vr=0.82, arcore=0.65)
+  const scaleInfo = normalizeToSceneScale(pivot, def.targetMaxMeters || 16.0, {
+    fineTune: 1.0,
+    groundToZero: false,
+    applyDeviceScale: true
+  });
+  root.userData.sceneScaleInfo = scaleInfo;
 
   // Dedicated edge rim lights using lightweight PointLights (avoids WebGL SpotLight uniform exhaustion)
   const w = def.width;

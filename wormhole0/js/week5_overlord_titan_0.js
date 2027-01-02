@@ -21,6 +21,7 @@
  */
 
 import * as THREE from 'three';
+import { normalizeToSceneScale } from './scene_scale_helper_0.js';
 
 const TITAN_DIST = 22.6; // <= 23.81 units (10,000 km)
 const PHASE3_TILT_RAD = -(20 * Math.PI) / 180; // -20 degrees backward hull tilt
@@ -335,8 +336,13 @@ export function buildOverlordTitanMesh(M = makeTitanMaterials()) {
     lights.push(L);
   }
 
-  // Scale slightly so full 34m wingspan frames heroically at TITAN_DIST=22.6
-  root.scale.setScalar(0.76);
+  // Cohesive Box3 scene & device scale normalization for all platforms (desktop, mobile, vr, arcore)
+  const scaleInfo = normalizeToSceneScale(root, 21.5, {
+    fineTune: 1.0,
+    groundToZero: false,
+    applyDeviceScale: true
+  });
+  root.userData.sceneScaleInfo = scaleInfo;
 
   return {
     root, pivot, coreChassis, heartCore, heartMat, heartHalo,
@@ -356,6 +362,7 @@ function buildRoyalGuardMesh(M) {
   visor.scale.set(0.9, 0.45, 1.6);
   visor.position.set(0, 0.34, 0.55);
   g.add(hull, trim, visor);
+  normalizeToSceneScale(g, 2.25, { fineTune: 1.0, groundToZero: false, applyDeviceScale: true });
   return g;
 }
 

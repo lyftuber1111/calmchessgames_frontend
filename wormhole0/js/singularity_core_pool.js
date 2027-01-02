@@ -156,6 +156,7 @@ export class SingularityProceduralEnemyPool extends MeshPool {
     this.poolCategory = 'procedural_enemy';
     this.isProceduralEnemyPool = true;
     this.isSeparateFromAssetPools = true;
+    this.device = (options && options.device) || null;
     this.enemyConfig = normalizedEnemyConfig;
     this._sharedProceduralTextures = sharedTextures;
     this._ownsSharedTextures = ownsSharedTextures;

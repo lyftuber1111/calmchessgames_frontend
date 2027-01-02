@@ -20,16 +20,17 @@
  */
 
 import * as THREE from 'three';
+import { normalizeToSceneScale } from './scene_scale_helper_0.js';
 
 export const ENEMY_ARCHETYPES = [
-  { id: 'warp_recon_scout',             name: 'Warp Recon Scout',             color: 0x00f0ff, accentHex: '#00f0ff', scale: 1.0,  hits: 1, shields: 0 },
-  { id: 'event_horizon_torpedo_bomber', name: 'Event Horizon Torpedo Bomber', color: 0xff8c1a, accentHex: '#ff8c1a', scale: 1.35, hits: 3, shields: 0 },
-  { id: 'aegis_orbital_interceptor',    name: 'Aegis Orbital Interceptor',    color: 0x3b82f6, accentHex: '#3b82f6', scale: 1.15, hits: 2, shields: 1 },
-  { id: 'singularity_shield_sphere',    name: 'Singularity Shield-Sphere',    color: 0x00e5ff, accentHex: '#00e5ff', scale: 1.25, hits: 2, shields: 3 },
-  { id: 'prism_laser_weaver',           name: 'Prism Laser Weaver',           color: 0xc084fc, accentHex: '#c084fc', scale: 1.20, hits: 2, shields: 1 },
-  { id: 'quantum_phase_blink_striker',  name: 'Quantum Phase-Blink Striker',  color: 0x38bdf8, accentHex: '#818cf8', scale: 1.20, hits: 2, shields: 1 },
-  { id: 'grav_mine_minelayer',          name: 'Grav-Mine Minelayer',          color: 0xef4444, accentHex: '#f97316', scale: 1.45, hits: 4, shields: 1 },
-  { id: 'quantum_battle_cruiser',       name: 'Quantum Battle-Cruiser',       color: 0xfbbf24, accentHex: '#fbbf24', scale: 2.00, hits: 6, shields: 2 }
+  { id: 'warp_recon_scout',             name: 'Warp Recon Scout',             color: 0x00f0ff, accentHex: '#00f0ff', targetMaxMeters: 1.65, fineTune: 1.0, scale: 1.0,  hits: 1, shields: 0 },
+  { id: 'event_horizon_torpedo_bomber', name: 'Event Horizon Torpedo Bomber', color: 0xff8c1a, accentHex: '#ff8c1a', targetMaxMeters: 2.75, fineTune: 1.0, scale: 1.0,  hits: 3, shields: 0 },
+  { id: 'aegis_orbital_interceptor',    name: 'Aegis Orbital Interceptor',    color: 0x3b82f6, accentHex: '#3b82f6', targetMaxMeters: 2.05, fineTune: 1.0, scale: 1.0,  hits: 2, shields: 1 },
+  { id: 'singularity_shield_sphere',    name: 'Singularity Shield-Sphere',    color: 0x00e5ff, accentHex: '#00e5ff', targetMaxMeters: 2.30, fineTune: 1.0, scale: 1.0,  hits: 2, shields: 3 },
+  { id: 'prism_laser_weaver',           name: 'Prism Laser Weaver',           color: 0xc084fc, accentHex: '#c084fc', targetMaxMeters: 2.25, fineTune: 1.0, scale: 1.0,  hits: 2, shields: 1 },
+  { id: 'quantum_phase_blink_striker',  name: 'Quantum Phase-Blink Striker',  color: 0x38bdf8, accentHex: '#818cf8', targetMaxMeters: 2.15, fineTune: 1.0, scale: 1.0,  hits: 2, shields: 1 },
+  { id: 'grav_mine_minelayer',          name: 'Grav-Mine Minelayer',          color: 0xef4444, accentHex: '#f97316', targetMaxMeters: 2.95, fineTune: 1.0, scale: 1.0,  hits: 4, shields: 1 },
+  { id: 'quantum_battle_cruiser',       name: 'Quantum Battle-Cruiser',       color: 0xfbbf24, accentHex: '#fbbf24', targetMaxMeters: 3.65, fineTune: 1.0, scale: 1.0,  hits: 6, shields: 2 }
 ];
 
 /* ---------------------------------------------------------------- shared PBR & sculpted geometry helpers */
@@ -688,6 +689,13 @@ export function createWeek5EnemyKitbasher(options = {}) {
       root.userData.flankTurrets = turrets;
     }
 
+    // Auto-normalize archetype to cohesive per-scene & per-device metric size via Box3 before attaching fire decal
+    const normInfo = normalizeToSceneScale(root, def.targetMaxMeters, {
+      fineTune: def.fineTune || 1.0,
+      groundToZero: false,
+      applyDeviceScale: true
+    });
+
     // Programmatic ON/OFF Weapon-Fire Surface Decal
     const fireDecal = createWeaponFireDecalOverlay(def.color);
     fireDecal.position.set(0, 0, -2.05);
@@ -695,7 +703,7 @@ export function createWeek5EnemyKitbasher(options = {}) {
     root.userData.weaponFireDecal = fireDecal;
     root.userData.archetypeId = def.id;
     root.userData.archetypeName = def.name;
-    root.scale.setScalar(def.scale);
+    root.userData.sceneScaleInfo = normInfo;
     return root;
   }
 
@@ -735,8 +743,10 @@ export function createWeek5EnemyKitbasher(options = {}) {
       : ENEMY_ARCHETYPES[idx];
 
     const kitMesh = buildArchetypeMesh(def.id);
-    const parentScale = Math.max(0.5, Number(enemy.mesh.scale && enemy.mesh.scale.x) || 1.0);
-    kitMesh.scale.multiplyScalar(1.0 / parentScale);
+    // CRITICAL: divide by steady-state enemy.baseScale (NOT transient rush-in enemy.mesh.scale.x which starts at 0.12!)
+    // so enemies grow cleanly 10% -> 100% of their exact Box3-normalized targetMaxMeters without 10x scale blowup!
+    const steadyParentScale = Math.max(0.5, Number(enemy.baseScale) || 1.0);
+    kitMesh.scale.multiplyScalar(1.0 / steadyParentScale);
     enemy.mesh.children.forEach(ch => {
       if (ch && ch.name && !ch.name.toLowerCase().includes('shield')) {
         ch.visible = false;

@@ -165,6 +165,7 @@ export class QuantumRealmProceduralEnemyPool extends MeshPool {
     this.enemyKind = 'dreadnaught_ripple_hit_0';
     this.enemyType = 'quantum_dreadnought';
     this.defaultScale = defaultScale;
+    this.device = (options && options.device) || null;
     this.poolName = poolName;
     this.poolCategory = 'procedural_enemy';
     this.isProceduralEnemyPool = true;

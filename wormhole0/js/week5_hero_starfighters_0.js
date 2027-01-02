@@ -21,6 +21,7 @@
  */
 
 import * as THREE from 'three';
+import { normalizeToSceneScale } from './scene_scale_helper_0.js';
 
 const MAX_BANK_RAD = (28 * Math.PI) / 180; // +/- 28 degrees banking mirror
 
@@ -334,6 +335,14 @@ export function buildHeroStarfighterMesh(def) {
     }
   }
 
+  // Cohesive Box3 scene & device scale normalization across desktop/mobile/vr/arcore (2.15m hero starfighter)
+  const scaleInfo = normalizeToSceneScale(root, 2.15, {
+    fineTune: 1.0,
+    groundToZero: false,
+    applyDeviceScale: true
+  });
+  root.userData.sceneScaleInfo = scaleInfo;
+
   // Subtle rim PointLight illuminating the hero starfighter cleanly from forward-top
   const rim = new THREE.PointLight(def.accentHex, 1.8, 12, 1.6);
   rim.position.set(0, 1.4, -1.8);
@@ -356,6 +365,7 @@ function buildWingmanDroneMesh(accentHex) {
   ring.rotation.x = Math.PI * 0.5;
   ring.position.set(0, 0.02, 0.06);
   g.add(body, eye, ring);
+  normalizeToSceneScale(g, 0.78, { fineTune: 1.0, groundToZero: false, applyDeviceScale: true });
   return { group: g, glowMat };
 }
 
@@ -467,7 +477,6 @@ export function createWeek5HeroStarfighters(options = {}) {
     if (holder) {
       if (shipRig && shipRig.root.parent === holder) holder.remove(shipRig.root);
       shipRig = buildHeroStarfighterMesh(def);
-      shipRig.root.scale.setScalar(0.68);
       holder.add(shipRig.root);
     }
     applyShipColorsToDrones(def);

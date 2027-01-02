@@ -186,6 +186,7 @@ export class RelativisticEnemyShipProceduralEnemyPool extends MeshPool {
     this.enemyKind = 'relativistic_enemy_ship';
     this.enemyType = 'relativistic_enemy_ship';
     this.defaultScale = defaultScale;
+    this.device = (options && options.device) || null;
     this.poolName = poolName;
     this.poolCategory = 'procedural_enemy';
     this.isProceduralEnemyPool = true;

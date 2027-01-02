@@ -15,6 +15,19 @@ import {
   enableEnemySmoothMotion,
   disableEnemySmoothMotion
 } from './enemy_smooth_motion_0.js';
+import {
+  normalizeToSceneScale,
+  getDeviceScaleMultiplier,
+  detectActiveDevice,
+  DEVICE_SCALE_MULTIPLIERS
+} from './scene_scale_helper_0.js';
+
+export {
+  normalizeToSceneScale,
+  getDeviceScaleMultiplier,
+  detectActiveDevice,
+  DEVICE_SCALE_MULTIPLIERS
+};
 
 export {
   DESTRUCT_DECAL_NAME,
@@ -602,6 +615,18 @@ export class MeshPool {
       }
     } else {
       mesh.scale.set(1, 1, 1);
+    }
+
+    // Apply cohesive per-device scale normalization (desktop=1.0, mobile=0.88, vr=0.82, arcore=0.65)
+    // across all 6 stage procedural enemy pools
+    if (this.isProceduralEnemyPool) {
+      const explicitDev = (this.enemyConfig && this.enemyConfig.device_type && this.enemyConfig.device_type !== 'all')
+        ? this.enemyConfig.device_type
+        : (this.device || null);
+      const devMult = getDeviceScaleMultiplier(explicitDev);
+      if (Number.isFinite(devMult) && devMult > 0 && Math.abs(devMult - 1.0) > 1e-4) {
+        mesh.scale.multiplyScalar(devMult);
+      }
     }
 
     mesh.visible = true;

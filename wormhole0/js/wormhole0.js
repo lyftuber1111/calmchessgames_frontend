@@ -17664,28 +17664,70 @@ function updateFlight(delta) {
   const speed = CONFIG.flightSpeed * (keys['ShiftLeft'] || keys['ShiftRight'] ? CONFIG.boostMultiplier : 1.0);
 
   // Momentum-gated flight model:
-  // - Desktop: Up/Down/Left/Right movement ONLY engages while W (KeyW) is held AND the ship has forward momentum.
+  // - Desktop: Forward (W) / Reverse (S) thrust builds momentum. Whenever the ship has forward or backward
+  //   momentum, Up/Down/Left/Right movement follows the crosshair (whether left/right mouse button is clicked or not)
+  //   using comfortable inner screen bounds so the cursor never approaches the edges to lose pointer capture.
+  //   Without forward/backward momentum, the ship simply floats in zero-G space.
   // - Mobile: Up/Down/Left/Right steering ONLY engages while the FWD button / forward throttle is activated.
-  // - Without forward thrust, the ship floats cleanly in zero-G space.
   const isMobileRuntime = (typeof isMobileDeviceActive === 'function' && isMobileDeviceActive()) || currentActiveDeviceType === 'mobile' || state.xrMode === 'mobile-xr';
-  const isDesktopFwdPressed = !isMobileRuntime && Boolean(keys['KeyW']);
+  const isDesktopFwdPressed = !isMobileRuntime && (Boolean(keys['KeyW']) || state.throttleValue > 0.05);
+  const isDesktopRevPressed = !isMobileRuntime && (Boolean(keys['KeyS']) || state.throttleValue < -0.05);
   const isMobileFwdActivated = Boolean(
     state.throttleValue > 0.05 ||
     (btnThrottleFwd && btnThrottleFwd.classList.contains('active'))
   );
 
-  if (isDesktopFwdPressed) accel.add(forward);
+  if (!isMobileRuntime && keys['KeyW']) accel.add(forward);
   if (!isMobileRuntime && keys['KeyS']) accel.sub(forward);
 
-  const hasActiveForwardMomentum = isMobileRuntime
-    ? isMobileFwdActivated
-    : (isDesktopFwdPressed && (state.velocity.length() > 0.05 || isDesktopFwdPressed));
+  const fwdVelocityProj = state.velocity.dot(forward);
+  const hasDesktopFwdMomentum = isDesktopFwdPressed || fwdVelocityProj > 0.45;
+  const hasDesktopFwdOrRevMomentum = isDesktopFwdPressed || isDesktopRevPressed || Math.abs(fwdVelocityProj) > 0.45;
+  const desktopMomentumGain = (isDesktopFwdPressed || isDesktopRevPressed)
+    ? 1.0
+    : THREE.MathUtils.clamp((Math.abs(fwdVelocityProj) - 0.45) / 7.5, 0.0, 1.0);
 
-  if (isDesktopFwdPressed && hasActiveForwardMomentum) {
-    if (keys['KeyD'] || keys['ArrowRight']) accel.add(right);
-    if (keys['KeyA'] || keys['ArrowLeft']) accel.sub(right);
-    if (keys['Space'] || keys['ArrowUp']) accel.add(up);
-    if (keys['ControlLeft'] || keys['KeyC'] || keys['ArrowDown']) accel.sub(up);
+  if (!isMobileRuntime && hasDesktopFwdOrRevMomentum && desktopMomentumGain > 0.01) {
+    // Keyboard directional overrides while moving with forward/backward momentum
+    if (keys['KeyD'] || keys['ArrowRight']) accel.addScaledVector(right, desktopMomentumGain);
+    if (keys['KeyA'] || keys['ArrowLeft']) accel.addScaledVector(right, -desktopMomentumGain);
+    if ((keys['Space'] || keys['ArrowUp']) && hasDesktopFwdMomentum) accel.addScaledVector(up, desktopMomentumGain);
+    if (keys['ControlLeft'] || keys['KeyC'] || keys['ArrowDown']) accel.addScaledVector(up, -desktopMomentumGain);
+
+    // Crosshair-following Up / Down / Left / Right flight (active whether LMB/RMB is clicked or NOT clicked)
+    // Inner deflection bounds reach 100% steering well inside screen edges so desktop never loses mouse capture!
+    const viewW = Math.max(1, (typeof window !== 'undefined' && window.innerWidth) || 1920);
+    const viewH = Math.max(1, (typeof window !== 'undefined' && window.innerHeight) || 1080);
+    const cx = (state.crosshair && Number.isFinite(state.crosshair.x)) ? state.crosshair.x : viewW * 0.5;
+    const cy = (state.crosshair && Number.isFinite(state.crosshair.y)) ? state.crosshair.y : viewH * 0.5;
+    const shipCenterX = viewW * 0.50;
+    const shipCenterY = viewH * 0.56; // Aligned with player ship sightline just below horizon center
+    const deadX = viewW * 0.045;
+    const deadY = viewH * 0.045;
+    const spanX = viewW * 0.22;    // Reaches full left/right by ~24% clear of side screen edges
+    const spanUp = viewH * 0.24;   // Reaches full up by ~27% clear of top screen edge (never loses capture)
+    const spanDown = viewH * 0.16; // Reaches full down just below player ship (~24% clear of bottom edge)
+
+    let steerX = 0;
+    const dx = cx - shipCenterX;
+    if (Math.abs(dx) > deadX) {
+      steerX = Math.sign(dx) * THREE.MathUtils.clamp((Math.abs(dx) - deadX) / spanX, 0, 1);
+    }
+
+    let steerY = 0;
+    const dy = shipCenterY - cy; // positive = crosshair ABOVE ship -> move UP; negative = BELOW ship -> move DOWN
+    if (dy > deadY && hasDesktopFwdMomentum) {
+      steerY = THREE.MathUtils.clamp((dy - deadY) / spanUp, 0, 1);
+    } else if (dy < -deadY && hasDesktopFwdOrRevMomentum) {
+      steerY = -THREE.MathUtils.clamp(((-dy) - deadY) / spanDown, 0, 1);
+    }
+
+    if (Math.abs(steerX) > 0.001) {
+      accel.addScaledVector(right, steerX * 0.95 * desktopMomentumGain);
+    }
+    if (Math.abs(steerY) > 0.001) {
+      accel.addScaledVector(up, steerY * 0.95 * desktopMomentumGain);
+    }
   }
 
   if (keys['KeyQ'] && !isDesktopDeviceActive()) state.yaw += 0.02;
